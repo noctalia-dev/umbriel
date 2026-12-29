@@ -70,6 +70,8 @@ namespace umbriel {
     return target->identity();
   }
 
+  std::optional<std::string_view> View::initialTitle() const { return m_mapped ? m_initialTitle : ruleText(title()); }
+
   // Reads the rules with the alone state forced either way, so the alone effect knows what it should change, and so
   // the opening configure can read the alone rules while the view is not in the layout yet.
   ResolvedWindowRule View::resolveRulesWithAlone(bool alone, const Output* output) const {
@@ -78,7 +80,7 @@ namespace umbriel {
     const std::optional<OutputIdentity> identity = ruleOutputIdentity(output);
     return resolveWindowRules(
         config(), ruleText(appId()), ruleText(title()), m_xdgTag, m_contentType, state, m_server->uptimeMs(),
-        identity ? &*identity : nullptr
+        identity ? &*identity : nullptr, initialTitle(), m_sandboxEngine
     );
   }
 
@@ -363,7 +365,8 @@ namespace umbriel {
     const std::optional<OutputIdentity> openingOutput = ruleOutputIdentity();
     const ResolvedWindowRule rule = resolveWindowRules(
         config(), m_initialRulesAppId, m_initialRulesTitle, m_initialRulesXdgTag, m_initialRulesContentType,
-        m_initialRuleState, m_server->uptimeMs(), openingOutput ? &*openingOutput : nullptr
+        m_initialRuleState, m_server->uptimeMs(), openingOutput ? &*openingOutput : nullptr, initialTitle(),
+        m_sandboxEngine
     );
     // A late title must not apply placement rules to a tool still waiting for its owner.
     if (attached() || (xwayland() && wantsAttach())) {
@@ -550,7 +553,8 @@ namespace umbriel {
 
     if (!inScratchpad && !floatingGeometryAppliedOnTransition && (floatingWidthChanged || floatingHeightChanged)) {
       if (!m_tiled) {
-        const auto size = floatingRuleSize(rule, floatingUsableArea());
+        const wlr_box usable = floatingUsableArea();
+        const auto size = floatingRuleSize(rule, usable);
         auto [width, height] = floatingSize();
         if (floatingWidthChanged && size[0] > 0) {
           width = size[0];
@@ -559,8 +563,14 @@ namespace umbriel {
           height = size[1];
         }
         if (width > 0 && height > 0) {
+          resetResizePhysics();
           requestFloatingSize(width, height);
-          placeInUsableArea(std::nullopt, std::array{width, height});
+          if (m_floating.restoredOrigin(usable)) {
+            clampFloatingPositionForSize(width, height);
+            rememberFloatingPosition();
+          } else {
+            placeInUsableArea(std::nullopt, std::array{width, height});
+          }
         }
       } else {
         if (floatingWidthChanged) {
@@ -576,6 +586,7 @@ namespace umbriel {
 
     if (!inScratchpad && !floatingGeometryAppliedOnTransition && floatingPositionChanged) {
       if (!m_tiled) {
+        resetResizePhysics();
         placeInUsableArea(rule.defaultPosition);
       } else {
         m_pendingFloatingPosition = rule.defaultPosition;
@@ -663,6 +674,7 @@ namespace umbriel {
   const ResolvedWindowRule& View::resolvedRules() {
     const std::optional<std::string_view> ruleAppId = ruleText(appId());
     const std::optional<std::string_view> ruleTitle = ruleText(title());
+    const std::optional<std::string_view> ruleInitialTitle = initialTitle();
     const uint64_t generation = configStore().generation();
     Output* ruleOutput = currentOutput();
     const WindowRuleState state = ruleState();
@@ -674,6 +686,7 @@ namespace umbriel {
         && m_rulesOutput == ruleOutput
         && m_rulesAppId == ruleAppId
         && m_rulesTitle == ruleTitle
+        && m_rulesInitialTitle == ruleInitialTitle
         && m_rulesXdgTag == m_xdgTag
         && m_rulesContentType == m_contentType) {
       return m_rules;
@@ -682,16 +695,151 @@ namespace umbriel {
     const std::optional<OutputIdentity> outputIdentity = ruleOutputIdentity(ruleOutput);
     m_rules = resolveWindowRules(
         config(), ruleAppId, ruleTitle, m_xdgTag, m_contentType, state, m_server->uptimeMs(),
-        outputIdentity ? &*outputIdentity : nullptr
+        outputIdentity ? &*outputIdentity : nullptr, ruleInitialTitle, m_sandboxEngine
     );
     m_rulesGeneration = generation;
     m_rulesState = state;
     m_rulesOutput = ruleOutput;
     m_rulesAppId = ruleAppId;
     m_rulesTitle = ruleTitle;
+    m_rulesInitialTitle = ruleInitialTitle;
     m_rulesXdgTag = m_xdgTag;
     m_rulesContentType = m_contentType;
     return m_rules;
+  }
+
+  Config::Animation::WindowsIn View::windowsInAnimation() {
+    auto open = config().animation.windowsIn;
+    const ResolvedWindowRule& rules = resolvedRules();
+    if (rules.animationWindowsInEnabled) {
+      open.enabled = *rules.animationWindowsInEnabled;
+    }
+    if (rules.animationWindowsInDurationMs) {
+      open.durationMs = *rules.animationWindowsInDurationMs;
+    }
+    if (rules.animationWindowsInCurve) {
+      open.curve = *rules.animationWindowsInCurve;
+    }
+    if (rules.animationWindowsInStyle) {
+      open.style = *rules.animationWindowsInStyle;
+    }
+    if (rules.animationWindowsInScale) {
+      open.scale = *rules.animationWindowsInScale;
+    }
+    return open;
+  }
+
+  std::optional<CloseSnapshotOverrides> View::windowsOutAnimation() {
+    const auto& animation = config().animation;
+    const auto& close = animation.windowsOut;
+    const ResolvedWindowRule& rules = resolvedRules();
+    if (!animation.enabled || !rules.animationWindowsOutEnabled.value_or(close.enabled)) {
+      return std::nullopt;
+    }
+    // Both live windows and overview cards leave a snapshot that can outlive the view and its resolved rules.
+    return CloseSnapshotOverrides{
+        .durationMs = rules.animationWindowsOutDurationMs.value_or(close.durationMs),
+        .curve = rules.animationWindowsOutCurve.value_or(close.curve),
+        .style = rules.animationWindowsOutStyle.value_or(close.style),
+        .scale = rules.animationWindowsOutScale.value_or(close.scale),
+        .effect = rules.animationWindowsOutEffect,
+    };
+  }
+
+  Config::Animation::WindowsMove View::windowsMoveAnimation() {
+    auto move = config().animation.windowsMove;
+    const ResolvedWindowRule& rules = resolvedRules();
+    if (rules.animationWindowsMoveEnabled) {
+      move.enabled = *rules.animationWindowsMoveEnabled;
+    }
+    if (rules.animationWindowsMoveDurationMs) {
+      move.durationMs = *rules.animationWindowsMoveDurationMs;
+    }
+    if (rules.animationWindowsMoveCurve) {
+      move.curve = *rules.animationWindowsMoveCurve;
+    }
+    return move;
+  }
+
+  Config::Animation::WindowsResize View::windowsResizeAnimation() {
+    auto resize = config().animation.windowsResize;
+    const ResolvedWindowRule& rules = resolvedRules();
+    if (rules.animationWindowsResizeEnabled) {
+      resize.enabled = *rules.animationWindowsResizeEnabled;
+    }
+    if (rules.animationWindowsResizeDurationMs) {
+      resize.durationMs = *rules.animationWindowsResizeDurationMs;
+    }
+    if (rules.animationWindowsResizeCurve) {
+      resize.curve = *rules.animationWindowsResizeCurve;
+    }
+    return resize;
+  }
+
+  Config::Animation::WindowsOpacity View::windowsOpacityAnimation() {
+    auto opacity = config().animation.windowsOpacity;
+    const ResolvedWindowRule& rules = resolvedRules();
+    if (rules.animationWindowsOpacityEnabled) {
+      opacity.enabled = *rules.animationWindowsOpacityEnabled;
+    }
+    if (rules.animationWindowsOpacityDurationMs) {
+      opacity.durationMs = *rules.animationWindowsOpacityDurationMs;
+    }
+    if (rules.animationWindowsOpacityCurve) {
+      opacity.curve = *rules.animationWindowsOpacityCurve;
+    }
+    return opacity;
+  }
+
+  Config::Animation::Border View::borderAnimation() {
+    auto border = config().animation.border;
+    const ResolvedWindowRule& rules = resolvedRules();
+    if (rules.animationBorderEnabled) {
+      border.enabled = *rules.animationBorderEnabled;
+    }
+    if (rules.animationBorderDurationMs) {
+      border.durationMs = *rules.animationBorderDurationMs;
+    }
+    if (rules.animationBorderCurve) {
+      border.curve = *rules.animationBorderCurve;
+    }
+    return border;
+  }
+
+  Config::Animation::DimUnfocused View::dimUnfocusedAnimation() {
+    auto dim = config().animation.dimUnfocused;
+    const ResolvedWindowRule& rules = resolvedRules();
+    if (rules.animationDimUnfocusedEnabled) {
+      dim.enabled = *rules.animationDimUnfocusedEnabled;
+    }
+    if (rules.animationDimUnfocusedDurationMs) {
+      dim.durationMs = *rules.animationDimUnfocusedDurationMs;
+    }
+    if (rules.animationDimUnfocusedCurve) {
+      dim.curve = *rules.animationDimUnfocusedCurve;
+    }
+    if (rules.animationDimUnfocusedDim) {
+      dim.dim = *rules.animationDimUnfocusedDim;
+    }
+    return dim;
+  }
+
+  const std::string* View::animationEffectOverride(AnimationEvent event) {
+    // A rule that matches on focus state resolves again as the focus moves, so read the resolution itself.
+    // Pinned by rule_enabled_dim_effect.
+    const ResolvedWindowRule& rules = resolvedRules();
+    switch (event) {
+    case AnimationEvent::WindowsIn:
+      return rules.animationWindowsInEffect ? &*rules.animationWindowsInEffect : nullptr;
+    case AnimationEvent::WindowsMove:
+      return rules.animationWindowsMoveEffect ? &*rules.animationWindowsMoveEffect : nullptr;
+    case AnimationEvent::Border:
+      return rules.animationBorderEffect ? &*rules.animationBorderEffect : nullptr;
+    case AnimationEvent::DimUnfocused:
+      return rules.animationDimUnfocusedEffect ? &*rules.animationDimUnfocusedEffect : nullptr;
+    default:
+      return nullptr;
+    }
   }
 
   void View::refreshEffectSelection() {
@@ -746,8 +894,6 @@ namespace umbriel {
       m_titleBarColors = titleBarColors;
       syncTitleBarColors();
     }
-    // Tile spacing stays on the global border width, so a decoration change redraws this window without an arrange.
-    const bool ringChanged = m_decoration.applyRule(rule);
     const auto resolve = [&](EffectKind kind, const std::string& fallback, const std::optional<std::string>& selected) {
       EffectSlot& slot = m_effects.slot(kind);
       const std::string& selector = selected ? *selected : fallback;
@@ -781,22 +927,26 @@ namespace umbriel {
     };
     resolve(EffectKind::Border, config().effects.border, rule.borderEffect);
     resolve(EffectKind::Window, config().effects.window, rule.windowEffect);
+    resolve(EffectKind::Backdrop, config().effects.backdrop, rule.backdropEffect);
     const bool hadBackdrop = !m_effects.backdropName().empty();
-    m_effects.syncNames(config().effects, rule.backdropEffect.value_or(""));
+    const bool backdropChanged = m_effects.backdropName() != m_effects.slot(EffectKind::Backdrop).effectiveName();
+    m_effects.syncNames(config().effects);
+    // Tile spacing stays on the global border width, so a decoration change redraws this window without an arrange.
+    const bool ringChanged = m_decoration.applyRule(rule, m_effects.backdropName());
     const bool paddingChanged = m_decoration.setBorderPadding(m_effects.borderPadding());
     if (ringChanged || paddingChanged) {
       updateBorderGeometry();
       applyCornerRadius();
       updateShadow();
     }
-    if (paddingChanged) {
-      // Overview cards lay their rings out from the padding too.
+    if (paddingChanged || backdropChanged) {
+      // Overview cards lay out their rings from the padding and their blur node from the backdrop.
       if (Overview* overview = m_server->overview(); overview != nullptr && overview->active()) {
         overview->onViewPresentationChanged(this);
         scheduleFrame();
       }
     }
-    const auto& opacityAnimation = config().animation.windowsOpacity;
+    const auto& opacityAnimation = windowsOpacityAnimation();
     const bool animateFocus = m_mapped && config().animation.enabled && opacityAnimation.enabled;
     const auto now = static_cast<double>(m_server->animationClockMsec());
     const auto update = [&](AnimatedValue& value, double target) {
@@ -809,9 +959,12 @@ namespace umbriel {
         value.snap(target);
       }
     };
-    update(m_ruleOpacity, rule.opacity.value_or(1.0));
+    const double targetOpacity = m_opacityOverride.value_or(rule.opacity.value_or(1.0));
+    update(m_ruleOpacity, targetOpacity);
     update(m_ruleBlur, rule.blur.value_or(false) ? 1.0 : 0.0);
     updateBorderColor(focusChanged);
+    // A rule selected by state or title can change the dim amount without a focus change.
+    retargetFocusShade(false);
     setFadeAlpha(m_fadeAlpha);
     m_ruleCaptureBlocked = rule.blockCapture.value_or(false);
     refreshCaptureProtection();

@@ -16,6 +16,7 @@ extern "C" {
 #include <cctype>
 #include <charconv>
 #include <cstddef>
+#include <format>
 #include <ranges>
 #include <system_error>
 #include <utility>
@@ -261,6 +262,30 @@ namespace umbriel {
       return delta;
     }
 
+    std::optional<double> parseOpacity(std::string_view text) {
+      double opacity = 0.0;
+      const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), opacity);
+      if (error != std::errc{} || end != text.data() + text.size() || !validActionOpacity(opacity)) {
+        return std::nullopt;
+      }
+      return opacity;
+    }
+
+    std::optional<double> parseOpacityDelta(std::string_view text) {
+      if (!text.empty() && text.front() == '+') {
+        if (text.size() > 1 && text[1] == '-') {
+          return std::nullopt;
+        }
+        text.remove_prefix(1);
+      }
+      double delta = 0.0;
+      const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), delta);
+      if (error != std::errc{} || end != text.data() + text.size() || !validActionOpacityDelta(delta)) {
+        return std::nullopt;
+      }
+      return delta;
+    }
+
     std::optional<LayoutModeArg> parseLayoutModeWords(std::span<const std::string> words) {
       const auto split = splitActionWords(words, 0);
       if (!split || split->positional.empty()) {
@@ -362,6 +387,34 @@ namespace umbriel {
       };
     }
 
+    std::optional<KeybindPayload> parseWindowOpacitySetWords(std::span<const std::string> words) {
+      const auto split = splitActionWords(words, actionAllowedFlags(ActionArgKind::WindowOpacitySet));
+      if (!split || split->positional.size() != 1) {
+        return std::nullopt;
+      }
+      const std::string_view word = split->positional.front();
+      std::optional<double> opacity;
+      if (word != kOpacityResetWord) {
+        opacity = parseOpacity(word);
+        if (!opacity) {
+          return std::nullopt;
+        }
+      }
+      return WindowOpacitySetArg{.id = std::string(split->window.value_or(std::string_view{})), .opacity = opacity};
+    }
+
+    std::optional<KeybindPayload> parseWindowOpacityModifyWords(std::span<const std::string> words) {
+      const auto split = splitActionWords(words, actionAllowedFlags(ActionArgKind::WindowOpacityModify));
+      if (!split || split->positional.size() != 1) {
+        return std::nullopt;
+      }
+      const auto delta = parseOpacityDelta(split->positional.front());
+      if (!delta) {
+        return std::nullopt;
+      }
+      return WindowOpacityModifyArg{.id = std::string(split->window.value_or(std::string_view{})), .delta = *delta};
+    }
+
     constexpr ActionSpec kActionSpecs[] = {
         {"cheatsheet-close", "", "Hide the keybind cheatsheet", KeybindAction::CheatsheetClose},
         {"cheatsheet-open", "", "Show the keybind cheatsheet", KeybindAction::CheatsheetOpen},
@@ -412,6 +465,14 @@ namespace umbriel {
          ActionArgKind::OptionalOutput},
         {"dpms-on", "[<output>]", "Power on one output, or every output when bare", KeybindAction::DpmsOn,
          ActionArgKind::OptionalOutput},
+        {"effect-backdrop-cycle", "[<pool>] [--window <window-id>]", "Cycle the current or named backdrop pool",
+         KeybindAction::EffectBackdropCycle, ActionArgKind::WindowEffectCycle},
+        {"effect-backdrop-reset", "[<window-id>]", "Clear runtime state and resolve configuration",
+         KeybindAction::EffectBackdropReset, ActionArgKind::OptionalWindowId},
+        {"effect-backdrop-set", "<name> [--window <window-id>]", "Select a backdrop preset/pool, or suppress with off",
+         KeybindAction::EffectBackdropSet, ActionArgKind::WindowEffectSet},
+        {"effect-backdrop-toggle", "[<window-id>]", "Toggle backdrop-slot suppression",
+         KeybindAction::EffectBackdropToggle, ActionArgKind::OptionalWindowId},
         {"effect-border-cycle", "[<pool>] [--window <window-id>]", "Cycle the current or named border pool",
          KeybindAction::EffectBorderCycle, ActionArgKind::WindowEffectCycle},
         {"effect-border-reset", "[<window-id>]", "Clear runtime state and resolve configuration",
@@ -544,7 +605,7 @@ namespace umbriel {
          KeybindAction::WindowCycleSecondaryExtentBack},
         {"window-focus", "<window-id>", "Focus a window, revealing it from a hidden scratchpad",
          KeybindAction::WindowFocusId, ActionArgKind::WindowId},
-        {"window-focus-down", "", "Focus the next window down in the column", KeybindAction::WindowFocusDown},
+        {"window-focus-down", "", "Focus the window below", KeybindAction::WindowFocusDown},
         {"window-focus-last", "", "Focus the previously focused window", KeybindAction::WindowFocusLast},
         {"window-focus-left", "", "Focus the window to the left", KeybindAction::WindowFocusLeft},
         {"window-focus-next", "", "Focus the next window in layout order", KeybindAction::WindowFocusNext},
@@ -564,7 +625,7 @@ namespace umbriel {
         {"window-focus-right", "", "Focus the window to the right", KeybindAction::WindowFocusRight},
         {"window-focus-switch-floating", "", "Focus the last window of the opposite floating state",
          KeybindAction::WindowFocusSwitchFloating},
-        {"window-focus-up", "", "Focus the next window up in the column", KeybindAction::WindowFocusUp},
+        {"window-focus-up", "", "Focus the window above", KeybindAction::WindowFocusUp},
         {"window-focus-warp", "<window-id>", "Focus or reveal a window and warp the cursor to it",
          KeybindAction::WindowFocusWarpId, ActionArgKind::WindowId},
         {"window-kill", "[<window-id>]", "Forcefully close the focused or given window's client",
@@ -575,6 +636,8 @@ namespace umbriel {
          KeybindAction::WindowModifyHeightDown, ActionArgKind::FractionDelta},
         {"window-modify-height-up", "<delta>", "Resize the focused window from its top edge",
          KeybindAction::WindowModifyHeightUp, ActionArgKind::FractionDelta},
+        {"window-modify-opacity", "<delta> [--window <window-id>]", "Adjust the window's opacity by a signed delta",
+         KeybindAction::WindowModifyOpacity, ActionArgKind::WindowOpacityModify},
         {"window-modify-primary-extent", "<delta>", "Change the focused area's primary extent by a fraction",
          KeybindAction::WindowModifyPrimaryExtent, ActionArgKind::FractionDelta},
         {"window-modify-secondary-extent", "<delta>", "Change the focused area's secondary extent by a fraction",
@@ -638,6 +701,9 @@ namespace umbriel {
          KeybindAction::WindowRestoreFromScratchpad, ActionArgKind::OptionalScratchpad},
         {"window-restore-minimized", "", "Restore the latest minimized window on this workspace",
          KeybindAction::WindowRestoreMinimized},
+        {"window-set-opacity", "<opacity|reset> [--window <window-id>]",
+         "Set the window's opacity or reset it to default", KeybindAction::WindowSetOpacity,
+         ActionArgKind::WindowOpacitySet},
         {"window-set-primary-extent", "<fraction>", "Set the focused area's primary extent fraction",
          KeybindAction::WindowSetPrimaryExtent, ActionArgKind::Fraction},
         {"window-set-region", "<left|right|top|bottom|top_left|top_right|bottom_left|bottom_right>",
@@ -724,6 +790,10 @@ namespace umbriel {
   } // namespace
 
   std::span<const ActionSpec> actionSpecs() { return kActionSpecs; }
+
+  std::string ActionSpec::usage() const {
+    return param.empty() ? std::string(name) : std::format("{} {}", name, param);
+  }
 
   std::span<const ScreenshotOptionSpec> screenshotOptionSpecs() {
     using enum ScreenshotOptionSpec::Kind;
@@ -907,6 +977,8 @@ namespace umbriel {
       return kActionFlagOutput | kActionFlagIndex | kActionFlagAll;
     case ActionArgKind::WindowMoveTo:
     case ActionArgKind::WindowMoveBy:
+    case ActionArgKind::WindowOpacitySet:
+    case ActionArgKind::WindowOpacityModify:
     case ActionArgKind::WindowEffectSet:
     case ActionArgKind::WindowEffectCycle:
       return kActionFlagWindow;
@@ -952,6 +1024,10 @@ namespace umbriel {
   bool validActionFractionDelta(double delta) {
     return std::isfinite(delta) && delta != 0.0 && std::fabs(delta) <= 0.9;
   }
+
+  bool validActionOpacity(double opacity) { return std::isfinite(opacity) && opacity >= 0.0 && opacity <= 1.0; }
+
+  bool validActionOpacityDelta(double delta) { return std::isfinite(delta) && delta != 0.0 && std::fabs(delta) <= 1.0; }
 
   bool validSdrWhiteNits(double nits) { return std::isfinite(nits) && nits >= 80.0 && nits <= 1000.0; }
 
@@ -1051,8 +1127,8 @@ namespace umbriel {
     return true;
   }
 
-  std::optional<std::vector<std::string>> splitActionString(std::string_view text) {
-    std::vector<std::string> words;
+  bool splitActionString(std::string_view text, std::vector<std::string>& words) {
+    words.clear();
     std::string word;
     bool inWord = false;
     for (size_t index = 0; index < text.size(); ++index) {
@@ -1069,7 +1145,7 @@ namespace umbriel {
       if (character == '\'') {
         const size_t close = text.find('\'', index + 1);
         if (close == std::string_view::npos) {
-          return std::nullopt;
+          return false;
         }
         word.append(text.substr(index + 1, close - index - 1));
         index = close;
@@ -1086,11 +1162,11 @@ namespace umbriel {
           word.push_back(text[index]);
         }
         if (!closed) {
-          return std::nullopt;
+          return false;
         }
       } else if (character == '\\') {
         if (index + 1 >= text.size()) {
-          return std::nullopt;
+          return false;
         }
         word.push_back(text[++index]);
       } else {
@@ -1100,7 +1176,7 @@ namespace umbriel {
     if (inWord) {
       words.push_back(std::move(word));
     }
-    return words;
+    return true;
   }
 
   namespace {
@@ -1351,40 +1427,42 @@ namespace umbriel {
         return parseWindowMoveToWords(words);
       case ActionArgKind::WindowMoveBy:
         return parseWindowMoveByWords(words);
+      case ActionArgKind::WindowOpacitySet:
+        return parseWindowOpacitySetWords(words);
+      case ActionArgKind::WindowOpacityModify:
+        return parseWindowOpacityModifyWords(words);
       }
       return std::nullopt;
     }
 
   } // namespace
 
-  bool parseActionWords(std::span<const std::string> words, Keybind& output) {
-    if (words.empty()) {
-      return false;
-    }
-    const ActionSpec* spec = findActionSpec(words.front());
+  ActionParseResult parseActionWords(std::span<const std::string> words, Keybind& output) {
+    const ActionSpec* spec = words.empty() ? nullptr : findActionSpec(words.front());
     if (spec == nullptr) {
-      return false;
+      return {};
     }
     auto payload = parseActionPayload(*spec, words.subspan(1));
     if (!payload) {
-      return false;
+      return {.spec = spec};
     }
     output.action = spec->action;
     output.payload = std::move(*payload);
-    return true;
+    return {.spec = spec, .success = true};
   }
 
-  bool parseAction(std::string_view value, Keybind& output) {
+  ActionParseResult parseAction(std::string_view value, Keybind& output) {
     const size_t start = value.find_first_not_of(kActionSpace);
     if (start == std::string_view::npos) {
-      return false;
+      return {};
     }
     const size_t end = value.find_first_of(kActionSpace, start);
     const std::string_view name = value.substr(start, end == std::string_view::npos ? end : end - start);
+    std::vector<std::string> words;
     // A command keeps its raw text after the separating whitespace, so its own quoting and escapes, including a
     // trailing escaped space, reach the shell unchanged.
     if (const ActionSpec* spec = findActionSpec(name); spec != nullptr && spec->argKind == ActionArgKind::Command) {
-      std::vector<std::string> words{std::string(name)};
+      words.emplace_back(name);
       if (end != std::string_view::npos) {
         std::string_view rest = value.substr(end);
         rest.remove_prefix(std::min(rest.find_first_not_of(kActionSpace), rest.size()));
@@ -1392,14 +1470,17 @@ namespace umbriel {
           words.emplace_back(rest);
         }
       }
-      return parseActionWords(words, output);
+    } else if (!splitActionString(value, words)) {
+      return {.spec = words.empty() ? nullptr : findActionSpec(words.front())};
     }
-    const auto words = splitActionString(value);
-    return words.has_value() && parseActionWords(*words, output);
+    return parseActionWords(words, output);
   }
 
   std::optional<EffectKind> effectSlotKind(KeybindAction action) {
     switch (action) {
+    case KeybindAction::EffectBackdropSet:
+    case KeybindAction::EffectBackdropCycle:
+      return EffectKind::Backdrop;
     case KeybindAction::EffectWindowSet:
     case KeybindAction::EffectWindowCycle:
       return EffectKind::Window;
@@ -1426,6 +1507,8 @@ namespace umbriel {
     switch (bind.action) {
     case KeybindAction::EffectWindowSet:
     case KeybindAction::EffectWindowCycle:
+    case KeybindAction::EffectBackdropSet:
+    case KeybindAction::EffectBackdropCycle:
     case KeybindAction::EffectBorderSet:
     case KeybindAction::EffectBorderCycle:
       if (const auto* arg = payloadIf<EffectWindowArg>(bind)) {
@@ -1451,6 +1534,7 @@ namespace umbriel {
       return std::nullopt;
     }
     const bool cycle = bind.action == KeybindAction::EffectWindowCycle
+        || bind.action == KeybindAction::EffectBackdropCycle
         || bind.action == KeybindAction::EffectBorderCycle
         || bind.action == KeybindAction::EffectScreenCycle
         || bind.action == KeybindAction::EffectCursorCycle;

@@ -116,6 +116,9 @@ namespace umbriel {
       return;
     }
 
+    if (maximized || m_floatingMaximized || scheduledMaximized()) {
+      resetResizePhysics();
+    }
     // Record the target before cancelSizeAnimation synchronizes the current presentation back through the workspace.
     m_floatingMaximized = maximized;
     m_remaximizeOnTile = maximized;
@@ -178,18 +181,26 @@ namespace umbriel {
     }
   }
 
-  bool View::setMaximizedForDrop(std::optional<FloatingPoint> restoreOrigin) {
+  bool View::setMaximizedForDrop(std::optional<FloatingPoint> restoreOrigin, bool toEdges) {
     if (!canUseRegionGeometry()) {
       return false;
     }
     // A region placement and a maximization are different placements; the drop picks one.
     clearRegionState();
-    if (scheduledMaximized()) {
-      // Already maximized: the drop leaves it that way.
+    const bool wasMaximized = scheduledMaximized();
+    if (wasMaximized && m_maximizedToEdges == toEdges) {
+      // Already maximized in the requested mode: the drop leaves it that way.
       return true;
     }
-    setMaximized(true, true);
-    if (restoreOrigin && m_maximizeRestoreBox) {
+    if (toEdges) {
+      setMaximizedToEdges(true, true);
+    } else {
+      if (m_maximizedToEdges) {
+        setMaximizedToEdges(false, false);
+      }
+      setMaximized(true, true);
+    }
+    if (!wasMaximized && restoreOrigin && m_maximizeRestoreBox) {
       // The normal box is the one the window had before the drag, not where the pointer released it.
       m_maximizeRestoreBox->x = restoreOrigin->x;
       m_maximizeRestoreBox->y = restoreOrigin->y;
@@ -211,6 +222,7 @@ namespace umbriel {
         || box.width != m_floatingMaximizedBox.width
         || box.height != m_floatingMaximizedBox.height;
     if (moved) {
+      resetResizePhysics();
       placeFloatingMaximized(box, false);
       syncFloatingSurfaceClip();
     }
@@ -394,6 +406,7 @@ namespace umbriel {
     if (maximizingTile && reveal && !m_restoreMaximizedToEdges) {
       m_workspace->rememberStripRest(*this);
     }
+    resetResizePhysics();
     const bool leavingFullscreen = maximized && scheduledFullscreen();
     if (leavingFullscreen) {
       setFullscreen(false, FullscreenExitLayout::DeferToCaller);
@@ -634,6 +647,9 @@ namespace umbriel {
     m_deferredUnfullscreen.clear();
     m_windowedFullscreen = windowed;
     sendClientFullscreen(windowed);
+    if (m_xsurface != nullptr && !m_server->xwayland()->frameExtents(m_xsurface).empty()) {
+      handleXwaylandFrameExtentsChanged();
+    }
     m_windowedFullscreenExitSerial.reset();
     if (!windowed && m_toplevel != nullptr) {
       m_windowedFullscreenExitSerial = m_toplevel->base->scheduled_serial;
@@ -749,6 +765,7 @@ namespace umbriel {
         || pinned == m_pinned) {
       return;
     }
+    resetResizePhysics();
     if (pinned) {
       m_restoreTiledAfterUnpin = m_tiled;
       if (m_tiled) {
@@ -1054,6 +1071,9 @@ namespace umbriel {
 
   void View::setFullscreen(bool fullscreen, FullscreenExitLayout exitLayout, bool reveal) {
     assert(!attached());
+    if (fullscreen || scheduledFullscreen() || currentFullscreen()) {
+      resetResizePhysics();
+    }
     m_deferredUnfullscreen.clear();
     const bool refreshHoverFocus = !fullscreen
         && m_mapped

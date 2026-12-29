@@ -12,6 +12,7 @@
 // clang-format on
 #include "workspace/scratchpad.h"
 #include "workspace/workspace.h"
+#include "xwayland/xwayland_extents.h"
 
 namespace umbriel {
 
@@ -127,6 +128,7 @@ namespace umbriel {
   }
 
   void View::attach(View* parent) {
+    resetResizePhysics();
     const View* focused = fromSurface(m_server->seat()->wlr()->keyboard_state.focused_surface);
     const bool takesInput = !xwayland()
         && focused != nullptr
@@ -306,13 +308,22 @@ namespace umbriel {
       const auto [width, height] = attachment->floatingSize();
       const wlr_box sized{.x = 0, .y = 0, .width = width, .height = height};
       const int inset = attachment->borderInset();
+      FloatingPoint offset;
+      if (utility) {
+        const XwaylandFrameExtents owner = xwaylandFrameExtents();
+        const XwaylandFrameExtents tool = attachment->xwaylandFrameExtents();
+        offset = {
+            attachment->m_xUtilityOffset.x + xToLayoutLength(tool.left - owner.left),
+            attachment->m_xUtilityOffset.y + xToLayoutLength(tool.top - owner.top),
+        };
+      }
       const int x = attachmentOffset(
           restX, m_presentedBox.width, utility ? width : attachment->presentedWidth(sized), area.x, area.width, inset,
-          utility ? std::optional(attachment->m_xUtilityOffset.x) : std::nullopt
+          utility ? std::optional(offset.x) : std::nullopt
       );
       const int y = attachmentOffset(
           restY, m_presentedBox.height, utility ? height : attachment->presentedHeight(sized), area.y, area.height,
-          inset, utility ? std::optional(attachment->m_xUtilityOffset.y) : std::nullopt
+          inset, utility ? std::optional(offset.y) : std::nullopt
       );
       wlr_scene_node_set_position(&attachment->m_sceneTree->node, x, y);
       if (utility) {

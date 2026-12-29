@@ -68,6 +68,7 @@ namespace umbriel {
         && height == box->height) {
       return true;
     }
+    resetResizePhysics();
     if (!m_region) {
       wlr_box restore = m_maximizeRestoreBox.value_or(
           wlr_box{.x = layoutTargetX(), .y = layoutTargetY(), .width = width, .height = height}
@@ -89,7 +90,10 @@ namespace umbriel {
     return true;
   }
 
-  void View::clearRegionState() {
+  void View::clearRegionState(bool keepResizePhysics) {
+    if (!keepResizePhysics) {
+      resetResizePhysics();
+    }
     if (m_region) {
       m_server->scheduleIpcWindowsEvent();
     }

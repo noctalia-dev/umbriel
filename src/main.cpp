@@ -226,10 +226,7 @@ namespace {
         if (umbriel::groupForAction(actionSpec.action) != group) {
           continue;
         }
-        names.emplace_back(
-            actionSpec.param.empty() ? std::string(actionSpec.name)
-                                     : std::format("{} {}", actionSpec.name, actionSpec.param)
-        );
+        names.push_back(actionSpec.usage());
         summaries.push_back(actionSpec.summary);
       }
       if (names.empty()) {

@@ -15,6 +15,7 @@
 #include "scene/effect_registry.h"
 #include "scene/effect_selection.h"
 #include "scene/surface_shadow.h"
+#include "server/display_gpu_allocators.h"
 #include "server/focus.h"
 #include "server/permissions.h"
 #include "server/scene_roots.h"
@@ -168,6 +169,20 @@ namespace umbriel {
   class OutputRegionCaptureProtocol;
   class ToplevelIconProtocol;
 
+  struct CloseSnapshotOverrides {
+    int durationMs = 0;
+    AnimationCurve curve{.easing = Easing::EaseOutCubic};
+    WindowAnimationStyle style = WindowAnimationStyle::Fade;
+    double scale = 0.8;
+    AnimationEvent event = AnimationEvent::WindowsOut;
+    // windows_out animation preset override; nullopt keeps [animation.windows_out] effect, "" clears it.
+    std::optional<std::string> effect = std::nullopt;
+    // Show the captured frame unchanged, without any lifecycle, until releaseCloseSnapshot or kMaxCloseHoldMs.
+    bool held = false;
+    // The content subtree already contains the complete card, including chrome, inside a fixed output clip.
+    bool overviewCard = false;
+  };
+
   class Server {
   public:
     Server();
@@ -196,6 +211,9 @@ namespace umbriel {
     wlr_session* session() const { return m_session; }
     wlr_renderer* renderer() const { return m_renderer; }
     wlr_allocator* allocator() const { return m_allocator; }
+    // Allocator for every output of a secondary GPU's backend, freed with that backend.
+    // See createDisplayGpuAllocator for how it routes allocations.
+    wlr_allocator* displayGpuAllocator(wlr_backend* outputBackend);
     wlr_scene* scene() const { return m_scene; }
     ContentType surfaceContentType(wlr_surface* surface) const;
     // The security-context metadata for a restricted client, or null for a
@@ -488,23 +506,11 @@ namespace umbriel {
     // effect while another configured output is still awake.
     void wakeDpmsOutputs();
     void reconcileDynamicWorkspaces();
-    // Lets a caller other than View's own close animation drive the snapshot with its own duration/curve/style.
-    struct CloseSnapshotOverrides {
-      int durationMs = 0;
-      AnimationCurve curve{.easing = Easing::EaseOutCubic};
-      WindowAnimationStyle style = WindowAnimationStyle::Fade;
-      double scale = 0.8;
-      AnimationEvent event = AnimationEvent::WindowsOut;
-      // Show the captured frame unchanged, without any lifecycle, until releaseCloseSnapshot or kMaxCloseHoldMs.
-      bool held = false;
-    };
-    // `content` is the subtree holding the copied buffers (pass `tree` when there is no separate content tree). A
-    // positive `box` clips that subtree to the captured content extent. Returns kInvalidCloseSnapshot when the snapshot
-    // is dropped.
+    // Pass the subtree of copied buffers as `content` (the tree itself for layers, the presentation tree for cards).
+    // A positive box supplies the captured dimensions for close styles that shrink the snapshot.
     [[nodiscard]] CloseSnapshotId animateCloseSnapshot(
         Output* output, wlr_scene_tree* tree, wlr_scene_tree* content, std::vector<BorderSnapshot> borders,
-        const wlr_box& box, std::optional<CloseSnapshotOverrides> overrides = std::nullopt, ShadowSnapshot shadow = {},
-        const ChromeFrame& frame = {}
+        const wlr_box& box, CloseSnapshotOverrides overrides, ShadowSnapshot shadow = {}, const ChromeFrame& frame = {}
     );
     // Place a snapshot's captured box at a canvas origin in output-root coordinates, or hide it while its workspace
     // is not showing. Fractional offsets adjust the frozen presentation relative to capture time.
@@ -523,6 +529,9 @@ namespace umbriel {
     void reparentCloseSnapshot(CloseSnapshotId id, wlr_scene_tree* parent);
     // False once the snapshot has been reaped.
     bool closeSnapshotAlive(CloseSnapshotId id) const;
+    // True while the snapshot is held: it shows its captured frame with no lifecycle, so its owner must release it.
+    // False once the snapshot has been reaped.
+    bool closeSnapshotHeld(CloseSnapshotId id) const;
     // End a held snapshot; it is reaped at the end of the current animation tick.
     void releaseCloseSnapshot(CloseSnapshotId id);
 
@@ -638,6 +647,7 @@ namespace umbriel {
     wl_listener m_sessionActive{};
     wlr_renderer* m_renderer = nullptr;
     wlr_allocator* m_allocator = nullptr;
+    DisplayGpuAllocators m_displayGpuAllocators;
     wlr_compositor* m_compositor = nullptr;
     wlr_output_layout* m_outputLayout = nullptr;
     wlr_scene* m_scene = nullptr;
@@ -730,13 +740,14 @@ namespace umbriel {
     public:
       CloseSnapshot(
           Server& server, CloseSnapshotId id, Output* output, wlr_scene_tree* tree, wlr_scene_tree* content,
-          std::vector<BorderSnapshot> borders, const wlr_box& box, int durationMs, const AnimationCurve& curve,
-          WindowAnimationStyle style, double scale, AnimationEvent event, ShadowSnapshot shadow,
-          const ChromeFrame& frame, bool held
+          std::vector<BorderSnapshot> borders, const wlr_box& box, CloseSnapshotOverrides overrides,
+          ShadowSnapshot shadow, const ChromeFrame& frame
       );
       ~CloseSnapshot() override;
 
       CloseSnapshotId id() const { return m_id; }
+      // True while the captured frame is shown unchanged until release() or kMaxCloseHoldMs.
+      bool held() const { return m_held; }
       void release() { m_held = false; }
       // Place the captured box at a canvas origin in output-root coordinates, or hide it while its workspace is not
       // showing.
@@ -771,8 +782,13 @@ namespace umbriel {
       Output* m_output = nullptr;
       AnimatedValue m_alpha;
       AnimationEvent m_event = AnimationEvent::WindowsOut;
+      std::optional<std::string> m_effect;
+      // The built-in fade composites this snapshot's lifecycle; slide, layer surfaces, and a master-off animation fade
+      // per-buffer.
+      bool m_builtinFade = false;
       // Slide style: vertical offset of the whole snapshot, 0 to 80.
       AnimatedValue m_slide;
+      bool m_overviewCard = false;
       wlr_box m_captured{};
       int m_canvasX = 0;
       int m_canvasY = 0;
@@ -883,7 +899,7 @@ namespace umbriel {
     uint32_t m_inputCaptureCapabilities = 0;
     wl_event_source* m_backgroundFrameTimer = nullptr;
     bool m_backgroundFrameTimerArmed = false;
-    // Paces hidden `background_render` windows at their output's refresh rate; disarmed while none is hidden.
+    // Paces `background_render` windows no output draws at their output's refresh rate; disarmed while there is none.
     wl_event_source* m_backgroundRenderTimer = nullptr;
     // One-shot refresh when dynamic startup rules expire.
     wl_event_source* m_startupRulesTimer = nullptr;

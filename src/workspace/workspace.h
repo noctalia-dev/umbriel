@@ -439,6 +439,7 @@ namespace umbriel {
     // the move entered (target column, or crossed dwindle subtree). Moves that
     // stay inside one group keep `target`.
     View* preferRecentPeer(View* target) const;
+    View* floatingFocusTarget(bool horizontal, int direction);
     bool moveLaneAlongStrip(int direction);
     bool moveWithinLane(int direction);
     // Take `view` out of the layout while holding visible lanes still.

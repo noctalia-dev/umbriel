@@ -1383,7 +1383,12 @@ namespace umbriel {
   }
 
   void Workspace::holdCloseSnapshot(CloseSnapshotId snapshot) {
-    if (snapshot != kInvalidCloseSnapshot && config().animation.holdsClosedTile()) {
+    if (snapshot == kInvalidCloseSnapshot || m_group == nullptr) {
+      return;
+    }
+    // The capture decided held versus animated, so only a held snapshot joins the list: releasing a rule-enabled
+    // close here would cut its animation short.
+    if (m_group->server()->closeSnapshotHeld(snapshot)) {
       m_heldCloseSnapshots.push_back(snapshot);
     }
   }
@@ -2188,7 +2193,7 @@ namespace umbriel {
           entry.view->setHeldSnapshotMasking(true);
         }
       }
-      if (resized && wait && m_motion.animateAfterWait) {
+      if (resized && wait && m_motion.animateAfterWait && animation.windowsResize.enabled) {
         entry.view->beginResizeCrossfade();
       }
       if (entry.presentedFrom) {
@@ -2588,6 +2593,9 @@ namespace umbriel {
   }
 
   View* Workspace::focusAdjacent(int direction) {
+    if (m_focusedView != nullptr && m_focusedView->floating()) {
+      return floatingFocusTarget(true, direction);
+    }
     if (m_layoutMode == LayoutMode::Stacking) {
       return cycleFocusTarget(direction);
     }
@@ -2595,10 +2603,39 @@ namespace umbriel {
   }
 
   View* Workspace::focusVertical(int direction) {
+    if (m_focusedView != nullptr && m_focusedView->floating()) {
+      return floatingFocusTarget(false, direction);
+    }
     if (m_layoutMode == LayoutMode::Stacking) {
       return cycleFocusTarget(direction);
     }
     return preferRecentPeer(scrollingVertical() ? focusAlongStrip(direction) : focusWithinLane(direction));
+  }
+
+  View* Workspace::floatingFocusTarget(bool horizontal, int direction) {
+    flushArrange();
+    const Overview* overview = m_server->overview();
+    const bool hidesPinned = overview != nullptr && overview->interactive() && !overview->spread();
+    const auto target = [](View* view) {
+      const wlr_box box = view->targetBox();
+      return LayoutTarget{.view = view, .x = box.x, .y = box.y, .width = box.width, .height = box.height};
+    };
+    std::vector<LayoutTarget> candidates;
+    candidates.reserve(m_views.size());
+    for (View* view : m_views) {
+      if (view == m_focusedView
+          || !view->floating()
+          || !view->mapped()
+          || view->minimized()
+          || (hidesPinned && view->pinned())
+          || view->attached()
+          || view->tabHidden()
+          || !view->inputDelegate()->acceptsKeyboardFocus()) {
+        continue;
+      }
+      candidates.push_back(target(view));
+    }
+    return spatialFocusNeighbor(target(m_focusedView), candidates, horizontal, direction);
   }
 
   View* Workspace::focusFirstColumn() const {
@@ -3587,6 +3624,7 @@ namespace umbriel {
 
   void Workspace::applyLayoutConfig(ResolvedLayoutConfig layoutConfig) {
     const bool centerFocusedChanged = m_layoutConfig.scrolling.centerFocused != layoutConfig.scrolling.centerFocused;
+    const bool underfullStripChanged = m_layoutConfig.scrolling.underfullStrip != layoutConfig.scrolling.underfullStrip;
     const bool strutsChanged = m_layoutConfig.struts != layoutConfig.struts;
     const bool directionChanged = m_layoutConfig.scrolling.direction != layoutConfig.scrolling.direction;
     // When moving to/from scrolling, the current extents are remembered/restored.
@@ -3604,7 +3642,10 @@ namespace umbriel {
       m_layout->setConstraints(&viewLayoutConstraints);
       if (ScrollingLayout* scrolling = scrollingLayout(); scrolling != nullptr) {
         const int focusedColumn = m_focusedView != nullptr ? scrolling->columnOf(m_focusedView) : -1;
-        const bool reconcile = centerFocusedChanged || strutsChanged || directionChanged;
+        const bool reconcile = centerFocusedChanged
+            || strutsChanged
+            || directionChanged
+            || (underfullStripChanged && scrolling->isUnderfull(scrollViewportExtent()));
         if (reconcile && focusedColumn >= 0) {
           scrolling->reconcileFocusedColumn(focusedColumn, scrollViewportExtent());
         } else if (reconcile) {

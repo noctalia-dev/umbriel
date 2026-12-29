@@ -893,6 +893,50 @@ UMBRIEL_TEST(scrollingDefaultExtentIsOptional) {
   CHECK(!store.config().layout.scrolling.defaultExtentFraction.has_value());
 }
 
+UMBRIEL_TEST(underfullAlignmentOverridesCenteringWithinEachScope) {
+  using umbriel::UnderfullStripAlign;
+  const TempConfig file;
+  ConfigStore& store = umbriel::configStore();
+  store.setRootPath(file.path(), true);
+  const auto alignment = [&] { return umbriel::resolveGlobalLayout(store.config()).scrolling.underfullStrip; };
+
+  file.write("[layout.scrolling]\ncenter_underfull_strip = false\n");
+  CHECK(store.reload().success);
+  CHECK(alignment() == UnderfullStripAlign::Start);
+  CHECK(!containsDiagnostic(store, "center_underfull_strip"));
+
+  file.write(R"(
+[layout.scrolling]
+underfull_strip_align = "right"
+center_underfull_strip = true
+
+[[workspace]]
+name = "dev"
+layout.scrolling.center_underfull_strip = false
+
+[[workspace]]
+name = "chat"
+layout.scrolling.center_underfull_strip = false
+layout.scrolling.underfull_strip_align = "center"
+)");
+  CHECK(store.reload().success);
+  CHECK(alignment() == UnderfullStripAlign::Right);
+  CHECK(!containsDiagnostic(store, "underfull"));
+  CHECK(
+      umbriel::resolveWorkspaceLayout(store.config(), {}, "dev", 0).scrolling.underfullStrip
+      == UnderfullStripAlign::Start
+  );
+  CHECK(
+      umbriel::resolveWorkspaceLayout(store.config(), {}, "chat", 1).scrolling.underfullStrip
+      == UnderfullStripAlign::Center
+  );
+
+  file.write("[layout.scrolling]\ncenter_underfull_strip = false\nunderfull_strip_align = \"start\"\n");
+  CHECK(store.reload().success);
+  CHECK(containsDiagnostic(store, "underfull_strip_align"));
+  CHECK(alignment() == UnderfullStripAlign::Start);
+}
+
 UMBRIEL_TEST(outputScrollingDefaultExtentUsesNarrowLayoutScope) {
   const TempConfig file;
   ConfigStore& store = umbriel::configStore();
@@ -1210,6 +1254,39 @@ UMBRIEL_TEST(keybindTablePreservesWorkspaceReferenceKinds) {
   }
   CHECK(foundPosition);
   CHECK(foundNumericName);
+}
+
+UMBRIEL_TEST(keybindDiagnosticsDistinguishInvalidArgumentsFromUnknownActions) {
+  const TempConfig file;
+  ConfigStore& store = umbriel::configStore();
+  store.setRootPath(file.path(), true);
+  file.write(
+      "[keybinds]\n"
+      "\"Mod+1\" = \"workspace-switch 1 --output DP-1\"\n"
+      "\"Mod+Shift+1\" = { release = \"window-move-to-workspace 1 --output DP-1\" }\n"
+      "\"Mod+2\" = \"not-an-action\"\n"
+      "\"Mod+3\" = \"'workspace-switch' 'unfinished\"\n"
+  );
+  CHECK(store.reload().success);
+  CHECK(store.config().keybinds.empty());
+  const auto reportsUsage = [&](std::string_view chord, std::string_view action, std::string_view expectedName) {
+    const auto* spec = umbriel::findActionSpec(expectedName);
+    if (spec == nullptr) {
+      return false;
+    }
+    const auto usage = spec->usage();
+    return std::ranges::any_of(store.diagnostics(), [&](const ConfigDiagnostic& diagnostic) {
+      const auto& message = diagnostic.message;
+      return message.contains(chord)
+          && message.contains(action)
+          && message.contains("invalid arguments")
+          && message.contains(usage);
+    });
+  };
+  CHECK(reportsUsage("Mod+1", "workspace-switch 1 --output DP-1", "workspace-switch"));
+  CHECK(reportsUsage("Mod+Shift+1", "window-move-to-workspace 1 --output DP-1", "window-move-to-workspace"));
+  CHECK(reportsUsage("Mod+3", "'workspace-switch' 'unfinished", "workspace-switch"));
+  CHECK(containsDiagnostic(store, "unknown action 'not-an-action'"));
 }
 
 UMBRIEL_TEST(keybindTableLoadsCooldown) {
@@ -1657,6 +1734,15 @@ UMBRIEL_TEST(colorsSectionOwnsEveryColor) {
   CHECK_EQ(colors.overview.workspaceBackground[2], 27.0F / 255.0F);
   CHECK_EQ(colors.overview.badge[0], 18.0F / 255.0F);
   CHECK_EQ(colors.overview.badge[3], 120.0F / 255.0F);
+  CHECK(!colors.overview.shadow.has_value());
+
+  file.write("[colors.overview]\nshadow = \"#20406080\"\n");
+  CHECK(store.reload().success);
+  CHECK(store.config().colors.overview.shadow.has_value());
+  CHECK_EQ((*store.config().colors.overview.shadow)[0], 32.0F / 255.0F);
+  CHECK_EQ((*store.config().colors.overview.shadow)[1], 64.0F / 255.0F);
+  CHECK_EQ((*store.config().colors.overview.shadow)[2], 96.0F / 255.0F);
+  CHECK_EQ((*store.config().colors.overview.shadow)[3], 128.0F / 255.0F);
 }
 
 // Per-window border colors override the global [colors.border] defaults and are read from window rules.
@@ -2738,6 +2824,60 @@ UMBRIEL_TEST(maximizedToEdgesMatcherLoadsStrictBoolean) {
   CHECK(!containsDiagnostic(store, "unknown key window_rule.match.is_maximized_to_edges"));
 }
 
+UMBRIEL_TEST(windowSandboxEngineMatcherLoadsRegexAndRejectsInvalidValues) {
+  const TempConfig file;
+  ConfigStore& store = umbriel::configStore();
+  store.setRootPath(file.path(), true);
+
+  file.write("[[window_rule]]\nmatch.sandbox_engine = '^org\\.flatpak$'\nblock_capture = true\n");
+  CHECK(store.reload().success);
+  CHECK_EQ(store.config().windowRules.size(), size_t{1});
+  const umbriel::RegexPatterns& engine = store.config().windowRules[0].sandboxEnginePatterns;
+  CHECK(engine.patterns == std::vector<std::string>{"^org\\.flatpak$"});
+  CHECK(std::regex_search("org.flatpak", engine.regexes[0]));
+  CHECK(!std::regex_search("org-flatpak", engine.regexes[0]));
+  CHECK(!containsDiagnostic(store, "unknown key window_rule.match.sandbox_engine"));
+
+  file.write(
+      "[[window_rule]]\nmatch.sandbox_engine = [\"^org\\\\.flatpak$\", \"^org\\\\.example\\\\.sandbox$\"]\nopacity = "
+      "0.9\n"
+  );
+  CHECK(store.reload().success);
+  CHECK_EQ(store.config().windowRules.size(), size_t{1});
+  CHECK_EQ(
+      store.config().windowRules[0].sandboxEnginePatterns.patterns,
+      (std::vector<std::string>{"^org\\.flatpak$", "^org\\.example\\.sandbox$"})
+  );
+
+  // A selector that does not parse drops the rule instead of applying it to every window.
+  file.write("[[window_rule]]\nmatch.sandbox_engine = 42\nblock_capture = true\n");
+  CHECK(store.reload().success);
+  CHECK(store.config().windowRules.empty());
+
+  file.write("[[window_rule]]\nmatch.sandbox_engine = \"[\"\nblock_capture = true\n");
+  CHECK(store.reload().success);
+  CHECK(store.config().windowRules.empty());
+}
+
+UMBRIEL_TEST(windowInitialTitleMatcherLoadsRegexAndRejectsInvalidValues) {
+  const TempConfig file;
+  ConfigStore& store = umbriel::configStore();
+  store.setRootPath(file.path(), true);
+
+  file.write("[[window_rule]]\nmatch.initial_title = [\"^Untitled$\", \"^Loading$\"]\nopacity = 0.9\n");
+  CHECK(store.reload().success);
+  CHECK_EQ(store.config().windowRules.size(), size_t{1});
+  CHECK_EQ(
+      store.config().windowRules[0].initialTitlePatterns.patterns, (std::vector<std::string>{"^Untitled$", "^Loading$"})
+  );
+  CHECK(store.config().windowRules[0].titlePatterns.patterns.empty());
+  CHECK(!containsDiagnostic(store, "unknown key window_rule.match.initial_title"));
+
+  file.write("[[window_rule]]\nmatch.initial_title = \"[\"\nopacity = 0.5\n");
+  CHECK(store.reload().success);
+  CHECK(store.config().windowRules.empty());
+}
+
 UMBRIEL_TEST(windowXdgTagMatcherLoadsRegexAndRejectsInvalidValues) {
   const TempConfig file;
   ConfigStore& store = umbriel::configStore();
@@ -3525,6 +3665,46 @@ UMBRIEL_TEST(layoutClientMaximizeLoadsGloballyAndPerWorkspace) {
       store.config().workspaceRules.size() == 1
       && store.config().workspaceRules[0].layout.clientMaximize == umbriel::ClientMaximize::Edges
   );
+}
+
+UMBRIEL_TEST(layoutNewFloatingPlacementResolvesWorkspaceOverridesAndReloadInheritance) {
+  const TempConfig file;
+  ConfigStore& store = umbriel::configStore();
+  store.setRootPath(file.path(), true);
+  const auto resolve = [&store](std::string_view name) {
+    return umbriel::resolveWorkspaceLayout(
+        store.config(), {.connector = "DP-1", .make = {}, .model = {}, .serial = {}}, name, 0
+    );
+  };
+  using umbriel::NewFloatingPlacement;
+
+  file.write("[layout]\n");
+  CHECK(store.reload().success);
+  CHECK(resolve("inherited").newFloatingPlacement == NewFloatingPlacement::Center);
+
+  file.write(R"(
+[layout]
+new_floating_placement = "cursor"
+[[workspace]]
+name = "dev"
+layout.new_floating_placement = "remaining"
+[[workspace]]
+name = "other"
+layout.new_floating_placement = "random"
+)");
+  const auto loaded = store.reload();
+  CHECK(loaded.success);
+  CHECK(loaded.effects.workspaceLayout);
+  CHECK(!containsDiagnostic(store, "unknown key"));
+  CHECK(resolve("inherited").newFloatingPlacement == NewFloatingPlacement::Cursor);
+  CHECK(resolve("dev").newFloatingPlacement == NewFloatingPlacement::Remaining);
+  CHECK(resolve("other").newFloatingPlacement == NewFloatingPlacement::Random);
+
+  file.write("[layout]\nnew_floating_placement = \"somewhere\"\n");
+  CHECK(store.reload().success);
+  CHECK(containsDiagnostic(store, "layout.new_floating_placement"));
+  CHECK(!containsDiagnostic(store, "unknown key"));
+  CHECK(resolve("inherited").newFloatingPlacement == NewFloatingPlacement::Center);
 }
 
 UMBRIEL_TEST(screenshotDestinationsReloadIndependently) {
@@ -4701,12 +4881,21 @@ UMBRIEL_TEST(backdropRulesLoadDisableAndRejectOtherKinds) {
   tree.write(
       "config.toml",
       presets
-          + "[effects.pool.glasses]\nkind = 'backdrop'\nchoose = ['glass']\n"
+          + "[effects]\nbackdrop = 'glasses'\n"
+            "[effects.pool.glasses]\nkind = 'backdrop'\nchoose = ['glass', 'lines']\n"
             "[[window_rule]]\nbackdrop_effect = 'glasses'\n"
+            "[keybinds]\n'Alt+W' = 'effect-backdrop-cycle glasses'\n"
+            "'Alt+E' = 'effect-window-cycle glasses'\n"
   );
   CHECK(store.reload().success);
-  CHECK(umbriel::findEffectPool(store.config().effects, "glasses") == nullptr);
-  CHECK(!store.config().windowRules.at(0).backdropEffect);
+  const auto& cfg = store.config();
+  const auto* pool = umbriel::findEffectPool(cfg.effects, "glasses");
+  CHECK(pool != nullptr && pool->kind == umbriel::EffectKind::Backdrop);
+  CHECK(pool != nullptr && pool->members == std::vector<std::string>{"glass"});
+  CHECK(cfg.effects.backdrop == "glasses");
+  CHECK(cfg.windowRules.at(0).backdropEffect == "glasses");
+  CHECK(cfg.keybinds.size() == 1 && cfg.keybinds.front().action == umbriel::KeybindAction::EffectBackdropCycle);
+  CHECK(containsDiagnostic(store, "not a window pool"));
   tree.write("config.toml", presets + "[[window_rule]]\n");
   CHECK(store.reload().success);
   CHECK(!store.config().windowRules.at(0).backdropEffect);
@@ -6011,15 +6200,17 @@ layout.stacking.drop_zones = false
 UMBRIEL_TEST(dropZoneActionsMapToTheirRegion) {
   umbriel::DropZoneActions actions;
   actions.left = DropZoneAction::Maximize;
+  actions.right = DropZoneAction::Edges;
   actions.topRight = DropZoneAction::None;
   CHECK(actions.forRegion(umbriel::WindowRegion::Left) == DropZoneAction::Maximize);
+  CHECK(actions.forRegion(umbriel::WindowRegion::Right) == DropZoneAction::Edges);
   CHECK(actions.forRegion(umbriel::WindowRegion::TopRight) == DropZoneAction::None);
   // A region nobody set keeps the default.
   CHECK(actions.forRegion(umbriel::WindowRegion::Bottom) == DropZoneAction::Region);
   CHECK(actions.forRegion(umbriel::WindowRegion::BottomLeft) == DropZoneAction::Region);
 }
 
-UMBRIEL_TEST(stackingDropZoneActionsDefaultToRegionAndTakeTheThreeActions) {
+UMBRIEL_TEST(stackingDropZoneActionsDefaultToRegionAndTakeTheFourActions) {
   const TempConfig file;
   file.write("[layout.stacking]\n");
   ConfigStore& store = umbriel::configStore();
@@ -6037,10 +6228,11 @@ UMBRIEL_TEST(stackingDropZoneActionsDefaultToRegionAndTakeTheThreeActions) {
     return true;
   };
   CHECK(allRegion(umbriel::resolveGlobalLayout(store.config())));
-  file.write("[layout.stacking.drop_zone_actions]\ntop = \"maximize\"\nbottom_left = \"none\"\n");
+  file.write("[layout.stacking.drop_zone_actions]\ntop = \"maximize\"\nright = \"edges\"\nbottom_left = \"none\"\n");
   CHECK(store.reload().success);
   const umbriel::ResolvedLayoutConfig resolved = umbriel::resolveGlobalLayout(store.config());
   CHECK(resolved.stacking.dropZoneActions.forRegion(umbriel::WindowRegion::Top) == DropZoneAction::Maximize);
+  CHECK(resolved.stacking.dropZoneActions.forRegion(umbriel::WindowRegion::Right) == DropZoneAction::Edges);
   CHECK(resolved.stacking.dropZoneActions.forRegion(umbriel::WindowRegion::BottomLeft) == DropZoneAction::None);
   // The regions nobody named keep the default.
   CHECK(resolved.stacking.dropZoneActions.forRegion(umbriel::WindowRegion::Left) == DropZoneAction::Region);
@@ -6078,6 +6270,10 @@ name = "maximizing"
 layout.mode = "stacking"
 layout.stacking.drop_zone_actions.top = "maximize"
 [[workspace]]
+name = "edges"
+layout.mode = "stacking"
+layout.stacking.drop_zone_actions.top = "edges"
+[[workspace]]
 name = "closed"
 layout.mode = "stacking"
 layout.stacking.drop_zone_actions.top = "none"
@@ -6095,6 +6291,7 @@ layout.stacking.drop_zone_actions.top = "none"
   };
   CHECK(topOf("inherited") == DropZoneAction::Region);
   CHECK(topOf("maximizing") == DropZoneAction::Maximize);
+  CHECK(topOf("edges") == DropZoneAction::Edges);
   CHECK(topOf("closed") == DropZoneAction::None);
   // The regions nobody overrode keep the global value.
   CHECK(
@@ -6299,13 +6496,30 @@ UMBRIEL_TEST(rejectedOverrideLeavesStoreUntouched) {
   CHECK(store.applyOverrides({}, false, errors).success);
 }
 
+UMBRIEL_TEST(keybindOverridesRejectDifferentInvalidArguments) {
+  const TempConfigTree tree;
+  tree.write("config.toml", "[keybinds]\n\"Mod+1\" = \"workspace-switch 1 --output DP-1\"\n");
+  const auto overridesPath = tree.path("overrides.toml");
+  ConfigStore& store = umbriel::configStore();
+  store.load(tree.path("config.toml").c_str(), overridesPath.c_str());
+  CHECK(containsDiagnostic(store, "workspace-switch 1 --output DP-1"));
+
+  const auto invalid = overrideOf(R"(keybinds."Mod+1")", R"("workspace-switch --index -7")");
+  std::string errors;
+  CHECK(!store.applyOverrides(invalid, true, errors).success);
+  CHECK(errors.contains("workspace-switch --index -7"));
+  CHECK(store.overrides().empty());
+  CHECK(!store.commitPersistedOverrides(invalid, true, errors).success);
+  CHECK(!std::filesystem::exists(overridesPath));
+}
+
 UMBRIEL_TEST(overrideAppliesWithoutConfigFile) {
   const TempConfigTree tree;
   tree.write("system/.keep", "");
   const ScopedEnvironment configHome("XDG_CONFIG_HOME", tree.path("user").string());
   const ScopedEnvironment configDirs("XDG_CONFIG_DIRS", tree.path("system").string());
   ConfigStore& store = umbriel::configStore();
-  store.load(nullptr);
+  store.load(nullptr, nullptr, tree.path("data").c_str());
   CHECK(store.fileMissing());
   const size_t defaultBinds = store.config().keybinds.size();
   CHECK(defaultBinds > 0);
@@ -6857,6 +7071,11 @@ match.namespace = "panel"
 backdrop_effect = "off"
 [[layer_rule]]
 backdrop_effect = "missing"
+[effects.pool.lenses]
+kind = "backdrop"
+choose = ["lens"]
+[[layer_rule]]
+backdrop_effect = "lenses"
 )";
   tree.write("config.toml", base);
   ConfigStore& store = umbriel::configStore();
@@ -6868,6 +7087,8 @@ backdrop_effect = "missing"
   const auto& cfg = store.config();
   CHECK(containsDiagnostic(store, "missing"));
   CHECK(!cfg.layerRules.at(2).backdropEffect);
+  CHECK(!cfg.layerRules.at(3).backdropEffect);
+  CHECK(containsDiagnostic(store, "a preset is required"));
   const auto bar = umbriel::resolveLayerRules(cfg, "bar", umbriel::LayerShellLayer::Top, 0);
   CHECK(bar.backdropEffect == "lens" && bar.cornerRadius == 8);
   CHECK(umbriel::resolveLayerRules(cfg, "panel", umbriel::LayerShellLayer::Top, 0).backdropEffect == "off");
@@ -6881,6 +7102,60 @@ backdrop_effect = "missing"
   CHECK(changed.success && changed.effects.effects && changed.effects.layerEffects);
   CHECK(containsDiagnostic(store, "outline"));
   CHECK(store.config().effects.presets.at(0).glass->outline == 1.0);
+}
+
+UMBRIEL_TEST(titleBarActionDefaultsAndOverrides) {
+  const TempConfig file;
+  file.write("[appearance.title_bar]\nmode = \"on\"\n");
+  ConfigStore& store = umbriel::configStore();
+  store.setRootPath(file.path(), true);
+  CHECK(store.reload().success);
+  const auto& defaults = store.config().appearance.titleBar.actions;
+  CHECK(defaults.doubleClick.has_value());
+  CHECK_EQ(defaults.doubleClick->action, umbriel::KeybindAction::ToggleMaximize);
+  CHECK(!defaults.middleClick.has_value());
+  CHECK(!defaults.rightClick.has_value());
+  CHECK(!defaults.scrollUp.has_value());
+  CHECK(!defaults.scrollDown.has_value());
+
+  file.write(
+      "[appearance.title_bar.actions]\n"
+      "double_click = \"\"\n"
+      "middle_click = \"window-close\"\n"
+      "right_click = \"window-toggle-floating\"\n"
+      "scroll_up = \"workspace-previous\"\n"
+      "scroll_down = \"workspace-next\"\n"
+  );
+  CHECK(store.reload().success);
+  const auto& custom = store.config().appearance.titleBar.actions;
+  CHECK(!custom.doubleClick.has_value());
+  CHECK(custom.middleClick.has_value());
+  CHECK_EQ(custom.middleClick->action, umbriel::KeybindAction::WindowClose);
+  CHECK(custom.rightClick.has_value());
+  CHECK_EQ(custom.rightClick->action, umbriel::KeybindAction::ToggleFloating);
+  CHECK(custom.scrollUp.has_value());
+  CHECK_EQ(custom.scrollUp->action, umbriel::KeybindAction::WorkspacePrevious);
+  CHECK(custom.scrollDown.has_value());
+  CHECK_EQ(custom.scrollDown->action, umbriel::KeybindAction::WorkspaceNext);
+
+  file.write("[appearance.title_bar.actions]\nmiddle_click = \"not-a-real-action\"\n");
+  CHECK(store.reload().success);
+  CHECK(!store.config().appearance.titleBar.actions.middleClick.has_value());
+  CHECK(containsDiagnostic(store, "invalid appearance.title_bar.actions.middle_click"));
+
+  file.write(
+      "[[scratchpad]]\n"
+      "name = \"term\"\n"
+      "[appearance.title_bar.actions]\n"
+      "middle_click = \"scratchpad-toggle term\"\n"
+  );
+  CHECK(store.reload().success);
+  CHECK(store.config().appearance.titleBar.actions.middleClick.has_value());
+  CHECK_EQ(store.config().appearance.titleBar.actions.middleClick->action, umbriel::KeybindAction::ScratchpadToggle);
+  const auto* scratchpadArg =
+      umbriel::payloadIf<umbriel::ScratchpadArg>(*store.config().appearance.titleBar.actions.middleClick);
+  CHECK(scratchpadArg != nullptr);
+  CHECK_EQ(scratchpadArg->name, "term");
 }
 
 int main() { return RUN_TESTS(); }

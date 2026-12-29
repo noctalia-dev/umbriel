@@ -13,6 +13,7 @@ unit_tests = [
   ['scene-clip', ['unit/scene_clip.cpp'], [wayland_server_dep]],
   ['xwayland-outputs', ['unit/xwayland_outputs.cpp'], [umbriel_core_dep]],
   ['xwayland-xsettings', ['unit/xwayland_xsettings.cpp'], []],
+  ['xwayland-extents', ['unit/xwayland_extents.cpp'], []],
   ['xwayland-wm-icon', ['unit/xwayland_wm_icon.cpp'], []],
   ['presentation', ['unit/presentation.cpp'], [umbriel_core_dep]],
   ['animation', ['unit/animation.cpp'], [umbriel_core_dep]],
@@ -92,6 +93,7 @@ unit_tests = [
   ['colorimetry', ['unit/colorimetry.cpp'], [umbriel_core_dep]],
   ['hdr-format', ['unit/hdr_format.cpp'], []],
   ['sdr-format', ['unit/sdr_format.cpp'], []],
+  ['spatial-focus', ['unit/spatial_focus.cpp'], []],
   ['layout-struts', ['unit/layout_struts.cpp'], []],
   ['layout-motion', ['unit/layout_motion.cpp'], []],
   ['scrolling-layout', ['unit/scrolling_layout.cpp'], []],
@@ -126,6 +128,7 @@ unit_tests = [
     ],
   ],
   ['allocator-policy', ['unit/allocator_policy.cpp'], []],
+  ['display-gpu-allocators', ['unit/display_gpu_allocators.cpp'], [umbriel_core_dep]],
   ['drm-policy', ['unit/drm_policy.cpp'], []],
   ['config-watcher', ['unit/config_watcher.cpp'], [umbriel_core_dep]],
   ['action-registry', ['unit/action_registry.cpp'], [umbriel_core_dep]],
@@ -263,7 +266,11 @@ layer_client = executable(
   'layer-client',
   [
     'harness/clients/layer_client.cpp',
+    foreign_toplevel_client_h,
+    foreign_toplevel_client_c,
     ext_background_effect_client_h, ext_background_effect_client_c,
+    xdg_activation_client_h,
+    xdg_activation_client_c,
     layer_shell_client_h,
     layer_shell_client_c,
     xdg_shell_client_h,
@@ -590,6 +597,14 @@ xwayland_cursor_client = executable(
   dependencies: [xcb_dep, xcb_render_dep, wlroots_dep],
 )
 
+# Presents full-window pixmaps back to back through X Present and logs each completion, so a check can measure the
+# frame-callback rate Xwayland sees for a window.
+xwayland_present_client = executable(
+  'xwayland-present-client',
+  ['harness/clients/xwayland_present_client.cpp'],
+  dependencies: [xcb_dep, dependency('xcb-present')],
+)
+
 # Reads the XSETTINGS manager's selection and settings property on DISPLAY.
 xsettings_client = executable(
   'xsettings-client',
@@ -704,6 +719,7 @@ harness_client_targets = [
   xwayland_selection_client,
   xwayland_shape_client,
   xwayland_cursor_client,
+  xwayland_present_client,
   xsettings_client,
   wayland_cursor_client,
   output_management_client,

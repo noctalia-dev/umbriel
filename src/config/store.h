@@ -20,8 +20,9 @@ namespace umbriel {
     // Resolve the user, system, or packaged config and load it. Any error,
     // including a missing explicit path, starts with defaults and leaves the
     // diagnostics for the error banner. When `overridesPath` is non-null, that
-    // sparse TOML file is layered after the config and its includes.
-    void load(const char* explicitPath, const char* overridesPath = nullptr);
+    // sparse TOML file is layered after the config and its includes. `dataDir`
+    // replaces the installed data directory, so a test does not depend on it.
+    void load(const char* explicitPath, const char* overridesPath = nullptr, const char* dataDir = nullptr);
     // Replace the root config file. On failure the previous configuration is kept
     // and the generation does not move: a config with a syntax error must not take
     // the session down.
