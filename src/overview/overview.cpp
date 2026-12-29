@@ -3798,6 +3798,7 @@ namespace umbriel {
           && !m_spreadClosePressed
           && config().overview.spread.workspaceStrip
           && !m_pressCard->view->pinned()
+          && !m_pressCard->view->resolvedRules().blockMove.value_or(false)
           && cardDragThresholdReached()) {
         m_spreadDragCard = m_pressCard;
         m_spreadDragX = lx;
@@ -3877,6 +3878,12 @@ namespace umbriel {
       return;
     }
     if (m_pressCard == nullptr || !cardDragThresholdReached()) {
+      return;
+    }
+    // `block_move`: the drag never starts, so the release acts as the card click it would have been.
+    if (m_pressCard->view != nullptr
+        && m_pressCard->view->mapped()
+        && m_pressCard->view->resolvedRules().blockMove.value_or(false)) {
       return;
     }
     beginDrag();

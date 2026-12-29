@@ -1505,6 +1505,12 @@ namespace umbriel {
           if (beginTitleBarScroll(*grab, timeMsec)) {
             return;
           }
+          if (grab->moveBlocked) {
+            // The refused drag stays pending until its release, no longer able to pan or arm a double-click.
+            grab->titleBar = false;
+            m_lastTitleBarClick = {};
+            return;
+          }
           beginDrag(*grab);
         }
         processMove();

@@ -636,6 +636,7 @@ namespace umbriel {
     // non-rendering work stalls without them.
     std::optional<bool> backgroundRender;
     std::optional<bool> blockCapture;
+    std::optional<bool> blockMove;
     std::optional<VrrMode> vrr;
     // Overrides the client's tearing-control hint. Omitted follows the hint,
     // true forces async preference, and false vetoes it.
@@ -778,6 +779,7 @@ namespace umbriel {
           && allowShortcutsInhibit == other.allowShortcutsInhibit
           && backgroundRender == other.backgroundRender
           && blockCapture == other.blockCapture
+          && blockMove == other.blockMove
           && vrr == other.vrr
           && allowTearing == other.allowTearing
           && hdr == other.hdr
@@ -889,6 +891,7 @@ namespace umbriel {
     std::optional<bool> allowShortcutsInhibit;
     std::optional<bool> backgroundRender;
     std::optional<bool> blockCapture;
+    std::optional<bool> blockMove;
     std::optional<VrrMode> vrr;
     std::optional<bool> allowTearing;
     std::optional<HdrMode> hdr;

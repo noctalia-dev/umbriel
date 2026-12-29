@@ -92,6 +92,8 @@ namespace umbriel {
       LiftedTabGroup tabGroup;
       // Started on a title bar (Umbriel's or the client's), which `title_bar_pan` lets pan the strip.
       bool titleBar = false;
+      // The window's `block_move` rule refuses the move, so the grab never leaves pending.
+      bool moveBlocked = false;
     };
     struct FloatingResizeGrab {
       View* view = nullptr;
@@ -228,6 +230,7 @@ namespace umbriel {
     void setXcursor(const char* name);
     void noteActivity();
     void hideCursor();
+    // A `block_move` window refuses the move here, or at the drag threshold with `deferUntilThreshold`.
     bool beginMove(View* view, uint32_t button, bool deferUntilThreshold = false);
     // An edge drag takes `edges` as tiledEdgeAtPointer resolved them.
     bool beginResize(View* view, uint32_t edges, uint32_t button, bool edgeDrag = false);

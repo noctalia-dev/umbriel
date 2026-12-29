@@ -149,12 +149,16 @@ namespace umbriel {
     }
     // An attached dialog's place is its parent's, so dragging it drags the window it lives in.
     view = view->placementRoot();
+    const bool blocked = view->resolvedRules().blockMove.value_or(false);
+    if (blocked && !deferUntilThreshold) {
+      return false;
+    }
     if (!isPassthrough()) {
       resetMode();
     }
     bool tiled = view->tiled();
     if (ScratchpadManager* scratchpad = m_server->scratchpadManager();
-        scratchpad != nullptr && !tiled && scratchpad->contains(view)) {
+        scratchpad != nullptr && !tiled && !blocked && scratchpad->contains(view)) {
       view->restoreMaximizedForMove();
     }
 
@@ -192,6 +196,7 @@ namespace umbriel {
         .lastX = m_cursor->x,
         .lastY = m_cursor->y,
         .tabGroup = {},
+        .moveBlocked = blocked,
     };
     if (grab.sourceWorkspace != nullptr) {
       grab.sourceColumn = grab.sourceWorkspace->layout().columnOf(view);
@@ -872,6 +877,10 @@ namespace umbriel {
     }
     auto* grab = std::get_if<MoveGrab>(&m_grab);
     if (grab == nullptr || grab->view == nullptr || !grab->view->mapped()) {
+      return;
+    }
+    // A `block_move` drag is never retargeted.
+    if (grab->moveBlocked) {
       return;
     }
     // A scratchpad window has no layout to be dropped into.
