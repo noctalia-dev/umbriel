@@ -88,6 +88,7 @@ namespace umbriel {
                     {"background_tint", rgbaHex(colors.overview.backgroundTint)},
                     {"workspace_background", rgbaHex(colors.overview.workspaceBackground)},
                     {"badge", rgbaHex(colors.overview.badge)},
+                    {"shadow", rgbaHex(colors.overview.shadow.value_or(colors.shadow))},
                 }},
                {"corner_radius", current.appearance.cornerRadius},
            }},
@@ -400,6 +401,10 @@ namespace umbriel {
     }
     connection.output += '\n';
     connection.responding = true;
+    if (connection.previewId != 0) {
+      // A subscriber may queue more events behind this reply before it drains.
+      connection.previewReplyEnd = connection.output.size();
+    }
   }
 
   bool Ipc::writeResponse(Connection& connection) {
@@ -410,6 +415,9 @@ namespace umbriel {
       );
       if (size > 0) {
         connection.writeOffset += static_cast<size_t>(size);
+        if (connection.previewId != 0 && connection.writeOffset >= connection.previewReplyEnd) {
+          connection.previewId = 0;
+        }
         continue;
       }
       if (size < 0 && errno == EINTR) {
@@ -535,8 +543,12 @@ namespace umbriel {
       dropAudioOwner();
     }
     dropLiveOwner(*connection);
+    const uint64_t undelivered = connection->previewId;
     closeConnection(**entry);
     m_connections.erase(entry);
+    if (undelivered != 0 && undelivered == m_outputPreview.activeId()) {
+      m_outputPreview.cancel();
+    }
     refreshScreenCastActive();
   }
 
@@ -692,7 +704,12 @@ namespace umbriel {
       return IpcCommands::actions().dump();
     }
     if (cmd == "output-preview") {
-      return m_outputPreview.start(req).dump();
+      auto reply = m_outputPreview.start(req);
+      if (reply.contains("ok")) {
+        // Until we send the ID, the client has no way to confirm or revert.
+        connection.previewId = m_outputPreview.activeId();
+      }
+      return reply.dump();
     }
     if (cmd == "output-confirm" || cmd == "output-revert") {
       return m_outputPreview.finish(req, cmd == "output-confirm").dump();

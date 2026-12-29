@@ -145,6 +145,11 @@ namespace umbriel {
       uint32_t format = 0;
     };
     const std::optional<std::string>& xdgTag() const { return m_xdgTag; }
+    // The sandbox engine of the wp_security_context_v1 this window's client connected through; unset outside one and
+    // for X11 windows. Fixed for the window's lifetime, so rule caches need not key on it.
+    const std::optional<std::string>& sandboxEngine() const { return m_sandboxEngine; }
+    // The title the window mapped with, or the current one before it maps.
+    std::optional<std::string_view> initialTitle() const;
     const std::string& iconName() const { return m_iconName; }
     uint64_t iconSerial() const { return m_iconSerial; }
     std::optional<IconBufferInfo> iconBufferInfo() const;
@@ -268,6 +273,10 @@ namespace umbriel {
     bool borderUnfocused();
     // Opacity multiplier the overview applies to windows it leaves on screen (pinned ones) while it opens and closes.
     void setOverviewOpacity(float opacity);
+    // Runtime opacity override actions (window-set-opacity / window-modify-opacity).
+    void setOpacityOverride(double opacity);
+    void modifyOpacityOverride(double delta);
+    void clearOpacityOverride();
     wlr_scene_tree* homeTree() const;
     // The toplevel view owning `surface` after walking xdg popup parents, or
     // nullptr when the surface is not under a view (layer surfaces, cursors).
@@ -527,6 +536,9 @@ namespace umbriel {
     void cancelPositionAnimation();
     void snapPosition(int x, int y);
     void animateFadeTo(float toAlpha, int durationMs, const AnimationCurve& curve);
+    // Fade a window in as it leaves a scratchpad for its workspace: the second half of the fade that removed it. Bound
+    // to the scratchpad event even though its pad membership is already gone.
+    void beginScratchpadRestoreFade(int durationMs, const AnimationCurve& curve);
     const ViewPresentation& presentation() const { return m_presentation; }
     // Size/position to the full output and drop tile clips (exclusive zones do not apply).
     void applyFullscreenLayout(bool animate = false);
@@ -783,7 +795,11 @@ namespace umbriel {
     bool fullscreenOpaque() const;
     // The lifecycle fade runs through a whole-window shader, so buffers and borders stay opaque under it.
     bool fadeComposited() const;
+    // The event the fade binds and eases with: the pad's while the view belongs to one, the lifecycle's otherwise, or
+    // the one a scratchpad restore set for the fade it is running.
+    AnimationEvent fadeEvent() const;
     void applyEffectiveOpacity();
+    void applyOpacityTarget(double target);
     void watchViewSurfaceTree(wlr_surface* root, wlr_subsurface* attachment = nullptr);
     void watchViewSurface(wlr_surface* surface, wlr_subsurface* attachment);
     void clearViewSurfaceWatches();
@@ -1053,7 +1069,7 @@ namespace umbriel {
     void refreshStateRuleEffects();
     // The live window state the `match.is_*` selectors test.
     WindowRuleState ruleState() const;
-    // Window rules, resolved at most once per (config, app-id, title, XDG tag, content type, window state).
+    // Window rules, resolved at most once per (config, app-id, titles, XDG tag, content type, window state).
     // Resolution runs every rule's regexes, and it is reached on focus changes and on every identity change; a
     // terminal that retitles per command would otherwise pay the whole rule set on each one. Window state is part of
     // the key because `match.is_focused` and its siblings make it a matching criterion, not just a consumer of the
@@ -1065,6 +1081,7 @@ namespace umbriel {
     uint64_t m_rulesGeneration = 0;
     std::optional<std::string> m_rulesAppId;
     std::optional<std::string> m_rulesTitle;
+    std::optional<std::string> m_rulesInitialTitle;
     std::optional<std::string> m_rulesXdgTag;
     ContentType m_rulesContentType = ContentType::None;
     WindowRuleState m_rulesState;
@@ -1151,6 +1168,10 @@ namespace umbriel {
     // applyPresentedCrop programmed the buffer; the surface clip alone no longer describes it.
     bool m_presentedCropActive = false;
     std::optional<std::string> m_xdgTag;
+    // Copied at creation: the context is gone before a disconnecting client's windows unmap, while rules such as
+    // block_capture must still cover the close animation. Pinned by rule/sandbox_engine.
+    std::optional<std::string> m_sandboxEngine;
+    std::optional<std::string> m_initialTitle;
     wlr_xdg_toplevel_icon_v1* m_xdgIcon = nullptr;
     wlr_xdg_toplevel_icon_v1* m_pendingXdgIcon = nullptr;
     bool m_hasPendingXdgIcon = false;
@@ -1346,6 +1367,8 @@ namespace umbriel {
     AnimatedValue m_posY;
     AnimatedValue m_fade;
     bool m_customFade = false;
+    // True while a scratchpad restore fade runs, so the fade keeps the scratchpad event after membership is cleared.
+    bool m_scratchpadRestoreFade = false;
     AnimatedColor m_borderColorAnim;
     AnimatedColor m_outerBorderColorAnim;
     // The brightness m_focusShade leaves: 1 when focused, 1 - animation.dim_unfocused.dim when unfocused.
@@ -1358,6 +1381,7 @@ namespace umbriel {
     bool m_initialTitleRulesSettled = false;
     bool m_initialContentTypeRulesSettled = false;
     AnimatedValue m_ruleOpacity{1.0};
+    std::optional<double> m_opacityOverride;
     AnimatedValue m_ruleBlur{0.0};
     bool m_backgroundRender = false;
     std::optional<int64_t> m_lastBackgroundTickMsec;

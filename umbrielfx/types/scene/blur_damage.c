@@ -3,6 +3,7 @@
 #include "render/fx_renderer/corner_shape.h"
 #include "render/fx_renderer/effect.h"
 #include "render/fx_renderer/fx_renderer.h"
+#include "types/scene/clip.h"
 #include "types/scene/effects.h"
 #include "types/scene/presentation.h"
 #include "types/scene/render_animation.h"
@@ -361,6 +362,7 @@ static bool blur_entry_is_solid(const struct render_list_entry* entry, const str
       && !blur->has_shell_material
       && (wlr_box_empty(&blur->clipped_region.area) || blur->clipped_region.inside)
       && wlr_scene_node_get_clip_region(entry->node) == NULL
+      && scene_blur_region_source(blur) == NULL
       && map.scale_x == 1
       && map.scale_y == 1
       && !node_in_drag_animation(entry->node)

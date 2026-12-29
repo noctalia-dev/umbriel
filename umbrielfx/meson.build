@@ -231,6 +231,7 @@ if build_tests
   )
   foreach case_name : [
     'blur-region-alignment',
+    'blur-region-coverage',
     'shadow-fractional-alignment',
     'implicit-srgb-target',
     'scene-unset-primaries',
@@ -290,7 +291,7 @@ if build_tests
     link_with: umbrielfx_lib,
     build_by_default: false,
   )
-  foreach case_name : ['linear-target', 'linear-shm-capture', 'full-format-avoids-readback']
+  foreach case_name : ['linear-target', 'linear-xrgb-target', 'linear-shm-capture', 'full-format-avoids-readback']
     test('readback-' + case_name, umbrielfx_readback_test, args: case_name, suite: 'umbrielfx')
   endforeach
 

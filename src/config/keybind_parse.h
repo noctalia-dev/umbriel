@@ -197,6 +197,10 @@ namespace umbriel {
     WindowCycleSecondaryExtentBack,
     WindowFocusLast,
     WorkspaceFocusLast,
+    EffectBackdropSet,
+    EffectBackdropCycle,
+    EffectBackdropToggle,
+    EffectBackdropReset,
     EffectWindowSet,
     EffectWindowCycle,
     EffectWindowToggle,
@@ -238,6 +242,8 @@ namespace umbriel {
     ScreenshotAll,
     ScreenshotWindow,
     ScreenshotRegion,
+    WindowSetOpacity,
+    WindowModifyOpacity,
     Count,
   };
 
@@ -443,12 +449,23 @@ namespace umbriel {
     int deltaY = 0;
     bool operator==(const WindowMoveByArg&) const = default;
   };
+  struct WindowOpacitySetArg {
+    std::string id;                // empty = the focused window
+    std::optional<double> opacity; // nullopt = reset
+    bool operator==(const WindowOpacitySetArg&) const = default;
+  };
+  struct WindowOpacityModifyArg {
+    std::string id; // empty = the focused window
+    double delta = 0.0;
+    bool operator==(const WindowOpacityModifyArg&) const = default;
+  };
 
   using KeybindPayload = std::variant<
       std::monostate, SpawnArg, ScreenshotArg, SubmapArg, FractionArg, WorkspaceArg, OutputArg, ScratchpadArg,
       WindowIdArg, LayoutModeArg, ArrangeLayoutArg, ColumnDisplayArg, IndexArg, QuitArg, OverviewModeArg,
       WindowSwitcherArg, EffectWindowArg, EffectScreenArg, EffectCursorArg, SdrWhiteArg, WindowMoveToArg,
-      WindowMoveByArg, WindowRegionArg, WorkspaceMoveToOutputArg, WorkspaceReturnHomeArg>;
+      WindowMoveByArg, WindowOpacitySetArg, WindowOpacityModifyArg, WindowRegionArg, WorkspaceMoveToOutputArg,
+      WorkspaceReturnHomeArg>;
 
   struct Keybind {
     // What triggers the bind.
@@ -534,16 +551,27 @@ namespace umbriel {
     SdrWhite,
     WindowMoveTo,
     WindowMoveBy,
+    WindowOpacitySet,
+    WindowOpacityModify,
   };
 
   struct ActionSpec {
     std::string_view name;  // e.g. "spawn", "workspace-switch", "window-close"
-    std::string_view param; // "" for simple, "<cmd...>" / "<workspace> [--output <output>]" for parameterized
+    std::string_view param; // Argument syntax for help and diagnostics, empty for actions that take no arguments.
     // One line, no trailing period. `umbriel msg --help` and docs/user/actions.md render it verbatim, and a unit test
     // fails when the doc table and this table disagree.
     std::string_view summary;
     KeybindAction action;
     ActionArgKind argKind = ActionArgKind::None;
+
+    std::string usage() const;
+  };
+
+  struct [[nodiscard]] ActionParseResult {
+    const ActionSpec* spec = nullptr; // Set for a recognized name even when its arguments are invalid.
+    bool success = false;
+
+    explicit operator bool() const { return success; }
   };
 
   // Evdev BTN_* code for a canonical mouse button name such as "MouseBack", or 0 when the name is not one. Matching is
@@ -563,19 +591,19 @@ namespace umbriel {
   bool parseChord(std::string_view chord, Keybind& output);
 
   // Parse a config action string such as "window-close", "spawn foot -e htop", "window-set-primary-extent 0.5",
-  // "workspace-switch 2 --output DP-1", or "workspace-switch --name 2", writing the action and its payload into
-  // `output` without touching the trigger fields. Words split like a shell (see splitActionString); `spawn` keeps the
-  // raw rest of the string as its command.
-  bool parseAction(std::string_view value, Keybind& output);
+  // "workspace-switch --index 2 --output DP-1", or "workspace-switch 2", writing the action and its payload into
+  // `output` without touching the trigger fields. Words split like a shell (see splitActionString). Both `spawn` and
+  // `spawn-floating` keep the raw rest of the string as their command.
+  ActionParseResult parseAction(std::string_view value, Keybind& output);
 
   // The same grammar over words that are already split, as `umbriel msg` receives them. `words[0]` is the action name;
   // a `spawn` command is the remaining words joined with spaces.
-  bool parseActionWords(std::span<const std::string> words, Keybind& output);
+  ActionParseResult parseActionWords(std::span<const std::string> words, Keybind& output);
 
   // Splits a config action string into words: whitespace separates words outside quotes, '…' is literal, "…" honours
-  // \" and \\, and a backslash outside quotes escapes the next character. Adjacent pieces join into one word. Returns
-  // nullopt on an unterminated quote or a trailing lone backslash.
-  std::optional<std::vector<std::string>> splitActionString(std::string_view text);
+  // \" and \\, and a backslash outside quotes escapes the next character. Adjacent pieces join into one word.
+  // An unterminated quote or trailing backslash returns false and leaves the completed words for diagnostics.
+  [[nodiscard]] bool splitActionString(std::string_view text, std::vector<std::string>& words);
 
   // Argument values every action encoding shares, so the word grammar and the IPC action request accept the same set.
   std::optional<LayoutMode> layoutModeNamed(std::string_view name);
@@ -588,6 +616,8 @@ namespace umbriel {
   inline constexpr std::string_view kSwitcherReverse = "reverse";
   // `workspace-set-layout`'s cycle keyword.
   inline constexpr std::string_view kLayoutModeToggleWord = "toggle";
+  // `window-set-opacity`'s reset keyword.
+  inline constexpr std::string_view kOpacityResetWord = "reset";
   // `workspace-move-to-output`'s destination word for the output under the pointer.
   inline constexpr std::string_view kCurrentOutputWord = "current";
   // The one table mapping an argument kind to the flags it accepts, so the parser and completion agree.
@@ -613,6 +643,8 @@ namespace umbriel {
   bool validActionFraction(double fraction);
   // A signed, non-zero extent change of at most 0.9.
   bool validActionFractionDelta(double delta);
+  bool validActionOpacity(double opacity);
+  bool validActionOpacityDelta(double delta);
   // The span the config's `output.<name>.sdr_white` accepts.
   bool validSdrWhiteNits(double nits);
 

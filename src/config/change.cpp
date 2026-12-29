@@ -133,9 +133,11 @@ namespace umbriel {
         const WindowRule& rhs = after.windowRules[afterIndex++];
         if (lhs.appIdPatterns != rhs.appIdPatterns
             || lhs.titlePatterns != rhs.titlePatterns
+            || lhs.initialTitlePatterns != rhs.initialTitlePatterns
             || lhs.xdgTagPatterns != rhs.xdgTagPatterns
             || lhs.outputPatterns != rhs.outputPatterns
             || lhs.matchWorkspace != rhs.matchWorkspace
+            || lhs.sandboxEnginePatterns != rhs.sandboxEnginePatterns
             || lhs.matchContentType != rhs.matchContentType
             || lhs.matchFocused != rhs.matchFocused
             || lhs.matchFloating != rhs.matchFloating
@@ -161,6 +163,12 @@ namespace umbriel {
       const OutputRule& lhs = before != nullptr ? *before : defaults;
       const OutputRule& rhs = after != nullptr ? *after : defaults;
       return lhs.workspaces == rhs.workspaces && lhs.minWorkspaces == rhs.minWorkspaces;
+    }
+
+    // Title bar actions are read when a gesture runs one, so changing them redraws and rearranges nothing.
+    Config::Appearance withoutTitleBarActions(Config::Appearance appearance) {
+      appearance.titleBar.actions = {};
+      return appearance;
     }
 
     bool sameWorkspaceDeclarations(const Config& before, const Config& after) {
@@ -207,6 +215,14 @@ namespace umbriel {
         add(*corner.action);
       }
     }
+    const auto& titleBarActions = config.appearance.titleBar.actions;
+    for (const auto* action :
+         {&titleBarActions.doubleClick, &titleBarActions.middleClick, &titleBarActions.rightClick,
+          &titleBarActions.scrollUp, &titleBarActions.scrollDown}) {
+      if (*action) {
+        add(**action);
+      }
+    }
     std::ranges::sort(roots);
     roots.erase(std::ranges::unique(roots).begin(), roots.end());
     return roots;
@@ -228,6 +244,8 @@ namespace umbriel {
         || before.workspaces.emptyAbove != after.workspaces.emptyAbove
         || !sameWorkspaceDeclarations(before, after);
     const bool outputLayout = outputNamesChanged || outputProjectionChanged(before, after, sameOutputLayout);
+    const Config::Appearance beforeAppearance = withoutTitleBarActions(before.appearance);
+    const Config::Appearance afterAppearance = withoutTitleBarActions(after.appearance);
     const bool sceneBlur = before.appearance.blur != after.appearance.blur
         || before.optimizedBlurNeeded() != after.optimizedBlurNeeded()
         || before.clientBlurAvailable() != after.clientBlurAvailable();
@@ -256,11 +274,11 @@ namespace umbriel {
             || before.workspaceRules != after.workspaceRules
             || before.appearance.totalBorderWidth() != after.appearance.totalBorderWidth()
             || before.appearance.tabBar != after.appearance.tabBar
-            || before.appearance.titleBar != after.appearance.titleBar,
+            || beforeAppearance.titleBar != afterAppearance.titleBar,
         .sceneBlur = sceneBlur,
         // [colors] owns the border, backdrop, insert-hint, and shadow colors, so
         // any color edit refreshes window chrome.
-        .viewChrome = before.appearance != after.appearance
+        .viewChrome = beforeAppearance != afterAppearance
             || before.colors != after.colors
             || before.windowRules != after.windowRules
             || focusAppearance,
