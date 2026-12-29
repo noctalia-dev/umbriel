@@ -200,7 +200,7 @@ namespace umbriel {
                            : (entry->mapped() ? (focusOnActivate && !launchAway ? "focus" : "urgent") : "defer")
         );
         if (alreadyFocused) {
-          entry->setUrgent(false);
+          entry->acknowledgeAttention();
         } else if (!entry->mapped()) {
           entry->deferActivation(trusted);
         } else if (focusOnActivate && !launchAway) {

@@ -32,6 +32,17 @@ extern "C" {
 namespace umbriel {
   namespace {
     constexpr Logger kLog("view");
+
+    // An explicit request is always honored. A client without a preference draws its own controls when title bars are
+    // off, so it is never left without any (rule/decoration_no_preference).
+    wlr_xdg_toplevel_decoration_v1_mode
+    resolvedDecorationMode(const wlr_xdg_toplevel_decoration_v1& decoration, TitleBarMode mode) {
+      if (decoration.requested_mode != WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_NONE) {
+        return decoration.requested_mode;
+      }
+      return mode == TitleBarMode::Off ? WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE
+                                       : WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE;
+    }
   } // namespace
 
   int View::titleBarHeight() const {
@@ -77,12 +88,32 @@ namespace umbriel {
     refitFloatingMaximized();
   }
 
-  void View::setXdgDecorationPreference(std::optional<bool> serverSide) {
-    if (m_xdgDecorationPreference == serverSide) {
+  void View::setXdgDecoration(wlr_xdg_toplevel_decoration_v1* decoration) {
+    m_xdgDecoration = decoration;
+    std::optional<bool> serverSide;
+    if (decoration != nullptr) {
+      serverSide = decoration->requested_mode != WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE;
+    }
+    if (m_xdgDecorationPreference != serverSide) {
+      m_xdgDecorationPreference = serverSide;
+      refreshTitleBar();
+    }
+    // Every request gets an answer, even an unchanged one. Before the initial commit, the opening configure answers.
+    if (decoration != nullptr && decoration->toplevel->base->initialized) {
+      wlr_xdg_toplevel_decoration_v1_set_mode(
+          decoration, resolvedDecorationMode(*decoration, m_titleBarMode.value_or(config().appearance.titleBar.mode))
+      );
+    }
+  }
+
+  void View::syncXdgDecorationMode(TitleBarMode mode) {
+    if (m_xdgDecoration == nullptr || !m_xdgDecoration->toplevel->base->initialized) {
       return;
     }
-    m_xdgDecorationPreference = serverSide;
-    refreshTitleBar();
+    const auto resolved = resolvedDecorationMode(*m_xdgDecoration, mode);
+    if (resolved != m_xdgDecoration->scheduled_mode) {
+      wlr_xdg_toplevel_decoration_v1_set_mode(m_xdgDecoration, resolved);
+    }
   }
 
   void View::setLegacyDecorationPreference(std::optional<bool> serverSide) {
@@ -570,7 +601,7 @@ namespace umbriel {
                               },
     };
     m_decoration.updateBlur(
-        m_contentTree, rootSurface(), nodeBox, geometry, corners, nullptr, effectiveOpacity(), surfaceBlurAlpha(),
+        m_contentTree, rootSurface(), nodeBox, geometry, corners, nullptr, surfaceOpacity(), surfaceBlurAlpha(),
         options, clientBlur
     );
   }

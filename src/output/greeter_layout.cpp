@@ -1,6 +1,9 @@
 #include "output/greeter_layout.h"
 
 #include "config/section.h"
+#include "output/identity.h"
+#include "output/mode_selection.h"
+#include "wlr_color.h"
 
 #include <algorithm>
 #include <cmath>
@@ -8,7 +11,45 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+extern "C" {
+#include <wlr/types/wlr_output.h>
+}
+
 namespace umbriel {
+  std::optional<GreeterHead>
+  matchGreeterHead(const GreeterLayout& layout, const OutputIdentity& identity, wlr_output* output) {
+    const auto saved = std::ranges::find(layout, identity.connector, &GreeterDisplay::name);
+    const bool identified = !identity.make.empty() || !identity.model.empty() || !identity.serial.empty();
+    if (saved == layout.end() || saved->monitor != (identified ? outputDescriptor(identity) : "")) {
+      return {};
+    }
+    wlr_output_mode* mode = nullptr;
+    if (saved->enabled) {
+      mode = selectOutputMode(output, {.width = saved->width, .height = saved->height, .refreshMHz = saved->refresh});
+      if (!mode || mode->refresh != saved->refresh) {
+        return {};
+      }
+    }
+    return GreeterHead{*saved, mode};
+  }
+
+  bool GreeterHead::matchesGeometry(const wlr_output& output, std::array<int, 2> position) const {
+    return liveModeMatches(output, mode)
+        && output.transform == static_cast<wl_output_transform>(display.transform)
+        && output.scale == static_cast<float>(display.scale)
+        && position[0] == display.x
+        && position[1] == display.y;
+  }
+
+  bool GreeterHead::deferFirstFrame(const wlr_output& output, std::array<int, 2> position) const {
+    // Keep an already lit connector on its boot buffer until the whole saved layout is validated.
+    return output.enabled
+        && output.current_mode
+        && output.width > 0
+        && output.height > 0
+        && (!display.enabled || !matchesGeometry(output, position));
+  }
+
   std::optional<GreeterLayout> parseGreeterLayout(std::string_view contents) {
     toml::table root;
     try {

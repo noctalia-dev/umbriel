@@ -83,6 +83,8 @@ namespace umbriel {
       std::string input;
       std::string output;
       size_t writeOffset = 0;
+      uint64_t previewId = 0;
+      size_t previewReplyEnd = 0;
       wl_event_source* fdSource = nullptr;
       wl_event_source* deadline = nullptr;
       bool responding = false;

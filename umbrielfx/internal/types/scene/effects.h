@@ -66,6 +66,10 @@ struct animation_shadow {
   struct wlr_scene_shadow* shadow;
   struct wlr_scene_node* source;
   float color[4];
+  struct wl_list link; // wlr_scene.cast_shadows
+  // Takes a new value of the scene's cast shadow clock with every update of the
+  // source, its subtree, or its ancestors.
+  uint64_t source_serial;
 };
 
 // A border slot's light: an input-transparent rect in the scene's light layer
@@ -81,7 +85,8 @@ struct scene_light {
 struct scene_effects* scene_effects_get(struct wlr_scene* scene, bool create);
 
 // Gives every persistent animation whose node is `changed`, below it, or
-// above it a new content serial.
+// above it a new content serial, and every shadow with such a source a new
+// source serial.
 void scene_effects_note_update(struct wlr_scene_node* changed);
 
 // Drops the border-effect results kept for `output`.

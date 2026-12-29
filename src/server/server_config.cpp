@@ -191,7 +191,7 @@ namespace umbriel {
       m_scratchpadManager->applyConfig();
     }
     // Scratchpad workspaces are in no output's inventory, so the refreshLayouts pass above does not reach them.
-    if ((effects.workspaceLayout || effects.viewChrome) && m_scratchpadManager != nullptr) {
+    if (effects.workspaceLayout && m_scratchpadManager != nullptr) {
       m_scratchpadManager->refreshLayouts();
     }
     if (effects.layerEffects) {

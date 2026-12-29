@@ -491,11 +491,18 @@ namespace umbriel {
     } else if (scheduledFullscreen() && m_xFullscreenSize) {
       size = *m_xFullscreenSize;
     } else {
+      // The client's own pixels stand while they mean the scheduled layout size: a fractional scale does not always
+      // convert back to them, and a client that insists on its size would ask forever. A whole output stays exact.
+      // Covered by protocol/xwayland_scaled_size.
       if (m_xScheduled.width > 0) {
-        size.width = region.toXWidth(m_xScheduled.width);
+        const bool own =
+            m_xScheduled.width != region.layout.width && xToLayoutLength(m_xRequested.width) == m_xScheduled.width;
+        size.width = own ? m_xRequested.width : region.toXWidth(m_xScheduled.width);
       }
       if (m_xScheduled.height > 0) {
-        size.height = region.toXHeight(m_xScheduled.height);
+        const bool own =
+            m_xScheduled.height != region.layout.height && xToLayoutLength(m_xRequested.height) == m_xScheduled.height;
+        size.height = own ? m_xRequested.height : region.toXHeight(m_xScheduled.height);
       }
     }
     const int width = std::clamp(size.width, 1, kMaxSize);
@@ -559,6 +566,29 @@ namespace umbriel {
     }
   }
 
+  void View::syncXwaylandOpacity() {
+    if (m_xsurface == nullptr) {
+      return;
+    }
+    applyEffectiveOpacity();
+    if (m_captureScene != nullptr) {
+      (void)wlr_scene_node_set_surface_opacity(&m_captureScene->tree.node, xwaylandOpacity());
+    }
+  }
+
+  void View::onXwaylandSetOpacity(wl_listener* listener, void* /*data*/) {
+    View* self = wl_container_of(listener, self, m_xSetOpacity); // NOLINT(modernize-use-auto)
+    self->syncXwaylandOpacity();
+    self->m_presentation.setFullscreenOpaque(self->fullscreenOpaque());
+    if (self->m_mapped) {
+      self->updateBlur();
+      if (Overview* overview = self->m_server->overview(); overview != nullptr && overview->active()) {
+        overview->onViewPresentationChanged(self);
+        self->scheduleFrame();
+      }
+    }
+  }
+
   void View::onXwaylandSetIcon(wl_listener* listener, void* /*data*/) {
     View* self = wl_container_of(listener, self, m_xSetIcon); // NOLINT(modernize-use-auto)
     self->syncXwaylandIcon();
@@ -591,7 +621,18 @@ namespace umbriel {
     self->handleXwaylandSetHints();
   }
 
+  void View::onXwaylandRequestDemandsAttention(wl_listener* listener, void* /*data*/) {
+    View* self = wl_container_of(listener, self, m_xRequestDemandsAttention);
+    self->handleXwaylandRequestDemandsAttention();
+  }
+
   void View::handleXwaylandRequestConfigure(const wlr_xwayland_surface_configure_event* event) {
+    if ((event->mask & XCB_CONFIG_WINDOW_WIDTH) != 0) {
+      m_xRequested.width = event->width;
+    }
+    if ((event->mask & XCB_CONFIG_WINDOW_HEIGHT) != 0) {
+      m_xRequested.height = event->height;
+    }
     if (!m_mapped) {
       // Before map the client owns its geometry; the opening configure at map replaces it.
       grantConfigureRequest(m_xsurface, event);
@@ -652,7 +693,7 @@ namespace umbriel {
   void View::handleXwaylandRequestActivate() {
     // Client-initiated activation follows the untrusted xdg-activation policy.
     if (m_activated) {
-      setUrgent(false);
+      acknowledgeAttention();
       return;
     }
     if (!m_mapped) {
@@ -672,8 +713,35 @@ namespace umbriel {
     if (m_activated) {
       return;
     }
-    // Removing WM_HINTS clears urgency as well.
-    setUrgent(m_xsurface->hints != nullptr && xcb_icccm_wm_hints_get_urgency(m_xsurface->hints) != 0);
+    // Removing WM_HINTS clears urgency as well, unless the window still demands attention through _NET_WM_STATE.
+    setUrgent(xwaylandWantsAttention());
+  }
+
+  void View::handleXwaylandRequestDemandsAttention() {
+    // _NET_WM_STATE_DEMANDS_ATTENTION is the EWMH way to ask for attention; Wine sends it for FlashWindowEx (the
+    // flashing taskbar button on Windows). wlroots has already updated the flag; mirror it like the WM_HINTS urgency.
+    if (m_activated) {
+      // The window already has focus, so there is nothing to draw attention to: drop the request.
+      acknowledgeAttention();
+      return;
+    }
+    setUrgent(xwaylandWantsAttention());
+  }
+
+  bool View::xwaylandWantsAttention() const {
+    if (m_xsurface == nullptr) {
+      return false;
+    }
+    const bool hintUrgent = m_xsurface->hints != nullptr && xcb_icccm_wm_hints_get_urgency(m_xsurface->hints) != 0;
+    return hintUrgent || m_xsurface->demands_attention;
+  }
+
+  void View::acknowledgeAttention() {
+    // EWMH: the window manager removes DEMANDS_ATTENTION once the window has been activated.
+    if (m_xsurface != nullptr && m_xsurface->demands_attention) {
+      wlr_xwayland_surface_set_demands_attention(m_xsurface, false);
+    }
+    setUrgent(false);
   }
 
 } // namespace umbriel

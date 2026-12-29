@@ -203,7 +203,8 @@ namespace umbriel {
   }
 
   View::View(Server& server, wlr_xwayland_surface* xsurface)
-      : SceneNode(SceneNodeKind::View), m_server(&server), m_xsurface(xsurface) {
+      : SceneNode(SceneNodeKind::View), m_server(&server), m_xsurface(xsurface),
+        m_xRequested{.width = xsurface->width, .height = xsurface->height} {
     initCommon();
   }
 
@@ -282,6 +283,8 @@ namespace umbriel {
     m_setTitle.notify = onSetTitle;
     m_setAppId.notify = onSetAppId;
     if (m_toplevel != nullptr) {
+      m_configure.notify = onConfigure;
+      wl_signal_add(&m_toplevel->base->events.configure, &m_configure);
       m_destroy.notify = onDestroy;
       wl_signal_add(&m_toplevel->events.destroy, &m_destroy);
       wl_signal_add(&m_toplevel->events.request_move, &m_requestMove);
@@ -311,11 +314,16 @@ namespace umbriel {
       wl_signal_add(&m_xsurface->events.request_activate, &m_xRequestActivate);
       m_xSetHints.notify = onXwaylandSetHints;
       wl_signal_add(&m_xsurface->events.set_hints, &m_xSetHints);
+      m_xRequestDemandsAttention.notify = onXwaylandRequestDemandsAttention;
+      wl_signal_add(&m_xsurface->events.request_demands_attention, &m_xRequestDemandsAttention);
       m_setDecorations.notify = onSetDecorations;
       wl_signal_add(&m_xsurface->events.set_decorations, &m_setDecorations);
       m_xShapeChanged.notify = onXwaylandShapeChanged;
       wl_signal_add(m_server->xwayland()->shapeChanged(), &m_xShapeChanged);
       syncXwaylandShape();
+      m_xSetOpacity.notify = onXwaylandSetOpacity;
+      wl_signal_add(&m_xsurface->events.set_opacity, &m_xSetOpacity);
+      syncXwaylandOpacity();
       m_xSetIcon.notify = onXwaylandSetIcon;
       wl_signal_add(&m_xsurface->events.set_icon, &m_xSetIcon);
       syncXwaylandIcon();
@@ -402,9 +410,27 @@ namespace umbriel {
       }
     }
     for (wl_listener* listener :
-         {&m_map, &m_unmap, &m_commit, &m_destroy, &m_requestMove, &m_requestResize, &m_requestMaximize,
-          &m_requestMinimize, &m_requestFullscreen, &m_setParent, &m_setTitle, &m_setAppId, &m_xRequestConfigure,
-          &m_xRequestActivate, &m_xSetHints, &m_xShapeChanged, &m_xSetIcon, &m_setDecorations}) {
+         {&m_map,
+          &m_unmap,
+          &m_commit,
+          &m_configure,
+          &m_destroy,
+          &m_requestMove,
+          &m_requestResize,
+          &m_requestMaximize,
+          &m_requestMinimize,
+          &m_requestFullscreen,
+          &m_setParent,
+          &m_setTitle,
+          &m_setAppId,
+          &m_xRequestConfigure,
+          &m_xRequestActivate,
+          &m_xSetHints,
+          &m_xRequestDemandsAttention,
+          &m_xShapeChanged,
+          &m_xSetOpacity,
+          &m_xSetIcon,
+          &m_setDecorations}) {
       removeListener(*listener);
     }
     if (m_rootSurfaceDestroy.link.next != nullptr) {
@@ -1595,7 +1621,7 @@ namespace umbriel {
     static uint64_t nextSerial = 0;
     m_iconSerial = ++nextSerial;
     if (Overview* overview = m_server->overview()) {
-      overview->refreshSwitcherIcons();
+      overview->refreshAppIcons(this);
     }
     if (ToplevelIconProtocol* protocol = m_server->toplevelIconProtocol(); protocol != nullptr) {
       protocol->notifyViewIconChanged(*this);

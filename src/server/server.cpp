@@ -376,6 +376,10 @@ namespace umbriel {
     }
   }
 
+  wlr_allocator* Server::displayGpuAllocator(wlr_backend* outputBackend) {
+    return m_displayGpuAllocators.get(outputBackend, m_allocator, m_renderer);
+  }
+
   bool Server::physicalInputDevice(const wlr_input_device* device) const {
     return device != nullptr
         && (m_eisInput == nullptr || !m_eisInput->ownsDevice(device))
@@ -827,6 +831,9 @@ namespace umbriel {
     if (m_sessionActive.link.next != nullptr) {
       wl_list_remove(&m_sessionActive.link);
     }
+    if (m_greeterLayoutIdle != nullptr) {
+      wl_event_source_remove(m_greeterLayoutIdle);
+    }
     if (m_cursor != nullptr) {
       m_cursor->finishToplevelDrag(false);
     }
@@ -956,6 +963,7 @@ namespace umbriel {
     m_overlays.reset();
     m_scratchpadManager.reset();
     wlr_scene_node_destroy(&m_scene->tree.node);
+    m_displayGpuAllocators.destroyAll();
     wlr_allocator_destroy(m_allocator);
     effectRegistry().clear();
     wlr_renderer_destroy(m_renderer);
@@ -1031,6 +1039,8 @@ namespace umbriel {
 
   bool Server::startGreeter(const char* executable) {
     m_loginSession = true;
+    m_greeterLayout = readGreeterLayout(std::getenv("UMBRIEL_GREETER_OUTPUTS"));
+    unsetenv("UMBRIEL_GREETER_OUTPUTS");
     wl_display_set_global_filter(
         m_display,
         [](const wl_client*, const wl_global* global, void*) {
@@ -1044,18 +1054,30 @@ namespace umbriel {
     if (!startBackend()) {
       return false;
     }
-    applyGreeterLayout();
     m_startTime = std::chrono::steady_clock::now();
     return m_greeter.start(m_display, executable, GreeterProcess::Mode::Login, [this] { stop(); });
   }
 
   bool Server::startBackend() {
+    if (!m_nested && m_session != nullptr && m_backendManager->native()) {
+      m_handoff.connectManager();
+    }
     m_keyboards->refreshSystemKeymap();
     if (!wlr_backend_start(m_backend)) {
       wlr_log(WLR_ERROR, "failed to start backend");
       return false;
     }
     m_backendManager->markStarted();
+    if (m_greeterLayout) {
+      finishGreeterLayout();
+    }
+    if (m_handoff.connected() && (!m_session->active || std::ranges::none_of(m_outputs, [](const auto& output) {
+          return output->wlr() && output->wlr()->enabled;
+        }))) {
+      kLog.error("no active output for login handoff");
+      return false;
+    }
+    m_handoff.ready();
     if (m_session != nullptr) {
       m_sessionActive.notify = onSessionActive;
       wl_signal_add(&m_session->events.active, &m_sessionActive);
@@ -1171,9 +1193,6 @@ namespace umbriel {
     // (see kBackgroundFrameIntervalMs and Server::onBackgroundFrameTimer).
     m_backgroundFrameTimer =
         wl_event_loop_add_timer(wl_display_get_event_loop(m_display), onBackgroundFrameTimer, this);
-    if (m_backgroundFrameTimer != nullptr) {
-      wl_event_source_timer_update(m_backgroundFrameTimer, kBackgroundFrameIntervalMs);
-    }
     // Armed only while a hidden window has a background_render rule.
     m_backgroundRenderTimer =
         wl_event_loop_add_timer(wl_display_get_event_loop(m_display), onBackgroundRenderTimer, this);
@@ -1353,6 +1372,14 @@ namespace umbriel {
     if (!m_stopping) {
       return;
     }
+    if (m_handoff.connected()) {
+      // Ignore client input while dispatching device releases on the outgoing seat.
+      m_sessionLocked = true;
+      m_focus.clearNormalFocus();
+      if (!m_sessionExitRequested) {
+        m_handoff.prepareExit();
+      }
+    }
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(250);
     while (m_session == nullptr || (m_backendManager->session() != nullptr && m_session->active)) {
       bool complete = true;
@@ -1369,6 +1396,7 @@ namespace umbriel {
         for (const auto& output : m_outputs) {
           output->finishHandoff();
         }
+        m_handoff.retire(wl_display_get_event_loop(m_display));
         break;
       }
     }
@@ -1393,6 +1421,15 @@ namespace umbriel {
     if (!m_sessionShutdownAvailable) {
       stop();
       return;
+    }
+    // Managed shutdown can unmap the desktop before the compositor receives SIGTERM.
+    if (m_handoff.connected()) {
+      m_sessionLocked = true;
+      m_focus.clearNormalFocus();
+      m_handoff.prepareExit();
+      for (const auto& output : m_outputs) {
+        (void)output->advanceHandoff();
+      }
     }
     m_sessionExitRequested = true;
     int resultPipe[2]{-1, -1};

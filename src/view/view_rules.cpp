@@ -70,6 +70,8 @@ namespace umbriel {
     return target->identity();
   }
 
+  std::optional<std::string_view> View::initialTitle() const { return m_mapped ? m_initialTitle : ruleText(title()); }
+
   // Reads the rules with the alone state forced either way, so the alone effect knows what it should change, and so
   // the opening configure can read the alone rules while the view is not in the layout yet.
   ResolvedWindowRule View::resolveRulesWithAlone(bool alone, const Output* output) const {
@@ -78,7 +80,7 @@ namespace umbriel {
     const std::optional<OutputIdentity> identity = ruleOutputIdentity(output);
     return resolveWindowRules(
         config(), ruleText(appId()), ruleText(title()), m_xdgTag, m_contentType, state, m_server->uptimeMs(),
-        identity ? &*identity : nullptr
+        identity ? &*identity : nullptr, initialTitle()
     );
   }
 
@@ -363,7 +365,7 @@ namespace umbriel {
     const std::optional<OutputIdentity> openingOutput = ruleOutputIdentity();
     const ResolvedWindowRule rule = resolveWindowRules(
         config(), m_initialRulesAppId, m_initialRulesTitle, m_initialRulesXdgTag, m_initialRulesContentType,
-        m_initialRuleState, m_server->uptimeMs(), openingOutput ? &*openingOutput : nullptr
+        m_initialRuleState, m_server->uptimeMs(), openingOutput ? &*openingOutput : nullptr, initialTitle()
     );
     // A late title must not apply placement rules to a tool still waiting for its owner.
     if (attached() || (xwayland() && wantsAttach())) {
@@ -663,6 +665,7 @@ namespace umbriel {
   const ResolvedWindowRule& View::resolvedRules() {
     const std::optional<std::string_view> ruleAppId = ruleText(appId());
     const std::optional<std::string_view> ruleTitle = ruleText(title());
+    const std::optional<std::string_view> ruleInitialTitle = initialTitle();
     const uint64_t generation = configStore().generation();
     Output* ruleOutput = currentOutput();
     const WindowRuleState state = ruleState();
@@ -674,6 +677,7 @@ namespace umbriel {
         && m_rulesOutput == ruleOutput
         && m_rulesAppId == ruleAppId
         && m_rulesTitle == ruleTitle
+        && m_rulesInitialTitle == ruleInitialTitle
         && m_rulesXdgTag == m_xdgTag
         && m_rulesContentType == m_contentType) {
       return m_rules;
@@ -682,13 +686,14 @@ namespace umbriel {
     const std::optional<OutputIdentity> outputIdentity = ruleOutputIdentity(ruleOutput);
     m_rules = resolveWindowRules(
         config(), ruleAppId, ruleTitle, m_xdgTag, m_contentType, state, m_server->uptimeMs(),
-        outputIdentity ? &*outputIdentity : nullptr
+        outputIdentity ? &*outputIdentity : nullptr, ruleInitialTitle
     );
     m_rulesGeneration = generation;
     m_rulesState = state;
     m_rulesOutput = ruleOutput;
     m_rulesAppId = ruleAppId;
     m_rulesTitle = ruleTitle;
+    m_rulesInitialTitle = ruleInitialTitle;
     m_rulesXdgTag = m_xdgTag;
     m_rulesContentType = m_contentType;
     return m_rules;
@@ -727,6 +732,7 @@ namespace umbriel {
       m_titleBarMode = titleBarMode;
       refreshTitleBar();
     }
+    syncXdgDecorationMode(titleBarMode.value_or(config().appearance.titleBar.mode));
     if (m_titleBarButtons != rule.titleBarButtons) {
       m_titleBarButtons = rule.titleBarButtons;
       syncTitleBarButtons();
@@ -745,8 +751,6 @@ namespace umbriel {
       m_titleBarColors = titleBarColors;
       syncTitleBarColors();
     }
-    // Tile spacing stays on the global border width, so a decoration change redraws this window without an arrange.
-    const bool ringChanged = m_decoration.applyRule(rule);
     const auto resolve = [&](EffectKind kind, const std::string& fallback, const std::optional<std::string>& selected) {
       EffectSlot& slot = m_effects.slot(kind);
       const std::string& selector = selected ? *selected : fallback;
@@ -780,16 +784,20 @@ namespace umbriel {
     };
     resolve(EffectKind::Border, config().effects.border, rule.borderEffect);
     resolve(EffectKind::Window, config().effects.window, rule.windowEffect);
+    resolve(EffectKind::Backdrop, config().effects.backdrop, rule.backdropEffect);
     const bool hadBackdrop = !m_effects.backdropName().empty();
-    m_effects.syncNames(config().effects, rule.backdropEffect.value_or(""));
+    const bool backdropChanged = m_effects.backdropName() != m_effects.slot(EffectKind::Backdrop).effectiveName();
+    m_effects.syncNames(config().effects);
+    // Tile spacing stays on the global border width, so a decoration change redraws this window without an arrange.
+    const bool ringChanged = m_decoration.applyRule(rule, m_effects.backdropName());
     const bool paddingChanged = m_decoration.setBorderPadding(m_effects.borderPadding());
     if (ringChanged || paddingChanged) {
       updateBorderGeometry();
       applyCornerRadius();
       updateShadow();
     }
-    if (paddingChanged) {
-      // Overview cards lay their rings out from the padding too.
+    if (paddingChanged || backdropChanged) {
+      // Overview cards lay out their rings from the padding and their blur node from the backdrop.
       if (Overview* overview = m_server->overview(); overview != nullptr && overview->active()) {
         overview->onViewPresentationChanged(this);
         scheduleFrame();
@@ -808,7 +816,8 @@ namespace umbriel {
         value.snap(target);
       }
     };
-    update(m_ruleOpacity, rule.opacity.value_or(1.0));
+    const double targetOpacity = m_opacityOverride.value_or(rule.opacity.value_or(1.0));
+    update(m_ruleOpacity, targetOpacity);
     update(m_ruleBlur, rule.blur.value_or(false) ? 1.0 : 0.0);
     updateBorderColor(focusChanged);
     setFadeAlpha(m_fadeAlpha);

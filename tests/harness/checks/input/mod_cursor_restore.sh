@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Holding the mod key near a window edge hands the cursor to the compositor for its
+# Holding the mod key in a window's resize zone hands the cursor to the compositor for its
 # resize affordance. Releasing it must give the client's own cursor back from what the
 # compositor recorded, without a pointer leave and enter round trip.
 set -euo pipefail
@@ -38,8 +38,8 @@ if [[ -z $window ]]; then
   echo "mod-cursor window never appeared"
   exit 1
 fi
-# Mod hover shows a cursor only within reach of a resize edge, so park just inside the right edge.
-x=$(jq -r '(.x + .w - 10 | round)' <<< "$window")
+# The Mod+right-click resize zone covers the outer thirds of the window, so park well inside the right third.
+x=$(jq -r '(.x + .w - 80 | round)' <<< "$window")
 y=$(jq -r '(.y + .h / 2 | round)' <<< "$window")
 crop="48x48+$x+$y"
 same_cursor() {

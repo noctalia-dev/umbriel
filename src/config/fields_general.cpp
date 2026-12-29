@@ -61,6 +61,7 @@ namespace umbriel {
           color("background_tint", &C::Overview::backgroundTint),
           color("workspace_background", &C::Overview::workspaceBackground),
           color("badge", &C::Overview::badge),
+          color("shadow", &C::Overview::shadow),
       };
       static const registry::Fields<C::TabBar> tabBar{
           color("background", &C::TabBar::background),
@@ -251,9 +252,9 @@ namespace umbriel {
       using O = Config::Overview;
       using S = O::Spread;
       static const registry::Fields<S> spread{
-          boolean("all_workspaces", &S::allWorkspaces),
-          boolean("all_outputs", &S::allOutputs),
-          boolean("workspace_strip", &S::workspaceStrip),
+          boolean("all_workspaces", &S::allWorkspaces),   boolean("all_outputs", &S::allOutputs),
+          boolean("workspace_strip", &S::workspaceStrip), real("strip_size", 0.25, 4.0, &S::stripSize),
+          boolean("show_app_icon", &S::showAppIcon),
       };
       using W = O::Switcher;
       static const registry::Choices<SwitcherStyle> styles{
