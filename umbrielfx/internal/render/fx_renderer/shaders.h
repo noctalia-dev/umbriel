@@ -47,6 +47,7 @@ struct quad_shader {
     GLint clip_position;
     GLint clip_inside;
     struct shader_corner_radii clip_radius;
+    GLint corner_shape;
   } effects;
 };
 
@@ -88,6 +89,7 @@ struct quad_round_shader {
   GLint border_width;
   GLint border_inner_width;
   GLint border_inner_color;
+  GLint corner_shape;
 };
 
 bool link_quad_round_program(struct quad_round_shader* shader);
@@ -105,6 +107,7 @@ struct border_shader {
   GLint inner_width;
   GLint outer_width;
   GLint inner_color;
+  GLint corner_shape;
 };
 
 bool link_border_program(struct border_shader* shader);
@@ -127,6 +130,7 @@ struct quad_grad_round_shader {
   GLint blend;
 
   struct shader_corner_radii radius;
+  GLint corner_shape;
 
   int max_len;
 };
@@ -150,6 +154,9 @@ struct tex_shader {
   GLint source_lut_dim;
   GLint pos_attrib;
 
+  GLint has_region_mask;
+  GLint region_mask;
+  GLint region_mask_matrix;
   GLint discard_transparent;
   GLint sample_bounds;
 
@@ -163,6 +170,7 @@ struct tex_shader {
     GLint clip_position;
     GLint clip_inside;
     struct shader_corner_radii clip_radius;
+    GLint corner_shape;
   } effects;
 };
 
@@ -200,6 +208,7 @@ struct box_shadow_shader {
   GLint clip_inside;
   GLint clip_size;
   struct shader_corner_radii clip_radius;
+  GLint corner_shape;
 };
 
 bool link_box_shadow_program(struct box_shadow_shader* shader);
@@ -235,6 +244,9 @@ struct blur2_composite_shader {
   struct blur2_with_effects_shader blur;
   GLint alpha;
   GLint clamp_level;
+  GLint has_region_mask;
+  GLint region_mask;
+  GLint region_mask_matrix;
 
   struct {
     GLint size;
@@ -245,9 +257,17 @@ struct blur2_composite_shader {
     GLint clip_position;
     GLint clip_inside;
     struct shader_corner_radii clip_radius;
+    GLint corner_shape;
   } corners;
 };
 
 bool link_blur2_composite_program(struct blur2_composite_shader* shader, bool effects, bool corners);
+struct shell_composite_shader {
+  struct blur2_composite_shader composite;
+  GLint local, extent, bar, radii, card, style, shadow, shadow_color, corner_shape, tint, outline;
+  GLint shell_mask, mask_box;
+};
+
+bool link_shell_composite_program(struct shell_composite_shader* shader, bool blur);
 
 #endif

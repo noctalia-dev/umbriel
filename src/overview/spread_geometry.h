@@ -22,11 +22,10 @@ namespace umbriel {
     size_t columns = 0;
   };
 
-  SpreadBox spreadWallpaperBox(SpreadBox output, SpreadBox usable, std::span<const SpreadBox> windows, double progress);
+  SpreadBox spreadWallpaperBox(SpreadBox output, SpreadBox usable, std::span<const SpreadBox> windows);
 
   SpreadBox spreadOrigin(SpreadBox window, SpreadBox output, double workspaceDelta, bool horizontal);
   SpreadBox spreadFit(SpreadBox window, SpreadBox cell);
-  SpreadBox spreadInterpolate(SpreadBox origin, SpreadBox target, double progress);
   SpreadLayout spreadLayout(SpreadBox usable, std::span<const SpreadBox> origins);
 
   // Distribute windows to their owner output, or gather them onto the invoking output.
@@ -47,6 +46,8 @@ namespace umbriel {
     std::vector<SpreadStripTile> tiles;
     SpreadBox remaining;
   };
-  SpreadStrip spreadStrip(SpreadBox usable, double aspect, size_t count, bool horizontal);
+  // `stripScale` multiplies the built-in miniature size. Miniatures shrink to fit every workspace and grow only while
+  // the strip stays within half of `usable`.
+  SpreadStrip spreadStrip(SpreadBox usable, double aspect, size_t count, bool horizontal, double stripScale = 1.0);
 
 } // namespace umbriel

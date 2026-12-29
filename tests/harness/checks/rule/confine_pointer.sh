@@ -194,11 +194,18 @@ match.title = "^confined$"
 confine_pointer = false
 CONFIG
 "$UMBRIEL" msg config-reload > /dev/null
-# A native lock may activate independently of keyboard focus once the rule is disabled.
+# A native lock still waits for its window's keyboard focus after the rule is disabled.
 locked=$(events "$LOG" pointer-locked)
 control l
+[[ $(events "$LOG" pointer-locked) -eq $locked ]] \
+  || { echo 'a native lock activated while another window held the keyboard'; exit 1; }
+"$UMBRIEL" msg window-focus "$game" > /dev/null
 await_events "$LOG" pointer-locked "$((locked + 1))"
-assert_focus "$other"
+assert_focus "$game"
+# Moving the keyboard away releases it while the pointer stays on the game.
+unlocked=$(events "$LOG" pointer-unlocked)
+"$UMBRIEL" msg window-focus "$other" > /dev/null
+await_events "$LOG" pointer-unlocked "$((unlocked + 1))"
 control u
 # Without the rule, keyboard focus is an ordinary sloppy choice: motion within the game keeps it elsewhere.
 "$UMBRIEL" msg window-focus "$game" > /dev/null

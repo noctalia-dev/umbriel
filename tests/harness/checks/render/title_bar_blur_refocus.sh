@@ -3,8 +3,13 @@
 set -euo pipefail
 source "$UMBRIEL_HARNESS_LIB"
 
+# A client can answer a resize after the clock advanced, which starts another animation on the frozen clock.
 settle_frame() {
   "$UMBRIEL" clock-advance 2000
+  for _ in $(seq 20); do
+    "$UMBRIEL" settle >/dev/null 2>&1 && return
+    "$UMBRIEL" clock-advance 2000
+  done
   "$UMBRIEL" settle >/dev/null
 }
 

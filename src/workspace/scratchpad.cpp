@@ -8,6 +8,7 @@
 #include "output/output.h"
 #include "overview/overview.h"
 #include "scene/effect_registry.h"
+#include "scene/update_batch.h"
 #include "server/server.h"
 #include "view/size_hints.h"
 #include "view/view.h"
@@ -387,7 +388,7 @@ namespace umbriel {
         }
       }
     } else if (group != nullptr && scratchpad.workspace->group() != group) {
-      scratchpad.workspace->transferTo(*group);
+      scratchpad.workspace->transferTo(*group, scratchpad.workspace->index());
     } else if (group == nullptr && scratchpad.workspace != nullptr) {
       // shortcut: parking drops a tiled pad's arrangement; members rejoin in entry order. Upgrade with
       // Layout::captureState if users lose layouts on monitor loss.
@@ -601,7 +602,7 @@ namespace umbriel {
     // A focused window that ends up off screen gives up focus: its scratchpad may be hidden, or may show another
     // window on its own.
     if (admission == Admission::Interactive || (wasActivated && !presents(*scratchpad, view))) {
-      m_server->refocus(sourceOutput);
+      m_server->focus().refocus(sourceOutput);
     }
     return true;
   }
@@ -850,11 +851,11 @@ namespace umbriel {
       box.x = std::clamp(newX, targetArea.x, targetArea.x + std::max(0, targetArea.width - box.width));
       box.y = std::clamp(newY, targetArea.y, targetArea.y + std::max(0, targetArea.height - box.height));
     };
-    if (view->m_hasMaximizeRestoreBox) {
-      remap(view->m_maximizeRestoreBox);
+    if (view->m_maximizeRestoreBox) {
+      remap(*view->m_maximizeRestoreBox);
     }
-    if (view->m_hasFullscreenRestoreBox) {
-      remap(view->m_fullscreenRestoreBox);
+    if (view->m_fullscreenRestoreBox) {
+      remap(*view->m_fullscreenRestoreBox);
     }
 
     const bool managedSize = view->scheduledFullscreen()
@@ -967,10 +968,12 @@ namespace umbriel {
     // The fade follows every shown pad so a non-modal pad can still animate its windows; only a modal pad dims, and it
     // keeps dimming while its backdrop fades out.
     const float currentAlpha = backdropFade(output);
+    const auto blurStrength = static_cast<float>(config().animation.scratchpad.blurStrength);
 
     wlr_box box{};
     wlr_output_layout_get_box(m_server->outputLayout(), output->wlr(), &box);
 
+    const SceneUpdateBatch batch(m_server->scene());
     if (wlr_scene_rect* rect = dimRectFor(output)) {
       if (dim <= 0.0 || currentAlpha <= 0.001F) {
         wlr_scene_node_set_enabled(&rect->node, false);
@@ -996,26 +999,45 @@ namespace umbriel {
         wlr_scene_blur_set_size(blur, box.width, box.height);
         wlr_scene_blur_set_corner_radius(blur, 0);
         wlr_scene_blur_set_alpha(blur, std::clamp(currentAlpha, 0.0F, 1.0F));
+        // The fade moves alpha alone; strength stays independent of it.
+        wlr_scene_blur_set_strength(blur, blurStrength);
         wlr_scene_node_set_enabled(&blur->node, true);
       }
     }
   }
 
   void ScratchpadManager::updateStacking() {
-    const auto overFullscreen = [this](const auto& item) {
-      const auto& [name, scratchpad] = item;
-      if (scratchpad.output == nullptr) {
-        return false;
+    bool anyOverFullscreen = false;
+    for (const auto& output : m_server->outputs()) {
+      const bool fading = animatesOn(output.get());
+      bool topLayerOverScratchpad = false;
+      for (const auto& [name, scratchpad] : m_scratchpads) {
+        if (scratchpad.output != output.get()) {
+          continue;
+        }
+        // A pad fading out stays lifted until it is gone, so it does not drop under the fullscreen window.
+        if (!scratchpad.visible && !fading) {
+          continue;
+        }
+        const auto fullscreenMember = [&](bool presentedOnly) {
+          return std::ranges::any_of(m_entries, [&](const Entry& entry) {
+            return entry.scratchpad == name
+                && entry.view != nullptr
+                && (entry.view->scheduledFullscreen() || entry.view->currentFullscreen())
+                && (!presentedOnly || presents(scratchpad, entry.view));
+          });
+        };
+        const bool holdsFullscreen = fullscreenMember(false);
+        if (output->fullscreenAboveTopLayer() || holdsFullscreen) {
+          anyOverFullscreen = true;
+        }
+        if (scratchpad.visible && output->fullscreenAboveTopLayer() && !fullscreenMember(true)) {
+          topLayerOverScratchpad = true;
+        }
       }
-      // A pad fading out stays lifted until it is gone, so it does not drop under the fullscreen window.
-      return (scratchpad.visible || animatesOn(scratchpad.output))
-          && (scratchpad.output->fullscreenAboveTopLayer() || std::ranges::any_of(m_entries, [&](const Entry& entry) {
-                return entry.scratchpad == name
-                    && entry.view != nullptr
-                    && (entry.view->scheduledFullscreen() || entry.view->currentFullscreen());
-              }));
-    };
-    m_server->sceneRoots().placeScratchpads(std::ranges::any_of(m_scratchpads, overFullscreen));
+      output->setTopLayerAboveScratchpad(topLayerOverScratchpad);
+    }
+    m_server->sceneRoots().placeScratchpads(anyOverFullscreen);
   }
 
   void ScratchpadManager::releaseOutput(Output* output) {
@@ -1122,7 +1144,7 @@ namespace umbriel {
       const bool onInvokingOutput = scratchpad->output == invokingOutput;
       setVisible(name, false);
       if (onInvokingOutput) {
-        m_server->refocus(invokingOutput);
+        m_server->focus().refocus(invokingOutput);
       }
       return true;
     }
@@ -1199,11 +1221,11 @@ namespace umbriel {
       if (!view->inputDelegate()->acceptsKeyboardFocus()) {
         return false;
       }
-      m_server->focusView(view, FocusReason::Refocus);
-    } else if (m_server->exclusiveKeyboardLayer() != nullptr) {
-      m_server->refocus();
+      m_server->focus().focusView(view, FocusReason::Refocus);
+    } else if (m_server->focus().exclusiveKeyboardLayer() != nullptr) {
+      m_server->focus().refocus();
     } else {
-      m_server->clearKeyboardFocus();
+      m_server->focus().clearKeyboardFocus();
     }
     return true;
   }
@@ -1341,7 +1363,7 @@ namespace umbriel {
     View* current = focused(name);
     const auto it = std::ranges::find(views, current);
     View* target = it == views.end() || std::next(it) == views.end() ? views.front() : *std::next(it);
-    m_server->focusView(target, FocusReason::Directional);
+    m_server->focus().focusView(target, FocusReason::Directional);
     return true;
   }
 
@@ -1388,7 +1410,7 @@ namespace umbriel {
       if (focus != nullptr ? nameFor(focus) == name : scratchpad->output == invokingOutput) {
         setVisible(name, false);
         scratchpad->hiddenByCycle = true;
-        m_server->refocus(scratchpad->output);
+        m_server->focus().refocus(scratchpad->output);
         return true;
       }
       // Shown without focus, here or on another output: bring it here as it is and focus its window.
@@ -1426,7 +1448,7 @@ namespace umbriel {
       scratchpad.solo = nullptr;
       return false;
     }
-    m_server->focusView(member);
+    m_server->focus().focusView(member);
     return true;
   }
 
@@ -1449,6 +1471,8 @@ namespace umbriel {
     }
     std::erase(m_hidingViews, view);
 
+    // A hidden pad leaves its windows transparent even after the fade ends (scratchpad/named).
+    view->cancelFadeAnimation();
     view->setInScratchpad(false);
     Output* restoreOutput = target != nullptr && target->attached() ? target->group()->output()
                                                                     : m_server->outputFromName(entry.returnOutput);
@@ -1586,7 +1610,7 @@ namespace umbriel {
       scratchpadOutput->updateHdr();
     }
     if (focus) {
-      m_server->focusView(view);
+      m_server->focus().focusView(view);
     }
     return true;
   }
@@ -1636,7 +1660,7 @@ namespace umbriel {
       const bool heldFocus = View::fromSurface(m_server->seat()->wlr()->keyboard_state.focused_surface) == view;
       setVisible(name, false);
       if (heldFocus) {
-        m_server->refocus(scratchpad->output);
+        m_server->focus().refocus(scratchpad->output);
       }
     }
   }
@@ -1738,7 +1762,7 @@ namespace umbriel {
       noteFocus(focused);
     }
     if (refocusNeeded) {
-      m_server->refocus();
+      m_server->focus().refocus();
     }
   }
 

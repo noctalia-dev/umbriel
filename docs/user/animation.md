@@ -47,6 +47,7 @@ enabled = true
 curve = "spring:1,800"
 dim = 0.8
 blur = false
+blur_strength = 1.0
 
 [animation.dialogs]
 enabled = true
@@ -83,10 +84,10 @@ Each event other than `windows_drag` also accepts `enabled`, `duration_ms`, and 
 | `[animation.windows_minimize]` | `scale`, and no `effect`                                            | Floating window minimizing and restoring                   |
 | `[animation.windows_move]`     | none                                                                | Position during moves, reflow, maximize, and restore       |
 | `[animation.windows_resize]`   | `physics`, and no `effect`                                          | Size during the same changes                               |
-| `[animation.windows_opacity]`  | none, and no `effect`                                               | Focus changes to window-rule opacity and backdrop blur     |
+| `[animation.windows_opacity]`  | none, and no `effect`                                               | Window opacity changes, and backdrop blur on focus changes |
 | `[animation.workspaces]`       | `style`                                                             | Workspace switching                                        |
 | `[animation.overview]`         | `workspace_curve`                                                   | Overview opening, closing, and filmstrip movement          |
-| `[animation.scratchpad]`       | `dim`, `blur`                                                       | Scratchpad show and hide, and its backdrop                 |
+| `[animation.scratchpad]`       | `dim`, `blur`, `blur_strength`                                      | Scratchpad show and hide, and its backdrop                 |
 | `[animation.dialogs]`          | `dim`, and no `effect`                                              | Shade over a window while a modal dialog is attached to it |
 | `[animation.border]`           | none                                                                | Focus-border color                                         |
 | `[animation.dim_unfocused]`    | `dim`                                                               | Unfocused window dimming                                   |
@@ -105,15 +106,15 @@ When a tiled window closes while `windows_out` is disabled, its last frame stays
 
 `animation.overview.workspace_curve` controls filmstrip movement after wheel, keyboard, and touchpad navigation. A released touchpad gesture keeps the speed the fingers had when its curve is a spring: `[animation.workspaces]` for the workspace switch, `[animation.overview]` for the overview and spread open and close, and `workspace_curve` for the filmstrip. Any other curve starts from rest.
 
-Scratchpad `dim` and `blur` remain active without a fade when animation is disabled. `dim` is the opacity of the black layer over the output behind a visible scratchpad; `blur` blurs it when `[appearance.blur]` is enabled.
+Scratchpad `dim` and `blur` remain active without a fade when animation is disabled. `dim` is the opacity of the black layer over the output behind a visible scratchpad; `blur` blurs it when `[appearance.blur]` is enabled, and `blur_strength` scales that blur from 0.0 (none) to 1.0 (the full `[appearance.blur]` strength).
 
 Dialogs `dim` works the same way: it is the opacity, 0.0 to 1.0 and `0.3` by default, of the black shade over a window while a modal dialog is attached to it (see [Dialogs](window-states.md#dialogs)). The shade fades in when the dialog attaches and out when it leaves, and stays without a fade when animation is disabled.
 
 ## Window opacity
 
-`[animation.windows_opacity]` fades between the opacity and window and title-bar blur defined by window rules when focus changes. It is enabled by default and uses the same default timing as `[animation.border]`: `curve = "spring:1,900"`, with a 250 ms fallback for duration-based curves. Explicit top-level `[animation] duration_ms` and `curve` values supply defaults just as they do for the other event tables. Each table can override them independently.
+`[animation.windows_opacity]` fades between the opacity and window and title-bar blur defined by window rules when focus changes, and fades opacity set by `window-set-opacity` and `window-modify-opacity`. It is enabled by default and uses the same default timing as `[animation.border]`: `curve = "spring:1,900"`, with a 250 ms fallback for duration-based curves. Explicit top-level `[animation] duration_ms` and `curve` values supply defaults just as they do for the other event tables. Each table can override them independently.
 
-Use `enabled = false` for immediate focus changes. With a non-spring curve, `duration_ms` sets the fade length. A spring derives its own duration. Refocusing during a fade starts from the current appearance. Border colors keep using `[animation.border]`; disabling that table does not disable opacity or blur fades. `[animation.dim_unfocused]` darkens unfocused windows independently of window rules; see [Unfocused dimming](#unfocused-dimming).
+Use `enabled = false` for immediate changes. With a non-spring curve, `duration_ms` sets the fade length. A spring derives its own duration. Refocusing during a fade starts from the current appearance. Border colors keep using `[animation.border]`; disabling that table does not disable opacity or blur fades. `[animation.dim_unfocused]` darkens unfocused windows independently of window rules; see [Unfocused dimming](#unfocused-dimming).
 
 ```toml
 [animation.windows_opacity]

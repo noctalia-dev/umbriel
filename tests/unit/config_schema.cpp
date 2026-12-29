@@ -298,6 +298,35 @@ UMBRIEL_TEST(outputSdrGamutSchemaListsCanonicalValuesAndDefault) {
   CHECK(found);
 }
 
+UMBRIEL_TEST(glassTitleBarSchemaExposesBooleanOption) {
+  const auto descriptions = umbriel::registry::describeConfig(umbriel::Config{});
+  bool found = false;
+  for (const auto& key : descriptions) {
+    if (key.path == "effects.preset.<name>.backdrop_input.include_title_bar") {
+      found = true;
+      CHECK_EQ(key.type, std::string_view("bool"));
+    }
+  }
+  CHECK(found);
+}
+
+UMBRIEL_TEST(materialPassSchemaExposesShaderPaths) {
+  const auto descriptions = umbriel::registry::describeConfig(umbriel::Config{});
+  bool passes = false;
+  bool shader = false;
+  for (const auto& key : descriptions) {
+    if (key.path == "effects.preset.<name>.passes") {
+      passes = true;
+      CHECK_EQ(key.type, std::string_view("array_of_tables"));
+    } else if (key.path == "effects.preset.<name>.passes[].shader") {
+      shader = true;
+      CHECK_EQ(key.type, std::string_view("string"));
+      CHECK_EQ(key.format, std::string_view("path"));
+    }
+  }
+  CHECK(passes && shader);
+}
+
 UMBRIEL_TEST(effectPoolSchemaReportsMembersPoliciesAndRequiredKind) {
   const auto descriptions = umbriel::registry::describeConfig(umbriel::Config{});
   bool kind = false;
@@ -306,7 +335,7 @@ UMBRIEL_TEST(effectPoolSchemaReportsMembersPoliciesAndRequiredKind) {
   for (const auto& key : descriptions) {
     if (key.path == "effects.pool.<name>.kind") {
       kind = true;
-      CHECK(key.values == std::vector<std::string_view>({"border", "window", "screen", "cursor"}));
+      CHECK(key.values == std::vector<std::string_view>({"border", "window", "backdrop", "screen", "cursor"}));
       CHECK(key.defaultValue.is_null());
     } else if (key.path == "effects.pool.<name>.choose") {
       choose = true;

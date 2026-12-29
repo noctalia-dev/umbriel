@@ -2,7 +2,7 @@
 # harness: outputs=1
 # Releasing an overview card mid-finger-pan settles the pan without moving focus and drops at the settled position.
 # Asserts: the strip pans with the drag held (>50 px, post-detach baseline), the drop lands under the stationary
-# pointer at the panned position (world space), and the dropped window keeps keyboard focus.
+# pointer at the panned position (world space), and the dropped window keeps keyboard focus through trailing deltas.
 set -euo pipefail
 
 source "$UMBRIEL_HARNESS_LIB"
@@ -60,7 +60,8 @@ press_y=$((180 + start_y / 2))
 # axis-stop; the drop must settle the navigation, not leave it armed.
 pointer_hold "$OUTPUT_W" "$OUTPUT_H" \
   move "$press_x" "$press_y" press "$BTN_LEFT" move $((press_x + 30)) "$press_y" \
-  -- axis horizontal 150 pause 200 mark panned hold release "$BTN_LEFT" axis-stop horizontal
+  -- axis horizontal 150 mark panned hold release "$BTN_LEFT" mark dropped hold \
+  axis horizontal -500 axis-stop horizontal mark tail hold axis horizontal -500 axis-stop horizontal
 
 before_x=$(window_x card-release-4 "$("$UMBRIEL" windows --json)")
 pointer_step panned
@@ -71,8 +72,7 @@ if (( after_x >= before_x - 50 )); then
   exit 1
 fi
 
-# The release runs the remaining steps (button release, then the axis-stop frame).
-pointer_release
+pointer_step dropped
 "$UMBRIEL" settle
 
 windows=$("$UMBRIEL" windows --json)
@@ -90,4 +90,23 @@ if (( world_drop_x < moved_x || world_drop_x >= moved_x + moved_w )); then
   exit 1
 fi
 
-echo "GREEN: releasing mid-pan settled the navigation (card-release-4 x $before_x -> $after_x), dropped under the pointer and kept focus"
+# A nonzero tail would focus the first column if interpreted as fresh navigation.
+dropped_id=$(jq -er '.[] | select(.focused) | .id' <<< "$windows")
+pointer_step tail
+"$UMBRIEL" settle
+after_tail=$("$UMBRIEL" windows --json)
+if [[ $(jq -er '.[] | select(.focused) | .id' <<< "$after_tail") != "$dropped_id" ]] ||
+  [[ $(window_x card-release-1 "$after_tail") != "$moved_x" ]]; then
+  echo "the trailing finger stream moved the drop or stole its focus: $after_tail"
+  exit 1
+fi
+
+# Identical input after axis-stop must work on that same device.
+pointer_release
+"$UMBRIEL" settle
+fresh=$("$UMBRIEL" windows --json)
+if [[ $(jq -er '.[] | select(.focused) | .id' <<< "$fresh") == "$dropped_id" ]]; then
+  echo "a fresh gesture after the drop failed to change column: $fresh"
+  exit 1
+fi
+echo "the drop kept focus through the finger tail and a fresh gesture moved it"

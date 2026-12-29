@@ -24,6 +24,10 @@ await_lines "$UMBRIEL_RUNTIME_DIR/background.log" 'ready$' 1
 "$UMBRIEL" settle > /dev/null
 assert_pixel 85 119 170 "background layer not shown before locking"
 
+readonly STATES="$UMBRIEL_RUNTIME_DIR/session-lock.jsonl"
+"$UMBRIEL" subscribe session_lock > "$STATES" &
+await_lines "$STATES" '.*"unlocked"' 1
+
 readonly FIRST_LOG="$UMBRIEL_RUNTIME_DIR/lock-first.log"
 mkfifo "$UMBRIEL_RUNTIME_DIR/lock-first-control"
 exec {first_fd}<> "$UMBRIEL_RUNTIME_DIR/lock-first-control"
@@ -48,4 +52,7 @@ echo unlock >&"$lock_fd"
 await_lines "$SECOND_LOG" 'unlocked$' 1
 "$UMBRIEL" settle > /dev/null
 assert_pixel 85 119 170 "the desktop did not return after the replacement client unlocked"
+await_lines "$STATES" '.*"unlocked"' 2
+jq -e -s 'map(.data | [.id, .state]) == [[0,"unlocked"],[1,"pending"],[1,"locked"],[1,"unlocked"]]' \
+  "$STATES" > /dev/null
 echo "a crashed lock client kept the session blank and a replacement client relocked and unlocked"

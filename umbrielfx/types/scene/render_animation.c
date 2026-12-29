@@ -5,6 +5,7 @@
 #include "types/scene/effects.h"
 #include "types/scene/output_effects.h"
 #include "types/scene/presentation.h"
+#include "types/scene/render_fx_nodes.h"
 #include "types/wlr_scene.h"
 #include "umbrielfx/render/pass.h"
 #include "umbrielfx/types/wlr_scene.h"
@@ -110,6 +111,13 @@ struct shadow_cached_capture {
   struct wlr_texture* texture;
 };
 
+// A shape-preserving border effect leaves the window its regular shadow, so a
+// shadow that is cast for another reason leaves out what the effect draws.
+static bool shadow_omits_border_effect(const struct scene_animation* animation) {
+  const struct fx_effect_shader* shader = animation->shaders[FX_SLOT_BORDER_EFFECT];
+  return shader != NULL && shader->shape_preserving;
+}
+
 static bool shadow_capture_reusable(
     const struct render_data* data, int shadow_index, struct wlr_scene_node* source, struct wlr_scene_node* outer_stop,
     int high, int low
@@ -142,6 +150,7 @@ static bool shadow_capture_reusable(
     }
     if (effect->in_place
         || effect->light != NULL
+        || shadow_omits_border_effect(effect)
         || effect->output_clip_enabled
         || (effect->isolation_group != NULL && pass->has_blur)) {
       return false;
@@ -241,6 +250,46 @@ init_capture_render_data(struct render_data* capture, const struct render_data* 
   pixman_region32_intersect_rect(&capture->damage, &capture->damage, 0, 0, box->width, box->height);
 }
 
+// Whether the shadow of `source` is cast from what the source draws, because an effect can change its shape.
+// Ancestor (workspace/overview) shaders already enclose both window and
+// shadow. Capture only the window's own effects, never those ancestors twice.
+// Closing snapshots follow their captured alpha even when the effect only
+// fades: the client may already have cleared its content before unmap.
+static bool
+shadow_is_cast(const struct scene_effects* effects, struct wlr_scene_node* source, const struct fx_renderer* renderer) {
+  struct scene_animation* effect;
+  wl_list_for_each(effect, &effects->animations, link) {
+    if (!node_belongs_to(effect->node, source)) {
+      continue;
+    }
+    for (unsigned i = 0; i < FX_ANIMATION_SLOTS; i++) {
+      const struct fx_effect_shader* shader = effect->shaders[i];
+      if (shader != NULL
+          && shader->renderer == renderer
+          && (i == FX_SLOT_WINDOWS_OUT || !shader->shape_preserving)
+          // A backdrop stays within the window's own shape.
+          && shader->kind != FX_EFFECT_BACKDROP) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+// Where a cast shadow falls relative to its source, in buffer pixels.
+static struct wlr_box cast_shadow_offset(const struct wlr_scene_shadow* node, const struct render_data* data) {
+  struct wlr_box origin = {.width = 1, .height = 1};
+  struct wlr_box offset = {
+      .x = node->blur_sigma - node->clipped_region.area.x + node->clip_outset,
+      .y = node->blur_sigma - node->clipped_region.area.y + node->clip_outset,
+      .width = 1,
+      .height = 1,
+  };
+  transform_output_box(&origin, data);
+  transform_output_box(&offset, data);
+  return (struct wlr_box){.x = offset.x - origin.x, .y = offset.y - origin.y};
+}
+
 static bool render_animation_shadow(
     struct render_list_entry* entry, int shadow_index, struct wlr_scene_node* outer_stop,
     const struct render_data* data, struct shadow_cached_capture* cached
@@ -252,30 +301,7 @@ static bool render_animation_shadow(
   struct fx_gles_render_pass* pass = fx_get_render_pass(data->render_pass);
   struct wlr_scene_node* source = shadow->source;
   struct wlr_scene_node* stop = source->parent != NULL ? &source->parent->node : NULL;
-  // Ancestor (workspace/overview) shaders already enclose both window and
-  // shadow. Capture only the window's own effects, never those ancestors twice.
-  // Closing snapshots follow their captured alpha even when the effect only
-  // fades: the client may already have cleared its content before unmap.
-  bool animated = false;
-  if (data->effects == NULL) {
-    return false;
-  }
-  struct scene_animation* effect;
-  wl_list_for_each(effect, &data->effects->animations, link) {
-    if (!node_belongs_to(effect->node, source)) {
-      continue;
-    }
-    for (unsigned i = 0; i < FX_ANIMATION_SLOTS && !animated; i++) {
-      const struct fx_effect_shader* shader = effect->shaders[i];
-      animated = shader != NULL
-          && shader->renderer == pass->buffer->renderer
-          && (i == FX_SLOT_WINDOWS_OUT || !shader->shape_preserving);
-    }
-    if (animated) {
-      break;
-    }
-  }
-  if (!animated) {
+  if (data->effects == NULL || !shadow_is_cast(data->effects, source, pass->buffer->renderer)) {
     return false;
   }
   int high = -1, low = 0;
@@ -314,17 +340,6 @@ static bool render_animation_shadow(
   if (wlr_box_empty(&caster_box)) {
     return true;
   }
-  if (!fx_render_pass_begin_animation_box(pass, &caster_box)) {
-    return false;
-  }
-  const bool reusable =
-      cached->texture == NULL && shadow_capture_reusable(data, shadow_index, source, outer_stop, high, low);
-  struct render_data capture;
-  init_capture_render_data(&capture, data, &caster_box);
-  capture.shadow_capture = true;
-  capture.suppress_sample = !reusable;
-  render_animated_range(data->entries, high, low, stop, &capture);
-  pixman_region32_fini(&capture.damage);
   pixman_region32_t clip;
   pixman_region32_init(&clip);
   pixman_region32_copy(&clip, &entry->node->visible);
@@ -335,19 +350,34 @@ static bool render_animation_shadow(
     scene_presentation_clip(entry->node, data, &clip);
   }
   pixman_region32_intersect(&clip, &clip, &data->damage);
-  struct wlr_box origin = {.width = 1, .height = 1};
-  struct wlr_box offset = {
-      .x = node->blur_sigma - node->clipped_region.area.x + node->clip_outset,
-      .y = node->blur_sigma - node->clipped_region.area.y + node->clip_outset,
-      .width = 1,
-      .height = 1,
-  };
-  transform_output_box(&origin, data);
-  transform_output_box(&offset, data);
+  // Nothing of the shadow is repainted, so its caster is not needed.
+  if (pixman_region32_empty(&clip)) {
+    pixman_region32_fini(&clip);
+    return true;
+  }
+  if (!fx_render_pass_begin_animation_box(pass, &caster_box)) {
+    pixman_region32_fini(&clip);
+    return false;
+  }
+  const bool reusable =
+      cached->texture == NULL && shadow_capture_reusable(data, shadow_index, source, outer_stop, high, low);
+  struct render_data capture;
+  init_capture_render_data(&capture, data, &caster_box);
+  // The blur reads the whole caster, and the damage need not cover the
+  // source: a kept border-effect result does not grow it.
+  pixman_region32_fini(&capture.damage);
+  pixman_region32_init_rect(&capture.damage, 0, 0, caster_box.width, caster_box.height);
+  capture.shadow_capture = true;
+  capture.suppress_sample = !reusable;
+  render_animated_range(data->entries, high, low, stop, &capture);
+  pixman_region32_fini(&capture.damage);
+  const struct wlr_box offset = cast_shadow_offset(node, data);
+  const struct clipped_fregion outline =
+      shadow_clip_shape(node, data, entry->x - data->logical.x, entry->y - data->logical.y, data->transform);
   struct wlr_texture* reused = NULL;
   bool rendered = fx_render_pass_end_animation_shadow(
-      pass, node->blur_sigma * data->scale, offset.x - origin.x, offset.y - origin.y, shadow->color, &clip,
-      reusable ? &reused : NULL
+      pass, node->blur_sigma * data->scale, offset.x, offset.y, shadow->color, &outline,
+      node->clip_outset * data->scale, &clip, reusable ? &reused : NULL
   );
   if (rendered && reused != NULL) {
     cached->node = source;
@@ -399,6 +429,219 @@ static bool scene_border_geometry(
   geometry->radius[2] = border->clipped_region.corners.bottom_right * data->scale;
   geometry->radius[3] = border->clipped_region.corners.bottom_left * data->scale;
   return true;
+}
+
+// Whether a border slot's composite on this pass emits light.
+static bool border_effect_emits_light(const struct scene_animation* animation, const struct render_data* data) {
+  return animation->light != NULL
+      && animation->light->rect->node.enabled
+      && !data->shadow_capture
+      && (!data->effect_capture || data->capture_exclusion)
+      && data->backdrop_group == NULL;
+}
+
+static struct fx_effect_light_cache*
+border_effect_light_cache(const struct scene_animation* animation, const struct render_data* data) {
+  return data->effect_capture ? animation->light->capture_cache : animation->light->cache;
+}
+
+// Sets `light` to the cache a border-effect composite on this pass emits
+// into, or NULL when it emits none. False when it would emit without a cache,
+// so no result can be kept.
+static bool border_effect_light(
+    const struct scene_animation* animation, const struct render_data* data, struct fx_effect_light_cache** light
+) {
+  *light = border_effect_emits_light(animation, data) ? border_effect_light_cache(animation, data) : NULL;
+  return *light != NULL || !border_effect_emits_light(animation, data);
+}
+
+// A border or rect, or a tree of them without effects of their own: what it
+// draws changes only through updates of these nodes.
+static bool kept_effect_subtree(struct wlr_scene_node* node) {
+  if (node->type == WLR_SCENE_NODE_BORDER || node->type == WLR_SCENE_NODE_RECT) {
+    return true;
+  }
+  if (node->type != WLR_SCENE_NODE_TREE) {
+    return false;
+  }
+  struct wlr_scene_node* child;
+  wl_list_for_each(child, &wlr_scene_tree_from_node(node)->children, link) {
+    if (child->enabled
+        && ((child->type != WLR_SCENE_NODE_BORDER && child->type != WLR_SCENE_NODE_RECT)
+            || scene_animation_get(child) != NULL)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// Fills `key` when the node's border-effect result may be kept between
+// frames: the border effect is its only slot, the program is cacheable, the
+// subtree changes only through node updates, and the composite draws into this
+// output with the slot's own history, or into a shadow caster's capture. The
+// key's boxes are in output buffer coordinates; `box` receives the composite
+// box in this pass's coordinates.
+// Pinned by effects-kept-border-effect.
+static bool border_effect_cache_key(
+    struct scene_animation* animation, const struct render_data* data, struct fx_effect_cache_key* key,
+    struct wlr_box* box
+) {
+  struct fx_effect_shader* shader = animation->shaders[FX_SLOT_BORDER_EFFECT];
+  if (!animation->persistent
+      || shader == NULL
+      || &shader->renderer->wlr_renderer != data->output->output->renderer
+      || !fx_effect_shader_cacheable(shader)
+      || animation->isolation_group != NULL
+      || data->backdrop_group != NULL
+      || data->workspace_group != NULL
+      || data->full_capture
+      || (!data->shadow_capture && (data->capture_x != 0 || data->capture_y != 0))
+      || workspace_repeated(animation->node, data)) {
+    return false;
+  }
+  for (unsigned slot = 0; slot < FX_ANIMATION_SLOTS; slot++) {
+    if (slot != FX_SLOT_BORDER_EFFECT && animation->shaders[slot] != NULL) {
+      return false;
+    }
+  }
+  int lx, ly;
+  if (!kept_effect_subtree(animation->node) || !wlr_scene_node_coords(animation->node, &lx, &ly)) {
+    return false;
+  }
+  pixman_region32_t bounds;
+  pixman_region32_init(&bounds);
+  scene_node_bounds(animation->node, lx, ly, &bounds);
+  if (pixman_region32_empty(&bounds)) {
+    pixman_region32_fini(&bounds);
+    return false;
+  }
+  const pixman_box32_t* extents = pixman_region32_extents(&bounds);
+  *key = (struct fx_effect_cache_key){
+      .serial = animation->content_serial,
+      .shader = shader,
+      .logical_box =
+          {
+              .x = extents->x1 - data->logical.x,
+              .y = extents->y1 - data->logical.y,
+              .width = extents->x2 - extents->x1,
+              .height = extents->y2 - extents->y1,
+          },
+      .scale = data->scale,
+      .transform = data->transform,
+      .expand = animation_expand(animation),
+  };
+  pixman_region32_fini(&bounds);
+  // A shadow caster's capture is the output's buffer translated.
+  struct render_data output_data = *data;
+  output_data.capture_x = 0;
+  output_data.capture_y = 0;
+  key->box = key->logical_box;
+  transform_output_box(&key->box, &output_data);
+  key->has_geometry = fx_effect_shader_kind(shader) == FX_EFFECT_BORDER
+      && scene_border_geometry(animation->node, lx, ly, &output_data, &key->box, &key->geometry);
+  *box = key->box;
+  box->x += data->capture_x;
+  box->y += data->capture_y;
+  return true;
+}
+
+// The capture depth at which a border-effect composite may draw a kept
+// result: straight into the output, or into a shadow caster opened there.
+static unsigned kept_border_effect_depth(const struct render_data* data) { return data->shadow_capture ? 1 : 0; }
+
+// Whether the history entry of this output and role holds a result committed
+// for `key`, in this pass's format and color handling when there is a pass.
+static bool border_effect_result_matches(
+    struct scene_animation* animation, const struct render_data* data, const struct fx_effect_cache_key* key
+) {
+  struct fx_effect_light_cache* light;
+  if (!border_effect_light(animation, data, &light)) {
+    return false;
+  }
+  const struct fx_gles_render_pass* pass = data->render_pass != NULL ? fx_get_render_pass(data->render_pass) : NULL;
+  return fx_effect_cache_matches(
+      &animation->histories[FX_SLOT_BORDER_EFFECT], data->output->output,
+      animation->shaders[FX_SLOT_BORDER_EFFECT]->renderer, data->effect_capture ? 1 : 0, key, light, pass
+  );
+}
+
+// Whether this frame draws the node's border effect straight into the output
+// from its kept result: the slot is cacheable here, and the last result
+// committed on this output and role was drawn from the inputs the key holds
+// now. Damage expansion asks this with the same answer drawing gets, so a
+// result kept for one is kept for the other; with a pass it also compares the
+// result's format.
+static bool border_effect_kept(struct scene_animation* animation, const struct render_data* data) {
+  struct fx_effect_cache_key key;
+  struct wlr_box box;
+  const struct fx_gles_render_pass* pass = data->render_pass != NULL ? fx_get_render_pass(data->render_pass) : NULL;
+  return (pass == NULL || pass->animation_depth == kept_border_effect_depth(data))
+      && border_effect_cache_key(animation, data, &key, &box)
+      && border_effect_result_matches(animation, data, &key);
+}
+
+// Draws the kept result over `box` where this frame's damage reaches it,
+// clipped like the composite it replaces. False when drawing failed.
+static bool draw_kept_border_effect(
+    struct scene_animation* animation, const struct render_data* data, const struct fx_effect_cache_key* key,
+    const struct wlr_box* box, const pixman_region32_t* ancestor_clip, const struct wlr_box* output_box
+) {
+  struct fx_effect_light_cache* light;
+  if (!border_effect_light(animation, data, &light)) {
+    return false;
+  }
+  pixman_region32_t clip;
+  pixman_region32_init(&clip);
+  pixman_region32_copy(&clip, &data->damage);
+  if (ancestor_clip != NULL) {
+    pixman_region32_intersect(&clip, &clip, ancestor_clip);
+  }
+  if (output_box != NULL) {
+    pixman_region32_intersect_rect(&clip, &clip, output_box->x, output_box->y, output_box->width, output_box->height);
+  }
+  const struct fx_effect_composite composite = {
+      .shader = animation->shaders[FX_SLOT_BORDER_EFFECT],
+      .parameters = &animation->parameters[FX_SLOT_BORDER_EFFECT],
+      .box = *box,
+      .logical_box = key->logical_box,
+      .transform = data->transform,
+      .expand = key->expand,
+      .output_clip = &clip,
+      .history = &animation->histories[FX_SLOT_BORDER_EFFECT],
+      .output = data->output->output,
+      .light = light,
+      .role = data->effect_capture ? 1 : 0,
+      .cache = key,
+  };
+  const bool drawn = fx_render_pass_draw_effect_cache(fx_get_render_pass(data->render_pass), &composite);
+  pixman_region32_fini(&clip);
+  return drawn;
+}
+
+// Whether `clip` covers every pixel of the composite over `box` that a later
+// frame may draw from a kept result: the drawn box within the target, the
+// ancestor clip, and the animation's output clip.
+static bool kept_result_complete(
+    const struct render_data* data, const struct fx_effect_cache_key* key, const struct wlr_box* box,
+    const pixman_region32_t* clip, const pixman_region32_t* ancestor_clip, const struct wlr_box* output_box
+) {
+  struct fx_gles_render_pass* pass = fx_get_render_pass(data->render_pass);
+  struct wlr_box drawn = fx_effect_composite_drawn_box(box, &key->logical_box, key->expand);
+  pixman_region32_t missing;
+  pixman_region32_init_rect(&missing, drawn.x, drawn.y, drawn.width, drawn.height);
+  pixman_region32_intersect_rect(&missing, &missing, 0, 0, pass->buffer->buffer->width, pass->buffer->buffer->height);
+  if (ancestor_clip != NULL) {
+    pixman_region32_intersect(&missing, &missing, ancestor_clip);
+  }
+  if (output_box != NULL) {
+    pixman_region32_intersect_rect(
+        &missing, &missing, output_box->x, output_box->y, output_box->width, output_box->height
+    );
+  }
+  pixman_region32_subtract(&missing, &missing, clip);
+  const bool complete = pixman_region32_empty(&missing);
+  pixman_region32_fini(&missing);
+  return complete;
 }
 
 // The in-place mask's corner radii: a rect's or buffer's own, or a tree's
@@ -567,6 +810,8 @@ static bool persistent_effect_damaged(
   return damaged;
 }
 
+static void scene_output_damage_box_quiet(struct wlr_scene_output* scene_output, const struct wlr_box* box);
+
 void render_animated_range(
     struct render_list_entry* entries, int high, int low, struct wlr_scene_node* stop, const struct render_data* data
 ) {
@@ -663,6 +908,34 @@ void render_animated_range(
     // A persistent slot this frame's damage misses would composite nothing and blank its history.
     const bool persistent_damaged =
         animation->persistent && persistent_effect_damaged(animation, data, has_clip ? &ancestor_clip : NULL);
+    // Unchanged inputs reproduce the last result, so draw it where the damage reaches instead of capturing.
+    struct fx_effect_cache_key cache_key;
+    struct wlr_box cache_box;
+    const bool omit_border_effect = data->shadow_capture && shadow_omits_border_effect(animation);
+    bool keep_result = persistent_damaged
+        && !omit_border_effect
+        && pass->animation_depth == kept_border_effect_depth(data)
+        && border_effect_cache_key(animation, data, &cache_key, &cache_box);
+    const bool kept = keep_result && border_effect_result_matches(animation, data, &cache_key);
+    if (kept) {
+      if (draw_kept_border_effect(
+              animation, data, &cache_key, &cache_box, has_clip ? &ancestor_clip : NULL,
+              has_animation_clip ? &output_box : NULL
+          )) {
+        pixman_region32_fini(&bounds);
+        pixman_region32_fini(&ancestor_clip);
+        i = end - 1;
+        continue;
+      }
+      // Damage expansion took the result as kept, so this capture holds only
+      // the damage: keep nothing from it, and repaint the whole box next frame.
+      keep_result = false;
+      struct wlr_box effect_box;
+      if (!data->shadow_capture && animation_effect_box(animation, data, &effect_box)) {
+        scene_output_damage_box_quiet(data->output, &effect_box);
+        wlr_output_schedule_frame(data->output->output);
+      }
+    }
     bool isolated = false;
     if (animation->isolation_group != NULL
         && data->backdrop_group == NULL
@@ -685,8 +958,35 @@ void render_animated_range(
     const int expand = animation_expand(animation);
     struct wlr_box anim_box = {0};
     if (!pixman_region32_empty(&bounds)) {
-      const struct wlr_box drawn_box = region_to_buffer_box(&bounds, expand, data);
+      // Reserve scene support around nested glass without changing the shader's
+      // logical box or final ink. animation_backdrop can then sample the parent
+      // scene through movement, resize and overview captures.
+      int support = 0, grid = 1;
+      struct scene_animation* child;
+      wl_list_for_each(child, &data->effects->animations, link) {
+        if (node_belongs_to(child->node, animation->node)) {
+          const int margin = fx_effect_shader_backdrop_support(child->shaders[FX_SLOT_WINDOW], 1.0F);
+          if (margin > support) {
+            support = margin;
+          }
+          const struct fx_effect_shader* glass = child->shaders[FX_SLOT_WINDOW];
+          if (glass != NULL && glass->kind == FX_EFFECT_BACKDROP && glass->backdrop_radius > 0) {
+            grid = MAX(grid, 1 << glass->backdrop_passes);
+          }
+        }
+      }
+      const struct wlr_box drawn_box = region_to_buffer_box(&bounds, expand + support, data);
       anim_box = animation_capture_box(data, animation, drawn_box, false);
+      if (support > 0 && !wlr_box_empty(&anim_box)) {
+        // Keep the native pyramid on the parent's texel grid: a moving capture
+        // origin must not change the phase of the downsampled blur.
+        const int right = MIN(pass->buffer->buffer->width, (anim_box.x + anim_box.width + grid - 1) / grid * grid);
+        const int bottom = MIN(pass->buffer->buffer->height, (anim_box.y + anim_box.height + grid - 1) / grid * grid);
+        anim_box.x = anim_box.x / grid * grid;
+        anim_box.y = anim_box.y / grid * grid;
+        anim_box.width = right - anim_box.x;
+        anim_box.height = bottom - anim_box.y;
+      }
     }
     bool captured[FX_ANIMATION_SLOTS] = {0};
     bool captured_any = false;
@@ -700,6 +1000,7 @@ void render_animated_range(
           )
           && shader->renderer == pass->buffer->renderer
           && !fx_slot_in_place(slot)
+          && !(omit_border_effect && slot == FX_SLOT_BORDER_EFFECT)
           && (persistent_damaged || !fx_slot_persistent(slot))) {
         if (!captured_any) {
           if (!wlr_box_empty(&anim_box)) {
@@ -808,15 +1109,19 @@ void render_animated_range(
             .update_history =
                 !data->shadow_capture && data->backdrop_group == NULL && !workspace_repeated(animation->node, data),
             .geometry = has_geometry ? &geometry : NULL,
-            .light = slot == FX_SLOT_BORDER_EFFECT
-                    && animation->light != NULL
-                    && animation->light->rect->node.enabled
-                    && !data->shadow_capture
-                    && (!data->effect_capture || data->capture_exclusion)
-                    && data->backdrop_group == NULL
-                ? (data->effect_capture ? animation->light->capture_cache : animation->light->cache)
+            .light = slot == FX_SLOT_BORDER_EFFECT && border_effect_emits_light(animation, data)
+                ? border_effect_light_cache(animation, data)
                 : NULL,
             .role = data->effect_capture ? 1 : 0,
+            .cache = slot == FX_SLOT_BORDER_EFFECT && keep_result ? &cache_key : NULL,
+            .cache_complete = slot == FX_SLOT_BORDER_EFFECT
+                && keep_result
+                && outer
+                && !data->shadow_capture
+                && kept_result_complete(
+                                  data, &cache_key, &cache_box, slot_clip, has_clip ? &ancestor_clip : NULL,
+                                  has_animation_clip ? &output_box : NULL
+                ),
         };
         fx_render_pass_end_effect(pass, &composite);
       }
@@ -881,6 +1186,13 @@ bool animation_effect_box(struct scene_animation* animation, const struct render
     return false;
   }
   const int expand = animation_expand(animation);
+  const pixman_box32_t* node_extents = pixman_region32_extents(&bounds);
+  struct wlr_box logical_box = {
+      .x = node_extents->x1 - data->logical.x,
+      .y = node_extents->y1 - data->logical.y,
+      .width = node_extents->x2 - node_extents->x1,
+      .height = node_extents->y2 - node_extents->y1,
+  };
   wlr_region_expand(&bounds, &bounds, expand);
   int rx, ry;
   // The light is drawn from this box's result, so damage over either covers both.
@@ -896,7 +1208,30 @@ bool animation_effect_box(struct scene_animation* animation, const struct render
       .height = extents->y2 - extents->y1,
   };
   pixman_region32_fini(&bounds);
-  return effect_buffer_box(box, data);
+  // Composites grow the node's buffer box by the rounded-up expand, which at a
+  // fractional scale can reach a pixel past the scaled logical margin.
+  struct wlr_box node_box = logical_box;
+  transform_output_box(&node_box, data);
+  const struct wlr_box drawn = fx_effect_composite_drawn_box(&node_box, &logical_box, expand);
+  if (!effect_buffer_box(box, data)) {
+    *box = (struct wlr_box){0};
+  }
+  struct wlr_box buffer_box = {.width = data->trans_width, .height = data->trans_height};
+  if (data->transform & WL_OUTPUT_TRANSFORM_90) {
+    buffer_box.width = data->trans_height;
+    buffer_box.height = data->trans_width;
+  }
+  struct wlr_box drawn_box;
+  if (wlr_box_intersection(&drawn_box, &drawn, &buffer_box)) {
+    *box = wlr_box_empty(box) ? drawn_box : box_union(*box, drawn_box);
+  }
+  return !wlr_box_empty(box);
+}
+
+// Whether `damage` touches `box` without covering it.
+static bool damage_reaches_box(pixman_region32_t* damage, const struct wlr_box* box) {
+  pixman_box32_t rect = {.x1 = box->x, .y1 = box->y, .x2 = box->x + box->width, .y2 = box->y + box->height};
+  return pixman_region32_contains_rectangle(damage, &rect) == PIXMAN_REGION_PART;
 }
 
 // Adds `box` to `damage` when the region touches it without covering it.
@@ -904,8 +1239,7 @@ bool animation_effect_box(struct scene_animation* animation, const struct render
 static bool damage_grow_to_box(
     struct wlr_scene_output* scene_output, pixman_region32_t* damage, const struct wlr_box* box, bool commit
 ) {
-  pixman_box32_t rect = {.x1 = box->x, .y1 = box->y, .x2 = box->x + box->width, .y2 = box->y + box->height};
-  if (pixman_region32_contains_rectangle(damage, &rect) != PIXMAN_REGION_PART) {
+  if (!damage_reaches_box(damage, box)) {
     return false; // untouched, or already covered
   }
   pixman_region32_union_rect(damage, damage, box->x, box->y, box->width, box->height);
@@ -913,6 +1247,68 @@ static bool damage_grow_to_box(
     scene_output_damage_box_quiet(scene_output, box);
   }
   return true;
+}
+
+// A cast shadow follows what its source draws, so damage to the source also changes the shadow it casts: the
+// damage at the shadow's offset, as far as the blur spreads it. `damage` is the output's commit damage.
+static bool damage_cast_shadows(
+    struct wlr_scene_output* scene_output, const struct scene_effects* effects, const struct render_data* data,
+    pixman_region32_t* damage
+) {
+  const struct fx_renderer* renderer = fx_get_renderer(scene_output->output->renderer);
+  pixman_region32_t cast;
+  pixman_region32_init(&cast);
+  for (int i = 0; i < data->entry_count; i++) {
+    struct wlr_scene_node* node = data->entries[i].node;
+    const struct animation_shadow* shadow = node->type == WLR_SCENE_NODE_SHADOW ? animation_shadow_get(node) : NULL;
+    int x, y;
+    if (shadow == NULL
+        || shadow->source == NULL
+        || shadow->source_serial <= scene_output->cast_shadow_clock
+        || !wlr_scene_node_coords(shadow->source, &x, &y)
+        || !shadow_is_cast(effects, shadow->source, renderer)) {
+      continue;
+    }
+    pixman_region32_t region;
+    pixman_region32_init(&region);
+    scene_node_bounds(shadow->source, x, y, &region);
+    // The box the shadow was laid out for: content that was just hidden is no longer in the bounds.
+    const struct wlr_scene_shadow* cast_node = shadow->shadow;
+    const struct wlr_box hole = cast_node->clipped_region.area;
+    pixman_region32_union_rect(
+        &region, &region, data->entries[i].x + hole.x - cast_node->clip_outset,
+        data->entries[i].y + hole.y - cast_node->clip_outset, cast_node->width - 2 * (int)cast_node->blur_sigma,
+        cast_node->height - 2 * (int)cast_node->blur_sigma
+    );
+    const struct wlr_box source = region_to_buffer_box(&region, scene_node_drawn_expand(shadow->source), data);
+    pixman_region32_intersect_rect(&region, damage, source.x, source.y, source.width, source.height);
+    if (pixman_region32_not_empty(&region)) {
+      const struct wlr_box offset = cast_shadow_offset(cast_node, data);
+      const float softness = cast_node->blur_sigma * data->scale;
+      pixman_region32_translate(&region, offset.x, offset.y);
+      // The blur's own reach, and the texel its reduced intermediate interpolates across.
+      wlr_region_expand(&region, &region, (int)ceilf(softness + fmaxf(1.0F, softness / 8.0F)) + 1);
+      pixman_region32_t visible;
+      pixman_region32_init(&visible);
+      pixman_region32_copy(&visible, &node->visible);
+      pixman_region32_translate(&visible, -data->logical.x, -data->logical.y);
+      logical_to_buffer_coords(&visible, data, true);
+      pixman_region32_intersect(&region, &region, &visible);
+      pixman_region32_fini(&visible);
+      pixman_region32_union(&cast, &cast, &region);
+    }
+    pixman_region32_fini(&region);
+  }
+  scene_output->cast_shadow_clock = scene_output->scene->cast_shadow_clock;
+  pixman_region32_intersect_rect(&cast, &cast, 0, 0, scene_output->output->width, scene_output->output->height);
+  pixman_region32_subtract(&cast, &cast, damage);
+  const bool grew = pixman_region32_not_empty(&cast);
+  if (grew) {
+    pixman_region32_union(damage, damage, &cast);
+    wlr_damage_ring_add(&scene_output->damage_ring, &cast);
+  }
+  pixman_region32_fini(&cast);
+  return grew;
 }
 
 // Grows `damage` to cover every persistent effect box and output effect box
@@ -940,6 +1336,8 @@ bool expand_damage_to_effects(
   }
   bool grew_any = false;
   bool grew;
+  // Once per commit: a shadow's own damage doesn't change its source, and the ring carries it to later buffers.
+  bool shadows = commit && box_effects;
   do {
     grew = false;
     if (box_effects) {
@@ -947,7 +1345,23 @@ bool expand_damage_to_effects(
       wl_list_for_each(animation, &effects->animations, link) {
         struct wlr_box box;
         if (animation->full_damage_box && animation_effect_box(animation, data, &box)) {
-          grew |= damage_grow_to_box(scene_output, damage, &box, commit);
+          const int support = fx_effect_shader_backdrop_support(animation->shaders[FX_SLOT_WINDOW], data->scale);
+          box.x -= support;
+          box.y -= support;
+          box.width += 2 * support;
+          box.height += 2 * support;
+          const bool rotated = data->transform & WL_OUTPUT_TRANSFORM_90;
+          const struct wlr_box buffer_box = {
+              .width = rotated ? data->trans_height : data->trans_width,
+              .height = rotated ? data->trans_width : data->trans_height,
+          };
+          // Test damage against the sampling support too. A kept border result
+          // reads no input, so it still repaints only the damage it receives.
+          if (wlr_box_intersection(&box, &box, &buffer_box)
+              && damage_reaches_box(damage, &box)
+              && !border_effect_kept(animation, data)) {
+            grew |= damage_grow_to_box(scene_output, damage, &box, commit);
+          }
         }
       }
     }
@@ -956,6 +1370,10 @@ bool expand_damage_to_effects(
     }
     if (!wlr_box_empty(&cursor_box)) {
       grew |= damage_grow_to_box(scene_output, damage, &cursor_box, commit);
+    }
+    if (!grew && shadows) {
+      shadows = false;
+      grew = damage_cast_shadows(scene_output, effects, data, damage);
     }
     grew_any |= grew;
   } while (grew);

@@ -114,7 +114,9 @@ namespace umbriel {
     // Read the rule before changing activation: a match.is_focused rule stops matching as soon as focus moves.
     const bool leavingConfinement = previous != nullptr && previous != seatTarget && previous->confinePointer();
     m_server.registry().promote(view);
-    view->setUrgent(false);
+    view->acknowledgeAttention();
+    // An attached X11 utility takes the seat in its owner's place and carries its own request.
+    seatTarget->acknowledgeAttention();
 
     if (reason == FocusReason::XdgActivation || reason == FocusReason::ForeignActivation) {
       view->applyDeferredUnfullscreen();
@@ -334,6 +336,10 @@ namespace umbriel {
     if (focused == nullptr || focused->output() != output || focused->acceptsKeyboard()) {
       return;
     }
+    if (ScratchpadManager* pad = m_server.scratchpadManager();
+        pad != nullptr && pad->modalOn(output) && pad->focusOn(output)) {
+      return;
+    }
     Workspace* workspace = output->workspaceGroup() != nullptr ? output->workspaceGroup()->active() : nullptr;
     View* target = workspace != nullptr ? workspace->focusedView() : nullptr;
     if (target != nullptr
@@ -400,7 +406,7 @@ namespace umbriel {
     if (LayerSurface* layer = LayerSurface::fromSurface(focusedSurface);
         layer != nullptr && layer->acceptsKeyboard() && outputIsUsable(layer->output())) {
       // Preserve an on-demand layer and any popup grab it currently owns.
-      m_server.deactivateViews(nullptr);
+      deactivateViews(nullptr);
       m_server.refreshOutputPolicies();
       return true;
     }
@@ -416,7 +422,7 @@ namespace umbriel {
       if (focusedSurface != nullptr && focusedSurface->mapped && LayerSurface::fromSurface(focusedSurface) == layer) {
         // Infrastructure changes must not replace this layer's popup with its
         // root surface. Explicit interactions still call focus() directly.
-        m_server.deactivateViews(nullptr);
+        deactivateViews(nullptr);
         m_server.refreshOutputPolicies();
         return;
       }

@@ -4,6 +4,7 @@
 #include "config/config.h"
 #include "core/log.h"
 #include "output/output.h"
+#include "scene/glass_shape.h"
 #include "server/server.h"
 #include "wlr.h"
 
@@ -15,6 +16,7 @@ extern "C" {
 
 namespace umbriel {
   namespace {
+    static_assert(kMaxMaterialPasses == FX_MATERIAL_MAX_PASSES);
     // Event loops here and in change.cpp end at Overview; the slot table must agree.
     static_assert(static_cast<unsigned>(AnimationEvent::Overview) + 1 == FX_ANIMATION_SLOTS);
     static_assert(static_cast<unsigned>(AnimationEvent::Window) == FX_SLOT_WINDOW);
@@ -72,10 +74,12 @@ vec4 animation(vec2 uv) {
     // Slide keeps per-buffer alpha: its opacity curve differs from the lifecycle progress.
     bool builtinFadeApplies(const Config::Animation& settings, AnimationEvent event) {
       return settings.enabled
-          && ((event == AnimationEvent::WindowsIn && settings.windowsIn.enabled && settings.windowsIn.style != "slide")
+          && ((event == AnimationEvent::WindowsIn
+               && settings.windowsIn.enabled
+               && settings.windowsIn.style != WindowAnimationStyle::Slide)
               || (event == AnimationEvent::WindowsOut
                   && settings.windowsOut.enabled
-                  && settings.windowsOut.style != "slide"));
+                  && settings.windowsOut.style != WindowAnimationStyle::Slide));
     }
 
     bool deformationEnabled(const Config::Animation& settings) {
@@ -200,12 +204,16 @@ vec4 animation(vec2 uv) {
     };
     add(settings.effects.border);
     add(settings.effects.window);
+    add(settings.effects.backdrop);
     add(settings.effects.screen);
     add(settings.effects.screenCast);
     add(settings.effects.cursor);
     for (const WindowRule& rule : settings.windowRules) {
       add(rule.borderEffect.value_or(""));
       add(rule.windowEffect.value_or(""));
+      add(rule.backdropEffect.value_or(""));
+    }
+    for (const LayerRule& rule : settings.layerRules) {
       add(rule.backdropEffect.value_or(""));
     }
     for (const OutputRule& rule : settings.outputs) {
@@ -242,21 +250,48 @@ vec4 animation(vec2 uv) {
   void EffectRegistry::compile(const EffectPreset& preset) {
     auto [slot, inserted] = m_programs.try_emplace(preset.name);
     Entry& entry = slot->second;
-    if (!inserted && entry.kind == preset.kind && entry.code == preset.shader.code) {
+    if (!inserted && entry.matches(preset)) {
       return;
     }
     entry.kind = preset.kind;
     entry.code = preset.shader.code;
+    entry.passes = preset.passes;
+    entry.backdropInput = preset.backdropInput;
+    entry.still = Entry::stillBorder(preset);
     entry.shader.reset();
     if (preset.inert()) {
       return;
     }
-    const std::string label =
-        preset.shader.file.empty() ? "effects.preset." + preset.name : preset.shader.file.string();
-    entry.shader = {
-        fx_effect_shader_create(m_renderer, toFxKind(preset.kind), preset.shader.code.c_str(), label.c_str()),
-        fx_effect_shader_unref
+    const auto compilePass = [&](const ShaderSource& source) {
+      const std::string label = source.file.empty() ? "effects.preset." + preset.name : source.file.string();
+      return std::unique_ptr<fx_effect_shader, decltype(&fx_effect_shader_unref)>{
+          fx_effect_shader_create(m_renderer, toFxKind(preset.kind), source.code.c_str(), label.c_str()),
+          fx_effect_shader_unref
+      };
     };
+    entry.shader = compilePass(preset.shader);
+    if (entry.shader != nullptr) {
+      for (const auto& source : preset.passes) {
+        const auto pass = compilePass(source);
+        if (!fx_effect_shader_append_pass(entry.shader.get(), pass.get())) {
+          entry.shader.reset();
+          break;
+        }
+      }
+    }
+    if (entry.shader != nullptr && preset.kind == EffectKind::Backdrop) {
+      fx_effect_shader_set_backdrop_input(
+          entry.shader.get(), preset.backdropInput.blurRadius, preset.backdropInput.blurPasses,
+          preset.backdropInput.padding
+      );
+    }
+    // A still border leaves the window its analytic shadow. Casting one through the program would capture and blur
+    // the whole window again on every client commit, for a silhouette that never changes. A program that never reads
+    // umbriel_time is as still as one that holds it; one that reads audio or its previous frame can change without it.
+    const bool stillSilhouette = preset.kind == EffectKind::Border
+        && fx_effect_shader_cacheable(entry.shader.get())
+        && (entry.still || !fx_effect_shader_reads(entry.shader.get(), "umbriel_time"));
+    fx_effect_shader_set_shape_preserving(entry.shader.get(), stillSilhouette);
     if (entry.shader == nullptr) {
       kLog.error(
           "effect preset '{}' ({}) failed to compile; rendering plainly", preset.name, effectKindName(preset.kind)
@@ -414,9 +449,7 @@ vec4 animation(vec2 uv) {
       return "inert";
     }
     const auto entry = m_programs.find(name);
-    if (entry == m_programs.end()
-        || entry->second.kind != configured->kind
-        || entry->second.code != configured->shader.code) {
+    if (entry == m_programs.end() || !entry->second.matches(*configured)) {
       return "unreferenced";
     }
     return entry->second.shader != nullptr ? "compiled" : "failed";
@@ -471,6 +504,28 @@ vec4 animation(vec2 uv) {
       m_clockEpochSet = true;
     }
     return effectClockSeconds(now, m_clockEpochMsec);
+  }
+
+  void EffectRegistry::fillBackdropUniforms(
+      fx_animation_parameters& parameters, float seconds, const EffectPreset& preset, const fx_effect_shader* shader,
+      const std::vector<GlassBody>* bodies
+  ) const {
+    fillTimeUniforms(parameters, seconds, preset, shader);
+    if (fx_effect_shader_reads(shader, "umbriel_region_area")) {
+      fillShapeUniforms(parameters, bodies);
+    }
+    if (fx_effect_shader_reads(shader, "umbriel_glass")) {
+      auto* lens = fx_parameters_add_uniform(&parameters, "umbriel_glass", FX_UNIFORM_VEC4, 3);
+      if (lens != nullptr && preset.glass) {
+        const auto& glass = *preset.glass;
+        lens->floats[0] = static_cast<float>(glass.refraction);
+        lens->floats[1] = static_cast<float>(glass.bezel);
+        lens->floats[2] = static_cast<float>(glass.dispersion);
+        lens->floats[3] = static_cast<float>(glass.highlight);
+        lens->floats[4] = static_cast<float>(glass.outline);
+        std::ranges::copy(glass.tint, &lens->floats[8]);
+      }
+    }
   }
 
   void EffectRegistry::fillTimeUniforms(

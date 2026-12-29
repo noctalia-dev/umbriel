@@ -1,10 +1,10 @@
 #include "server/ipc.h"
 
 #include "config/config.h"
+#include "core/color.h"
 #include "core/log.h"
 #include "output/output.h"
 #include "overview/overview.h"
-#include "scene/color.h"
 #include "server/activation.h"
 #include "server/ipc_commands.h"
 #include "server/keyboards.h"
@@ -88,10 +88,15 @@ namespace umbriel {
                     {"background_tint", rgbaHex(colors.overview.backgroundTint)},
                     {"workspace_background", rgbaHex(colors.overview.workspaceBackground)},
                     {"badge", rgbaHex(colors.overview.badge)},
+                    {"shadow", rgbaHex(colors.overview.shadow.value_or(colors.shadow))},
                 }},
                {"corner_radius", current.appearance.cornerRadius},
            }},
       };
+    }
+
+    nlohmann::json sessionLockEvent(Server& server) {
+      return {{"event", "session_lock"}, {"data", IpcCommands::lockSnapshot(server)}};
     }
 
     nlohmann::json overviewEvent(Server& server) {
@@ -100,16 +105,17 @@ namespace umbriel {
           {"event", "overview"},
           {"data",
            {{"open", overview != nullptr && overview->interactive()},
-            {"mode", overview != nullptr && overview->spread() ? "spread" : "workspaces"}}},
+            {"mode",
+             overview != nullptr && overview->switching()    ? "switcher"
+                 : overview != nullptr && overview->spread() ? "spread"
+                                                             : "workspaces"}}},
       };
     }
 
-    // Nullopt when no physical keyboard exists; the caller then skips the send
-    // entirely so the event stream simply starts when a keyboard arrives.
-    std::optional<nlohmann::json> keyboardLayoutEvent(Server& server) {
+    nlohmann::json keyboardLayoutEvent(Server& server) {
       const auto state = server.keyboards().layoutState();
       if (!state.has_value()) {
-        return std::nullopt;
+        return nlohmann::json{{"event", "keyboard_layout"}, {"data", nullptr}};
       }
       return nlohmann::json{
           {"event", "keyboard_layout"},
@@ -171,7 +177,7 @@ namespace umbriel {
   } // namespace
 
   Ipc::Ipc(Server& server, const std::string& waylandSocketName)
-      : m_server(&server), m_windowsPacer(snapshotPacer(EventWindows, windowsEvent)),
+      : m_server(&server), m_outputPreview(server), m_windowsPacer(snapshotPacer(EventWindows, windowsEvent)),
         m_workspacesPacer(snapshotPacer(EventWorkspaces, workspacesEvent)),
         m_layersPacer(snapshotPacer(EventLayers, layersEvent)),
         m_outputsPacer(snapshotPacer(EventOutputs, outputsEvent)) {
@@ -395,6 +401,10 @@ namespace umbriel {
     }
     connection.output += '\n';
     connection.responding = true;
+    if (connection.previewId != 0) {
+      // A subscriber may queue more events behind this reply before it drains.
+      connection.previewReplyEnd = connection.output.size();
+    }
   }
 
   bool Ipc::writeResponse(Connection& connection) {
@@ -405,6 +415,9 @@ namespace umbriel {
       );
       if (size > 0) {
         connection.writeOffset += static_cast<size_t>(size);
+        if (connection.previewId != 0 && connection.writeOffset >= connection.previewReplyEnd) {
+          connection.previewId = 0;
+        }
         continue;
       }
       if (size < 0 && errno == EINTR) {
@@ -530,8 +543,12 @@ namespace umbriel {
       dropAudioOwner();
     }
     dropLiveOwner(*connection);
+    const uint64_t undelivered = connection->previewId;
     closeConnection(**entry);
     m_connections.erase(entry);
+    if (undelivered != 0 && undelivered == m_outputPreview.activeId()) {
+      m_outputPreview.cancel();
+    }
     refreshScreenCastActive();
   }
 
@@ -668,6 +685,9 @@ namespace umbriel {
       return R"({"err":"malformed request"})";
     }
     const std::string cmd = req["cmd"].get<std::string>();
+    if (cmd == "lock" && req.size() != 1) {
+      return R"({"err":"usage: lock"})";
+    }
     if (cmd == "screencast-session") {
       const auto active = req.find("active");
       if (active == req.end() || !active->is_boolean()) {
@@ -679,6 +699,23 @@ namespace umbriel {
     }
     if (cmd == "action") {
       return IpcCommands::action(*m_server, req).dump();
+    }
+    if (cmd == "actions") {
+      return IpcCommands::actions().dump();
+    }
+    if (cmd == "output-preview") {
+      auto reply = m_outputPreview.start(req);
+      if (reply.contains("ok")) {
+        // Until we send the ID, the client has no way to confirm or revert.
+        connection.previewId = m_outputPreview.activeId();
+      }
+      return reply.dump();
+    }
+    if (cmd == "output-confirm" || cmd == "output-revert") {
+      return m_outputPreview.finish(req, cmd == "output-confirm").dump();
+    }
+    if (cmd == "config-overrides") {
+      return IpcCommands::configOverrides(*m_server, req).dump();
     }
     if (cmd == "subscribe") {
       if (!req.contains("events") || !req["events"].is_array() || req["events"].empty()) {
@@ -707,8 +744,7 @@ namespace umbriel {
         wl_event_source_remove(connection.deadline);
         connection.deadline = nullptr;
       }
-      // Initial-state lines in a fixed order; prepareResponse appends the final newline. A keyboard_layout line with no
-      // keyboard is skipped, so that stream simply starts when a keyboard arrives.
+      // Initial-state lines in a fixed order; prepareResponse appends the final newline.
       std::string response;
       auto append = [&response](const nlohmann::json& event) {
         if (!response.empty()) {
@@ -731,9 +767,7 @@ namespace umbriel {
         append(overviewEvent(*m_server));
       }
       if ((requested & Ipc::EventKeyboardLayout) != 0) {
-        if (const auto event = keyboardLayoutEvent(*m_server)) {
-          append(*event);
-        }
+        append(keyboardLayoutEvent(*m_server));
       }
       if ((requested & Ipc::EventWindows) != 0) {
         appendPaced(Ipc::EventWindows, windowsEvent(*m_server));
@@ -752,6 +786,9 @@ namespace umbriel {
       }
       if ((requested & Ipc::EventOutputs) != 0) {
         appendPaced(Ipc::EventOutputs, outputsEvent(*m_server));
+      }
+      if ((requested & Ipc::EventSessionLock) != 0) {
+        append(sessionLockEvent(*m_server));
       }
       return response;
     }
@@ -874,11 +911,9 @@ namespace umbriel {
 
   void Ipc::notifyOverviewChanged() { broadcastEvent(EventOverview, overviewEvent(*m_server)); }
 
-  void Ipc::notifyKeyboardLayoutChanged() {
-    if (const auto event = keyboardLayoutEvent(*m_server)) {
-      broadcastEvent(EventKeyboardLayout, *event);
-    }
-  }
+  void Ipc::notifySessionLockChanged() { broadcastEvent(EventSessionLock, sessionLockEvent(*m_server)); }
+
+  void Ipc::notifyKeyboardLayoutChanged() { broadcastEvent(EventKeyboardLayout, keyboardLayoutEvent(*m_server)); }
 
   void Ipc::notifySubmapChanged() { broadcastEvent(EventSubmap, submapEvent(*m_server)); }
 
