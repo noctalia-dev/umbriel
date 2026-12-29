@@ -152,6 +152,72 @@ UMBRIEL_TEST(defaultConfigLookupPrefersUserThenSystem) {
   CHECK(!store.fileMissing());
 }
 
+UMBRIEL_TEST(namedDesktopProfileFollowsSystemConfigAndRetainsOverridesOnReload) {
+  const TempConfigTree tree;
+  const ScopedEnvironment configHome("XDG_CONFIG_HOME", tree.path("user").string());
+  const ScopedEnvironment configDirs("XDG_CONFIG_DIRS", tree.path("system").string());
+  const ScopedEnvironment packaged("UMBRIEL_DEFAULT_CONFIG", UMBRIEL_EXAMPLE_CONFIG);
+  const auto profile = tree.path("desktop.toml");
+  tree.write(profile, "[include]\nfiles = [\"$UMBRIEL_DEFAULT_CONFIG\"]\n[layout]\ngap = 13\n");
+  tree.write("overrides.toml", "[layout]\ngap = 23\n");
+  ConfigStore& store = umbriel::configStore();
+  {
+    const ScopedEnvironment desktop("UMBRIEL_DESKTOP_ID", "sample");
+    const ScopedEnvironment config("UMBRIEL_DESKTOP_CONFIG", profile.string());
+    store.load(nullptr, tree.path("overrides.toml").c_str());
+    CHECK_EQ(store.rootPath(), profile);
+    CHECK(
+        std::ranges::find(store.watchPaths(), std::filesystem::path(UMBRIEL_EXAMPLE_CONFIG)) != store.watchPaths().end()
+    );
+    CHECK_EQ(store.baseConfig().layout.gap, 13);
+    CHECK_EQ(store.config().layout.gap, 23);
+  }
+
+  const auto system = tree.path("system/umbriel/config.toml");
+  const auto user = tree.path("user/umbriel/config.toml");
+  tree.write(system, "[layout]\ngap = 17\n");
+  CHECK(store.reload().success);
+  CHECK_EQ(store.rootPath(), system);
+  CHECK_EQ(store.baseConfig().layout.gap, 17);
+  tree.write(user, "[layout]\ngap = 19\n");
+  CHECK(store.reload().success);
+  CHECK_EQ(store.rootPath(), user);
+  CHECK_EQ(store.baseConfig().layout.gap, 19);
+  std::filesystem::remove(user);
+  tree.write(system, "[layout\n");
+  CHECK(!store.reload().success);
+  CHECK_EQ(store.baseConfig().layout.gap, 19);
+  std::filesystem::remove(system);
+  CHECK(store.reload().success);
+  CHECK_EQ(store.rootPath(), profile);
+  CHECK_EQ(store.baseConfig().layout.gap, 13);
+  CHECK_EQ(store.config().layout.gap, 23);
+}
+
+UMBRIEL_TEST(desktopProfileRequiresNamedImplicitLookupAndAbsolutePath) {
+  const TempConfigTree tree;
+  const ScopedEnvironment configHome("XDG_CONFIG_HOME", tree.path("user").string());
+  const ScopedEnvironment configDirs("XDG_CONFIG_DIRS", tree.path("system").string());
+  const auto profile = tree.path("desktop.toml");
+  tree.write(profile, "[layout]\ngap = 13\n");
+  tree.write("explicit.toml", "[layout]\ngap = 17\n");
+  const ScopedEnvironment config("UMBRIEL_DESKTOP_CONFIG", profile.string());
+  ConfigStore& store = umbriel::configStore();
+  {
+    const ScopedEnvironment unnamed("UMBRIEL_DESKTOP_ID", "");
+    store.load(nullptr);
+    CHECK(store.rootPath() != profile);
+  }
+  const ScopedEnvironment desktop("UMBRIEL_DESKTOP_ID", "sample");
+  store.load(tree.path("explicit.toml").c_str());
+  CHECK_EQ(store.config().layout.gap, 17);
+  const auto relativePath = std::filesystem::relative(profile);
+  const ScopedEnvironment relative("UMBRIEL_DESKTOP_CONFIG", relativePath.string());
+  store.load(nullptr);
+  CHECK(std::ranges::find(store.watchPaths(), relativePath) == store.watchPaths().end());
+  CHECK(store.rootPath() != profile);
+}
+
 UMBRIEL_TEST(implicitConfigReloadAdoptsAndReleasesHigherPriorityUserPath) {
   const TempConfigTree tree;
   const std::filesystem::path userHome = tree.path("user");
@@ -1190,6 +1256,39 @@ UMBRIEL_TEST(keybindTablePreservesWorkspaceReferenceKinds) {
   CHECK(foundNumericName);
 }
 
+UMBRIEL_TEST(keybindDiagnosticsDistinguishInvalidArgumentsFromUnknownActions) {
+  const TempConfig file;
+  ConfigStore& store = umbriel::configStore();
+  store.setRootPath(file.path(), true);
+  file.write(
+      "[keybinds]\n"
+      "\"Mod+1\" = \"workspace-switch 1 --output DP-1\"\n"
+      "\"Mod+Shift+1\" = { release = \"window-move-to-workspace 1 --output DP-1\" }\n"
+      "\"Mod+2\" = \"not-an-action\"\n"
+      "\"Mod+3\" = \"'workspace-switch' 'unfinished\"\n"
+  );
+  CHECK(store.reload().success);
+  CHECK(store.config().keybinds.empty());
+  const auto reportsUsage = [&](std::string_view chord, std::string_view action, std::string_view expectedName) {
+    const auto* spec = umbriel::findActionSpec(expectedName);
+    if (spec == nullptr) {
+      return false;
+    }
+    const auto usage = spec->usage();
+    return std::ranges::any_of(store.diagnostics(), [&](const ConfigDiagnostic& diagnostic) {
+      const auto& message = diagnostic.message;
+      return message.contains(chord)
+          && message.contains(action)
+          && message.contains("invalid arguments")
+          && message.contains(usage);
+    });
+  };
+  CHECK(reportsUsage("Mod+1", "workspace-switch 1 --output DP-1", "workspace-switch"));
+  CHECK(reportsUsage("Mod+Shift+1", "window-move-to-workspace 1 --output DP-1", "window-move-to-workspace"));
+  CHECK(reportsUsage("Mod+3", "'workspace-switch' 'unfinished", "workspace-switch"));
+  CHECK(containsDiagnostic(store, "unknown action 'not-an-action'"));
+}
+
 UMBRIEL_TEST(keybindTableLoadsCooldown) {
   const TempConfig file;
   ConfigStore& store = umbriel::configStore();
@@ -1362,11 +1461,15 @@ close_buttons = false
 all_workspaces = false
 all_outputs = false
 workspace_strip = false
+strip_size = 1.75
+show_app_icon = true
 )");
   CHECK(store.reload().success);
   const auto& spread = store.config().overview.spread;
   CHECK(!spread.allWorkspaces && !spread.allOutputs);
   CHECK(!spread.workspaceStrip);
+  CHECK_NEAR(spread.stripSize, 1.75, 1e-9);
+  CHECK(spread.showAppIcon);
   CHECK(!store.config().overview.titles);
   CHECK(!store.config().overview.closeButtons);
 
@@ -1377,6 +1480,22 @@ dim = 0.5
 )");
   static_cast<void>(store.reload());
   CHECK(containsDiagnostic(store, "unknown key overview.spread.dim"));
+}
+
+UMBRIEL_TEST(windowSwitcherRejectsUnknownStylesWithoutDroppingScope) {
+  const TempConfig file;
+  ConfigStore& store = umbriel::configStore();
+  store.setRootPath(file.path(), true);
+  file.write(R"(
+[overview.switcher]
+style = "tiles"
+show_all_outputs = false
+current_workspace_only = true
+)");
+  static_cast<void>(store.reload());
+  CHECK(containsDiagnostic(store, "ignoring overview.switcher.style"));
+  CHECK(!store.config().overview.switcher.showAllOutputs);
+  CHECK(store.config().overview.switcher.currentWorkspaceOnly);
 }
 
 UMBRIEL_TEST(overviewBackgroundBlurLoads) {
@@ -1492,7 +1611,7 @@ UMBRIEL_TEST(workspaceRevealRequiresAnAnimationShader) {
   const std::string preset = "[effects.preset.wipe]\nkind = \"animation\"\nshader = \"wipe.glsl\"\n";
   tree.write("config.toml", preset + "[animation.workspaces]\nstyle = \"reveal\"\neffect = \"wipe\"\n");
   CHECK(store.reload().success);
-  CHECK_EQ(store.config().animation.workspaces.style, "reveal");
+  CHECK(store.config().animation.workspaces.style == umbriel::WorkspaceAnimationStyle::Reveal);
   CHECK(!containsDiagnostic(store, "animation.workspaces"));
 
   for (const std::string& config : std::array<std::string, 4>{
@@ -1506,7 +1625,7 @@ UMBRIEL_TEST(workspaceRevealRequiresAnAnimationShader) {
     tree.write("config.toml", config);
     static_cast<void>(store.reload());
     CHECK(containsDiagnostic(store, "reveal requires an animation preset with a shader"));
-    CHECK_EQ(store.config().animation.workspaces.style, "slide");
+    CHECK(store.config().animation.workspaces.style == umbriel::WorkspaceAnimationStyle::Slide);
   }
   tree.write("config.toml", "[animation.workspaces]\nstyle = \"invalid\"\n");
   static_cast<void>(store.reload());
@@ -1514,7 +1633,7 @@ UMBRIEL_TEST(workspaceRevealRequiresAnAnimationShader) {
   CHECK(!containsDiagnostic(store, "unknown key"));
   tree.write("config.toml", "[animation.workspaces]\n");
   CHECK(store.reload().success);
-  CHECK_EQ(store.config().animation.workspaces.style, "slide");
+  CHECK(store.config().animation.workspaces.style == umbriel::WorkspaceAnimationStyle::Slide);
 }
 
 UMBRIEL_TEST(overviewWorkspaceWallpaperLoads) {
@@ -1615,6 +1734,15 @@ UMBRIEL_TEST(colorsSectionOwnsEveryColor) {
   CHECK_EQ(colors.overview.workspaceBackground[2], 27.0F / 255.0F);
   CHECK_EQ(colors.overview.badge[0], 18.0F / 255.0F);
   CHECK_EQ(colors.overview.badge[3], 120.0F / 255.0F);
+  CHECK(!colors.overview.shadow.has_value());
+
+  file.write("[colors.overview]\nshadow = \"#20406080\"\n");
+  CHECK(store.reload().success);
+  CHECK(store.config().colors.overview.shadow.has_value());
+  CHECK_EQ((*store.config().colors.overview.shadow)[0], 32.0F / 255.0F);
+  CHECK_EQ((*store.config().colors.overview.shadow)[1], 64.0F / 255.0F);
+  CHECK_EQ((*store.config().colors.overview.shadow)[2], 96.0F / 255.0F);
+  CHECK_EQ((*store.config().colors.overview.shadow)[3], 128.0F / 255.0F);
 }
 
 // Per-window border colors override the global [colors.border] defaults and are read from window rules.
@@ -2696,6 +2824,25 @@ UMBRIEL_TEST(maximizedToEdgesMatcherLoadsStrictBoolean) {
   CHECK(!containsDiagnostic(store, "unknown key window_rule.match.is_maximized_to_edges"));
 }
 
+UMBRIEL_TEST(windowInitialTitleMatcherLoadsRegexAndRejectsInvalidValues) {
+  const TempConfig file;
+  ConfigStore& store = umbriel::configStore();
+  store.setRootPath(file.path(), true);
+
+  file.write("[[window_rule]]\nmatch.initial_title = [\"^Untitled$\", \"^Loading$\"]\nopacity = 0.9\n");
+  CHECK(store.reload().success);
+  CHECK_EQ(store.config().windowRules.size(), size_t{1});
+  CHECK_EQ(
+      store.config().windowRules[0].initialTitlePatterns.patterns, (std::vector<std::string>{"^Untitled$", "^Loading$"})
+  );
+  CHECK(store.config().windowRules[0].titlePatterns.patterns.empty());
+  CHECK(!containsDiagnostic(store, "unknown key window_rule.match.initial_title"));
+
+  file.write("[[window_rule]]\nmatch.initial_title = \"[\"\nopacity = 0.5\n");
+  CHECK(store.reload().success);
+  CHECK(store.config().windowRules.empty());
+}
+
 UMBRIEL_TEST(windowXdgTagMatcherLoadsRegexAndRejectsInvalidValues) {
   const TempConfig file;
   ConfigStore& store = umbriel::configStore();
@@ -3008,6 +3155,20 @@ UMBRIEL_TEST(outputFocusAtStartupLoadsAndDefaultsOff) {
   CHECK(store.reload().success);
   CHECK(!store.config().outputs[0].focusAtStartup);
   CHECK(containsDiagnostic(store, "ignoring output.DP-1.focus_at_startup (expected boolean)"));
+}
+
+UMBRIEL_TEST(workspaceCaptureProtectionLoadsAndRefreshesOnReload) {
+  const TempConfig file;
+  ConfigStore& store = umbriel::configStore();
+  store.setRootPath(file.path(), true);
+  file.write("[[workspace]]\nname = \"private\"\nblock_capture = true\n");
+  CHECK(store.reload().success);
+  CHECK(store.config().workspaceRules.front().blockCapture.value_or(false));
+  file.write("[[workspace]]\nname = \"private\"\nblock_capture = false\n");
+  const auto changed = store.reload();
+  CHECK(changed.success);
+  CHECK(changed.effects.workspaceLayout);
+  CHECK(!store.config().workspaceRules.front().blockCapture.value_or(true));
 }
 
 UMBRIEL_TEST(globalWorkspaceDeclarationsValidateUniquenessAndFields) {
@@ -3469,6 +3630,33 @@ UMBRIEL_TEST(layoutClientMaximizeLoadsGloballyAndPerWorkspace) {
       store.config().workspaceRules.size() == 1
       && store.config().workspaceRules[0].layout.clientMaximize == umbriel::ClientMaximize::Edges
   );
+}
+
+UMBRIEL_TEST(screenshotDestinationsReloadIndependently) {
+  const TempConfig file;
+  ConfigStore& store = umbriel::configStore();
+  store.setRootPath(file.path(), true);
+  file.write(
+      "[screenshot]\npath = 'shot-%Y.png'\ncopy_to_clipboard = false\n"
+      "freeze_screen = false\nconfirm_region = false\n"
+      "region_modifier = 'space'\nregion_border_width = 2.5\nregion_dim_opacity = 0.25\n"
+  );
+  CHECK(store.reload().success);
+  CHECK(!store.config().screenshot.freezeScreen);
+  CHECK(!store.config().screenshot.confirmRegion);
+  CHECK(store.config().screenshot.regionModifier == umbriel::RegionModifier::Space);
+  CHECK_EQ(store.config().screenshot.regionBorderWidth, 2.5F);
+  CHECK_EQ(store.config().screenshot.regionDimOpacity, 0.25F);
+  CHECK(!store.config().screenshot.copyToClipboard);
+  CHECK(store.config().screenshot.saveToFile);
+  CHECK_EQ(store.config().screenshot.path, std::string("shot-%Y.png"));
+  file.write("[screenshot]\nsave_to_file = false\n");
+  CHECK(store.reload().success);
+  CHECK(store.config().screenshot.freezeScreen);
+  CHECK(store.config().screenshot.confirmRegion);
+  CHECK(store.config().screenshot.regionModifier == umbriel::RegionModifier::None);
+  CHECK(store.config().screenshot.copyToClipboard);
+  CHECK(!store.config().screenshot.saveToFile);
 }
 
 UMBRIEL_TEST(screencastDynamicConfirmationDefaultsOnAndCanBeDisabled) {
@@ -4098,10 +4286,10 @@ blur_strength = 0.35
   CHECK(!animation.windowsIn.enabled);
   CHECK_EQ(animation.windowsIn.durationMs, 450);
   CHECK(animation.windowsIn.curve.easing == umbriel::Easing::CustomBezier);
-  CHECK_EQ(animation.windowsIn.style, std::string{"zoom"});
+  CHECK(animation.windowsIn.style == umbriel::WindowAnimationStyle::Zoom);
   CHECK_EQ(animation.windowsIn.scale, 0.7);
   CHECK(animation.windowsOut.curve.easing == umbriel::Easing::Spring);
-  CHECK_EQ(animation.windowsOut.style, std::string{"popin"});
+  CHECK(animation.windowsOut.style == umbriel::WindowAnimationStyle::Popin);
   CHECK_EQ(animation.windowsOut.scale, 0.6);
   CHECK(!animation.overview.enabled);
   CHECK_EQ(animation.overview.durationMs, 700);
@@ -4144,6 +4332,9 @@ NOT_A_STRING = 1
 WAYLAND_DISPLAY = "wrong"
 LIBEI_SOCKET = "/nonexistent/umbriel-test-eis"
 UMBRIEL_DINIT_READY_FD = "4"
+UMBRIEL_DESKTOP_ID = "wrong"
+UMBRIEL_DESKTOP_CONFIG = "/wrong"
+UMBRIEL_DEFAULT_CONFIG = "/wrong"
 WLR_DRM_DEVICES = "/dev/dri/card0"
 WLR_RENDER_DRM_DEVICE = "/dev/dri/renderD128"
 )");
@@ -4615,12 +4806,21 @@ UMBRIEL_TEST(backdropRulesLoadDisableAndRejectOtherKinds) {
   tree.write(
       "config.toml",
       presets
-          + "[effects.pool.glasses]\nkind = 'backdrop'\nchoose = ['glass']\n"
+          + "[effects]\nbackdrop = 'glasses'\n"
+            "[effects.pool.glasses]\nkind = 'backdrop'\nchoose = ['glass', 'lines']\n"
             "[[window_rule]]\nbackdrop_effect = 'glasses'\n"
+            "[keybinds]\n'Alt+W' = 'effect-backdrop-cycle glasses'\n"
+            "'Alt+E' = 'effect-window-cycle glasses'\n"
   );
   CHECK(store.reload().success);
-  CHECK(umbriel::findEffectPool(store.config().effects, "glasses") == nullptr);
-  CHECK(!store.config().windowRules.at(0).backdropEffect);
+  const auto& cfg = store.config();
+  const auto* pool = umbriel::findEffectPool(cfg.effects, "glasses");
+  CHECK(pool != nullptr && pool->kind == umbriel::EffectKind::Backdrop);
+  CHECK(pool != nullptr && pool->members == std::vector<std::string>{"glass"});
+  CHECK(cfg.effects.backdrop == "glasses");
+  CHECK(cfg.windowRules.at(0).backdropEffect == "glasses");
+  CHECK(cfg.keybinds.size() == 1 && cfg.keybinds.front().action == umbriel::KeybindAction::EffectBackdropCycle);
+  CHECK(containsDiagnostic(store, "not a window pool"));
   tree.write("config.toml", presets + "[[window_rule]]\n");
   CHECK(store.reload().success);
   CHECK(!store.config().windowRules.at(0).backdropEffect);
@@ -6213,6 +6413,23 @@ UMBRIEL_TEST(rejectedOverrideLeavesStoreUntouched) {
   CHECK(store.applyOverrides({}, false, errors).success);
 }
 
+UMBRIEL_TEST(keybindOverridesRejectDifferentInvalidArguments) {
+  const TempConfigTree tree;
+  tree.write("config.toml", "[keybinds]\n\"Mod+1\" = \"workspace-switch 1 --output DP-1\"\n");
+  const auto overridesPath = tree.path("overrides.toml");
+  ConfigStore& store = umbriel::configStore();
+  store.load(tree.path("config.toml").c_str(), overridesPath.c_str());
+  CHECK(containsDiagnostic(store, "workspace-switch 1 --output DP-1"));
+
+  const auto invalid = overrideOf(R"(keybinds."Mod+1")", R"("workspace-switch --index -7")");
+  std::string errors;
+  CHECK(!store.applyOverrides(invalid, true, errors).success);
+  CHECK(errors.contains("workspace-switch --index -7"));
+  CHECK(store.overrides().empty());
+  CHECK(!store.commitPersistedOverrides(invalid, true, errors).success);
+  CHECK(!std::filesystem::exists(overridesPath));
+}
+
 UMBRIEL_TEST(overrideAppliesWithoutConfigFile) {
   const TempConfigTree tree;
   tree.write("system/.keep", "");
@@ -6655,6 +6872,153 @@ UMBRIEL_TEST(persistedOverridesRejectRootIncludeAndSymlinkAliases) {
   }
 
   std::filesystem::remove(symlinkAlias);
+}
+
+UMBRIEL_TEST(backdropInputIsOptInAndParticipatesInReloadEquality) {
+  const TempConfigTree tree;
+  tree.write("glass.glsl", "vec4 backdrop(vec2 uv) { return umbriel_sample_blurred(uv); }");
+  const std::string base = "[effects.preset.glass]\nkind = 'backdrop'\nshader = 'glass.glsl'\n";
+  tree.write("config.toml", base);
+  ConfigStore& store = umbriel::configStore();
+  store.setRootPath(tree.path("config.toml"), true);
+  CHECK(store.reload().success);
+  const auto before = store.config().effects;
+  CHECK_EQ(before.presets[0].backdropInput.blurRadius, 0);
+  CHECK(!before.presets[0].backdropInput.includeTitleBar);
+  tree.write(
+      "config.toml",
+      base
+          + "[effects.preset.glass.backdrop_input]\nblur_radius = 5\nblur_passes = 3\npadding = 16\ninclude_title_bar "
+            "= true\n"
+  );
+  CHECK(store.reload().success);
+  const auto& after = store.config().effects;
+  CHECK(before != after);
+  CHECK_EQ(after.presets[0].backdropInput.blurRadius, 5);
+  CHECK_EQ(after.presets[0].backdropInput.blurPasses, 3);
+  CHECK_EQ(after.presets[0].backdropInput.padding, 16);
+  CHECK(after.presets[0].backdropInput.includeTitleBar);
+  tree.write(
+      "config.toml", base + "[effects.preset.glass.backdrop_input]\nblur_radius = 999\nblur_passes = 0\npadding = -1\n"
+  );
+  CHECK(store.reload().success);
+  CHECK(containsDiagnostic(store, "blur_radius"));
+  CHECK(containsDiagnostic(store, "blur_passes"));
+  CHECK(containsDiagnostic(store, "padding"));
+}
+
+UMBRIEL_TEST(nativeCombinedBlurIsOptInAndReloadable) {
+  const TempConfigTree tree;
+  tree.write("config.toml", "[appearance.blur]\noptimized = false\n");
+  ConfigStore& store = umbriel::configStore();
+  store.setRootPath(tree.path("config.toml"), true);
+  CHECK(store.reload().success);
+  const auto before = store.config().appearance.blur;
+  CHECK(!before.includeTitleBar);
+  tree.write("config.toml", "[appearance.blur]\noptimized = false\ninclude_title_bar = true\n");
+  CHECK(store.reload().success);
+  CHECK(store.config().appearance.blur.includeTitleBar);
+  CHECK(before != store.config().appearance.blur);
+  tree.write("config.toml", "[appearance.blur]\ninclude_title_bar = false\n");
+  CHECK(store.reload().success);
+  CHECK(!store.config().appearance.blur.includeTitleBar);
+}
+
+UMBRIEL_TEST(materialPassesLoadReloadAndRejectAmbiguity) {
+  const TempConfigTree tree;
+  tree.write("head.glsl", "vec4 window(vec2 uv) { return umbriel_sample(uv); }");
+  tree.write("tail.glsl", "vec4 window(vec2 uv) { return vec4(1); }");
+  const std::string base = "[effects.preset.material]\nkind = 'window'\n";
+  const std::string chain = "passes = [{shader='head.glsl'}, {shader='tail.glsl'}]\n";
+  tree.write("config.toml", base + chain);
+  auto& store = umbriel::configStore();
+  store.setRootPath(tree.path("config.toml"), true);
+  CHECK(store.reload().success);
+  const auto before = store.config().effects;
+  CHECK_EQ(before.presets[0].passes.size(), 1U);
+  CHECK(!before.presets[0].inert());
+  tree.write("tail.glsl", "vec4 window(vec2 uv) { return vec4(0); }");
+  CHECK(store.reload().success);
+  CHECK(before != store.config().effects);
+  tree.write("config.toml", base + "shader = 'head.glsl'\n" + chain);
+  CHECK(store.reload().success);
+  CHECK(store.config().effects.presets[0].inert());
+  CHECK(containsDiagnostic(store, "cannot be combined"));
+  tree.write("config.toml", base + "passes = [{shader='head.glsl'}, {shader='missing.glsl'}]\n");
+  CHECK(store.reload().success);
+  CHECK(store.config().effects.presets[0].inert());
+  tree.write("config.toml", base + "passes = []\n");
+  CHECK(store.reload().success);
+  CHECK(store.config().effects.presets[0].inert());
+  CHECK(containsDiagnostic(store, "1-8"));
+  std::string entries;
+  for (int i = 0; i < 9; ++i) {
+    entries += "{shader='head.glsl'},";
+    tree.write("config.toml", std::format("{}passes = [{}]\n", base, entries));
+    CHECK(store.reload().success);
+    CHECK_EQ(store.config().effects.presets[0].inert(), i == 8);
+  }
+  tree.write("config.toml", base + "passes = [{shader='head.glsl'}, {}]\n");
+  CHECK(store.reload().success);
+  CHECK(store.config().effects.presets[0].inert());
+  CHECK(containsDiagnostic(store, "requires shader"));
+}
+
+UMBRIEL_TEST(layerBackdropsValidateAndRefreshTheMappedMaterial) {
+  const TempConfigTree tree;
+  tree.write("lens.glsl", "vec4 backdrop(vec2 uv) { return umbriel_sample_blurred(uv); }");
+  const std::string base = R"(
+[effects.preset.lens]
+kind = "backdrop"
+shader = "lens.glsl"
+[effects.preset.lens.glass]
+refraction = -70
+bezel = 44
+dispersion = 0.08
+highlight = 0.8
+outline = 0.25
+tint = "#FF000080"
+)";
+  const std::string rules = R"(
+[[layer_rule]]
+backdrop_effect = "lens"
+corner_radius = 8
+[[layer_rule]]
+match.namespace = "panel"
+backdrop_effect = "off"
+[[layer_rule]]
+backdrop_effect = "missing"
+[effects.pool.lenses]
+kind = "backdrop"
+choose = ["lens"]
+[[layer_rule]]
+backdrop_effect = "lenses"
+)";
+  tree.write("config.toml", base);
+  ConfigStore& store = umbriel::configStore();
+  store.setRootPath(tree.path("config.toml"), true);
+  CHECK(store.reload().success);
+  tree.write("config.toml", base + rules);
+  const auto added = store.reload();
+  CHECK(added.success && added.effects.effects && added.effects.layerEffects);
+  const auto& cfg = store.config();
+  CHECK(containsDiagnostic(store, "missing"));
+  CHECK(!cfg.layerRules.at(2).backdropEffect);
+  CHECK(!cfg.layerRules.at(3).backdropEffect);
+  CHECK(containsDiagnostic(store, "a preset is required"));
+  const auto bar = umbriel::resolveLayerRules(cfg, "bar", umbriel::LayerShellLayer::Top, 0);
+  CHECK(bar.backdropEffect == "lens" && bar.cornerRadius == 8);
+  CHECK(umbriel::resolveLayerRules(cfg, "panel", umbriel::LayerShellLayer::Top, 0).backdropEffect == "off");
+  const auto& preset = cfg.effects.presets.at(0);
+  CHECK_EQ(preset.backdropInput.padding, 76);
+  CHECK(preset.glass && preset.glass->bezel == 44 && preset.glass->refraction == -70);
+  CHECK(preset.glass->highlight == 0.8 && preset.glass->outline == 0.25);
+  CHECK(preset.glass->tint[0] == 1.0F && preset.glass->tint[1] == 0.0F);
+  tree.write("config.toml", base.substr(0, base.find("outline")) + "outline = 2.0\n" + rules);
+  const auto changed = store.reload();
+  CHECK(changed.success && changed.effects.effects && changed.effects.layerEffects);
+  CHECK(containsDiagnostic(store, "outline"));
+  CHECK(store.config().effects.presets.at(0).glass->outline == 1.0);
 }
 
 int main() { return RUN_TESTS(); }

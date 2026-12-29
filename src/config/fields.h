@@ -95,7 +95,8 @@ namespace umbriel {
 
   // Record the effect selector a rule holds under `key`, once the rule is kept.
   void recordRuleEffect(
-      registry::ReadContext& context, Section& keys, std::string_view key, EffectKind kind, std::function<void()> clear
+      registry::ReadContext& context, Section& keys, std::string_view key, EffectKind kind, std::function<void()> clear,
+      EffectReferenceConstraint constraint = EffectReferenceConstraint::PresetOrPool
   );
 
   // An effect selector, validated after all definitions are loaded.
@@ -145,6 +146,7 @@ namespace umbriel {
   registry::Field<Config> eventsTable();
   registry::Field<Config> workspaceSettingsTable(); // [workspaces]
   registry::Field<Config> screencastTable();
+  registry::Field<Config> screenshotTable();
   registry::Field<Config> effectsTable();
   registry::Field<Config> animationTable();
   registry::Field<Config> layoutTable();

@@ -17,6 +17,7 @@ namespace umbriel {
   namespace {
     constexpr Logger kLog("output-preview");
     constexpr int kTimeoutMs = 15000;
+    constexpr auto kRestoreFailed = "failed to restore the previous output layout";
     using Clock = std::chrono::steady_clock;
     using Json = nlohmann::json;
 
@@ -36,6 +37,7 @@ namespace umbriel {
   } // namespace
 
   struct OutputPreview::Pending {
+    uint64_t id = 0;
     toml::table overrides;
     wl_event_source* timer = nullptr;
     Clock::time_point deadline;
@@ -49,6 +51,8 @@ namespace umbriel {
 
   OutputPreview::OutputPreview(Server& server) : m_server(server) {}
   OutputPreview::~OutputPreview() = default;
+
+  uint64_t OutputPreview::activeId() const { return active() ? m_pending->id : 0; }
 
   Json OutputPreview::start(const Json& request) {
     if (active()) {
@@ -93,35 +97,36 @@ namespace umbriel {
     if (!m_server.applyOutputPreview() || std::ranges::none_of(m_server.outputs(), [](const auto& output) {
           return output->desktopEnabled() && output->wlr()->enabled;
         })) {
-      cancel();
-      return {{"err", "failed to apply the output preview"}};
+      return {{"err", cancel() ? "failed to apply the output preview" : kRestoreFailed}};
     }
     m_pending->deadline = Clock::now() + std::chrono::milliseconds(kTimeoutMs);
     if (wl_event_source_timer_update(m_pending->timer, kTimeoutMs) < 0) {
-      cancel();
-      return {{"err", "cannot start the output preview timer"}};
+      return {{"err", cancel() ? "cannot start the output preview timer" : kRestoreFailed}};
     }
-    return {{"ok", {{"id", ++m_nextId}, {"timeout_ms", kTimeoutMs}}}};
+    m_pending->id = ++m_nextId;
+    return {{"ok", {{"id", m_pending->id}, {"timeout_ms", kTimeoutMs}}}};
   }
 
   Json OutputPreview::finish(const Json& request, bool confirm) {
-    const auto id = request.find("id");
-    if (!active() || id == request.end() || !id->is_number_unsigned() || *id != m_nextId) {
+    const auto field = request.find("id");
+    const auto id = field != request.end() && field->is_number_unsigned() ? field->get<uint64_t>() : 0;
+    if (id != 0 && id == m_failedRestoreId) {
+      return {{"err", kRestoreFailed}};
+    }
+    if (id == 0 || id != activeId()) {
       return {{"err", "unknown output preview"}};
     }
     if (!confirm) {
-      return cancel() ? Json{{"ok", nullptr}} : Json{{"err", "failed to restore the previous output layout"}};
+      return cancel() ? Json{{"ok", nullptr}} : Json{{"err", kRestoreFailed}};
     }
     // A confirm request and the timer can be ready on the same event loop dispatch.
     if (Clock::now() >= m_pending->deadline) {
-      cancel();
-      return {{"err", "output preview expired"}};
+      return {{"err", cancel() ? "output preview expired" : kRestoreFailed}};
     }
     std::string error;
     const auto result = configStore().confirmOutputs(std::move(m_pending->overrides), error);
     if (!result.success) {
-      cancel();
-      return {{"err", error}};
+      return {{"err", cancel() ? error : kRestoreFailed}};
     }
     clear();
     m_server.acceptOutputPreview(result);
@@ -143,10 +148,15 @@ namespace umbriel {
       output->stageRollback();
     }
     const bool restored = m_server.applyOutputPreview();
-    clear();
     if (!restored) {
+      // The timer can run before the client asks to revert. Preserve a failed
+      // rollback for that ID without holding the next preview open.
+      if (m_pending->id != 0) {
+        m_failedRestoreId = m_pending->id;
+      }
       kLog.error("failed to restore the previous display configuration");
     }
+    clear();
     return restored;
   }
 

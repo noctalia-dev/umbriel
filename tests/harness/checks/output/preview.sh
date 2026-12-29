@@ -8,6 +8,7 @@ python3 - <<'PY'
 import json
 import os
 from pathlib import Path
+import select
 import socket
 import subprocess
 
@@ -20,6 +21,22 @@ def request(cmd, reject=False, **kwargs):
         reply = json.loads(client.makefile("rb").readline())
     assert ("err" if reject else "ok") in reply, (cmd, reply)
     return reply.get("ok")
+
+
+def abandon_preview(changes):
+    # Refuse the reply before sending. Wait for the server to close its end so the
+    # next request observes the result even when the compositor is busy.
+    with socket.socket(socket.AF_UNIX) as client:
+        client.connect(os.environ["UMBRIEL_SOCKET"])
+        client.shutdown(socket.SHUT_RD)
+        client.sendall((json.dumps({"cmd": "output-preview", "set": changes}) + "\n").encode())
+        closed = select.poll()
+        closed.register(client, select.POLLHUP)
+        assert closed.poll(5000), "preview connection did not close"
+
+
+def depths():
+    return {out["name"]: out["bit_depth"] for out in request("color")["outputs"]}
 
 
 def layout():
@@ -41,6 +58,10 @@ request("output-preview", reject=True, unset_all=True)
 request("output-preview", reject=True, unset=["layout.gap"])
 assert layout() == before and not saved.exists()
 
+original_depths = depths()
+abandon_preview({**edit, f"output.{first}.bit_depth": 10})
+assert layout() == before and depths() == original_depths and not saved.exists(), layout()
+
 request("config-set", args=[scale, "1.5"])
 request("output-preview", reject=True, set=edit)
 assert layout()[first]["scale"] == 1.5
@@ -53,6 +74,8 @@ assert changed[first]["scale"] == 1.25 and changed[first]["transform"] == "90", 
 assert changed[second]["position"] == {"x": -1280, "y": 40}, changed
 assert not saved.exists()
 request("output-preview", reject=True, set=edit)
+abandon_preview({scale: 2})
+assert layout() == changed
 manager = os.environ["UMBRIEL_OUTPUT_MANAGEMENT_CLIENT"]
 competing = subprocess.run([manager, "apply", "disable", second], capture_output=True)
 assert competing.returncode != 0

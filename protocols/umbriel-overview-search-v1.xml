@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="umbriel_overview_search_v1">
+  <interface name="umbriel_overview_search_v1" version="1">
+    <description summary="start a shell search from the overview">
+      One shell may receive unbound input while the workspace overview or
+      window spread owns the keyboard. Binding does not take keyboard focus.
+      Search is disabled initially. Destroying the object releases the role.
+    </description>
+    <request name="destroy" type="destructor"/>
+    <request name="set_enabled">
+      <arg name="enabled" type="uint" summary="1 to enable, 0 to disable"/>
+    </request>
+    <event name="unavailable">
+      <description summary="the search role is unavailable">
+        The object is inert. The client should destroy it.
+      </description>
+    </event>
+    <event name="start">
+      <description summary="open the search surface with this initial text">
+        An unbound letter or number starts a new search after window badges
+        and navigation have had first refusal. Discard any previous pending keys.
+      </description>
+      <arg name="text" type="string"/>
+    </event>
+    <event name="key">
+      <description summary="additional press before keyboard focus arrives">
+        Apply these presses in order on keyboard enter, before normal keyboard
+        input. The handoff ends on focus change, overview dismissal, disable or
+        timeout. Compositor bindings continue to take precedence.
+      </description>
+      <arg name="keysym" type="uint" summary="resolved XKB keysym"/>
+      <arg name="shift" type="uint" summary="1 if Shift was held, otherwise 0"/>
+    </event>
+  </interface>
+</protocol>

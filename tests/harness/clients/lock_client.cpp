@@ -2,7 +2,7 @@
 // "locked" once the compositor confirms the lock. In the default mode, any line
 // on stdin unlocks the session and prints "unlocked", which is what lets a check
 // compare focus before and after a real lock cycle. The deferred mode accepts
-// explicit "commit" and "unlock" commands. "finished" means the compositor
+// "commit-first", "commit" and "unlock" commands. "finished" means the compositor
 // refused or dropped the lock.
 // LOG_LOCK_INPUT also logs keyboard input received by the real lock surfaces.
 
@@ -176,7 +176,13 @@ namespace {
   constexpr wl_registry_listener kRegistryListener = {.global = registryGlobal, .global_remove = registryRemove};
 
   void handleDeferredCommand(State& state, std::string_view command) {
-    if (command == "commit") {
+    if (command == "commit-first") {
+      commitBuffer(state.outputs.front());
+      if (wl_display_roundtrip(state.display) >= 0) {
+        std::println("committed-first");
+        std::fflush(stdout);
+      }
+    } else if (command == "commit") {
       if (!state.paintBuffers) {
         state.paintBuffers = true;
         for (LockOutput& output : state.outputs) {

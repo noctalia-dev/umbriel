@@ -18,7 +18,7 @@ namespace umbriel {
   EffectHoldCounts Server::effectHoldCounts(const EffectPool& pool, const EffectSlot* excluded) const {
     assert(!handlingOutputFrame());
     std::vector<const EffectSlot*> slots;
-    if (pool.kind == EffectKind::Border || pool.kind == EffectKind::Window) {
+    if (isViewEffect(pool.kind)) {
       for (const auto& view : views()) {
         if (view->mapped()) {
           slots.push_back(&view->effectSlot(pool.kind));
@@ -43,8 +43,9 @@ namespace umbriel {
     };
     for (const auto& view : views()) {
       if (view->mapped()) {
-        add(view->effectSlot(EffectKind::Border));
-        add(view->effectSlot(EffectKind::Window));
+        for (const auto kind : kViewEffectKinds) {
+          add(view->effectSlot(kind));
+        }
       }
     }
     for (const auto& output : outputs()) {
@@ -115,8 +116,9 @@ namespace umbriel {
     for (View* view : sortedEffectViews()) {
       const char* id = view->extForeignIdentifier();
       const std::string owner = "window " + std::string(id != nullptr ? id : "<unidentified>");
-      prune(view->effectSlot(EffectKind::Border), EffectKind::Border, owner);
-      prune(view->effectSlot(EffectKind::Window), EffectKind::Window, owner);
+      for (const auto kind : kViewEffectKinds) {
+        prune(view->effectSlot(kind), kind, owner);
+      }
     }
     std::vector<Output*> sorted;
     for (const auto& output : outputs()) {

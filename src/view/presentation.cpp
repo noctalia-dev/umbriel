@@ -1,7 +1,7 @@
 #include "view/presentation.h"
 
 #include "config/config.h"
-#include "scene/color.h"
+#include "core/color.h"
 #include "view/presented_crop.h"
 
 // clang-format off
