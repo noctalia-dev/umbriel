@@ -190,7 +190,8 @@ namespace umbriel {
           phase.onRelease = onRelease;
           phase.repeat = phase.repeat && !onRelease;
           if (const auto parsed = parseAction(action, phase); !parsed) {
-            // ConfigStore matches warnings by message (keybindOverridesRejectDifferentInvalidArguments).
+            // ConfigStore tells warnings apart by message, so the text must include the rejected action
+            // (keybindOverridesRejectDifferentInvalidArguments).
             const auto reason = parsed.spec != nullptr
                 ? std::format("invalid arguments in '{}'; usage: {}", action, parsed.spec->usage())
                 : std::format("unknown action '{}'", action);
