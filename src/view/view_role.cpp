@@ -206,7 +206,7 @@ namespace umbriel {
     }
   }
 
-  void View::setMaximizedState(bool maximized) {
+  void View::setMaximizedState(bool maximized, bool present) {
     m_server->scheduleIpcWindowsEvent();
     if (m_toplevel != nullptr) {
       wlr_xdg_toplevel_set_maximized(m_toplevel, maximized);
@@ -215,7 +215,7 @@ namespace umbriel {
       wlr_xwayland_surface_set_maximized(m_xsurface, maximized, maximized);
     }
     syncSsdFrame();
-    refreshStateRuleEffects();
+    refreshStateRuleEffects(present);
   }
 
   void View::requestClose() {

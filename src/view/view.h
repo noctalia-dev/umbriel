@@ -116,7 +116,8 @@ namespace umbriel {
     // schedule it through Server::scheduleSuspensionSync.
     void syncSuspendedState();
     void setFullscreenState(bool fullscreen);
-    void setMaximizedState(bool maximized);
+    // `present` as in applyDynamicRules.
+    void setMaximizedState(bool maximized, bool present = true);
     void requestClose();
     [[nodiscard]] std::expected<void, std::string> killClient();
     // The client's window geometry in surface-local coordinates.
@@ -1065,8 +1066,10 @@ namespace umbriel {
     void applyWindowRules();
     void applyOpeningColumnExtent(const ResolvedWindowRule& rule);
     bool attachToAvailableWorkspace(const ResolvedWindowRule& rule, LayoutAttachOrigin origin);
-    // `resolved` lets a caller that already resolved the rules pass them in, avoiding a second regex pass.
-    void applyDynamicRules(const ResolvedWindowRule* resolved = nullptr);
+    // `resolved` lets a caller that already resolved the rules pass them in, avoiding a second regex pass. `present`
+    // redraws the window at its layout slot; a caller about to arrange passes false, so that the motion starts from the
+    // box on screen.
+    void applyDynamicRules(const ResolvedWindowRule* resolved = nullptr, bool present = true);
     void updateBorderColor(bool focusChanged);
     void applyBorderColors();
     void refreshStartupRuleEffects();
@@ -1096,8 +1099,9 @@ namespace umbriel {
     void registerOpeningAloneColumn();
     // Re-applies dynamic effects after a float, pin, scratchpad, or alone transition, because those states select
     // rules. A transition that also moved focus has already refreshed them, so this is a no-op there. Also keeps the
-    // minimized state and the client's minimize capability in line with the new state.
-    void refreshStateRuleEffects();
+    // minimized state and the client's minimize capability in line with the new state. `present` as in
+    // applyDynamicRules.
+    void refreshStateRuleEffects(bool present = true);
     // The live window state the `match.is_*` selectors test.
     WindowRuleState ruleState() const;
     // Window rules, resolved at most once per (config, app-id, titles, XDG tag, content type, window state).

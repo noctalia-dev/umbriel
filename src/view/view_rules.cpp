@@ -633,12 +633,12 @@ namespace umbriel {
     }
   }
 
-  void View::refreshStateRuleEffects() {
+  void View::refreshStateRuleEffects(bool present) {
     // Workspace privacy can change even when every window-rule selector stays the same.
     refreshCaptureProtection();
     syncMinimizeEligibility();
     if (m_mapped && (m_appliedRuleState != ruleState() || m_appliedRuleOutput != currentOutput())) {
-      applyDynamicRules();
+      applyDynamicRules(nullptr, present);
     }
     // Attached dialogs have no layout membership of their own. Their workspace follows this view, including
     // same-output moves that change neither output nor focus, so refresh their cached rules with the parent.
@@ -856,7 +856,7 @@ namespace umbriel {
     }
   }
 
-  void View::applyDynamicRules(const ResolvedWindowRule* resolved) {
+  void View::applyDynamicRules(const ResolvedWindowRule* resolved, bool present) {
     const bool frame = m_server->handlingOutputFrame();
     if (!frame && m_effectSelectionIdle != nullptr) {
       wl_event_source_remove(m_effectSelectionIdle);
@@ -987,7 +987,7 @@ namespace umbriel {
     }
     // updateBlur creates the full node box. Re-apply the owning output's clip immediately, because focus, title, and
     // app-id rule refreshes do not necessarily produce a later surface commit or layout pass.
-    if (m_workspace != nullptr) {
+    if (present && m_workspace != nullptr) {
       m_workspace->syncViewPresentation(this);
     }
     if (m_mapped) {
