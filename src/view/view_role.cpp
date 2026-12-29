@@ -678,8 +678,30 @@ namespace umbriel {
         && width > 0
         && height > 0
         && (width != m_xConfigured.width || height != m_xConfigured.height)) {
-      // A floating window's size is the client's to choose; its position stays compositor-owned.
+      // A floating window's size is the client's to choose.
       requestFloatingSize(xToLayoutLength(width), xToLayoutLength(height));
+    }
+    // A floating X11 client may place itself, as overlays and notifications do. A position it already has is not a
+    // move: clients repeat it when they only resize, which must not undo a region or a compositor move in flight.
+    // Covered by protocol/xwayland_client_move.
+    const bool moveX = (event->mask & XCB_CONFIG_WINDOW_X) != 0 && event->x != m_xsurface->x;
+    const bool moveY = (event->mask & XCB_CONFIG_WINDOW_Y) != 0 && event->y != m_xsurface->y;
+    if (!m_tiled
+        && !scheduledFullscreen()
+        && !scheduledMaximized()
+        && !m_maximizedToEdges
+        && !sizeGrabActive()
+        && (moveX || moveY)) {
+      const XwaylandRegion region =
+          m_server->xwayland()->outputs().regionAtX(moveX ? event->x : m_xsurface->x, moveY ? event->y : m_xsurface->y);
+      const FloatingPoint origin{
+          .x = moveX ? region.toLayoutX(event->x) : layoutTargetX(),
+          .y = moveY ? region.toLayoutY(event->y) : layoutTargetY(),
+      };
+      const FloatingPoint settled = grabbableOrigin(origin, floatingUsableArea());
+      clearRegionState();
+      setPosition(settled.x, settled.y);
+      rememberFloatingPosition();
     }
     // ICCCM expects a ConfigureNotify in reply even when the request is denied.
     if (m_floatingSizeConfigure && m_floatingSizeConfigure->throttled) {
