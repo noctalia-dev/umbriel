@@ -108,6 +108,16 @@ The change happens on drop; an impossible change, such as pinning a fullscreen w
 
 With `"maximize"`, resizing starts only once the pointer moves more than 8 px. A `Mod+MouseRight` keybind replaces this button entirely.
 
+Bind `window-move-drag` and `window-resize-drag` to drag with another modifier or mouse button as well. They work like Mod+drag and Mod+right-drag, which stay available:
+
+```toml
+[keybinds]
+"Alt+MouseLeft" = "window-move-drag"
+"Alt+MouseRight" = "window-resize-drag"
+```
+
+A bound click on a window no longer reaches the application, so pick a modifier your applications do not use with the mouse.
+
 ## Drag edge scroll
 
 ```toml

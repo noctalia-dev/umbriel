@@ -21,6 +21,7 @@
 // clang-format off
 #include <algorithm>
 #include <cmath>
+#include <linux/input-event-codes.h>
 #include <utility>
 #include "wlr.h"
 // clang-format on
@@ -1940,8 +1941,7 @@ namespace umbriel {
     }
     // A tile's edge band inside its window is the compositor's: the window neither sees the pointer there nor sets its
     // cursor over the resize arrows.
-    const bool modHeld = (m_server->keyboardModifiers() & m_server->modKey()) != 0;
-    if (surface == nullptr || (!modHeld && tiledEdgeAtPointer())) {
+    if (surface == nullptr || (!windowDragFor(BTN_LEFT) && tiledEdgeAtPointer())) {
       clearPointerFocus();
       return;
     }
@@ -2116,9 +2116,8 @@ namespace umbriel {
       return;
     }
 
-    // Mod hover hints the edges Mod+Right-click will resize; a move shows its cursor once the drag starts.
-    const bool modHeld = (m_server->keyboardModifiers() & m_server->modKey()) != 0;
-    if (modHeld && under != nullptr && under->mapped()) {
+    // Hover hints the edges a resize drag will take; a move shows its cursor once the drag starts.
+    if (under != nullptr && under->mapped() && resizeDragReady()) {
       const uint32_t edges = hoverResizeEdges(under);
       if (edges != 0) {
         const char* name = wlr_xcursor_get_resize_name(static_cast<enum wlr_edges>(edges));
@@ -2127,7 +2126,7 @@ namespace umbriel {
       }
     }
 
-    if (!modHeld) {
+    if (!windowDragFor(BTN_LEFT)) {
       if (const auto hit = frameHit != nullptr ? *frameHit : m_server->focus().ssdFrameAt(m_cursor->x, m_cursor->y)) {
         const char* name = "default";
         if (hit->part == SsdFramePart::Resize) {
