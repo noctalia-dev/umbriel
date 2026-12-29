@@ -939,6 +939,11 @@ UMBRIEL_TEST(tearingPolicyDoesNotReapplyOutputStateOrInvalidateOverview) {
   changedTagMatcher.windowRules[0].xdgTagPatterns = RegexPatterns{}.add("^game-launcher$");
   CHECK(ConfigEffects::between(forcedByRule, changedTagMatcher).tearingPolicy);
 
+  Config changedInitialTitleMatcher = forcedByRule;
+  changedInitialTitleMatcher.windowRules[0].initialTitlePatterns = RegexPatterns{}.add("^Untitled$");
+  CHECK(ConfigChange::between(forcedByRule, changedInitialTitleMatcher).windowRules);
+  CHECK(ConfigEffects::between(forcedByRule, changedInitialTitleMatcher).tearingPolicy);
+
   Config changedOutputMatcher = forcedByRule;
   changedOutputMatcher.windowRules[0].outputPatterns = RegexPatterns{}.add("^HDMI-A-1$");
   CHECK(ConfigEffects::between(forcedByRule, changedOutputMatcher).tearingPolicy);
@@ -957,6 +962,10 @@ UMBRIEL_TEST(tearingPolicyDoesNotReapplyOutputStateOrInvalidateOverview) {
   CHECK(ConfigEffects::between(workspacePosition, workspaceMoved).tearingPolicy);
   CHECK(ConfigEffects::between(workspaceMoved, forcedByRule).tearingPolicy);
   CHECK(!ConfigEffects::between(workspaceMoved, workspaceMoved).tearingPolicy);
+  Config changedSandboxEngineMatcher = forcedByRule;
+  changedSandboxEngineMatcher.windowRules[0].sandboxEnginePatterns = RegexPatterns{}.add("^org\\.flatpak$");
+  CHECK(ConfigEffects::between(forcedByRule, changedSandboxEngineMatcher).tearingPolicy);
+  CHECK(ConfigChange::between(forcedByRule, changedSandboxEngineMatcher).windowRules);
 
   Config unrelatedRule = before;
   WindowRule translucent;

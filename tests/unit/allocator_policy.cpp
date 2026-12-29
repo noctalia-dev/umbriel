@@ -2,6 +2,8 @@
 
 #include "check.h"
 
+#include <drm_fourcc.h>
+
 using umbriel::AlignedBufferLayout;
 using umbriel::alignedBufferLayout;
 using umbriel::wantsAlignedSoftwareAllocator;
@@ -49,5 +51,19 @@ UMBRIEL_TEST(backendDrmFdKeepsHardwareAllocator) { CHECK(!wantsAlignedSoftwareAl
 UMBRIEL_TEST(rendererDrmFdKeepsHardwareAllocator) { CHECK(!wantsAlignedSoftwareAllocator(-1, 4)); }
 
 UMBRIEL_TEST(bothDrmFdsKeepHardwareAllocator) { CHECK(!wantsAlignedSoftwareAllocator(3, 4)); }
+
+UMBRIEL_TEST(displayGpuTakesBuffersReachableOnlyThroughReadback) {
+  const uint64_t modifiers[] = {DRM_FORMAT_MOD_LINEAR};
+  CHECK(umbriel::allocatesOnDisplayGpu(modifiers, [](uint64_t) { return true; }));
+}
+
+UMBRIEL_TEST(primaryKeepsBuffersWithANativeLayout) {
+  const uint64_t modifiers[] = {DRM_FORMAT_MOD_LINEAR, 0x0300000000606015};
+  CHECK(!umbriel::allocatesOnDisplayGpu(modifiers, [](uint64_t m) { return m == DRM_FORMAT_MOD_LINEAR; }));
+}
+
+UMBRIEL_TEST(primaryKeepsBuffersWithNoModifierList) {
+  CHECK(!umbriel::allocatesOnDisplayGpu({}, [](uint64_t) { return true; }));
+}
 
 int main() { return RUN_TESTS(); }

@@ -175,6 +175,21 @@ namespace umbriel {
     }
     clearPointerFocus();
     m_server->focus().focusView(hit->view, FocusReason::Grab);
+    if (hit->view->scheduledMaximized()) {
+      // Only a drag ends the maximize, not a click or double-click.
+      m_grab = PendingResizeGrab{
+          .view = hit->view,
+          .button = button,
+          .startX = m_cursor->x,
+          .startY = m_cursor->y,
+          .edges = hit->edges,
+          .workspace = hit->view->workspace(),
+          .layout = &hit->view->workspace()->layout(),
+          .edgeDrag = true,
+      };
+      m_grabButton = button;
+      return true;
+    }
     const double dx = m_cursor->x - m_lastTiledEdgeClick.x;
     const double dy = m_cursor->y - m_lastTiledEdgeClick.y;
     if (m_lastTiledEdgeClick.view == hit->view
@@ -211,18 +226,7 @@ namespace umbriel {
       return true;
     }
     if (bound.has_value()) {
-      if (mouseBindExecuted
-          && bound->action == KeybindAction::LayoutScrollDrag
-          && m_server->gestures()->beginPointerScroll(m_cursor->x, m_cursor->y)) {
-        setActiveConstraint(nullptr);
-        m_grab = ScrollDragGrab{
-            .button = button,
-            .lastX = m_cursor->x,
-            .lastY = m_cursor->y,
-        };
-        m_grabButton = button;
-        setCompositorCursor("grabbing");
-        clearPointerFocus();
+      if (mouseBindExecuted && bound->action == KeybindAction::LayoutScrollDrag && beginScrollDrag(button)) {
         return true;
       }
       m_swallowedButtons.push_back(button);
@@ -357,10 +361,10 @@ namespace umbriel {
     }
     if (const auto* pending = std::get_if<PendingResizeGrab>(&m_grab)) {
       revealClickedTile(pending->view);
-      // A deferred Mod+right resize that never left the click's slop ends as
-      // a plain click. Its press reached no client, so swallow the release
-      // too rather than deliver an unmatched one; the click pair stays
-      // recorded for the double-click.
+      // A deferred resize that never left the click's slop ends as a plain
+      // click. Its press reached no client, so swallow the release too rather
+      // than deliver an unmatched one; a Mod+right-click pair stays recorded
+      // for the double-click.
       resetMode();
       return;
     }
@@ -415,6 +419,7 @@ namespace umbriel {
       } else {
         m_lastTitleBarClick = {timeMsec, m_cursor->x, m_cursor->y, target};
         if (beginMove(target, button, true)) {
+          std::get<MoveGrab>(m_grab).titleBar = true;
           return true;
         }
       }

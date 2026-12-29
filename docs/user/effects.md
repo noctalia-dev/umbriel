@@ -82,6 +82,7 @@ A window rule's `border_effect_unfocused` accepts `true` or `false` and override
 | Key                | Default | Description                                                                                                                                                                                               |
 | ------------------ | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `border`           | `""`    | Border preset or pool for the focused window, and for eligible unfocused windows allowed by `border_unfocused` or a window rule's `border_effect_unfocused`.                                              |
+| `backdrop`         | `""`    | Backdrop preset or pool behind each window. Window rules can override it with `backdrop_effect`.                                                                                                          |
 | `window`           | `""`    | Window preset or pool applied to every window.                                                                                                                                                            |
 | `screen`           | `""`    | Screen preset or pool applied to every output.                                                                                                                                                            |
 | `screen_cast`      | `""`    | Screen preset or pool that replaces `screen` on an output while a client captures that output whole, as a portal screen share does. Other outputs keep theirs. It reaches viewers only with `in_capture`. |
@@ -95,7 +96,7 @@ Where each kind draws:
 - **animation** binds to an animation event through `[animation.<event>] effect = "<name>"`. The event's `enabled`, `duration_ms`, and `curve` still own its timeline; see [Animation](animation.md#custom-effects).
 - **border** draws on the focused window's border ring while the window is decorated, not fullscreen, and not urgent; with `[effects].border_unfocused = true` or `border_effect_unfocused = true` in a matching window rule, it also draws on eligible unfocused windows. A rule's explicit `false` keeps that window's effect focused-only. `padding` reserves transparent space around the ring for the effect to paint into.
 - **window** draws over each window in place, regardless of focus, including undecorated and fullscreen windows. It follows the window through opening, closing, moving, workspace switches, and the overview. A floating window with client-side decorations and `corner_radius = 0` has no rounding to mask against, so the effect also shades the transparent margin the client draws around such a window.
-- **backdrop** replaces the built-in blur behind a window or layer surface with a custom shader selected by `backdrop_effect` in a window or [layer rule](layer-rules.md#backdrop-shaders). It works with built-in blur disabled and leaves the client contents above it. See [Backdrop shaders](#backdrop-shaders).
+- **backdrop** replaces the built-in blur behind a window or layer surface with a custom shader. Select a preset or pool for windows with `effects.backdrop` or a window rule's `backdrop_effect`. A [layer rule](layer-rules.md#backdrop-shaders) accepts a single preset. It works with built-in blur disabled and leaves the client contents above it. See [Backdrop shaders](#backdrop-shaders).
 - **screen** draws over the whole output after everything else, except the cursor effect and the software cursor.
 - **cursor** draws in a square of `radius` logical pixels around the pointer (`0` covers the whole output), after the screen effect, only on the output currently holding the pointer, clipped at that output's edges. It runs before the software cursor is drawn and never shades the cursor image, and never affects a hardware cursor. It hides when the compositor hides the pointer; a client that hides its own cursor image does not by itself turn the effect off. Motion-history shaders expand the rectangle to cover the retained path, with `radius` padding.
 
@@ -114,13 +115,15 @@ Presets and pools share a namespace. Names must be non-empty, cannot be `off`, a
 | `passes`          | window, backdrop | none     | Ordered array of 1–8 `{ shader = "file.glsl" }` tables. Each source has the same 256 KiB limit.                      |
 | `palette`         | all              | `false`  | Supply `[colors]` accent and status colors to the program.                                                           |
 | `padding`         | border           | `0`      | Transparent space around the ring the effect may paint, 0 to 1024.                                                   |
-| `speed`           | border           | `1.0`    | Multiplier on `umbriel_time`, 0 to 10. `0` holds `umbriel_time` at zero.                                             |
-| `animated`        | border           | `true`   | `false` freezes `umbriel_time` at zero.                                                                              |
+| `speed`           | border           | `1.0`    | Multiplier on `umbriel_time`, 0 to 10. `0` has the same effect as `animated = false`.                                |
+| `animated`        | border           | `true`   | `false` freezes `umbriel_time` at zero and, unless the program reads audio or feedback, keeps the regular shadow.    |
 | `overlay`         | border           | `""`     | A window preset drawn over the client after its window effect, while the border effect applies.                      |
 | `light.spread`    | border           | `80`     | How far light from the ring spills, 1 to 256 logical pixels. Defining `[effects.preset.<name>.light]` enables light. |
 | `light.intensity` | border           | `1.0`    | Light gain, 0 to 4.                                                                                                  |
 | `light.threshold` | border           | `0.5`    | Brightness a ring pixel needs before it emits, 0 to 1.                                                               |
 | `radius`          | cursor           | `0`      | Padding around the pointer (or retained motion path), 0 to 4096; `0` covers the output.                              |
+
+A border program that never reads `umbriel_time` keeps the regular shadow with `animated = true` too, unless it reads audio or feedback. The regular shadow ignores what the program draws; any other border's shadow follows it.
 
 Border light is built from the ring in buffer pixels, so the same preset's brightness differs across output scales. The light itself stacks below panels and pinned windows, above a window being dragged.
 
@@ -179,26 +182,41 @@ border = "borders"
 
 Define or include the `pulse` and `quiet` border presets separately.
 
-| Key         | Required/default | Meaning                                     |
-| ----------- | ---------------- | ------------------------------------------- |
-| `kind`      | Required         | `border`, `window`, `screen`, or `cursor`.  |
-| `choose`    | Required array   | Ordered names of presets of that kind.      |
-| `selection` | `unused_first`   | `unused_first`, `round_robin`, or `random`. |
+| Key         | Required/default | Meaning                                                |
+| ----------- | ---------------- | ------------------------------------------------------ |
+| `kind`      | Required         | `border`, `window`, `backdrop`, `screen`, or `cursor`. |
+| `choose`    | Required array   | Ordered names of presets of that kind.                 |
+| `selection` | `unused_first`   | `unused_first`, `round_robin`, or `random`.            |
 
-`unused_first` chooses the least-held member, breaking ties in list order. `round_robin` hands out members in order and wraps. `random` makes a uniform random choice. Invalid or duplicate members are dropped individually, keeping the first valid occurrence. A missing/non-array `choose`, invalid policy, or an animation or backdrop kind rejects the pool. An empty pool is inert and can be selected, but cannot be cycled. Pools cannot contain pools.
+`unused_first` chooses the least-held member, breaking ties in list order. `round_robin` hands out members in order and wraps. `random` makes a uniform random choice. Invalid or duplicate members are dropped individually, keeping the first valid occurrence. A missing or non-array `choose`, an invalid policy, or an unsupported kind rejects the pool. An empty pool is inert and can be selected, but cannot be cycled. Pools cannot contain pools.
 
-Pools are accepted by the four `[effects]` selectors, window rules' `border_effect`/`window_effect`, output `screen_effect`, and matching runtime actions. Animation bindings, border `overlay`, and window-rule `backdrop_effect` remain preset-only. Definitions and references may be in different included files. Inspection keeps declaration order: included files before their including file, and source order within each file. Members keep `choose` order.
+Use a matching pool for `[effects]` defaults (`border`, `window`, `backdrop`, `screen`, `screen_cast`, `cursor`), window rules (`border_effect`, `window_effect`, `backdrop_effect`), output rules (`screen_effect`, `screen_cast_effect`), or runtime actions. Animation bindings, border `overlay`, and layer-rule `backdrop_effect` require presets. Definitions and references may be in different included files. Inspection lists included files first and preserves declaration order within each file. Members keep `choose` order.
 
-Each mapped window owns independent border and window slots; each present output owns a screen slot; the session owns one cursor slot. Holdings count only unsuppressed owners assigned from that same pool. Hidden/scratchpad windows, unfocused borders, disabled outputs, and failed/inert programs still hold members. Plain presets, other pools, overlays, and closing snapshots do not count.
+To cycle materials behind the focused window with Alt+W, define or include two `backdrop` presets named `glass` and `liquid-glass`. Each pass must define `vec4 backdrop(vec2 uv)`. Add the binding to your existing `[keybinds]` table.
+
+```toml
+[effects.pool.materials]
+kind = "backdrop"
+choose = ["glass", "liquid-glass"]
+selection = "round_robin"
+
+[keybinds]
+"Alt+W" = { action = "effect-backdrop-cycle materials", repeat = false }
+```
+
+The named cycle works even if the window has no default backdrop. To assign a member when a window opens, set `backdrop_effect = "materials"` in a matching window rule. Use `effect-backdrop-reset` to restore the configured choice.
+
+Each mapped window owns independent border, window, and backdrop slots. Each present output owns a screen slot and the session owns one cursor slot. Holdings count only unsuppressed owners assigned from that same pool. Hidden/scratchpad windows, unfocused borders, disabled outputs, and failed/inert programs still hold members. Plain presets, other pools, overlays, and closing snapshots do not count.
 
 Visibility and drawing gates do not allocate. A focus rule that changes the winning selector resolves that selector. An unchanged selector retains its member. On a pool change, a valid remembered member for the destination wins, then the current member if it belongs to that pool, then a new policy pick. Returning to a pool can therefore share a member with a newer window. Releasing a holding never redistributes other owners.
 
 ## Runtime selection
 
-The sixteen [effect actions](actions.md) operate independently on window, border, screen, and cursor slots:
+The [effect actions](actions.md) operate independently on window, backdrop, border, screen, and cursor slots.
 
 ```sh
 umbriel msg effect-window-set scanlines
+umbriel msg effect-backdrop-cycle materials
 umbriel msg effect-border-cycle borders
 umbriel msg effect-window-toggle
 umbriel msg effect-window-reset
@@ -206,7 +224,7 @@ umbriel msg effect-screen-set vignette --output HDMI-A-1
 umbriel msg effect-cursor-set glow
 ```
 
-Window/border actions default to the focused window; screen actions use the preferred output. Set and cycle accept a target as `--window <window-id>` or `--output <output>`; output names may contain slashes. An unnamed targeted cycle is `effect-window-cycle --window <window-id>`. Toggle/reset take an optional target as a plain word. Cursor actions have no target. Explicit screen targets can address present disabled outputs; their cached selection is visible when they are enabled again.
+Window, backdrop, and border actions default to the focused window. Screen actions use the preferred output. Set and cycle accept a target as `--window <window-id>` or `--output <output>`. Output names may contain slashes. An unnamed targeted cycle is `effect-window-cycle --window <window-id>`. Toggle/reset take an optional target as a plain word. Cursor actions have no target. Explicit screen targets can address present disabled outputs; their cached selection is visible when they are enabled again.
 
 `set <name>` installs a runtime override, clears suppression, and makes a fresh policy pick for a pool. `cycle [pool]` advances through that pool (or the underlying current pool), installs an override, and clears suppression. If the current member is absent from the requested pool, cycle uses its policy. One-member pools cycle successfully; empty pools report `pool is empty`.
 
@@ -220,7 +238,7 @@ Unrelated reloads and renderer recovery retain assignments. Effects reloads prun
 
 `umbriel effects` prints presets with program states, pools with exact hold counts, the cursor selection, and window/output owners. `--json` provides the same data for scripts. States are `inert`, `unreferenced`, `failed`, and `compiled`. Only reached pools compile their members. Named keybinds and enabled hot corners are prepared before their first trigger; an IPC-only name compiles synchronously on first selection. Suppressed runtime overrides remain roots; inactive pool history does not.
 
-`umbriel windows --json` and `subscribe windows` include `border_effect` and `window_effect` with `name`, `pool`, `source` (`default`, `rule`, or `runtime`), and `suppressed`; borders also expose `overlay`. Inspection never picks, compiles, or binds. Screen assignments are in `effects`, not `outputs`. See [IPC](ipc.md).
+`umbriel windows --json` and `subscribe windows` include `border_effect`, `window_effect`, and `backdrop_effect` with `name`, `pool`, `source` (`default`, `rule`, or `runtime`), and `suppressed`; borders also expose `overlay`. Inspection never picks, compiles, or binds. Screen assignments are in `effects`, not `outputs`. See [IPC](ipc.md).
 
 ## Write a shader
 
@@ -291,9 +309,9 @@ vec4 backdrop(vec2 uv) {
 
 In the first backdrop pass, `umbriel_sample(uv)` reads the scene behind the window before built-in blur, noise, brightness, contrast, or saturation. The shader replaces that blur; it can implement its own blur by sampling neighboring coordinates. Window contents are composited afterwards. The effect follows the window's existing backdrop clipping, corners, and transparency mask. It uses the live scene, including overlapping windows, regardless of `blur_optimized`. The selected preset also applies behind translucent Umbriel title bars and descendant XDG popups, including nested popups. This inheritance works with `blur` and `blur_popups` disabled. Layer-surface popups do not inherit a window preset. Fully opaque windows need no backdrop draw unless compositor opacity makes them translucent. `effects.in_capture` controls whether captures include the custom shader. It follows live windows and overview cards. Client and title-bar closing snapshots omit custom backdrops.
 
-The last matching rule that sets `backdrop_effect` wins. Set it to `"off"` or `""`, or remove the selection, to disable the custom shader. Native blur then follows the usual blur settings. Missing or invalid shaders also fall back to those settings. An unselected preset adds no backdrop rendering or animation work.
+The last matching window rule that sets `backdrop_effect` overrides `effects.backdrop`. Set it to `"off"` or `""` to disable the custom shader. Native blur then follows the usual blur settings. Missing or invalid shaders also fall back to those settings. An unselected preset adds no backdrop rendering or animation work.
 
-Backdrop selection is preset-only, with no global selector or runtime selection action. The client area and title bar share coordinates, size and history when `include_title_bar` joins them. Separate title bars and popups have independent inputs and histories. `umbriel_sample` is limited to that surface's rectangle. The native-blur inputs below can also sample a declared surrounding margin; desktop-coordinate uniforms are not exposed.
+A window and its popups share the same [pool selection](#pools). The client area and title bar share coordinates, size and history when `include_title_bar` joins them. Separate title bars and popups have independent inputs and histories. `umbriel_sample` is limited to that surface's rectangle. The native-blur inputs below can also sample a declared surrounding margin; desktop-coordinate uniforms are not exposed.
 
 ### Glass backdrop inputs
 
@@ -345,7 +363,7 @@ tint = "#FFFFFF0F"
 | Key          | Range       | Effect                                                                                                                           |
 | ------------ | ----------- | -------------------------------------------------------------------------------------------------------------------------------- |
 | `refraction` | −128 to 128 | Displacement in logical pixels at the edge. Positive values sample toward the center and negative values sample beyond the edge. |
-| `bezel`      | 1 to 256    | Width of the curved edge in logical pixels. On narrow surfaces the width and displacement scale down together.                   |
+| `bezel`      | 1 to 256    | Width of the curved edge in logical pixels. On narrow surfaces, opposing bezels cancel at the center but not at the edges.       |
 | `dispersion` | 0 to 1      | Separate the red and blue samples. Set to zero for no color fringe.                                                              |
 | `highlight`  | 0 to 1      | Strength of directional light on the rim.                                                                                        |
 | `outline`    | 0 to 1      | Strength of a uniform line one logical pixel wide.                                                                               |

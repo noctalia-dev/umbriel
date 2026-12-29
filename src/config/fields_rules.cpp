@@ -189,6 +189,7 @@ namespace umbriel {
       static const registry::Fields<W> match{
           strict(regexField("app_id", &W::appIdPatterns)),
           strict(regexField("title", &W::titlePatterns)),
+          strict(regexField("initial_title", &W::initialTitlePatterns)),
           strict(regexField("xdg_tag", &W::xdgTagPatterns)),
           strict(regexField("output", &W::outputPatterns)),
           registry::checked<W>(
@@ -198,6 +199,7 @@ namespace umbriel {
                 return target.matchWorkspace.has_value();
               }
           ),
+          strict(regexField("sandbox_engine", &W::sandboxEnginePatterns)),
           strict(registry::choice("content_type", &W::matchContentType, contentTypes())),
           registry::checked<W>(
               "layout", KeyDescription("enum_or_array").withValues(registry::choiceNames(layoutModes())),
@@ -431,9 +433,10 @@ namespace umbriel {
     ) {
       if (accepted) {
         const size_t index = loaded.layerRules.size();
-        recordRuleEffect(context, keys, "backdrop_effect", EffectKind::Backdrop, [&loaded, index] {
-          loaded.layerRules[index].backdropEffect.reset();
-        });
+        recordRuleEffect(
+            context, keys, "backdrop_effect", EffectKind::Backdrop,
+            [&loaded, index] { loaded.layerRules[index].backdropEffect.reset(); }, EffectReferenceConstraint::PresetOnly
+        );
       }
       return accepted;
     }

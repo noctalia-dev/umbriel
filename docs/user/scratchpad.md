@@ -97,7 +97,7 @@ layout.struts = { left = 200, right = 200, top = 100, bottom = 100 }
 
 Without `layout.mode` the scratchpad uses `stacking`, not the global `[layout]` mode; its other `layout` keys default to the global `[layout]` values. The implicit `default` scratchpad always uses `stacking`. Tiles fill the usable area of the scratchpad's monitor, less its struts.
 
-Window and layout actions on a focused scratchpad window act on the scratchpad's layout, as they would on a workspace. `workspace-set-layout` changes the layout of a focused scratchpad until the next configuration reload. A window moved into a tiling scratchpad tiles unless it was explicitly floating.
+Window and layout actions on a focused scratchpad window act on the scratchpad's layout, as they would on a workspace. `workspace-set-layout` changes the layout of a focused scratchpad until a configuration reload changes layout or scratchpad settings. A window moved into a tiling scratchpad tiles unless it was explicitly floating.
 
 While the scratchpad [shows one window at a time](#one-window-at-a-time), that window keeps its place in the layout.
 
@@ -243,7 +243,7 @@ Fullscreen, pinned, and maximize-to-edges state are cleared when a window enters
 
 ## Moving scratchpad windows
 
-Workspace move bindings remove the focused window from its scratchpad and send it to the selected workspace, restoring its saved tiled or floating state. Use `window-move-to-workspace <workspace> [--output <output>]` to follow the window, or `window-move-to-workspace-silent <workspace> [--output <output>]` to keep the current workspace active. The next and previous variants work too, using the active workspace on the scratchpad's output as their starting point. Other members stay in the scratchpad. Moving its last member out hides the scratchpad.
+Workspace move bindings remove the focused window from its scratchpad and send it to the selected workspace, restoring its saved tiled or floating state. The window fades in there over [`animation.scratchpad`](animation.md#animation); a silent move to a workspace that is not active places it there at full opacity, since it is not on screen. Use `window-move-to-workspace <workspace> [--output <output>]` to follow the window, or `window-move-to-workspace-silent <workspace> [--output <output>]` to keep the current workspace active. The next and previous variants work too, using the active workspace on the scratchpad's output as their starting point. Other members stay in the scratchpad. Moving its last member out hides the scratchpad.
 
 Dragging a scratchpad window does not restore it. Dragging one member to another output moves the whole scratchpad there while preserving the other members' relative positions.
 

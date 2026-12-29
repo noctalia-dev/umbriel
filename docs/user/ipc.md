@@ -71,7 +71,7 @@ Programs run an [action](actions.md) with a typed request instead of the words p
 | `<output>`, `[<output>]`                                 | `output`: string, required or optional as in the argument form                                                                                                                                                                                                                            |
 | `<window-id>`, `[<window-id>]`                           | `window`: string, required or optional as in the argument form                                                                                                                                                                                                                            |
 | `[<scratchpad>]`                                         | optional `scratchpad`: string                                                                                                                                                                                                                                                             |
-| effect `set`                                             | `effect`: string; optional `window` (window and border effects) or `output` (screen effects)                                                                                                                                                                                              |
+| effect `set`                                             | `effect`: string; optional `window` (window, backdrop, and border effects) or `output` (screen effects)                                                                                                                                                                                   |
 | effect `cycle`                                           | optional `pool`: string; optional `window` or `output` as for `set`                                                                                                                                                                                                                       |
 | `<nits> [--output <output>]`                             | `nits`: number; optional `output`: string                                                                                                                                                                                                                                                 |
 | layout mode                                              | `layout`: `"scrolling"`, `"dwindle"`, `"master"`, `"stacking"`, or `"toggle"`; with `"toggle"`, optional `cycle`                                                                                                                                                                          |
@@ -103,7 +103,7 @@ Programs run an [action](actions.md) with a typed request instead of the words p
 {"cmd":"action","action":"session-quit","skip_confirmation":true}
 ```
 
-Window entries include IDs, application identity, process ID, geometry, output, workspace, and scratchpad membership. X11 windows report the process ID they publish as `_NET_WM_PID`, or `-1` when they publish none. A member of a [tab group](tab-groups.md) reports `tabbed`, its place among the group's tabs as `tab_index` (from 0, `-1` outside a group), and `tab_hidden` while its group shows another tab; the plain listing marks it `tab` instead of `tile`.
+Window entries include IDs, application identity, the `sandbox_engine` of the client's [security context](security.md#sandboxed-wayland-clients) (empty outside one), process ID, geometry, output, workspace, and scratchpad membership. X11 windows report the process ID they publish as `_NET_WM_PID`, or `-1` when they publish none. A member of a [tab group](tab-groups.md) reports `tabbed`, its place among the group's tabs as `tab_index` (from 0, `-1` outside a group), and `tab_hidden` while its group shows another tab; the plain listing marks it `tab` instead of `tile`.
 
 `{"cmd":"focused-window"}` answers with the focused window's listing entry: the window the window actions act on. The seat's focused window wins (for a modal dialog, the dialog itself; for a visible scratchpad window holding the keyboard, that window); while a layer surface or the overview holds the keyboard, the answer falls back to the pointer output's active workspace's remembered focus; and the reply is `{"err": "no focused window"}` while a scratchpad owns the seat with no window focused, or when nothing is focused. The entry is exactly a `windows` entry for that window; its `focused` member stays the workspace-local remembered focus and does not select which window the query answers about.
 
@@ -153,9 +153,9 @@ Scanout-triggered subscription notifications and routine log messages still wait
 
 `umbriel effects` prints tables; `--json` exposes `presets`, `pools`, `cursor`, and `owners`. Presets and pools keep their configuration declaration order, including includes. Each preset has `name`, `kind`, and current-source `state`: `inert` means missing or empty source, `unreferenced` means no registry entry, `failed` means compilation failed, and `compiled` means a usable program. Border presets also report their configured `overlay`.
 
-Pools have `name`, `kind`, `policy`, and ordered `members`, each with `name` and `held`. Holds count unsuppressed mapped windows, present outputs (including disabled outputs), and the session cursor, independently of visibility or focus. Owners list mapped windows, sorted by stable `id`, followed by present outputs, sorted by `name`. Window owners have `type`, `id`, `app_id`, and `slots` with `border` and `window`; output owners have `type`, `name`, and `slots.screen`. The single cursor appears separately in `cursor`.
+Pools have `name`, `kind`, `policy`, and ordered `members`, each with `name` and `held`. Holds count unsuppressed mapped windows, present outputs (including disabled outputs), and the session cursor, independently of visibility or focus. Owners list mapped windows, sorted by stable `id`, followed by present outputs, sorted by `name`. Window owners have `type`, `id`, `app_id`, and `slots` with `border`, `window`, and `backdrop`; output owners have `type`, `name`, and `slots.screen`. The single cursor appears separately in `cursor`.
 
-Each slot reports `name` (the underlying selected preset), `pool` (empty for a plain preset), `source` (`default`, `rule`, or `runtime`), and `suppressed`. Border slots also have `overlay`. An empty pool retains its pool name with an empty selected name. Suppressed and failed selections retain their names. `windows --json` and `subscribe windows` expose these same slot shapes as `border_effect` and `window_effect`; the window text table is unchanged.
+Each slot reports `name` (the underlying selected preset), `pool` (empty for a plain preset), `source` (`default`, `rule`, or `runtime`), and `suppressed`. Border slots also have `overlay`. An empty pool retains its pool name with an empty selected name. Suppressed and failed selections retain their names. `windows --json` and `subscribe windows` expose these same slot shapes as `border_effect`, `window_effect`, and `backdrop_effect`; the window text table is unchanged.
 
 Inspection never picks, compiles, or binds an effect. Use `effects`, not `outputs`, for screen selections. See [Effects](effects.md) and [Actions](actions.md) for configuration and runtime changes.
 
@@ -247,7 +247,7 @@ Every command advances the serial, even when it selects the same source or mode 
 
 ### Theme payload
 
-The `theme` event mirrors `[colors]`, `[colors.border]`, `[colors.overview]`, and `appearance.corner_radius`:
+The `theme` event mirrors `[colors]`, `[colors.border]`, `[colors.overview]`, and `appearance.corner_radius`. `overview.shadow` carries `colors.shadow` when `colors.overview.shadow` is omitted:
 
 ```json
 {
@@ -271,7 +271,8 @@ The `theme` event mirrors `[colors]`, `[colors.border]`, `[colors.overview]`, an
     "overview": {
       "background_tint": "#10101430",
       "workspace_background": "#00000044",
-      "badge": "#7AA3FFFF"
+      "badge": "#7AA3FFFF",
+      "shadow": "#0000007F"
     },
     "corner_radius": 12
   }
@@ -385,7 +386,7 @@ Umbriel replies with `{"ok":{"id":1,"timeout_ms":15000}}` after applying the lay
 - `{"cmd":"output-confirm","id":1}` saves the previewed changes and ends the countdown.
 - `{"cmd":"output-revert","id":1}` restores the previous layout immediately.
 
-Both return `{"ok":null}` on success. A stale ID returns an error. Each request can use a fresh connection. Umbriel reverts after 15 seconds even if the client disconnects. A failed save, a successful configuration reload or a change to the set of connected displays also cancels the preview.
+Both return `{"ok":null}` on success. A stale ID returns an error. If Umbriel cannot send the preview ID, it restores the previous layout immediately. Once the reply is sent, each request can use a fresh connection. Umbriel reverts after 15 seconds without confirmation. If the restore fails, a follow-up request for that ID reports the failure. A failed save, a successful configuration reload or a change to the set of connected displays also cancels the preview.
 
 Use the same dotted `set` and `unset` keys as `config-overrides`. An unset previews the underlying value, including automatic placement. Only display settings on connected outputs are accepted. Screen effect selections take effect on confirmation and startup focus applies at the next login. Workspace and layout rules, whole tables and `unset_all` are excluded. At least one display must stay on. Only one preview can run at a time. Clear any temporary `output` overrides first. Output management changes are refused while the preview is active.
 

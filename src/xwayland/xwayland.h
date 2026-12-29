@@ -86,6 +86,11 @@ namespace umbriel {
     // Every wlr_xwayland_surface_activate call goes through here so the XWM focus record can be mirrored: wlroots
     // parks X core focus at PointerRoot when the record is retired, and keeps the record private.
     void activateSurface(wlr_xwayland_surface* xsurface, bool activated);
+    // An X11 window took X core focus. wlroots does not record an override-redirect one, so its record goes stale.
+    void handleFocusIn(wlr_xwayland_surface* xsurface);
+    // An X11 window left the screen. Once no override-redirect window that claimed X focus is left, the managed window
+    // with seat keyboard focus takes it back.
+    void releaseOverrideRedirectFocus(const wlr_xwayland_surface* xsurface);
     // The window's _NET_WM_ICON as the X server returned it, read with a synchronous round trip on the XWM connection
     // and capped at kMaxWmIconWords, so a huge property costs bounded work. `values` points into `reply` and is empty
     // when the property is missing or not CARDINAL/32.
@@ -110,6 +115,8 @@ namespace umbriel {
     void handleNewSurface(wlr_xwayland_surface* xsurface);
     void handleKeyboardFocusChange(void* data);
     void clearFocus();
+    // Mirrors a change of the XWM focus record, which moves X core focus and so ends any popup's claim on it.
+    void setXwmFocus(wlr_xwayland_surface* xsurface);
     // Owns the XSETTINGS selection of the running Xwayland and publishes the current settings in it.
     void startXsettings(uint32_t selectionAtom, uint32_t managerAtom);
     // Rewrites the settings property when the values announced to X11 clients changed.
@@ -143,8 +150,15 @@ namespace umbriel {
     XsettingsAppearance m_xsettingsAppearance;
     XsettingsValues m_xsettings;
     wl_event_source* m_focusClearTimer = nullptr;
-    // The surface the XWM holds as focused, as wlr_xwayland_surface_activate maintains it.
-    const wlr_xwayland_surface* m_focusRecord = nullptr;
+    // The managed surface the compositor last activated.
+    wlr_xwayland_surface* m_focusRecord = nullptr;
+    // The surface wlroots itself records as focused. It differs from m_focusRecord after a client moves focus between
+    // its own managed windows.
+    wlr_xwayland_surface* m_xwmFocus = nullptr;
+    // Mapped override-redirect surfaces that claimed X core focus while m_xwmFocus stood.
+    std::vector<const wlr_xwayland_surface*> m_overrideRedirectFocus;
+    // Set when an override-redirect window took X core focus behind wlroots's cached focus record.
+    bool m_focusStale = false;
     wl_event_source* m_selectionRefreshTimer = nullptr;
     wl_listener m_serverStart{};
     wl_listener m_clientDestroy{};

@@ -19,6 +19,8 @@ To choose per application or per layout, use the `title_bar` key in [Appearance 
 | `"on"`         | Follow the app's decoration request; show when it states no preference. |
 | `"forced"`     | Always show, whatever the app asks.                                     |
 
+Some apps let the compositor choose who draws the window controls. They draw their own in `"off"` and leave them to Umbriel in the other modes, and follow a change without a restart.
+
 `"negotiated"` leaves apps that draw their own headerbar, or open frameless windows on purpose, without a bar. X11 windows follow their decoration hints in both `"on"` and `"negotiated"`. Popups never get a bar.
 
 ## Settings
@@ -124,7 +126,8 @@ title_bar_buttons = ["close"]
 
 ## Using the title bar
 
-- Drag empty bar space to move the window; double-click, middle-click, right-click, and vertical wheel over empty bar space focus the window and run the configured action (`double_click` defaults to `window-toggle-maximize`).
+- Drag empty bar space to move the window. With [`title_bar_pan`](layout-scrolling.md#settings), dragging a tile's bar along a scrolling strip pans the strip instead.
+- Double-click, middle-click, right-click, and vertical wheel over empty bar space focus the window and run the configured action (`double_click` defaults to `window-toggle-maximize`).
 - Buttons act when released over the same button.
 - Floating windows also resize from their borders and corners, with or without a bar.
 - Windows in a [tab group](tab-groups.md) show the tab bar instead.

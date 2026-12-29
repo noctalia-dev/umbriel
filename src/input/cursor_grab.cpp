@@ -27,6 +27,7 @@
 #include <limits>
 #include <linux/input-event-codes.h>
 #include <optional>
+#include <span>
 #include <vector>
 
 namespace umbriel {
@@ -76,6 +77,14 @@ namespace umbriel {
     bool maximizedTile(const View* view) {
       const Workspace* workspace = view->workspace();
       return workspace != nullptr && workspace->layout().maximizedView() == view;
+    }
+
+    // A tile maximized by its scrolling column, inside the layout's gaps.
+    bool maximizedColumn(const View* view) {
+      return view->scheduledMaximized()
+          && !view->maximizedToEdges()
+          && !view->layoutFullscreen()
+          && !maximizedTile(view);
     }
   } // namespace
 
@@ -358,6 +367,8 @@ namespace umbriel {
     auto& grab = std::get<MoveGrab>(m_grab);
     grab.startX = m_clientPointerPress->x;
     grab.startY = m_clientPointerPress->y;
+    // Clients request moves from their own title bars (GTK header bars, a browser's tab strip).
+    grab.titleBar = true;
     // xdg-shell transfers this device away from the client for an accepted
     // interactive operation. The notify variant also retires wlroots' implicit
     // button grab; m_grabButton keeps the raw release needed to finish ours.
@@ -386,7 +397,7 @@ namespace umbriel {
     m_lastModRightClick = ModRightClick{timeMsec, m_cursor->x, m_cursor->y, view};
   }
 
-  void Cursor::promotePendingModRightResize(double nextX, double nextY) {
+  void Cursor::promotePendingResize(double nextX, double nextY) {
     const auto* pending = std::get_if<PendingResizeGrab>(&m_grab);
     if (pending == nullptr) {
       return;
@@ -402,7 +413,7 @@ namespace umbriel {
     const PendingResizeGrab grab = *pending;
     // A drag is not a double-click's first press.
     m_lastModRightClick = ModRightClick{};
-    beginResize(grab.view, grab.edges, grab.button);
+    beginResize(grab.view, grab.edges, grab.button, grab.edgeDrag);
   }
 
   void Cursor::processMove() {
@@ -470,6 +481,57 @@ namespace umbriel {
     grab.lastX = m_cursor->x;
     grab.lastY = m_cursor->y;
     updateInteractiveCursor(grab.view);
+  }
+
+  bool Cursor::beginScrollDrag(uint32_t button, Workspace* workspace) {
+    Gestures* gestures = m_server->gestures();
+    const bool started = workspace != nullptr ? gestures->beginPointerScroll(workspace)
+                                              : gestures->beginPointerScroll(m_cursor->x, m_cursor->y);
+    if (!started) {
+      return false;
+    }
+    // A pending title bar move hands its press over to the pan and ends as a click would.
+    if (!isPassthrough()) {
+      resetMode();
+    }
+    setActiveConstraint(nullptr);
+    m_grab = ScrollDragGrab{
+        .button = button,
+        .lastX = m_cursor->x,
+        .lastY = m_cursor->y,
+    };
+    m_grabButton = button;
+    setCompositorCursor("grabbing");
+    clearPointerFocus();
+    return true;
+  }
+
+  bool Cursor::beginTitleBarScroll(const MoveGrab& grab, uint32_t timeMsec) {
+    Workspace* workspace = grab.view->workspace();
+    if (!config().layout.scrolling.titleBarPan
+        || !grab.titleBar
+        || grab.target != DragTarget::Tiled
+        || workspace == nullptr
+        || workspace->scrollingLayout() == nullptr) {
+      return false;
+    }
+    // The first motion past the threshold decides once: mostly along the strip pans it, anything else moves the window.
+    const double dx = m_cursor->x - grab.startX;
+    const double dy = m_cursor->y - grab.startY;
+    const bool vertical = workspace->scrollingVertical();
+    if (std::abs(vertical ? dy : dx) <= std::abs(vertical ? dx : dy)) {
+      return false;
+    }
+    // `grab` lives in m_grab, which the pan replaces, so only copies are used from here on. The tile's own strip pans
+    // even when the pointer has already crossed onto another output.
+    if (!beginScrollDrag(m_grabButton, workspace)) {
+      return false;
+    }
+    // A pan is no click, so it must not arm a title bar double-click; beginDrag() clears this for a move.
+    m_lastTitleBarClick = {};
+    // Apply the travel spent below the threshold so the strip catches up with the pointer.
+    m_server->gestures()->updatePointerScroll(dx, dy, timeMsec);
+    return true;
   }
 
   void Cursor::showMoveHint(Output* output, const wlr_box& box) {
@@ -958,27 +1020,55 @@ namespace umbriel {
       }
       const Layout& layout = workspace->layout();
       std::vector<View*> tiles;
-      std::vector<wlr_box> boxes;
       for (const Column& column : layout.columns()) {
         for (View* view : column.views) {
-          if (view->onActiveWorkspace() && !view->minimized() && !hiddenTab(column, view)) {
+          if (view->onActiveWorkspace() && !view->minimized() && !hiddenTab(column, view) && !view->layoutCovered()) {
             tiles.push_back(view);
-            boxes.push_back(layout.tileBox(view));
           }
         }
       }
+      const auto fixedTiles = std::ranges::stable_partition(tiles, [](const View* view) {
+        return !view->scheduledMaximized() && !view->layoutFullscreen();
+      });
+      const size_t resizableCount = tiles.size() - fixedTiles.size();
+      std::vector<wlr_box> boxes;
+      boxes.reserve(tiles.size());
+      for (const View* view : tiles) {
+        boxes.push_back(layout.tileBox(view));
+      }
       const int spacing = workspace->layoutConfig().totalGap;
-      const auto hit = tileEdgeAt(boxes, spacing, kTiledEdgeInset, m_cursor->x, m_cursor->y);
+      auto hit = tileEdgeAt(boxes, spacing, kTiledEdgeInset, m_cursor->x, m_cursor->y);
+      const std::span<const wlr_box> allBoxes = boxes;
+      if (hit && hit->tile >= resizableCount) {
+        // The tile across the gap from a maximized or fullscreen one owns all of it.
+        hit = tileEdgeAt(allBoxes.first(resizableCount), 2 * spacing, kTiledEdgeInset, m_cursor->x, m_cursor->y);
+      }
+      const auto onScreen = [area = workspace->usableArea()](const wlr_box& box) {
+        wlr_box shown{};
+        return wlr_box_intersection(&shown, &box, &area);
+      };
+      if (!hit || !onScreen(boxes[hit->tile])) {
+        // With no tile on screen across, a maximized column owns the gap around its window, out to the screen edge.
+        // The window keeps its own clicks.
+        for (size_t index = resizableCount; index < tiles.size(); ++index) {
+          if (!maximizedColumn(tiles[index]) || !onScreen(boxes[index])) {
+            continue;
+          }
+          if (const auto own = tileEdgeAt(allBoxes.subspan(index, 1), 2 * spacing, 0, m_cursor->x, m_cursor->y)) {
+            hit = TileEdgeHit{.tile = index, .edges = own->edges};
+            break;
+          }
+        }
+      }
       if (!hit) {
         return std::nullopt;
       }
       View* view = tiles[hit->tile];
       // A popup or another window on this workspace keeps its clicks, but a scratchpad gap can draw over a window
       // in the ordinary workspace below.
-      if (view->scheduledMaximized()
-          || (under != nullptr
-              && under->workspace() == workspace
-              && (under != view || cursor_detail::isXdgPopupSurface(surface)))) {
+      if (under != nullptr
+          && under->workspace() == workspace
+          && (under != view || cursor_detail::isXdgPopupSurface(surface))) {
         return std::nullopt;
       }
       const uint32_t edges = layout.sanitizeEdgeDragEdges(view, hit->edges);
@@ -1052,69 +1142,11 @@ namespace umbriel {
   }
 
   uint32_t Cursor::hoverResizeEdges(View* view) const {
-    if (view == nullptr) {
-      return 0;
+    // Mod+right on an attached utility resizes the window it belongs to.
+    if (view->attachedUtility()) {
+      view = view->placementRoot();
     }
-    // Only advertise resize when the pointer is near the edge that would be grabbed.
-    constexpr double kHoverSlop = 28.0;
-
-    if (view->floating()) {
-      if (view->sceneTree() == nullptr) {
-        return 0;
-      }
-      const wlr_box& geo = view->geometryBox();
-      const double left = view->layoutX() + geo.x;
-      const double top = view->layoutY() + geo.y;
-      const double right = left + geo.width;
-      const double bottom = top + geo.height;
-      const double distLeft = std::abs(m_cursor->x - left);
-      const double distRight = std::abs(m_cursor->x - right);
-      const double distTop = std::abs(m_cursor->y - top);
-      const double distBottom = std::abs(m_cursor->y - bottom);
-      const double nearestH = std::min(distLeft, distRight);
-      const double nearestV = std::min(distTop, distBottom);
-      if (std::min(nearestH, nearestV) > kHoverSlop) {
-        return 0;
-      }
-      return floatResizeEdges(view);
-    }
-
-    if (view->workspace() == nullptr) {
-      return 0;
-    }
-    Workspace* workspace = view->workspace();
-    const wlr_box box = workspace->presentedTiledBox(view);
-    if (box.width <= 0 || box.height <= 0) {
-      return 0;
-    }
-    wlr_box reachable = box;
-    if (workspace->group() != nullptr && workspace->group()->output() != nullptr) {
-      const wlr_box usable = workspace->usableArea();
-      if (!wlr_box_intersection(&reachable, &box, &usable)) {
-        return 0;
-      }
-    }
-    uint32_t edges =
-        workspace->layout().sanitizeResizeEdges(view, resizeEdgesForPoint(reachable, m_cursor->x, m_cursor->y));
-    // Advertise an edge that extends past the output from the reachable
-    // output boundary, since the pointer cannot approach the real edge.
-    const double left = reachable.x;
-    const double right = reachable.x + reachable.width;
-    const double top = reachable.y;
-    const double bottom = reachable.y + reachable.height;
-    if ((edges & (WLR_EDGE_LEFT | WLR_EDGE_RIGHT)) != 0) {
-      const double dist = (edges & WLR_EDGE_LEFT) != 0 ? std::abs(m_cursor->x - left) : std::abs(m_cursor->x - right);
-      if (dist > kHoverSlop) {
-        edges &= ~(WLR_EDGE_LEFT | WLR_EDGE_RIGHT);
-      }
-    }
-    if ((edges & (WLR_EDGE_TOP | WLR_EDGE_BOTTOM)) != 0) {
-      const double dist = (edges & WLR_EDGE_TOP) != 0 ? std::abs(m_cursor->y - top) : std::abs(m_cursor->y - bottom);
-      if (dist > kHoverSlop) {
-        edges &= ~(WLR_EDGE_TOP | WLR_EDGE_BOTTOM);
-      }
-    }
-    return edges;
+    return view->tiled() ? tiledResizeEdges(view, m_cursor->x, m_cursor->y) : floatResizeEdges(view);
   }
 
 } // namespace umbriel

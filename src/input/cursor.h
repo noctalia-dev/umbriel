@@ -87,6 +87,8 @@ namespace umbriel {
       // A Mod-drag on a tab carries its whole group.
       bool carryTabGroup = false;
       LiftedTabGroup tabGroup;
+      // Started on a title bar (Umbriel's or the client's), which `title_bar_pan` lets pan the strip.
+      bool titleBar = false;
     };
     struct FloatingResizeGrab {
       View* view = nullptr;
@@ -114,9 +116,9 @@ namespace umbriel {
       double lastX = 0;
       double lastY = 0;
     };
-    // A Mod+right-click awaiting enough pointer motion to become a resize. The
-    // real grab would drop the maximize bookkeeping the double-click toggle
-    // restores from (scrolling clears the saved width fraction at grab start);
+    // A Mod+right-click, or a press on a maximized tile's edge, awaiting enough
+    // pointer motion to become a resize. The real grab would drop the maximize
+    // bookkeeping (scrolling clears the saved width fraction at grab start);
     // as a grab state the press still sits behind the release, swallow,
     // isPassthrough() and reset paths. The edges are the press point's, since
     // the thirds zones make them position-sensitive.
@@ -130,6 +132,8 @@ namespace umbriel {
       // (a floating press keeps nullptr: its edges are plain flags).
       Workspace* workspace = nullptr;
       Layout* layout = nullptr;
+      // Passed to beginResize.
+      bool edgeDrag = false;
     };
     using GrabState =
         std::variant<PassthroughGrab, MoveGrab, FloatingResizeGrab, TiledResizeGrab, PendingResizeGrab, ScrollDragGrab>;
@@ -215,6 +219,7 @@ namespace umbriel {
     View* toplevelDragView() const { return m_toplevelDrag ? grabbedView() : nullptr; }
     void handleDataDragStarted();
     void handleDataDragEnded();
+    void updateDataDragEdgeScroll();
     void forgetDataDragEdgeScrollWorkspace(const Workspace* workspace);
     void setCursorSurface(wlr_surface* surface, int32_t hotspotX, int32_t hotspotY, wl_client* owner);
     void setXcursor(const char* name);
@@ -309,6 +314,7 @@ namespace umbriel {
     static void onButton(wl_listener* listener, void* data);
     static void onAxis(wl_listener* listener, void* data);
     static void onFrame(wl_listener* listener, void* data);
+    static void onConstraintSetRegion(wl_listener* listener, void* data);
     static void onConstraintDestroy(wl_listener* listener, void* data);
     static void onTouchDown(wl_listener* listener, void* data);
     static void onTouchUp(wl_listener* listener, void* data);
@@ -404,6 +410,10 @@ namespace umbriel {
     // Take the window out of the layout and into the drag presentation, once
     // the pointer has committed to the drag.
     void beginDrag(MoveGrab& grab);
+    // Pan a scrolling strip while `button` stays held: `workspace`'s, or the one under the pointer when it is null.
+    bool beginScrollDrag(uint32_t button, Workspace* workspace = nullptr);
+    // Turn a pending title bar move that crossed the drag threshold along the scrolling axis into a strip pan.
+    bool beginTitleBarScroll(const MoveGrab& grab, uint32_t timeMsec);
     void showMoveHint(Output* output, const wlr_box& box);
     void hideMoveHint();
     void updateDropTarget();
@@ -433,12 +443,12 @@ namespace umbriel {
     bool isModRightDoubleClick(uint32_t timeMsec, const View* view) const;
     // Record a Mod+right-click as the pair's first press.
     void recordModRightClick(uint32_t timeMsec, View* view);
-    // Promote a deferred Mod+right resize to a real grab once the pointer is
+    // Promote a deferred resize press to a real grab once the pointer is
     // about to leave the click's slop. Runs before the cursor moves so the grab
     // starts at the press-side position: beginResize derives its resize edges
     // and grab offsets from the pointer, and a jump-then-grab would propose the
     // wrong edges.
-    void promotePendingModRightResize(double nextX, double nextY);
+    void promotePendingResize(double nextX, double nextY);
     // The resize edges a press point proposes (0 = none): thirds zones over the
     // presented box intersected with the usable area, minus the edges the
     // layout cannot resize. Shared with beginResize so a deferred grab and a
@@ -488,12 +498,8 @@ namespace umbriel {
     const Keybind* hotCornerAction(size_t* index = nullptr) const;
     static int onHotCornerTimer(void* data);
     bool tiledMoveDragActive() const;
-    // What the edge auto-scroll may move right now (input.drag_edge_scroll drives both sinks from one
-    // mechanism): the active workspace's scrolling layout along its scrolling axis (data drags, tiled moves,
-    // overview card drags), and, during an overview card drag, the overview's workspace filmstrip along the
-    // workspace axis. Each sink takes the signed edge ramp's speed in screen px/s; the strip consumes it as
-    // layout px/s, the filmstrip converts it to rows through the preview step. Either may be null when that
-    // dimension has nothing left to scroll.
+    // Card drags can scroll the hovered strip and workspace rows independently.
+    // File drags and tiled moves scroll only the active strip.
     struct EdgeScrollTargets {
       Workspace* workspace = nullptr;
       double workspaceSpeed = 0;
@@ -501,7 +507,6 @@ namespace umbriel {
       double filmstripSpeed = 0;
     };
     EdgeScrollTargets edgeScrollTargets() const;
-    void updateDataDragEdgeScroll();
     void cancelDataDragEdgeScroll();
     void settleDataDragEdgeScrollStrip();
     static int onDataDragEdgeScrollTimer(void* data);
@@ -516,9 +521,19 @@ namespace umbriel {
       std::optional<PointerPosition> hintBeforeRelative;
       std::optional<PointerPosition> selectionOrigin;
     };
+    struct ConstraintWatch {
+      Cursor* cursor = nullptr;
+      wlr_pointer_constraint_v1* constraint = nullptr;
+      wl_listener setRegion{};
+      wl_listener destroy{};
+    };
+    void handleConstraintWatchDestroy(ConstraintWatch* watch);
+    void scheduleConstraintUpdate();
+    static void onConstraintUpdateIdle(void* data);
     void setActiveConstraint(wlr_pointer_constraint_v1* constraint);
     void updateConstraintForSurface(wlr_surface* surface);
     bool constraintSurfaceActive() const;
+    bool warpIntoConstraintRegion(wlr_pointer_constraint_v1* constraint);
     bool refreshPointerLock();
     std::optional<PointerPosition> constraintHintPosition(const wlr_pointer_constraint_v1* constraint) const;
     void warpToConstraintHint(wlr_pointer_constraint_v1* constraint);
@@ -544,6 +559,7 @@ namespace umbriel {
     std::string m_activeXcursorName;
     int m_xcursorSize = 0;
     wlr_pointer_constraint_v1* m_activeConstraint = nullptr;
+    std::unordered_map<wlr_pointer_constraint_v1*, std::unique_ptr<ConstraintWatch>> m_constraintWatches;
     LockedMotion m_lockedMotion;
     // A stable map ID preserves keyboard escape when a focus-sensitive rule stops matching, without retaining a
     // View pointer across unmap. Reloading config retires the escape so disabled rules cannot affect native input.
@@ -605,6 +621,7 @@ namespace umbriel {
     View* m_hoverView = nullptr;
     bool m_sceneRefocusPending = false;
     wl_event_source* m_sceneRefocusIdle = nullptr;
+    wl_event_source* m_constraintUpdateIdle = nullptr;
     bool m_compositorOwnsCursor = false;
     bool m_cursorHidden = false;
     bool m_placedOnOutput = false;
@@ -628,15 +645,18 @@ namespace umbriel {
     wl_event_source* m_hotCornerTimer = nullptr;
     wl_event_source* m_dropZoneDwellTimer = nullptr;
     wl_event_source* m_dataDragEdgeScrollTimer = nullptr;
-    // Both sinks share one delay/advance timeline (input.drag_edge_scroll's mechanic): a sink appearing or an
-    // active sink flipping direction re-arms the configured delay for the set, and each tick advances whichever
-    // sinks are live from the elapsed time.
+    struct EdgeClock {
+      uint32_t since = 0;
+      bool moving = false;
+      uint32_t advance(uint32_t now, uint32_t delay);
+    };
+    EdgeClock m_stripClock;
+    EdgeClock m_rowClock;
     Workspace* m_dataDragEdgeScrollWorkspace = nullptr;
     Output* m_dataDragEdgeScrollFilmstrip = nullptr;
     double m_dataDragEdgeScrollSpeed = 0;
     double m_dataDragEdgeScrollFilmstripSpeed = 0;
-    uint32_t m_dataDragEdgeScrollLastMsec = 0;
-    bool m_dataDragEdgeScrollPending = false;
+    bool m_edgeTimerArmed = false;
     bool m_hotCornerPending = false;
     bool m_hotCornerTriggered = false;
     size_t m_hotCornerIndex = 4;
@@ -646,7 +666,6 @@ namespace umbriel {
     wl_listener m_button{};
     wl_listener m_axis{};
     wl_listener m_frame{};
-    wl_listener m_constraintDestroy{};
     wl_listener m_touchDown{};
     wl_listener m_touchUp{};
     wl_listener m_touchMotion{};

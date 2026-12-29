@@ -1212,14 +1212,17 @@ namespace umbriel {
     View* covering = coveringTile();
     const View* fullscreen = fullscreenTile();
     const View* maximized = m_layout->maximizedView();
-    const bool tileMaximize = scrollingLayout() == nullptr;
+    const ScrollingLayout* scrolling = scrollingLayout();
     for (View* view : m_views) {
       if (view == nullptr) {
         continue;
       }
       const bool tile = view->tiled() && m_layout->columnOf(view) >= 0;
-      // A maximize the layout ended on its own (a resize, a layout switch) ends on the window as well.
-      if (tileMaximize && tile && view != maximized && view->scheduledMaximized() && !view->maximizedToEdges()) {
+      const bool layoutMaximized =
+          scrolling != nullptr ? scrolling->isFullWidth(scrolling->columnOf(view)) : view == maximized;
+      // A maximize the layout ended on its own (a resize, a layout switch, a move out of a full-width column) ends on
+      // the window as well.
+      if (tile && !layoutMaximized && view->scheduledMaximized() && !view->maximizedToEdges()) {
         view->setMaximizedState(false);
       }
       // A fullscreen tile shows above the covering one, as above any tile, and covers the rest itself.
@@ -2570,6 +2573,9 @@ namespace umbriel {
   }
 
   View* Workspace::focusAdjacent(int direction) {
+    if (m_focusedView != nullptr && m_focusedView->floating()) {
+      return floatingFocusTarget(true, direction);
+    }
     if (m_layoutMode == LayoutMode::Stacking) {
       return cycleFocusTarget(direction);
     }
@@ -2577,10 +2583,39 @@ namespace umbriel {
   }
 
   View* Workspace::focusVertical(int direction) {
+    if (m_focusedView != nullptr && m_focusedView->floating()) {
+      return floatingFocusTarget(false, direction);
+    }
     if (m_layoutMode == LayoutMode::Stacking) {
       return cycleFocusTarget(direction);
     }
     return preferRecentPeer(scrollingVertical() ? focusAlongStrip(direction) : focusWithinLane(direction));
+  }
+
+  View* Workspace::floatingFocusTarget(bool horizontal, int direction) {
+    flushArrange();
+    const Overview* overview = m_server->overview();
+    const bool hidesPinned = overview != nullptr && overview->interactive() && !overview->spread();
+    const auto target = [](View* view) {
+      const wlr_box box = view->targetBox();
+      return LayoutTarget{.view = view, .x = box.x, .y = box.y, .width = box.width, .height = box.height};
+    };
+    std::vector<LayoutTarget> candidates;
+    candidates.reserve(m_views.size());
+    for (View* view : m_views) {
+      if (view == m_focusedView
+          || !view->floating()
+          || !view->mapped()
+          || view->minimized()
+          || (hidesPinned && view->pinned())
+          || view->attached()
+          || view->tabHidden()
+          || !view->inputDelegate()->acceptsKeyboardFocus()) {
+        continue;
+      }
+      candidates.push_back(target(view));
+    }
+    return spatialFocusNeighbor(target(m_focusedView), candidates, horizontal, direction);
   }
 
   View* Workspace::focusFirstColumn() const {
@@ -2997,7 +3032,7 @@ namespace umbriel {
       if (!axis) {
         return false;
       }
-      const auto presets = boundedPresets(m_layoutConfig.extentPresets, 1.0);
+      const auto presets = floatingPresets(m_layoutConfig.extentPresets, m_focusedView->fullFloatingFraction(true));
       const double current = presetSnappedFraction(presets, (*axis)[0], (*axis)[1]);
       return resizeFocusedFloating(nextFractionPreset(presets, current, direction), std::nullopt);
     }
@@ -3020,7 +3055,7 @@ namespace umbriel {
       if (!axis) {
         return false;
       }
-      const auto presets = boundedPresets(m_layoutConfig.extentPresets, 1.0);
+      const auto presets = floatingPresets(m_layoutConfig.extentPresets, m_focusedView->fullFloatingFraction(false));
       const double current = presetSnappedFraction(presets, (*axis)[0], (*axis)[1]);
       return resizeFocusedFloating(std::nullopt, nextFractionPreset(presets, current, direction));
     }
@@ -3089,7 +3124,8 @@ namespace umbriel {
   bool Workspace::modifyFocusedWidth(double delta) {
     if (m_focusedView != nullptr && m_focusedView->floating()) {
       const auto current = focusedFloatingFraction(true);
-      const auto stepped = current ? stepFraction(*current, delta, 1.0) : std::nullopt;
+      const auto stepped =
+          current ? stepFraction(*current, delta, m_focusedView->fullFloatingFraction(true)) : std::nullopt;
       return stepped && resizeFocusedFloating(stepped, std::nullopt, false);
     }
     const int column = m_layout->columnOf(m_focusedView);
@@ -3107,7 +3143,8 @@ namespace umbriel {
   bool Workspace::modifyFocusedHeight(double delta) {
     if (m_focusedView != nullptr && m_focusedView->floating()) {
       const auto current = focusedFloatingFraction(false);
-      const auto stepped = current ? stepFraction(*current, delta, 1.0) : std::nullopt;
+      const auto stepped =
+          current ? stepFraction(*current, delta, m_focusedView->fullFloatingFraction(false)) : std::nullopt;
       return stepped && resizeFocusedFloating(std::nullopt, stepped, false);
     }
     // Clamp here, not in the layouts: DwindleLayout does not clamp the overall fraction.
