@@ -502,7 +502,7 @@ struct fx_framebuffer* fx_render_pass_blur_saved_pixels_buffer(struct fx_gles_re
 
 static const struct wlr_render_pass_impl render_pass_impl;
 
-static void render(const struct wlr_box* box, const pixman_region32_t* clip, GLint attrib);
+static uint64_t render(const struct wlr_box* box, const pixman_region32_t* clip, GLint attrib);
 static void
 render_pass_mark_updated(struct fx_gles_render_pass* pass, const struct wlr_box* box, const pixman_region32_t* clip);
 static void set_proj_matrix(GLint loc, const float proj[9], const struct wlr_box* box);
@@ -845,7 +845,8 @@ static void stencil_mask_close(bool draw_inside_mask) {
 // Finish stenciling. The next mask clears the pixels it tests itself.
 static void stencil_mask_fini(void) { glDisable(GL_STENCIL_TEST); }
 
-static void render(const struct wlr_box* box, const pixman_region32_t* clip, GLint attrib) {
+// Returns the number of pixels drawn.
+static uint64_t render(const struct wlr_box* box, const pixman_region32_t* clip, GLint attrib) {
   pixman_region32_t region;
   pixman_region32_init_rect(&region, box->x, box->y, box->width, box->height);
 
@@ -857,9 +858,10 @@ static void render(const struct wlr_box* box, const pixman_region32_t* clip, GLi
   const pixman_box32_t* rects = pixman_region32_rectangles(&region, &rects_len);
   if (rects_len == 0) {
     pixman_region32_fini(&region);
-    return;
+    return 0;
   }
 
+  uint64_t area = 0;
   glEnableVertexAttribArray(attrib);
 
   for (int i = 0; i < rects_len;) {
@@ -870,6 +872,7 @@ static void render(const struct wlr_box* box, const pixman_region32_t* clip, GLi
     GLfloat verts[MAX_QUADS * 6 * 2];
     for (; i < batch_end; i++) {
       const pixman_box32_t* rect = &rects[i];
+      area += (uint64_t)(rect->x2 - rect->x1) * (uint64_t)(rect->y2 - rect->y1);
 
       verts[vert_index++] = (GLfloat)(rect->x1 - box->x) / box->width;
       verts[vert_index++] = (GLfloat)(rect->y1 - box->y) / box->height;
@@ -892,6 +895,7 @@ static void render(const struct wlr_box* box, const pixman_region32_t* clip, GLi
   glDisableVertexAttribArray(attrib);
 
   pixman_region32_fini(&region);
+  return area;
 }
 
 static void set_proj_matrix(GLint loc, const float proj[9], const struct wlr_box* box) {
@@ -3072,6 +3076,7 @@ void fx_render_pass_add_rect(struct fx_gles_render_pass* pass, const struct fx_r
     render_pass_mark_updated(pass, &box, NULL);
     glClearColor(color->r, color->g, color->b, color->a);
     glClear(GL_COLOR_BUFFER_BIT);
+    renderer->stats.rect_pixels += (uint64_t)box.width * (uint64_t)box.height;
   } else {
     const struct wlr_box* clipped_region_box = &fx_options->clipped_region.area;
     const struct fx_corner_fradii* clipped_region_corners = &fx_options->clipped_region.corners;
@@ -3108,7 +3113,7 @@ void fx_render_pass_add_rect(struct fx_gles_render_pass* pass, const struct fx_r
       uniform_corner_radii_set(&shader->effects.clip_radius, clipped_region_corners);
       glUniform1i(shader->effects.corner_shape, renderer->corner_shape);
     }
-    render(&box, &clip_region, shader->pos_attrib);
+    renderer->stats.rect_pixels += render(&box, &clip_region, shader->pos_attrib);
 
     pixman_region32_fini(&clip_region);
   }

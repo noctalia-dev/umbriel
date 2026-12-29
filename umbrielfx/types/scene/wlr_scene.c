@@ -2153,6 +2153,13 @@ void scene_entry_render(struct render_list_entry* entry, const struct render_dat
     scene_presentation_clip(node, data, &render_region);
   }
   pixman_region32_intersect(&render_region, &render_region, &data->damage);
+  if (data->covered != NULL
+      && entry > data->covered_marker
+      && fx_pass->animation_depth == 0
+      && data->backdrop_group == NULL
+      && data->workspace_group == NULL) {
+    pixman_region32_subtract(&render_region, &render_region, data->covered);
+  }
   if (pixman_region32_empty(&render_region)) {
     pixman_region32_fini(&render_region);
     return;
@@ -4080,6 +4087,16 @@ static bool scene_output_build_state(
     }
   }
 
+  pixman_region32_t covered;
+  pixman_region32_init(&covered);
+  if (!unfiltered_pass && !capture_exclusion) {
+    render_data.covered_marker = scene_output_covered_bottom(&render_data, &blur_usage, fx_pass, &covered);
+    if (render_data.covered_marker != NULL) {
+      render_data.covered = &covered;
+      pixman_region32_subtract(&background, &background, &covered);
+    }
+  }
+
   // Replace damaged pixels, including alpha, rather than blending with the
   // previous frame retained in this swapchain buffer.
   render_background(render_pass, scene_output->scene, buffer, &background, WLR_RENDER_BLEND_MODE_NONE);
@@ -4093,6 +4110,8 @@ static bool scene_output_build_state(
       scene_output, options, render_pass, buffer, fx_pass, &render_data, output_effects, unfiltered_pass,
       capture_exclusion, &capture_failed
   );
+  render_data.covered = NULL;
+  pixman_region32_fini(&covered);
   for (int i = list_len - 1; i >= 0; i--) {
     struct render_list_entry* entry = &list_data[i];
 
