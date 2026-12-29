@@ -566,10 +566,15 @@ namespace umbriel {
   struct WindowRule {
     RegexPatterns appIdPatterns;
     RegexPatterns titlePatterns;
+    // The title the window mapped with.
+    RegexPatterns initialTitlePatterns;
     RegexPatterns xdgTagPatterns;
     // The output the window is on or about to open on: connector name or "<make> <model> <serial>" descriptor.
     RegexPatterns outputPatterns;
     std::optional<WorkspaceReference> matchWorkspace;
+    // The `sandbox_engine` of the wp_security_context_v1 the window's client connected through. Set by whoever created
+    // the restricted socket, so the client cannot change it; a client outside any security context never matches.
+    RegexPatterns sandboxEnginePatterns;
     std::optional<ContentType> matchContentType;
     std::vector<LayoutMode> matchLayouts;
     std::optional<bool> matchFocused;
@@ -669,7 +674,7 @@ namespace umbriel {
     std::optional<int> outerBorderWidth;
     std::optional<int> cornerRadius;
     std::optional<bool> shadow;
-    // Override [effects] border and window for windows this rule matches; "off" disables the default.
+    // Override [effects] defaults for matching windows. "off" disables the selected effect.
     std::optional<std::string> borderEffect;
     std::optional<bool> borderUnfocused;
     std::optional<std::string> windowEffect;
@@ -713,9 +718,11 @@ namespace umbriel {
     bool operator==(const WindowRule& other) const {
       return appIdPatterns == other.appIdPatterns
           && titlePatterns == other.titlePatterns
+          && initialTitlePatterns == other.initialTitlePatterns
           && xdgTagPatterns == other.xdgTagPatterns
           && outputPatterns == other.outputPatterns
           && matchWorkspace == other.matchWorkspace
+          && sandboxEnginePatterns == other.sandboxEnginePatterns
           && matchContentType == other.matchContentType
           && matchLayouts == other.matchLayouts
           && matchFocused == other.matchFocused
@@ -1063,6 +1070,8 @@ namespace umbriel {
         // Rounded background behind each workspace; alpha controls opacity.
         std::array<float, 4> workspaceBackground{0.0F, 0.0F, 0.0F, 0.2666667F};
         std::array<float, 4> badge{0.4784314F, 0.6392157F, 1.0F, 1.0F};
+        // Shadow color for workspace previews and spread thumbnails; when omitted, follows colors.shadow.
+        std::optional<std::array<float, 4>> shadow;
         bool operator==(const Overview&) const = default;
       } overview;
 
@@ -1105,6 +1114,18 @@ namespace umbriel {
         bool buttonBackground = true;
         // Read from the title outward: the last one sits at the bar's edge.
         std::vector<TitleBarButton> buttons{TitleBarButton::Minimize, TitleBarButton::Maximize, TitleBarButton::Close};
+        struct Actions {
+          std::optional<Keybind> doubleClick = [] {
+            Keybind bind;
+            bind.action = KeybindAction::ToggleMaximize;
+            return bind;
+          }();
+          std::optional<Keybind> middleClick;
+          std::optional<Keybind> rightClick;
+          std::optional<Keybind> scrollUp;
+          std::optional<Keybind> scrollDown;
+          bool operator==(const Actions&) const = default;
+        } actions;
         TitleBarButtonGeometry buttonGeometry() const {
           return {.size = buttonSize, .gap = buttonGap, .padding = buttonPadding};
         }
@@ -1392,6 +1413,9 @@ namespace umbriel {
         // Live miniatures of the output's workspaces along its workspace-axis edge: click to switch, drop a card to
         // move its window.
         bool workspaceStrip = true;
+        // Scale on the built-in miniature size.
+        double stripSize = 1.0;
+        bool showAppIcon = false;
         bool operator==(const Spread&) const = default;
       } spread;
       struct Switcher {
@@ -1436,6 +1460,8 @@ namespace umbriel {
         bool centerOnOverviewSelect = false;
         // Logical pixels per layout-scroll action.
         int scrollStep = 60;
+        // A tile's title bar dragged along the strip pans it instead of moving the window.
+        bool titleBarPan = false;
         bool operator==(const Scrolling&) const = default;
       } scrolling;
       struct Dwindle {

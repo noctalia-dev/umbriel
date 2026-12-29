@@ -578,57 +578,88 @@ UMBRIEL_TEST(aResizeLimitedToTheViewportStopsAtTheMaximizedWidth) {
   }
 }
 
-UMBRIEL_TEST(leftwardResizeGrowsCurrentColumnAfterPreviousHitsMinimumWidth) {
-  Fixture fixture;
-  fixture.addColumns(2);
-  fixture.layout.setConstraints([](const View* view) {
-    return LayoutConstraints{.minWidth = view == stub(0) ? 900 : 1};
-  });
-  fixture.layout.arrange(kUsable);
-
-  const wlr_box previousBefore = fixture.layout.targetBox(stub(0));
-  const wlr_box currentBefore = fixture.layout.targetBox(stub(1));
-  const int currentRightBefore = currentBefore.x + currentBefore.width;
-  CHECK_EQ(previousBefore.width, 900);
-
-  auto resize = fixture.layout.beginResize(stub(1), WLR_EDGE_LEFT, kUsable);
-  CHECK(resize != nullptr);
-  resize->applyDelta(-100.0, 0.0, kUsable);
-  fixture.layout.arrange(kUsable);
-
-  const wlr_box previousAfter = fixture.layout.targetBox(stub(0));
-  const wlr_box currentAfter = fixture.layout.targetBox(stub(1));
-  CHECK_EQ(previousAfter.width, previousBefore.width);
-  CHECK(currentAfter.x < currentBefore.x);
-  CHECK_EQ(currentAfter.x + currentAfter.width, currentRightBefore);
-  CHECK(currentAfter.width > currentBefore.width);
+UMBRIEL_TEST(leadingEdgeResizeLeavesThePreviousColumnAtItsSize) {
+  for (const bool vertical : {false, true}) {
+    Fixture fixture(vertical ? ScrollingDirection::Vertical : ScrollingDirection::Horizontal);
+    fixture.addColumns(2);
+    fixture.layout.arrange(kUsable);
+    const auto extent = [vertical](wlr_box box) { return vertical ? box.height : box.width; };
+    const auto end = [vertical](wlr_box box) { return vertical ? box.y + box.height : box.x + box.width; };
+    const wlr_box previous = fixture.layout.targetBox(stub(0));
+    const wlr_box current = fixture.layout.targetBox(stub(1));
+    auto resize = fixture.layout.beginResize(stub(1), vertical ? WLR_EDGE_TOP : WLR_EDGE_LEFT, kUsable);
+    CHECK(resize != nullptr);
+    for (const int delta : {-80, 60, 0}) {
+      resize->applyDelta(vertical ? 0 : delta, vertical ? delta : 0, kUsable);
+      fixture.layout.arrange(kUsable);
+      CHECK_EQ(extent(fixture.layout.targetBox(stub(0))), extent(previous));
+      CHECK_EQ(extent(fixture.layout.targetBox(stub(1))), extent(current) - delta);
+      CHECK_EQ(end(fixture.layout.targetBox(stub(1))), end(current));
+    }
+  }
 }
 
-UMBRIEL_TEST(centeredUnderfullLeftwardResizeKeepsCurrentRightEdgeFixed) {
+UMBRIEL_TEST(leadingEdgeOfACenteredUnderfullStripFollowsThePointerPastTheViewport) {
   Fixture fixture;
   fixture.addColumns(2);
-  fixture.layout.setConstraints([](const View* view) {
-    return LayoutConstraints{.minWidth = view == stub(0) ? 189 : 1};
-  });
   CHECK(fixture.layout.setWidthFraction(0, 0.15));
   CHECK(fixture.layout.setWidthFraction(1, 0.25));
   fixture.layout.arrange(kUsable);
-
-  const wlr_box previousBefore = fixture.layout.targetBox(stub(0));
-  const wlr_box currentBefore = fixture.layout.targetBox(stub(1));
-  const int currentRightBefore = currentBefore.x + currentBefore.width;
-  CHECK_EQ(previousBefore.width, 189);
+  const wlr_box previous = fixture.layout.targetBox(stub(0));
+  const wlr_box current = fixture.layout.targetBox(stub(1));
 
   auto resize = fixture.layout.beginResize(stub(1), WLR_EDGE_LEFT, kUsable);
   CHECK(resize != nullptr);
-  resize->applyDelta(-80.0, 0.0, kUsable);
-  fixture.layout.arrange(kUsable);
+  // The strip outgrows the viewport at -500 and fits again at the others.
+  for (const int delta : {-80, -500, 40, 0}) {
+    resize->applyDelta(delta, 0.0, kUsable);
+    fixture.layout.arrange(kUsable);
+    CHECK_EQ(fixture.layout.targetBox(stub(0)).width, previous.width);
+    CHECK_NEAR(fixture.layout.targetBox(stub(1)).x, current.x + delta, 1);
+  }
+}
 
-  const wlr_box previousAfter = fixture.layout.targetBox(stub(0));
-  const wlr_box currentAfter = fixture.layout.targetBox(stub(1));
-  CHECK_EQ(previousAfter.width, previousBefore.width);
-  CHECK_EQ(currentAfter.x + currentAfter.width, currentRightBefore);
-  CHECK_EQ(currentAfter.width, currentBefore.width + 80);
+UMBRIEL_TEST(resizingAColumnCenteredInAnUnderfullStripHoldsTheOppositeEdge) {
+  for (const bool leading : {true, false}) {
+    Fixture fixture;
+    fixture.addColumns(2);
+    CHECK(fixture.layout.setWidthFraction(0, 0.15));
+    CHECK(fixture.layout.setWidthFraction(1, 0.25));
+    CHECK(fixture.layout.centerColumn(1, kViewport));
+    fixture.layout.arrange(kUsable);
+    const wlr_box before = fixture.layout.targetBox(stub(1));
+
+    auto resize = fixture.layout.beginResize(stub(1), leading ? WLR_EDGE_LEFT : WLR_EDGE_RIGHT, kUsable);
+    CHECK(resize != nullptr);
+    for (const int delta : {0, 60, -60}) {
+      resize->applyDelta(delta, 0.0, kUsable);
+      fixture.layout.arrange(kUsable);
+      const wlr_box dragged = fixture.layout.targetBox(stub(1));
+      CHECK_EQ(dragged.x, before.x + (leading ? delta : 0));
+      CHECK_EQ(dragged.x + dragged.width, before.x + before.width + (leading ? 0 : delta));
+    }
+    const wlr_box dragged = fixture.layout.targetBox(stub(1));
+    fixture.layout.reevaluateColumn(1, kViewport);
+    fixture.layout.arrange(kUsable);
+    CHECK_EQ(fixture.layout.targetBox(stub(1)).x, dragged.x);
+  }
+}
+
+UMBRIEL_TEST(leadingEdgeResizeKeepsACenteredRest) {
+  Fixture fixture;
+  fixture.addColumns(3);
+  CHECK(fixture.layout.centerColumn(2, kViewport));
+  fixture.layout.arrange(kUsable);
+  const wlr_box before = fixture.layout.targetBox(stub(2));
+
+  auto resize = fixture.layout.beginResize(stub(2), WLR_EDGE_LEFT, kUsable);
+  CHECK(resize != nullptr);
+  resize->applyDelta(-80.0, 0.0, kUsable);
+  fixture.layout.reevaluateColumn(2, kViewport);
+  fixture.layout.arrange(kUsable);
+  const wlr_box after = fixture.layout.targetBox(stub(2));
+  CHECK_EQ(after.x, before.x - 80);
+  CHECK_EQ(after.x + after.width, before.x + before.width);
 }
 
 UMBRIEL_TEST(middleOfPartiallyOffscreenColumnGrabsNothing) {

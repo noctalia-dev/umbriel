@@ -38,73 +38,25 @@ namespace umbriel {
   namespace {
     constexpr Logger kLog("server");
 
-    wlr_xdg_toplevel_decoration_v1_mode resolvedDecorationMode(wlr_xdg_toplevel_decoration_v1* decoration) {
-      // Only clients whose connection prefers SSD can see the manager. Honor
-      // an explicit request, otherwise keep the server-side preference.
-      wlr_xdg_toplevel_decoration_v1_mode mode = decoration->requested_mode;
-      if (mode == WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_NONE) {
-        mode = WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE;
-      }
-      return mode;
-    }
-
     struct XdgDecorationWatch {
       wlr_xdg_toplevel_decoration_v1* decoration = nullptr;
-      wlr_xdg_toplevel_decoration_v1_mode pendingMode = WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE;
       wl_listener requestMode{};
-      wl_listener surfaceCommit{};
       wl_listener destroy{};
     };
 
-    void clearDecorationCommit(XdgDecorationWatch* watch) {
-      if (watch->surfaceCommit.notify == nullptr) {
+    void applyXdgDecoration(wlr_xdg_toplevel_decoration_v1* decoration) {
+      if (decoration->toplevel == nullptr) {
         return;
       }
-      wl_list_remove(&watch->surfaceCommit.link);
-      watch->surfaceCommit.notify = nullptr;
-    }
-
-    void onDecorationSurfaceCommit(wl_listener* listener, void* /*data*/) {
-      XdgDecorationWatch* watch;
-      watch = wl_container_of(listener, watch, surfaceCommit);
-      if (watch->decoration == nullptr
-          || watch->decoration->toplevel == nullptr
-          || !watch->decoration->toplevel->base->initial_commit) {
-        return;
+      if (View* view = View::fromSurface(decoration->toplevel->base->surface)) {
+        view->setXdgDecoration(decoration);
       }
-      wlr_xdg_toplevel_decoration_v1_set_mode(watch->decoration, watch->pendingMode);
-      clearDecorationCommit(watch);
-    }
-
-    void applyXdgDecorationMode(XdgDecorationWatch* watch) {
-      if (watch == nullptr || watch->decoration == nullptr || watch->decoration->toplevel == nullptr) {
-        return;
-      }
-      wlr_xdg_surface* surface = watch->decoration->toplevel->base;
-      if (surface == nullptr) {
-        return;
-      }
-      watch->pendingMode = resolvedDecorationMode(watch->decoration);
-      if (View* view = View::fromSurface(surface->surface)) {
-        view->setXdgDecorationPreference(watch->pendingMode == WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
-      }
-      // set_mode schedules a configure; that asserts unless the xdg_surface is ready.
-      if (surface->initialized) {
-        clearDecorationCommit(watch);
-        wlr_xdg_toplevel_decoration_v1_set_mode(watch->decoration, watch->pendingMode);
-        return;
-      }
-      if (watch->surfaceCommit.notify != nullptr) {
-        return;
-      }
-      watch->surfaceCommit.notify = onDecorationSurfaceCommit;
-      wl_signal_add(&surface->surface->events.commit, &watch->surfaceCommit);
     }
 
     void onDecorationRequestMode(wl_listener* listener, void* /*data*/) {
       XdgDecorationWatch* watch;
       watch = wl_container_of(listener, watch, requestMode);
-      applyXdgDecorationMode(watch);
+      applyXdgDecoration(watch->decoration);
     }
 
     void onDecorationDestroy(wl_listener* listener, void* /*data*/) {
@@ -113,13 +65,12 @@ namespace umbriel {
       if (watch->decoration != nullptr) {
         if (watch->decoration->toplevel != nullptr && watch->decoration->toplevel->base != nullptr) {
           if (View* view = View::fromSurface(watch->decoration->toplevel->base->surface)) {
-            view->setXdgDecorationPreference(std::nullopt);
+            view->setXdgDecoration(nullptr);
           }
         }
         watch->decoration->data = nullptr;
       }
       wl_list_remove(&watch->requestMode.link);
-      clearDecorationCommit(watch);
       wl_list_remove(&watch->destroy.link);
       delete watch;
     }
@@ -418,10 +369,10 @@ namespace umbriel {
 
     // Re-init every output's render pipeline with the new renderer/allocator, and force
     // a fresh frame so damage tracking rebuilds from scratch.
+    const std::vector<wlr_allocator*> oldDisplayGpuAllocators = m_displayGpuAllocators.release();
     for (const auto& output : m_outputs) {
-      wlr_output* wlrOutput = output->wlr();
-      wlr_output_init_render(wlrOutput, newAllocator, newRenderer);
-      wlr_output_schedule_frame(wlrOutput);
+      output->initRender();
+      wlr_output_schedule_frame(output->wlr());
     }
 
     // Toplevel capture sources own private outputs bound to the old renderer; rebind them before it is destroyed.
@@ -431,6 +382,9 @@ namespace umbriel {
       }
     }
 
+    for (wlr_allocator* allocator : oldDisplayGpuAllocators) {
+      wlr_allocator_destroy(allocator);
+    }
     wlr_allocator_destroy(oldAllocator);
     wlr_renderer_destroy(oldRenderer);
 
@@ -578,7 +532,7 @@ namespace umbriel {
     wl_signal_add(&decoration->events.request_mode, &watch->requestMode);
     watch->destroy.notify = onDecorationDestroy;
     wl_signal_add(&decoration->events.destroy, &watch->destroy);
-    applyXdgDecorationMode(watch);
+    applyXdgDecoration(decoration);
     (void)self;
   }
 
@@ -936,6 +890,23 @@ namespace umbriel {
       m_ipc->cancelOutputPreview();
     }
     m_outputs.push_back(std::make_unique<Output>(*this, output));
+    // DRM reports resumed connectors one at a time. Validate the whole batch before the first frame.
+    if (m_greeterLayout && m_greeter.login() && !m_greeterLayoutIdle) {
+      m_greeterLayoutIdle = wl_event_loop_add_idle(
+          wl_display_get_event_loop(m_display),
+          [](void* data) {
+            auto* server = static_cast<Server*>(data);
+            server->m_greeterLayoutIdle = nullptr;
+            if (!server->stopping()) {
+              server->finishGreeterLayout();
+            }
+          },
+          this
+      );
+      if (!m_greeterLayoutIdle) {
+        finishGreeterLayout();
+      }
+    }
     reconcileDeclaredWorkspaces();
     scheduleDisplacedViewRestore();
     markDirty(Dirty::Backdrop | Dirty::Banner | Dirty::Cheatsheet | Dirty::QuitConfirm);

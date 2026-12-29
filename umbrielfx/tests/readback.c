@@ -50,14 +50,30 @@ static bool expect_pixel(struct wlr_buffer* buffer, int x, int y, uint32_t expec
   return true;
 }
 
-static struct wlr_buffer* create_linear_buffer(struct fixture* fixture) {
+static bool expect_pixel_rgb(struct wlr_buffer* buffer, int x, int y, uint32_t expected) {
+  uint32_t pixel = 0;
+  if (!read_mapped_pixel(buffer, x, y, &pixel)) {
+    return false;
+  }
+  if ((pixel & 0x00FFFFFFU) != expected) {
+    fprintf(stderr, "FAIL: pixel (%d, %d) is 0x%08X, expected RGB 0x%06X\n", x, y, pixel, expected);
+    return false;
+  }
+  return true;
+}
+
+static struct wlr_buffer* create_linear_buffer_format(struct fixture* fixture, uint32_t format) {
   struct wlr_drm_format_set linear = {0};
-  wlr_drm_format_set_add(&linear, DRM_FORMAT_ARGB8888, DRM_FORMAT_MOD_LINEAR);
+  wlr_drm_format_set_add(&linear, format, DRM_FORMAT_MOD_LINEAR);
   struct wlr_buffer* buffer = wlr_allocator_create_buffer(
-      fixture->allocator, TARGET_WIDTH, TARGET_HEIGHT, wlr_drm_format_set_get(&linear, DRM_FORMAT_ARGB8888)
+      fixture->allocator, TARGET_WIDTH, TARGET_HEIGHT, wlr_drm_format_set_get(&linear, format)
   );
   wlr_drm_format_set_finish(&linear);
   return buffer;
+}
+
+static struct wlr_buffer* create_linear_buffer(struct fixture* fixture) {
+  return create_linear_buffer_format(fixture, DRM_FORMAT_ARGB8888);
 }
 
 // Red, with a blue block in the top-left quarter of the top rows.
@@ -119,6 +135,36 @@ static bool test_linear_target(struct fixture* fixture) {
   ok = ok && expect_pixel(buffer, TARGET_WIDTH / 2, 0, 0xFFFF0000);
   ok = ok && expect_pixel(buffer, TARGET_WIDTH - 1, TARGET_HEIGHT - 1, 0xFFFF0000);
 
+  wlr_buffer_drop(buffer);
+  return ok;
+}
+
+static bool test_linear_xrgb_target(struct fixture* fixture) {
+  struct fx_renderer* renderer = fx_get_renderer(fixture->renderer);
+  const struct wlr_drm_format_set* formats = fixture->renderer->impl->get_render_formats(fixture->renderer);
+  if (!wlr_drm_format_set_has(formats, DRM_FORMAT_XRGB8888, DRM_FORMAT_MOD_LINEAR)) {
+    fprintf(stderr, "SKIP: XRGB8888 LINEAR is not a render format on this device\n");
+    return true;
+  }
+
+  struct wlr_buffer* buffer = create_linear_buffer_format(fixture, DRM_FORMAT_XRGB8888);
+  if (!check(buffer != NULL, "allocate an XRGB8888 LINEAR buffer")) {
+    return false;
+  }
+
+  bool ok = render_pattern(fixture, buffer);
+
+  struct fx_framebuffer* framebuffer = fx_framebuffer_get_or_create(renderer, buffer);
+  const bool expect_readback =
+      wlr_drm_format_set_has(&renderer->readback_formats, DRM_FORMAT_XRGB8888, DRM_FORMAT_MOD_LINEAR);
+  ok = ok
+      && check(
+           framebuffer != NULL && framebuffer->readback == expect_readback,
+           "XRGB8888 LINEAR readback only where EGL cannot render"
+      );
+  // Alpha is not part of XRGB8888; compare RGB bytes only.
+  ok = ok && expect_pixel_rgb(buffer, 0, 0, 0x0000FF);
+  ok = ok && expect_pixel_rgb(buffer, TARGET_WIDTH / 2, 0, 0xFF0000);
   wlr_buffer_drop(buffer);
   return ok;
 }
@@ -238,6 +284,8 @@ int main(int argc, char* argv[]) {
   bool ok;
   if (strcmp(argv[1], "linear-target") == 0) {
     ok = test_linear_target(&fixture);
+  } else if (strcmp(argv[1], "linear-xrgb-target") == 0) {
+    ok = test_linear_xrgb_target(&fixture);
   } else if (strcmp(argv[1], "linear-shm-capture") == 0) {
     ok = test_linear_shm_capture(&fixture);
   } else if (strcmp(argv[1], "full-format-avoids-readback") == 0) {

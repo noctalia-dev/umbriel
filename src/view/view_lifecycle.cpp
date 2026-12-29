@@ -13,6 +13,7 @@
 #include "scene/effect_registry.h"
 #include "scene/ssd_frame.h"
 #include "scene/surface_blur.h"
+#include "server/activation.h"
 #include "server/ipc.h"
 #include "server/server.h"
 #include "view/view.h"
@@ -261,7 +262,7 @@ namespace umbriel {
       }
       return resolveWindowRules(
           config(), ruleText(appId()), ruleText(title()), m_xdgTag, m_contentType, state, m_server->uptimeMs(),
-          identity ? &*identity : nullptr
+          identity ? &*identity : nullptr, initialTitle(), m_sandboxEngine
       );
     };
 
@@ -302,6 +303,8 @@ namespace umbriel {
   }
 
   void View::handleMap() {
+    // An X11 window has no opening configure to claim at.
+    m_server->activation().claimInheritedLauncherOrigin(*this);
     m_hasEverMapped = true;
     // The XDG map signal is emitted before the root surface commit signal.
     // Refresh only the root cache here, then let each descendant's own commit
@@ -320,6 +323,7 @@ namespace umbriel {
       handleCommit(!utility);
     }
     const auto openingFloatingRuleSize = std::exchange(m_openingFloatingRuleSize, std::array<int, 2>{});
+    m_initialTitle = ruleText(title());
     m_mapped = true;
     // A remap can keep its hidden place, so no visibility change would schedule this.
     m_server->scheduleSuspensionSync();
@@ -549,7 +553,7 @@ namespace umbriel {
       m_server->focus().focusView(this, activateOnMap ? FocusReason::XdgActivation : FocusReason::Startup);
       Overview* overview = m_server->overview();
       warpOnMap = config().input.cursor.warpOnOpen && (overview == nullptr || !overview->active());
-    } else if (deferredActivation.has_value()) {
+    } else if (deferredActivation.has_value() || xwaylandWantsAttention()) {
       setUrgent(true);
     }
 
@@ -869,8 +873,9 @@ namespace umbriel {
       // Move out of the fullscreen layer back to the normal workspace/xdg tree.
       setSceneParent(m_workspace ? m_workspace->viewLayer(m_tiled) : m_server->sceneRoots().tree(SceneRoot::Windows));
     }
-    const bool hadRuntimeEffects = m_effects.slot(EffectKind::Border).runtimeSelector.has_value()
-        || m_effects.slot(EffectKind::Window).runtimeSelector.has_value();
+    const bool hadRuntimeEffects = std::ranges::any_of(kViewEffectKinds, [this](EffectKind kind) {
+      return m_effects.slot(kind).runtimeSelector.has_value();
+    });
     m_mapped = false;
     // The close snapshot already carries the shade. Unfocusing on the way out may have started a fade.
     m_focusDim.snap(1.0);
@@ -945,6 +950,7 @@ namespace umbriel {
     m_namedScrollingColumnOrder.reset();
     m_ownsNamedScrollingColumnExtent = false;
     m_ruleOpacity.snap(1.0);
+    m_opacityOverride.reset();
     m_ruleBlur.snap(0.0);
     m_outerBorderColorAnim.snap(m_outerBorderColorAnim.target());
     m_appliedRuleState = {};
@@ -1053,6 +1059,8 @@ namespace umbriel {
     syncCaptureClip();
     syncXwaylandShape();
     if (openingConfigurePending() || reconfigureOpeningState) {
+      // The scratchpad must be known before the opening size is chosen (scratchpad/launcher_environment).
+      m_server->activation().claimInheritedLauncherOrigin(*this);
       m_openingFloatingRuleSize = {};
       // Resolve window rules early to influence initial tiled/float decision and size.
       WindowRuleState openingState = ruleState();
@@ -1060,6 +1068,7 @@ namespace umbriel {
       openingState.floating = !looksTiled();
       openingState.alone = false;
       ResolvedWindowRule rule = resolveRulesForOpening(openingState);
+      syncXdgDecorationMode(rule.titleBar.value_or(config().appearance.titleBar.mode));
       if (m_launchFloating && !rule.defaultFloating) {
         rule.defaultFloating = true;
       }
@@ -1387,9 +1396,27 @@ namespace umbriel {
     clearViewSurfaceWatches();
 
     for (wl_listener* listener :
-         {&m_map, &m_unmap, &m_commit, &m_configure, &m_destroy, &m_requestMove, &m_requestResize, &m_requestMaximize,
-          &m_requestMinimize, &m_requestFullscreen, &m_setParent, &m_setTitle, &m_setAppId, &m_xRequestConfigure,
-          &m_xRequestActivate, &m_xSetHints, &m_xShapeChanged, &m_xSetIcon, &m_setDecorations}) {
+         {&m_map,
+          &m_unmap,
+          &m_commit,
+          &m_configure,
+          &m_destroy,
+          &m_requestMove,
+          &m_requestResize,
+          &m_requestMaximize,
+          &m_requestMinimize,
+          &m_requestFullscreen,
+          &m_setParent,
+          &m_setTitle,
+          &m_setAppId,
+          &m_xRequestConfigure,
+          &m_xRequestActivate,
+          &m_xSetHints,
+          &m_xRequestDemandsAttention,
+          &m_xShapeChanged,
+          &m_xSetOpacity,
+          &m_xSetIcon,
+          &m_setDecorations}) {
       removeListener(*listener);
     }
     m_sceneTree->node.data = nullptr;

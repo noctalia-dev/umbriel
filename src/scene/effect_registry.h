@@ -109,13 +109,18 @@ namespace umbriel {
       std::string code;
       std::vector<ShaderSource> passes;
       BackdropInput backdropInput;
+      bool still = false;                       // a border preset that holds umbriel_time
       std::shared_ptr<fx_effect_shader> shader; // null once compilation failed
 
       bool matches(const EffectPreset& preset) const {
         return kind == preset.kind
             && code == preset.shader.code
             && passes == preset.passes
-            && backdropInput == preset.backdropInput;
+            && backdropInput == preset.backdropInput
+            && still == stillBorder(preset);
+      }
+      static bool stillBorder(const EffectPreset& preset) {
+        return preset.kind == EffectKind::Border && (!preset.animated || preset.speed <= 0.0F);
       }
     };
     void compile(const EffectPreset& preset);

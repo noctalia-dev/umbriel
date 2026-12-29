@@ -939,6 +939,11 @@ UMBRIEL_TEST(tearingPolicyDoesNotReapplyOutputStateOrInvalidateOverview) {
   changedTagMatcher.windowRules[0].xdgTagPatterns = RegexPatterns{}.add("^game-launcher$");
   CHECK(ConfigEffects::between(forcedByRule, changedTagMatcher).tearingPolicy);
 
+  Config changedInitialTitleMatcher = forcedByRule;
+  changedInitialTitleMatcher.windowRules[0].initialTitlePatterns = RegexPatterns{}.add("^Untitled$");
+  CHECK(ConfigChange::between(forcedByRule, changedInitialTitleMatcher).windowRules);
+  CHECK(ConfigEffects::between(forcedByRule, changedInitialTitleMatcher).tearingPolicy);
+
   Config changedOutputMatcher = forcedByRule;
   changedOutputMatcher.windowRules[0].outputPatterns = RegexPatterns{}.add("^HDMI-A-1$");
   CHECK(ConfigEffects::between(forcedByRule, changedOutputMatcher).tearingPolicy);
@@ -957,6 +962,10 @@ UMBRIEL_TEST(tearingPolicyDoesNotReapplyOutputStateOrInvalidateOverview) {
   CHECK(ConfigEffects::between(workspacePosition, workspaceMoved).tearingPolicy);
   CHECK(ConfigEffects::between(workspaceMoved, forcedByRule).tearingPolicy);
   CHECK(!ConfigEffects::between(workspaceMoved, workspaceMoved).tearingPolicy);
+  Config changedSandboxEngineMatcher = forcedByRule;
+  changedSandboxEngineMatcher.windowRules[0].sandboxEnginePatterns = RegexPatterns{}.add("^org\\.flatpak$");
+  CHECK(ConfigEffects::between(forcedByRule, changedSandboxEngineMatcher).tearingPolicy);
+  CHECK(ConfigChange::between(forcedByRule, changedSandboxEngineMatcher).windowRules);
 
   Config unrelatedRule = before;
   WindowRule translucent;
@@ -1307,7 +1316,10 @@ UMBRIEL_TEST(effectActionRootsAreUniqueAcrossKeybindsAndCorners) {
   }
   config.hotCorners.corners[0].enabled = true;
   config.hotCorners.corners[0].action = config.keybinds.front();
-  CHECK(umbriel::configuredEffectActionRoots(config) == std::vector<std::string>({"alpha", "zebra"}));
+  Keybind titleBarBind;
+  CHECK(umbriel::parseAction("effect-window-set gamma", titleBarBind));
+  config.appearance.titleBar.actions.rightClick = titleBarBind;
+  CHECK(umbriel::configuredEffectActionRoots(config) == std::vector<std::string>({"alpha", "gamma", "zebra"}));
 }
 
 UMBRIEL_TEST(titleBarGeometryReloadRearrangesWorkspaces) {
@@ -1353,6 +1365,17 @@ UMBRIEL_TEST(ruleAnimationStyleOrEnablementChangeRepreparesAnimations) {
   Config enabled = before;
   enabled.windowRules[0].animationWindowsInEnabled = true;
   CHECK(ConfigEffects::between(before, enabled).effects);
+}
+
+UMBRIEL_TEST(titleBarActionReloadSkipsLayoutAndChrome) {
+  Config before;
+  Config after = before;
+  Keybind bind;
+  CHECK(umbriel::parseAction("window-close", bind));
+  after.appearance.titleBar.actions.rightClick = bind;
+  const ConfigEffects effects = ConfigEffects::between(before, after);
+  CHECK(!effects.workspaceLayout);
+  CHECK(!effects.viewChrome);
 }
 
 int main() { return RUN_TESTS(); }

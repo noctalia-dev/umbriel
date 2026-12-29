@@ -102,7 +102,7 @@ enum wlr_scene_direct_scanout_status {
   WLR_SCENE_DIRECT_SCANOUT_DISABLED,
   // Nothing on the output, or the one visible node is not a client buffer.
   WLR_SCENE_DIRECT_SCANOUT_NO_CANDIDATE,
-  // More than one node is visible on the output.
+  // More than one node is visible on the output and the topmost entry does not fully occlude the rest.
   WLR_SCENE_DIRECT_SCANOUT_COMPOSITED,
   WLR_SCENE_DIRECT_SCANOUT_EFFECTS,
   // A color transform, gamma LUT, HDR white point, or buffer color description needs conversion.
@@ -170,6 +170,9 @@ struct wlr_scene {
     float background_color[4];
     size_t capture_protected_nodes;
     bool capture_policy_failed;
+
+    struct wl_list cast_shadows; // animation_shadow.link
+    uint64_t cast_shadow_clock;  // last animation_shadow.source_serial handed out
 
     // Node updates deferred by umbrielfx_scene_begin_update_batch().
     int update_batch_depth;
@@ -394,6 +397,8 @@ struct wlr_scene_buffer {
   bool independent_size;
   // Fixed desktop destination extent in source-buffer axes, for continuous mirrors.
   int sampling_reference_width, sampling_reference_height;
+  // Normalized crop relative to the texel-snapped source box. Empty means uncropped.
+  struct wlr_fbox sampling_source_crop;
 };
 
 /** A viewport for an output in the scene-graph */
@@ -465,6 +470,8 @@ struct wlr_scene_output {
     bool hdr_white_point_cursor_locked;
     struct wl_listener output_destroy;
     bool capture_exclusion_active;
+    // The scene's cast_shadow_clock when this output last repainted cast shadows.
+    uint64_t cast_shadow_clock;
     // The last composed buffer the output committed, locked. A frame without
     // damage commits it again instead of composing an identical one.
     struct wlr_buffer* repeat_buffer;
@@ -954,6 +961,14 @@ void wlr_scene_blur_set_shell_material(struct wlr_scene_blur* blur, const struct
  */
 void wlr_scene_blur_set_size(struct wlr_scene_blur* blur, int width, int height);
 
+/** Set a client-declared surface-local blur region; NULL restores rule-based masking. */
+bool wlr_scene_blur_set_region(
+    struct wlr_scene_blur* blur, const pixman_region32_t* requested, const struct wlr_box* source
+);
+
+/** The stored surface-local request clipped to its source, or NULL for rule-based blur. */
+const pixman_region32_t* wlr_scene_blur_get_region(const struct wlr_scene_blur* blur);
+
 /**
  * Change the corner radius of all corners of an existing blur node.
  */
@@ -1142,6 +1157,9 @@ void wlr_scene_buffer_set_continuous_sampling(struct wlr_scene_buffer* scene_buf
  * clears the reference and keeps the original source extent.
  */
 void wlr_scene_buffer_set_sampling_reference_size(struct wlr_scene_buffer* scene_buffer, int width, int height);
+
+/** Crop the sampled source in normalized buffer axes without snapping the crop to texels. NULL clears it. */
+void wlr_scene_buffer_set_sampling_source_crop(struct wlr_scene_buffer* scene_buffer, const struct wlr_fbox* crop);
 
 /**
  * Sets the corner radius of all corners to round of this buffer
@@ -1338,6 +1356,14 @@ bool wlr_scene_output_build_state(
     struct wlr_scene_output* scene_output, struct wlr_output_state* state,
     const struct wlr_scene_output_state_options* options
 );
+
+/**
+ * Begin a final full-output redraw without scene content, using the last
+ * composition's color transform and the output's SDR decoding curve. The
+ * caller must cover the entire buffer, submit the pass and commit the state.
+ */
+struct wlr_render_pass*
+wlr_scene_output_begin_final_pass(struct wlr_scene_output* scene_output, struct wlr_output_state* state);
 
 /**
  * Retrieve the duration in nanoseconds between the last wlr_scene_output_commit() call and the end

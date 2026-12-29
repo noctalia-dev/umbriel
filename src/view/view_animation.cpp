@@ -56,7 +56,11 @@ namespace umbriel {
     if (!m_fade.animating() || m_minimizeFade) {
       return false;
     }
-    return m_customFade || (!m_inScratchpad && m_windowsInBuiltinFade);
+    return m_customFade || (fadeEvent() != AnimationEvent::Scratchpad && m_windowsInBuiltinFade);
+  }
+
+  AnimationEvent View::fadeEvent() const {
+    return (m_inScratchpad || m_scratchpadRestoreFade) ? AnimationEvent::Scratchpad : AnimationEvent::WindowsIn;
   }
 
   float View::effectiveOpacity() const {
@@ -67,6 +71,10 @@ namespace umbriel {
     const float fade = fadeComposited() ? 1.0F : m_fadeAlpha;
     return std::clamp(fade * ruleOpacity * m_dragOpacity * m_overviewOpacity, 0.0F, 1.0F);
   }
+
+  float View::xwaylandOpacity() const { return m_xsurface != nullptr ? m_xsurface->opacity : 1.0F; }
+
+  float View::surfaceOpacity() const { return effectiveOpacity() * xwaylandOpacity(); }
 
   bool View::fullscreenOpaque() const {
     wlr_surface* surface = rootSurface();
@@ -82,6 +90,9 @@ namespace umbriel {
       return true;
     }
     if (m_ruleOpacity.current() < 1.0) {
+      return false;
+    }
+    if (xwaylandOpacity() < 1.0F) {
       return false;
     }
     if (const wlr_alpha_modifier_surface_v1_state* clientAlpha = wlr_alpha_modifier_v1_get_surface_state(surface);
@@ -123,6 +134,41 @@ namespace umbriel {
     setFadeAlpha(m_fadeAlpha);
   }
 
+  void View::applyOpacityTarget(double target) {
+    const auto& opacityAnimation = config().animation.windowsOpacity;
+    const bool animate = m_mapped && config().animation.enabled && opacityAnimation.enabled;
+    const auto now = static_cast<double>(m_server->animationClockMsec());
+    if (animate && m_ruleOpacity.target() != target) {
+      m_ruleOpacity.tick(now);
+      m_ruleOpacity.retarget(target, opacityAnimation.durationMs, opacityAnimation.curve);
+      m_ruleOpacity.tick(now);
+      scheduleFrame();
+    } else if (!animate || m_ruleOpacity.target() != target) {
+      m_ruleOpacity.snap(target);
+    }
+    setFadeAlpha(m_fadeAlpha);
+    m_presentation.setFullscreenOpaque(fullscreenOpaque());
+    updateBlur();
+    if (m_workspace != nullptr) {
+      m_workspace->syncViewPresentation(this);
+    }
+  }
+
+  void View::setOpacityOverride(double opacity) {
+    m_opacityOverride = std::clamp(opacity, 0.0, 1.0);
+    applyOpacityTarget(*m_opacityOverride);
+  }
+
+  void View::modifyOpacityOverride(double delta) { setOpacityOverride(m_ruleOpacity.target() + delta); }
+
+  void View::clearOpacityOverride() {
+    if (!m_opacityOverride.has_value()) {
+      return;
+    }
+    m_opacityOverride.reset();
+    applyOpacityTarget(resolvedRules().opacity.value_or(1.0));
+  }
+
   void View::applyEffectiveOpacity() {
     if (m_sceneTree == nullptr) {
       return;
@@ -130,7 +176,7 @@ namespace umbriel {
     // When a held snapshot masks this view without an active resize crossfade, hide the live surface so
     // semi-transparent surfaces do not double-composite. When a crossfade is bound, its empty output clip hides it
     // while letting frozen history capture the unattenuated pre-resize frame.
-    const float opacity = m_heldSnapshotMasked && !m_resizeCrossfadeSlotBound ? 0.0F : effectiveOpacity();
+    const float opacity = m_heldSnapshotMasked && !m_resizeCrossfadeSlotBound ? 0.0F : surfaceOpacity();
     if (!wlr_scene_node_set_surface_opacity(&m_contentTree->node, opacity)) {
       kLog.error("failed to store compositor surface opacity");
       wl_resource_post_no_memory(rootSurface()->resource);
@@ -138,15 +184,22 @@ namespace umbriel {
   }
 
   void View::cancelFadeAnimation() {
+    const bool wasAnimating = m_fade.animating();
     endMinimizeFade();
     m_fade.snap(1.0);
+    m_scratchpadRestoreFade = false;
     setFadeAlpha(1.0F);
     releaseOpeningPresentation();
+    // A snapped fade stops reporting progress; re-sync so the tick's gate
+    // cannot leave the in-flight fade binding frozen at its last partial progress.
+    if (wasAnimating) {
+      syncAnimationEffects();
+    }
   }
 
   bool View::openingAnimationActive() const {
     return m_mapped
-        && !m_inScratchpad
+        && fadeEvent() == AnimationEvent::WindowsIn
         && !m_minimizeFade
         && m_fade.animating()
         && m_fade.target() > m_fade.from()
@@ -167,7 +220,7 @@ namespace umbriel {
 
   bool View::tiledOpeningActive() const {
     return m_mapped
-        && !m_inScratchpad
+        && fadeEvent() == AnimationEvent::WindowsIn
         && m_tiled
         && !layoutFullscreen()
         && m_workspace != nullptr
@@ -177,7 +230,11 @@ namespace umbriel {
   }
 
   bool View::fullscreenOpeningActive() const {
-    return m_mapped && !m_inScratchpad && layoutFullscreen() && m_fade.animating() && m_fade.target() > m_fade.from();
+    return m_mapped
+        && fadeEvent() == AnimationEvent::WindowsIn
+        && layoutFullscreen()
+        && m_fade.animating()
+        && m_fade.target() > m_fade.from();
   }
 
   bool View::floatingOpeningActive() const { return openingAnimationActive() && !m_tiled && !layoutFullscreen(); }
@@ -275,6 +332,7 @@ namespace umbriel {
       m_minimizeFade = true;
     }
     m_customFade = false;
+    m_scratchpadRestoreFade = false;
     const auto& minimize = config().animation.windowsMinimize;
     m_fade.retarget(m_minimized ? 0.0 : 1.0, minimize.durationMs, minimize.curve);
     setFadeAlpha(static_cast<float>(m_fade.current()));
@@ -912,9 +970,21 @@ namespace umbriel {
   }
 
   void View::animateFadeTo(float toAlpha, int durationMs, const AnimationCurve& curve) {
+    m_scratchpadRestoreFade = false;
     m_customFade = m_inScratchpad && effectRegistry().animationEffect(AnimationEvent::Scratchpad) != nullptr;
     m_fade.snap(m_fadeAlpha);
     m_fade.retarget(toAlpha, durationMs, curve);
+    scheduleFrame();
+  }
+
+  void View::beginScratchpadRestoreFade(int durationMs, const AnimationCurve& curve) {
+    // The view has already left the pad, so `m_inScratchpad` can no longer choose the event: the restore is the second
+    // half of the pad's fade and keeps its slot, its effect and its curve.
+    m_scratchpadRestoreFade = true;
+    m_customFade = effectRegistry().animationEffect(AnimationEvent::Scratchpad) != nullptr;
+    setFadeAlpha(0.0F);
+    m_fade.snap(0.0);
+    m_fade.retarget(1.0, durationMs, curve);
     scheduleFrame();
   }
 
@@ -986,6 +1056,11 @@ namespace umbriel {
     if (target == nullptr) {
       return;
     }
+    // A fade that has finished no longer owns its event: the view goes back to the slot its membership chooses, so a
+    // later opening or pad fade binds its own program. The binding below then clears the slot the override used.
+    if (m_scratchpadRestoreFade && !m_fade.animating()) {
+      m_scratchpadRestoreFade = false;
+    }
     if (!m_mapped) {
       wlr_scene_node_clear_animations(&target->node);
       if (ownTrees) {
@@ -1007,9 +1082,10 @@ namespace umbriel {
     }
     const std::string* moveEffect = animationEffectOverride(AnimationEvent::WindowsMove);
     const std::string* dimEffect = animationEffectOverride(AnimationEvent::DimUnfocused);
-    const std::string* inEffect = m_inScratchpad ? nullptr : animationEffectOverride(AnimationEvent::WindowsIn);
+    const std::string* inEffect =
+        fadeEvent() == AnimationEvent::Scratchpad ? nullptr : animationEffectOverride(AnimationEvent::WindowsIn);
     const std::string* borderEffectOverride = animationEffectOverride(AnimationEvent::Border);
-    const bool inBuiltinFade = !m_inScratchpad && m_windowsInBuiltinFade;
+    const bool inBuiltinFade = fadeEvent() != AnimationEvent::Scratchpad && m_windowsInBuiltinFade;
     if (m_posX.animating() || m_posY.animating() || m_presentation.animating()) {
       const auto& movement = m_posX.animating() ? m_posX : (m_posY.animating() ? m_posY : m_presentation.animation());
       bindAnimationEffect(&target->node, AnimationEvent::WindowsMove, movement, 0.0F, moveEffect);
@@ -1099,15 +1175,18 @@ namespace umbriel {
       m_dragSlotBound = false;
     }
     bindAnimationEffect(&target->node, AnimationEvent::DimUnfocused, m_focusDim, 0.0F, dimEffect);
-    const AnimationEvent fadeEvent = m_inScratchpad ? AnimationEvent::Scratchpad : AnimationEvent::WindowsIn;
+    const AnimationEvent fade = fadeEvent();
     if (m_minimizeFade) {
       // Minimize has no effect slot; drop whatever an earlier open bound.
-      wlr_scene_node_set_animation(&target->node, static_cast<unsigned>(fadeEvent), nullptr, nullptr);
+      wlr_scene_node_set_animation(&target->node, static_cast<unsigned>(fade), nullptr, nullptr);
     } else {
-      bindAnimationEffect(&target->node, fadeEvent, m_fade, 0.0F, inEffect, inBuiltinFade);
+      bindAnimationEffect(&target->node, fade, m_fade, 0.0F, inEffect, inBuiltinFade);
     }
     wlr_scene_node_set_animation(
-        &target->node, static_cast<unsigned>(m_inScratchpad ? AnimationEvent::WindowsIn : AnimationEvent::Scratchpad),
+        &target->node,
+        static_cast<unsigned>(
+            fade == AnimationEvent::Scratchpad ? AnimationEvent::WindowsIn : AnimationEvent::Scratchpad
+        ),
         nullptr, nullptr
     );
     bindAnimationEffect(
@@ -1297,11 +1376,13 @@ namespace umbriel {
       m_customFade = m_customFade
           && m_fade.animating()
           && effectRegistry().animationEffect(
-                 m_inScratchpad ? AnimationEvent::Scratchpad : AnimationEvent::WindowsIn,
-                 m_inScratchpad ? nullptr : animationEffectOverride(AnimationEvent::WindowsIn)
+                 fadeEvent(),
+                 fadeEvent() == AnimationEvent::Scratchpad ? nullptr
+                                                           : animationEffectOverride(AnimationEvent::WindowsIn)
              ) != nullptr;
       const float rawAlpha = std::clamp(static_cast<float>(m_fade.current()), 0.0F, 1.0F);
-      const bool builtInSlide = !m_inScratchpad && !m_minimizeFade && !m_customFade && m_windowsInSlide;
+      const bool builtInSlide =
+          fadeEvent() == AnimationEvent::WindowsIn && !m_minimizeFade && !m_customFade && m_windowsInSlide;
       // Keep the window visible through more of its travel so slide is clearly distinct from fade.
       setFadeAlpha(builtInSlide ? std::sqrt(rawAlpha) : rawAlpha);
       if (Overview* overview = m_server->overview(); overview != nullptr && overview->active()) {
@@ -1311,7 +1392,7 @@ namespace umbriel {
       // opener can instead receive intermediate logical boxes from windows_move. Popin/zoom applies its inset to either
       // box, and a custom shader stays composed over the lifecycle presentation.
       const bool finishingTiledOpen = m_mapped
-          && !m_inScratchpad
+          && fadeEvent() == AnimationEvent::WindowsIn
           && m_tiled
           && !layoutFullscreen()
           && m_workspace != nullptr
@@ -1320,11 +1401,14 @@ namespace umbriel {
       // A fullscreen opener is presented inside the output box its layout assigned, which the arrange that follows
       // its map owns, and a floating one inside its position at the size its client draws now. Styles without an inset
       // leave the node where it rests.
-      const bool insetFullscreenOpen =
-          openingInsetPending() && m_mapped && !m_inScratchpad && layoutFullscreen() && m_fade.target() > m_fade.from();
+      const bool insetFullscreenOpen = openingInsetPending()
+          && m_mapped
+          && fadeEvent() == AnimationEvent::WindowsIn
+          && layoutFullscreen()
+          && m_fade.target() > m_fade.from();
       const bool insetFloatingOpen = openingInsetPending()
           && m_mapped
-          && !m_inScratchpad
+          && fadeEvent() == AnimationEvent::WindowsIn
           && !m_tiled
           && !layoutFullscreen()
           && m_fade.target() > m_fade.from();
@@ -1357,7 +1441,10 @@ namespace umbriel {
         }
       }
       active = active || m_fade.animating();
-      openingFinished = m_mapped && !m_inScratchpad && !m_fade.animating() && m_fade.target() > m_fade.from();
+      openingFinished = m_mapped
+          && fadeEvent() == AnimationEvent::WindowsIn
+          && !m_fade.animating()
+          && m_fade.target() > m_fade.from();
     }
     if (m_focusDim.tick(nowMsec)) {
       if (effectRegistry().animationPreset(AnimationEvent::DimUnfocused) == nullptr) {
