@@ -1419,7 +1419,8 @@ namespace umbriel {
     }
     if (allowHotCorner) {
       updateHotCorner();
-    } else {
+    } else if (size_t corner = 0; hotCornerAction(&corner) == nullptr || corner != m_hotCornerIndex) {
+      // Staying in the same corner keeps its state, so an action that already ran does not run again.
       cancelHotCorner();
     }
     forwardEffectPointer();

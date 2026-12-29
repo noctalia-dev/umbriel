@@ -216,4 +216,18 @@ if [[ $(active_workspace) != 2 ]]; then
   exit 1
 fi
 
+# A warp within a corner that already ran its action does not let it run again.
+"$UMBRIEL" msg workspace-switch --index 1 > /dev/null
+"$UMBRIEL" msg window-focus "$id_a" > /dev/null
+"$UMBRIEL" settle > /dev/null
+"$POINTER" 1280 720 relative 3 3 > /dev/null
+assert_pos "$LOG_A" 8 4 4
+control "$LOG_A" 8 z
+assert_pos "$LOG_A" 8 0 0
+"$POINTER" 1280 720 relative 1 1 > /dev/null
+if [[ $(active_workspace) != 1 ]]; then
+  echo "a client warp re-armed the hot corner"
+  exit 1
+fi
+
 echo "wp_pointer_warp_v1 honors valid warps and rejects invalid requests"
