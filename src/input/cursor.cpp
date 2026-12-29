@@ -505,7 +505,7 @@ namespace umbriel {
     wlr_output_layout* layout = m_server->outputLayout();
     wlr_output* output = wlr_output_layout_output_at(layout, m_cursor->x, m_cursor->y);
     const bool overviewOpen = m_server->overview() != nullptr && m_server->overview()->interactive();
-    const wlr_seat* seat = m_server->seat()->wlr();
+    wlr_seat* seat = m_server->seat()->wlr();
     if (!edge.enabled
         || !edge.action
         || output == nullptr
@@ -514,7 +514,7 @@ namespace umbriel {
         || m_server->sessionLocked()
         || (m_server->focus().exclusiveKeyboardLayer() != nullptr && !overviewOpen)
         || seat->drag != nullptr
-        || wlr_seat_pointer_has_grab(m_server->seat()->wlr())
+        || wlr_seat_pointer_has_grab(seat)
         || seat->pointer_state.button_count != 0
         || (overviewOpen && !edge.overview)
         || fullscreenBlocksHotZone(m_server->outputFromWlr(output))) {
@@ -535,12 +535,12 @@ namespace umbriel {
       }
       boxes.push_back({box.x, box.y, box.width, box.height});
     }
-    if (hotEdgeHasNeighbor(boxes, referenceIndex, *side, m_cursor->x, m_cursor->y)) {
+    if (adjacentOutputIndex(boxes, referenceIndex, *side, m_cursor->x, m_cursor->y)) {
       resetHotEdge();
       return;
     }
 
-    const bool horizontal = *side == HotEdgeSide::Left || *side == HotEdgeSide::Right;
+    const bool horizontal = *side == OutputDirection::Left || *side == OutputDirection::Right;
     if (m_hotEdge.push(*side, std::abs(horizontal ? overX : overY), edge.resistancePx)) {
       Keybind triggered = *edge.action;
       m_server->executeAction(triggered);

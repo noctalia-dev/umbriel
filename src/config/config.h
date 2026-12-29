@@ -1343,7 +1343,7 @@ namespace umbriel {
     };
 
     struct HotEdges {
-      // Edges are ordered left, right, top, bottom.
+      // Edges are ordered left, right, top, bottom, matching OutputDirection.
       std::array<HotEdge, 4> edges;
       bool operator==(const HotEdges&) const = default;
     } hotEdges;
