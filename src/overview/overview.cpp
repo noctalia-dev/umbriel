@@ -1411,7 +1411,7 @@ namespace umbriel {
     const auto scaledTile = [tileScale](int value) { return static_cast<int>(std::lround(value * tileScale)); };
     if (background.shadow != nullptr) {
       const auto& style = config().appearance.shadow;
-      const auto& shadow = config().colors.shadow;
+      const auto shadow = config().colors.overview.shadow.value_or(config().colors.shadow);
       const int sigma = static_cast<int>(std::ceil(style.softness * tileScale));
       const int x = sigma - scaledTile(style.offsetX);
       const int y = sigma - scaledTile(style.offsetY);
