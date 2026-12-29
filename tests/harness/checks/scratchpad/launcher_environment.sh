@@ -37,9 +37,14 @@ wait_pad() {
 }
 
 request_token inherited
-env -u UMBRIEL_LAUNCH_TOKEN -u ACTIVATE_ON_START XDG_ACTIVATION_TOKEN="$token" \
+env -u UMBRIEL_LAUNCH_TOKEN -u ACTIVATE_ON_START XDG_ACTIVATION_TOKEN="$token" LOG_CONFIGURES=1 \
   "$UMBRIEL_UNMAP_CLIENT" launcher-arrival 300 200 > "$UMBRIEL_RUNTIME_DIR/launcher-arrival.log" 2>&1 &
 wait_pad launcher-arrival default
+opening_size=$(grep -m 1 '^configured-size=' "$UMBRIEL_RUNTIME_DIR/launcher-arrival.log")
+if [[ $opening_size != configured-size=0x0 ]]; then
+  echo "expected launcher-arrival to choose its own opening size in the pad, got $opening_size"
+  exit 1
+fi
 
 inherited_token=$token
 

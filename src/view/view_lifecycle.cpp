@@ -297,6 +297,7 @@ namespace umbriel {
   }
 
   void View::handleMap() {
+    // An X11 window has no opening configure to claim at.
     m_server->activation().claimInheritedLauncherOrigin(*this);
     m_hasEverMapped = true;
     // The XDG map signal is emitted before the root surface commit signal.
@@ -1039,6 +1040,8 @@ namespace umbriel {
     syncCaptureClip();
     syncXwaylandShape();
     if (openingConfigurePending() || reconfigureOpeningState) {
+      // The scratchpad must be known before the opening size is chosen (scratchpad/launcher_environment).
+      m_server->activation().claimInheritedLauncherOrigin(*this);
       m_openingFloatingRuleSize = {};
       // Resolve window rules early to influence initial tiled/float decision and size.
       WindowRuleState openingState = ruleState();

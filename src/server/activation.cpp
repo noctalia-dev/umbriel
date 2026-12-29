@@ -93,17 +93,6 @@ namespace umbriel {
       return {};
     }
 
-    wlr_xdg_activation_token_v1* launcherScratchpadToken(wlr_xdg_activation_v1* activation, const std::string& name) {
-      if (name.empty()) {
-        return nullptr;
-      }
-      auto* token = wlr_xdg_activation_v1_find_token(activation, name.c_str());
-      const auto* watch = token != nullptr ? static_cast<TokenWatch*>(token->data) : nullptr;
-      return watch != nullptr && watch->layerShellLaunch && !watch->launchClaimed && !watch->launchScratchpad.empty()
-          ? token
-          : nullptr;
-    }
-
   } // namespace
 
   Activation::Activation(Server& server, wl_display* display)
@@ -394,19 +383,18 @@ namespace umbriel {
       }
     }
 
-    // Defer the inherited claim until first map so an explicit activation request can claim the destination earlier.
-    std::string tokenName = environmentValue(environment, "XDG_ACTIVATION_TOKEN");
-    if (launcherScratchpadToken(m_activation, tokenName) != nullptr) {
-      view.m_inheritedActivationToken = std::move(tokenName);
-    }
+    // Claimed at the opening configure, so an explicit activation request can claim the destination earlier.
+    view.m_inheritedActivationToken = environmentValue(environment, "XDG_ACTIVATION_TOKEN");
   }
 
   void Activation::claimInheritedLauncherOrigin(View& view) {
     const std::string tokenName = std::exchange(view.m_inheritedActivationToken, {});
-    if (tokenName.empty() || view.m_launchPlacementPending || view.m_hasEverMapped) {
+    if (tokenName.empty() || view.m_launchPlacementPending) {
       return;
     }
-    if (auto* token = launcherScratchpadToken(m_activation, tokenName)) {
+    auto* token = wlr_xdg_activation_v1_find_token(m_activation, tokenName.c_str());
+    const auto* watch = token != nullptr ? static_cast<TokenWatch*>(token->data) : nullptr;
+    if (watch != nullptr && watch->layerShellLaunch && !watch->launchScratchpad.empty()) {
       claimLaunchOrigin(view, token);
     }
   }

@@ -31,7 +31,7 @@ namespace umbriel {
     );
     // Claims a private launch token and remembers a standard token carried by the process.
     void assignLaunchOriginFromEnvironment(View& view);
-    // Gives explicit pre-map activation requests priority over inherited scratchpad placement.
+    // Claims the remembered launcher token for its scratchpad unless an explicit activation request placed the view.
     void claimInheritedLauncherOrigin(View& view);
     // A launch the IPC client started for itself ends its placement claim.
     void completeIpcLaunch(std::string_view tokenName, pid_t pid);
