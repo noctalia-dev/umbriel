@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # `match.sandbox_engine` selects windows by the sandbox engine of the security context their client connected through.
 # A window opened through a restricted socket is styled by the rule naming its engine and not by one naming another;
-# a window on the ordinary socket matches neither and reports an empty engine.
+# a window on the ordinary socket matches neither and reports an empty engine. The rule still protects the close
+# animation of a client that disconnects without closing its window.
 set -euo pipefail
+source "$UMBRIEL_HARNESS_LIB"
 
 readonly CLIENT="${UMBRIEL_UNMAP_CLIENT:-./build-debug/tests/unmap-client}"
 readonly SECURITY_CONTEXT_CLIENT="${UMBRIEL_SECURITY_CONTEXT_CLIENT:-./build-debug/tests/security-context-client}"
@@ -12,44 +14,38 @@ if [[ ! -x $CLIENT || ! -x $SECURITY_CONTEXT_CLIENT ]]; then
   exit 1
 fi
 
-cat >> "$UMBRIEL_CONFIG" << 'EOF'
+cat >> "$UMBRIEL_CONFIG" << 'CONFIG'
 
-[animation]
+[animation.windows_in]
 enabled = false
+
+[animation.windows_out]
+style = "fade"
+duration_ms = 5000
+curve = "linear"
 
 [[window_rule]]
 match.sandbox_engine = '^org\.umbriel\.harness$'
 default_floating = true
+block_capture = true
 
 [[window_rule]]
 match.sandbox_engine = '^org\.flatpak$'
 default_pinned = true
-EOF
+CONFIG
 "$UMBRIEL" msg config-reload > /dev/null
 
-field_of() {
-  "$UMBRIEL" windows --json | jq -r --arg t "$1" --arg f "$2" '.[] | select(.title == $t) | .[$f]'
-}
-
-wait_mapped() {
-  local title=$1
-  for _ in $(seq 80); do
-    [[ -n $(field_of "$title" w) ]] && return 0
-    sleep 0.1
-  done
-  echo "window '$title' never mapped: $(< "$UMBRIEL_RUNTIME_DIR/$title.log")"
-  exit 1
-}
-
-"$SECURITY_CONTEXT_CLIENT" "$CLIENT" sandboxed-window > "$UMBRIEL_RUNTIME_DIR/sandboxed-window.log" 2>&1 &
-wait_mapped sandboxed-window
 "$CLIENT" host-window > "$UMBRIEL_RUNTIME_DIR/host-window.log" 2>&1 &
-wait_mapped host-window
+await_window host-window
+# Opened last, so its disconnect moves the focus and resolves its rules again.
+FILL_COLOR=0xFFFF00FF "$SECURITY_CONTEXT_CLIENT" "$CLIENT" sandboxed-window 400 300 \
+  > "$UMBRIEL_RUNTIME_DIR/sandboxed-window.log" 2>&1 &
+await_window sandboxed-window
 
 expect() {
   local title=$1 field=$2 want=$3 why=$4
   local got
-  got=$(field_of "$title" "$field")
+  got=$(window_by_title "$title" | jq -r --arg f "$field" '.[$f]')
   if [[ $got != "$want" ]]; then
     echo "$why: '$title' $field is '$got', want '$want'"
     exit 1
@@ -63,4 +59,11 @@ expect host-window sandbox_engine "" "a client on the ordinary socket reports an
 expect host-window floating false "a client outside any security context matched a sandbox_engine rule"
 expect host-window pinned false "a client outside any security context matched a sandbox_engine rule"
 
-echo "a sandbox_engine rule styled the window of the matching restricted client only"
+"$UMBRIEL" settle > /dev/null
+"$UMBRIEL" clock-freeze > /dev/null
+kill -KILL "$(window_by_title sandboxed-window | jq -r .pid)"
+await_window_closed sandboxed-window
+"$UMBRIEL" clock-advance 1 > /dev/null
+capture_assert_hidden "$UMBRIEL_RUNTIME_DIR/closing.png"
+
+echo "a sandbox_engine rule styled the window of the matching restricted client only, through its disconnect"

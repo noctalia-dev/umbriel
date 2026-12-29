@@ -146,8 +146,8 @@ namespace umbriel {
     };
     const std::optional<std::string>& xdgTag() const { return m_xdgTag; }
     // The sandbox engine of the wp_security_context_v1 this window's client connected through; unset outside one and
-    // for X11 windows. Fixed for the client's lifetime, so rule caches need not key on it.
-    std::optional<std::string_view> sandboxEngine() const;
+    // for X11 windows. Fixed for the window's lifetime, so rule caches need not key on it.
+    const std::optional<std::string>& sandboxEngine() const { return m_sandboxEngine; }
     const std::string& iconName() const { return m_iconName; }
     uint64_t iconSerial() const { return m_iconSerial; }
     std::optional<IconBufferInfo> iconBufferInfo() const;
@@ -1132,6 +1132,9 @@ namespace umbriel {
     // applyPresentedCrop programmed the buffer; the surface clip alone no longer describes it.
     bool m_presentedCropActive = false;
     std::optional<std::string> m_xdgTag;
+    // Copied at creation: the context is gone before a disconnecting client's windows unmap, while rules such as
+    // block_capture must still cover the close animation. Pinned by rule/sandbox_engine.
+    std::optional<std::string> m_sandboxEngine;
     wlr_xdg_toplevel_icon_v1* m_xdgIcon = nullptr;
     wlr_xdg_toplevel_icon_v1* m_pendingXdgIcon = nullptr;
     bool m_hasPendingXdgIcon = false;

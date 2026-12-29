@@ -255,7 +255,7 @@ namespace umbriel {
       }
       return resolveWindowRules(
           config(), ruleText(appId()), ruleText(title()), m_xdgTag, m_contentType, state, m_server->uptimeMs(),
-          identity ? &*identity : nullptr, sandboxEngine()
+          identity ? &*identity : nullptr, m_sandboxEngine
       );
     };
 
