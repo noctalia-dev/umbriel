@@ -14,6 +14,7 @@
 #include <pixman.h>
 #include <stdlib.h>
 #include <wlr/types/wlr_compositor.h>
+#include <wlr/util/region.h>
 #include <wlr/util/transform.h>
 
 struct blur_mask_collector {
@@ -31,6 +32,63 @@ struct blur_mask_collector {
   float ignore_alpha;
   pixman_region32_t opaque_cover;
 };
+
+void scene_buffer_mask_pass_region(
+    struct wlr_scene_buffer* buffer, struct wlr_texture* tex, const struct render_data* data, int x, int y,
+    float ignore_alpha, pixman_region32_t* pass
+) {
+  if (buffer->opacity < ignore_alpha) {
+    return;
+  }
+  struct wlr_box dst = {.x = x - data->logical.x, .y = y - data->logical.y};
+  scene_node_get_size(&buffer->node, &dst.width, &dst.height);
+  const int width = dst.width, height = dst.height;
+  transform_node_box(&dst, data, &buffer->node);
+  const pixman_box32_t content = {0, 0, width, height};
+  // An opaque region vouches only for the content it shows: a source box cropping the buffer lets the bilinear edge
+  // blend in texels outside it.
+  const struct wlr_fbox* src = &buffer->src_box;
+  const bool uncropped =
+      wlr_fbox_empty(src) || (src->x == 0 && src->y == 0 && src->width == tex->width && src->height == tex->height);
+  if (!fx_get_texture(tex)->has_alpha
+      || (uncropped && pixman_region32_contains_rectangle(&buffer->opaque_region, &content) == PIXMAN_REGION_IN)) {
+    pixman_region32_union_rect(pass, pass, dst.x, dst.y, dst.width, dst.height);
+    return;
+  }
+  pixman_region32_t opaque;
+  pixman_region32_init(&opaque);
+  pixman_region32_intersect_rect(&opaque, &buffer->opaque_region, 0, 0, width, height);
+  if (pixman_region32_empty(&opaque)) {
+    pixman_region32_fini(&opaque);
+    return;
+  }
+  pixman_region32_translate(&opaque, x, y);
+  scene_presentation_region(&buffer->node, &opaque, false);
+  pixman_region32_translate(&opaque, -data->logical.x, -data->logical.y);
+  logical_to_buffer_coords(&opaque, data, false);
+  // Filtering mixes in the neighbors of an edge pixel, so stay a source pixel away from anything else.
+  double source_width = wlr_fbox_empty(src) ? tex->width : src->width;
+  double source_height = wlr_fbox_empty(src) ? tex->height : src->height;
+  if (buffer->transform & WL_OUTPUT_TRANSFORM_90) {
+    const double swap = source_width;
+    source_width = source_height;
+    source_height = swap;
+  }
+  const struct scene_presentation map = scene_presentation_transform(&buffer->node);
+  const double stretch = fmax(width * map.scale_x / source_width, height * map.scale_y / source_height) * data->scale;
+  const int inset = (int)ceil(fmax(stretch, 1));
+  const int outside = uncropped ? 0 : inset;
+  pixman_region32_t other;
+  pixman_region32_init_rect(
+      &other, dst.x - outside, dst.y - outside, dst.width + 2 * outside, dst.height + 2 * outside
+  );
+  pixman_region32_subtract(&other, &other, &opaque);
+  wlr_region_expand(&other, &other, inset);
+  pixman_region32_subtract(&opaque, &opaque, &other);
+  pixman_region32_union(pass, pass, &opaque);
+  pixman_region32_fini(&other);
+  pixman_region32_fini(&opaque);
+}
 
 static void collect_blur_mask_buffer(struct wlr_scene_buffer* buffer, int sx, int sy, void* user_data) {
   struct blur_mask_collector* col = user_data;
@@ -70,23 +128,12 @@ static void collect_blur_mask_buffer(struct wlr_scene_buffer* buffer, int sx, in
       .y = col->origin_y + sy - col->data->logical.y,
   };
   scene_node_get_size(&buffer->node, &buf_dst.width, &buf_dst.height);
-  const pixman_box32_t content = {0, 0, buf_dst.width, buf_dst.height};
   transform_node_box(&buf_dst, col->data, &buffer->node);
   enum wl_output_transform buf_transform = wlr_output_transform_invert(buffer->transform);
   buf_transform = wlr_output_transform_compose(buf_transform, col->data->transform);
-  // A buffer whose content is opaque throughout writes every pixel of its box into the mask, as long as its
-  // opacity keeps alpha at or above the threshold. An opaque region vouches only for the content it shows: a
-  // source box cropping the buffer lets the bilinear edge blend in texels outside it, so it counts only uncropped.
-  const struct wlr_fbox* src = &buffer->src_box;
-  const bool uncropped =
-      wlr_fbox_empty(src) || (src->x == 0 && src->y == 0 && src->width == tex->width && src->height == tex->height);
-  const bool content_opaque = !fx_get_texture(tex)->has_alpha
-      || (uncropped && pixman_region32_contains_rectangle(&buffer->opaque_region, &content) == PIXMAN_REGION_IN);
-  if (content_opaque && buffer->opacity >= col->ignore_alpha) {
-    pixman_region32_union_rect(
-        &col->opaque_cover, &col->opaque_cover, buf_dst.x, buf_dst.y, buf_dst.width, buf_dst.height
-    );
-  }
+  scene_buffer_mask_pass_region(
+      buffer, tex, col->data, col->origin_x + sx, col->origin_y + sy, col->ignore_alpha, &col->opaque_cover
+  );
   const size_t idx = col->count++;
   col->clip_boxes[idx] = buf_dst;
   col->opacities[idx] = buffer->opacity;
