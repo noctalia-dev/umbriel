@@ -805,8 +805,8 @@ namespace umbriel {
     // the request settles; that commit re-pins the edge and retires the anchor.
     const FloatingPoint anchoredOrigin =
         anchoredContentOrigin(anchor, edges, {.x = 0, .y = 0, .width = width, .height = height});
-    clearRegionState();
     m_floating.beginResize(anchor, edges);
+    clearRegionState();
     dropMaximizedForResize();
     requestFloatingSize(width, height);
     beginResizeAnimation(width, height);

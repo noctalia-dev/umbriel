@@ -371,7 +371,7 @@ namespace umbriel {
       const bool pointerResizeSettled = m_pointerResizeSettling;
       m_floatingSizeConfigure.reset();
       m_pointerResizeSettling = false;
-      if (pointerResizeSettled && m_dragResizeAxes.active()) {
+      if (pointerResizeSettled) {
         endResizePhysics();
       }
       resetPresentedSurface();

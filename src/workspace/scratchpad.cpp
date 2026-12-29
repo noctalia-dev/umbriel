@@ -531,7 +531,6 @@ namespace umbriel {
     if (output == nullptr || padWorkspace == nullptr) {
       return false;
     }
-    view->resetResizePhysics();
 
     std::optional<Entry> newEntry;
     if (!transferring) {
