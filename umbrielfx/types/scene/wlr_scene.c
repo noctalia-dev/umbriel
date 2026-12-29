@@ -4186,7 +4186,7 @@ static bool scene_output_build_state(
       && !options->capture_sdr
       && debug_damage == WLR_SCENE_DEBUG_DAMAGE_NONE
       && !scene_output->scene->live_blur_cache_disabled;
-  scene_live_blur_cache_begin_frame(scene_output, render_data.live_blur_cache);
+  scene_live_blur_cache_begin_frame(&render_data);
   fx_pass->require_animation_success = options->require_animation_success || options->workspace_from != NULL;
   if (fx_pass->require_animation_success) {
     // Discard errors predating this composition; only this frame may reject it.

@@ -67,7 +67,8 @@ static void blur_region_reaching_damage(
   pixman_region32_init(&node_visible_region);
   pixman_region32_copy(&node_visible_region, &node->visible);
   pixman_region32_translate(&node_visible_region, -render_data->output->x, -render_data->output->y);
-  logical_to_buffer_coords(&node_visible_region, render_data, false);
+  // Rounded outward like the region the node draws.
+  logical_to_buffer_coords(&node_visible_region, render_data, true);
 
   pixman_region32_t expanded_damage;
   pixman_region32_init(&expanded_damage);
@@ -159,6 +160,39 @@ static bool reuse_live_blur(
   }
   pixman_region32_fini(&intersection);
   return reuse;
+}
+
+// Blurs again the nodes planned to reuse kept blur that the frame redraws where they kept none: the padding of
+// blur nodes above can reach such pixels, and those nodes sample them. The missing pixels are blurred from a whole
+// backdrop, so the node can keep them too. Each node grows the padding further.
+static bool blur_unkept_padding(
+    struct render_data* data, struct wlr_output_state* output_state, const pixman_region32_t* original_damage,
+    pixman_region32_t* blur_padding_region
+) {
+  bool blurred = false;
+  pixman_region32_t redrawn;
+  pixman_region32_init(&redrawn);
+  for (int i = data->entry_count - 1; i >= 0; i--) {
+    struct wlr_scene_node* node = data->entries[i].node;
+    struct live_blur_cache_entry* entry =
+        node->type == WLR_SCENE_NODE_BLUR ? scene_live_blur_cache_reused(data, wlr_scene_blur_from_node(node)) : NULL;
+    if (entry == NULL) {
+      continue;
+    }
+    pixman_region32_union(&redrawn, &data->damage, blur_padding_region);
+    blur_region_reaching_damage(&redrawn, node, 0, data, &redrawn);
+    pixman_region32_subtract(&redrawn, &redrawn, &entry->valid);
+    if (pixman_region32_not_empty(&redrawn)) {
+      entry->reuse = false;
+      struct blur_data blur_data = {.num_passes = entry->num_passes, .radius = entry->radius};
+      const int sample_size = blur_data_calc_size(&blur_data);
+      pixman_region32_union(&redrawn, &redrawn, original_damage);
+      apply_blur_region(node, sample_size, data, output_state, &redrawn, blur_padding_region);
+      blurred = true;
+    }
+  }
+  pixman_region32_fini(&redrawn);
+  return blurred;
 }
 
 bool blur_samples_composition(
@@ -349,6 +383,10 @@ bool scene_output_prepare_blur_damage(
         should_compensate_blur = true;
         fx_pass->has_blur = true;
       }
+    }
+
+    while (blur_unkept_padding(data, state, &original_damage, &blur_padding_region)) {
+      should_compensate_blur = true;
     }
 
     // Expand the damage to compensate for blur

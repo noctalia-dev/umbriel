@@ -74,8 +74,9 @@ void scene_live_blur_cache_forget(struct wlr_scene* scene, struct wlr_scene_blur
 void scene_live_blur_cache_destroy(struct wlr_scene_output* scene_output);
 
 // Starts a frame. A frame that cannot track its backdrop (effects, captures, debug damage) drops every kept pixel:
-// it may change what blur nodes sample without damage that says so.
-void scene_live_blur_cache_begin_frame(struct wlr_scene_output* scene_output, bool enabled);
+// it may change what blur nodes sample without damage that says so. A blur node the frame does not list is fully
+// covered or hidden: changes beneath it are culled and damage nothing, so its kept pixels are dropped too.
+void scene_live_blur_cache_begin_frame(const struct render_data* data);
 
 // Drops every kept pixel of the output, as for damage of unknown origin covering all of it.
 void scene_live_blur_cache_reset(struct wlr_scene_output* scene_output);
@@ -85,6 +86,9 @@ void scene_live_blur_cache_reset(struct wlr_scene_output* scene_output);
 struct live_blur_cache_entry* scene_live_blur_cache_entry(
     const struct render_data* data, struct wlr_scene_blur* blur, const struct blur_data* effective
 );
+
+// The entry of a live blur node this frame plans to composite from kept pixels, or NULL.
+struct live_blur_cache_entry* scene_live_blur_cache_reused(const struct render_data* data, struct wlr_scene_blur* blur);
 
 // Plans how the blur node about to be drawn with `options` uses the kept level, and sets the options for it.
 // `render_region` is what the node draws this frame, in buffer coordinates.

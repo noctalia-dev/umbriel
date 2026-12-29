@@ -131,14 +131,23 @@ void scene_live_blur_cache_reset(struct wlr_scene_output* scene_output) {
   }
 }
 
-void scene_live_blur_cache_begin_frame(struct wlr_scene_output* scene_output, bool enabled) {
-  struct scene_live_blur_cache* cache = scene_output->live_blur_cache;
+static bool blur_listed(const struct render_data* data, const struct wlr_scene_blur* blur) {
+  for (int i = 0; i < data->entry_count; i++) {
+    if (data->entries[i].node == &blur->node) {
+      return true;
+    }
+  }
+  return false;
+}
+
+void scene_live_blur_cache_begin_frame(const struct render_data* data) {
+  struct scene_live_blur_cache* cache = data->output->live_blur_cache;
   if (cache == NULL) {
     return;
   }
   for (size_t i = 0; i < cache->count; i++) {
     cache->entries[i].reuse = false;
-    if (!enabled) {
+    if (!data->live_blur_cache || !blur_listed(data, cache->entries[i].blur)) {
       entry_drop(&cache->entries[i]);
     }
   }
@@ -151,6 +160,12 @@ static struct live_blur_cache_entry* entry_find(struct scene_live_blur_cache* ca
     }
   }
   return NULL;
+}
+
+struct live_blur_cache_entry*
+scene_live_blur_cache_reused(const struct render_data* data, struct wlr_scene_blur* blur) {
+  struct live_blur_cache_entry* entry = entry_find(data->output->live_blur_cache, blur);
+  return entry != NULL && entry->reuse ? entry : NULL;
 }
 
 static struct live_blur_cache_entry* entry_add(struct wlr_scene_output* scene_output, struct wlr_scene_blur* blur) {
@@ -297,11 +312,11 @@ void scene_live_blur_cache_begin_draw(
   draw->entry = entry;
   draw->cache = data->output->live_blur_cache;
   if (entry->reuse) {
-    // The planned damage keeps every redrawn pixel inside the kept pixels or the padding the frame restores.
+    // The planned damage keeps every redrawn pixel inside the kept pixels, also in the padding the frame restores:
+    // a blur above samples it before that.
     pixman_region32_t outside;
     pixman_region32_init(&outside);
     pixman_region32_subtract(&outside, render_region, &entry->valid);
-    pixman_region32_subtract(&outside, &outside, &pass->blur_padding_region);
     const bool covered = pixman_region32_empty(&outside);
     pixman_region32_fini(&outside);
     if (covered) {
