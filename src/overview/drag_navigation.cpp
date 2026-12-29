@@ -44,7 +44,7 @@ namespace umbriel {
     } else {
       strip->setScroll(position, strip->centeredRest());
     }
-    workspace.markArrange(false);
+    workspace.markArrange(!interactiveScroll);
     refreshDragTarget();
   }
 
