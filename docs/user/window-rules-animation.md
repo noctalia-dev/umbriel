@@ -11,11 +11,14 @@ animation.windows_in.style = "slide"
 [[window_rule]]
 match.is_floating = true
 animation.windows_in.style = "fade"
+animation.windows_in.curve = "easeout"
 animation.windows_in.duration_ms = 150
 animation.windows_out.enabled = false
 ```
 
 `match.is_alone` follows a window alone in its workspace's tiled layout, so a single tile can move differently from a crowded one, and `match.is_floating` follows floating windows, so a utility panel can open its own way. An unset key falls back to `[animation]`, the `[animation].enabled` master switch still gates every animation, and a rule can enable an animation that is disabled globally for every other window.
+
+A spring curve sets its own length, so `duration_ms` has no effect while the event's curve is a spring, as most of the defaults are. Set `curve` in the same rule to use a duration.
 
 ## Animation keys
 

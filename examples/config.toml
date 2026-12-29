@@ -613,6 +613,7 @@ default_pinned = true
 # [[window_rule]]
 # match.is_floating = true
 # animation.windows_in.style = "fade"
+# animation.windows_in.curve = "easeout" # duration_ms has no effect on the default spring curve
 # animation.windows_in.duration_ms = 150
 
 # Run a custom open shader on one application. Clear a global effect with animation.windows_in.effect = "".
