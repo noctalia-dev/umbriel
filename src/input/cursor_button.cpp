@@ -226,18 +226,7 @@ namespace umbriel {
       return true;
     }
     if (bound.has_value()) {
-      if (mouseBindExecuted
-          && bound->action == KeybindAction::LayoutScrollDrag
-          && m_server->gestures()->beginPointerScroll(m_cursor->x, m_cursor->y)) {
-        setActiveConstraint(nullptr);
-        m_grab = ScrollDragGrab{
-            .button = button,
-            .lastX = m_cursor->x,
-            .lastY = m_cursor->y,
-        };
-        m_grabButton = button;
-        setCompositorCursor("grabbing");
-        clearPointerFocus();
+      if (mouseBindExecuted && bound->action == KeybindAction::LayoutScrollDrag && beginScrollDrag(button)) {
         return true;
       }
       m_swallowedButtons.push_back(button);
@@ -416,21 +405,31 @@ namespace umbriel {
         return true;
       }
     } else if (button == BTN_LEFT && hit->part == SsdFramePart::TitleBar) {
+      const auto& action = config().appearance.titleBar.actions.doubleClick;
       m_server->focus().focusView(target, FocusReason::PointerPress);
       const double dx = m_cursor->x - m_lastTitleBarClick.x;
       const double dy = m_cursor->y - m_lastTitleBarClick.y;
-      if (m_lastTitleBarClick.view == target
+      if (action
+          && !target->blocked()
+          && m_lastTitleBarClick.view == target
           && timeMsec - m_lastTitleBarClick.timeMsec <= kDoubleClickMsec
           && dx * dx + dy * dy <= kDoubleClickSlop * kDoubleClickSlop) {
         m_lastTitleBarClick = {};
-        const bool maximized =
-            target->maximizedToEdges() || target->scheduledMaximized() || target->floatingMaximized();
-        target->setMaximizedLikeClientRequest(!maximized);
+        runTitleBarAction(target, *action);
       } else {
         m_lastTitleBarClick = {timeMsec, m_cursor->x, m_cursor->y, target};
         if (beginMove(target, button, true)) {
+          std::get<MoveGrab>(m_grab).titleBar = true;
           return true;
         }
+      }
+    } else if (
+        (button == BTN_MIDDLE || button == BTN_RIGHT) && hit->part == SsdFramePart::TitleBar && !target->blocked()
+    ) {
+      const auto& actions = config().appearance.titleBar.actions;
+      if (const auto& action = button == BTN_MIDDLE ? actions.middleClick : actions.rightClick) {
+        m_lastTitleBarClick = {};
+        runTitleBarAction(target, *action);
       }
     } else if (
         button == BTN_LEFT
@@ -445,6 +444,20 @@ namespace umbriel {
     }
     m_swallowedButtons.push_back(button);
     return true;
+  }
+
+  void Cursor::runTitleBarAction(View* target, const Keybind& bind) {
+    m_server->focus().focusView(target, FocusReason::PointerPress);
+    // Follows client_maximize, like the maximize button on the same bar.
+    if (bind.action == KeybindAction::ToggleMaximize) {
+      const bool maximized = target->maximizedToEdges() || target->scheduledMaximized() || target->floatingMaximized();
+      target->setMaximizedLikeClientRequest(!maximized);
+      return;
+    }
+    // Actions run on the focused window, which is another one when the target refuses the keyboard.
+    if (m_server->seat()->wlr()->keyboard_state.focused_surface == target->inputDelegate()->rootSurface()) {
+      m_server->executeAction(bind);
+    }
   }
 
   bool Cursor::pressTabBar(uint32_t button, wlr_surface* surface, View* view, LayerSurface* layer) {

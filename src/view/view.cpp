@@ -199,6 +199,11 @@ namespace umbriel {
 
   View::View(Server& server, wlr_xdg_toplevel* toplevel)
       : SceneNode(SceneNodeKind::View), m_server(&server), m_toplevel(toplevel) {
+    if (const wlr_security_context_v1_state* context =
+            server.clientSecurityContext(wl_resource_get_client(toplevel->resource));
+        context != nullptr) {
+      m_sandboxEngine = ruleText(context->sandbox_engine);
+    }
     initCommon();
   }
 

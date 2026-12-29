@@ -1615,17 +1615,43 @@ namespace umbriel {
     return true;
   }
 
+  void ScratchpadManager::finishRestoreTransition(View& view) const {
+    const auto& animation = config().animation;
+    const bool animateRestore = view.workspace() != nullptr
+        && view.mapped()
+        && view.onActiveWorkspace()
+        && !view.tabHidden()
+        && !view.minimized()
+        && !overviewOpen(*m_server)
+        && animation.enabled
+        && animation.scratchpad.enabled;
+    if (animateRestore) {
+      view.beginScratchpadRestoreFade(animation.scratchpad.durationMs, animation.scratchpad.curve);
+    } else {
+      view.cancelFadeAnimation();
+    }
+  }
+
   bool ScratchpadManager::restoreFocused(std::string_view name) {
     View* view = focused(name);
     if (view == nullptr) {
       return false;
     }
     const Scratchpad* scratchpad = findScratchpad(name);
-    return restoreView(view, scratchpad != nullptr ? scratchpad->output : nullptr, true);
+    if (!restoreView(view, scratchpad != nullptr ? scratchpad->output : nullptr, true)) {
+      return false;
+    }
+    // After the focus, which activates the window's saved workspace.
+    finishRestoreTransition(*view);
+    return true;
   }
 
   bool ScratchpadManager::restoreToWorkspace(View* view, Workspace* workspace) {
-    return workspace != nullptr && restoreView(view, outputFor(view), false, workspace);
+    if (workspace == nullptr || !restoreView(view, outputFor(view), false, workspace)) {
+      return false;
+    }
+    finishRestoreTransition(*view);
+    return true;
   }
 
   void ScratchpadManager::remove(View* view) {

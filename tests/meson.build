@@ -92,6 +92,7 @@ unit_tests = [
   ['colorimetry', ['unit/colorimetry.cpp'], [umbriel_core_dep]],
   ['hdr-format', ['unit/hdr_format.cpp'], []],
   ['sdr-format', ['unit/sdr_format.cpp'], []],
+  ['spatial-focus', ['unit/spatial_focus.cpp'], []],
   ['layout-struts', ['unit/layout_struts.cpp'], []],
   ['layout-motion', ['unit/layout_motion.cpp'], []],
   ['scrolling-layout', ['unit/scrolling_layout.cpp'], []],
@@ -265,6 +266,8 @@ layer_client = executable(
   [
     'harness/clients/layer_client.cpp',
     ext_background_effect_client_h, ext_background_effect_client_c,
+    xdg_activation_client_h,
+    xdg_activation_client_c,
     layer_shell_client_h,
     layer_shell_client_c,
     xdg_shell_client_h,

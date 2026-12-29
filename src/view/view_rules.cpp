@@ -80,7 +80,7 @@ namespace umbriel {
     const std::optional<OutputIdentity> identity = ruleOutputIdentity(output);
     return resolveWindowRules(
         config(), ruleText(appId()), ruleText(title()), m_xdgTag, m_contentType, state, m_server->uptimeMs(),
-        identity ? &*identity : nullptr, initialTitle()
+        identity ? &*identity : nullptr, initialTitle(), m_sandboxEngine
     );
   }
 
@@ -365,7 +365,8 @@ namespace umbriel {
     const std::optional<OutputIdentity> openingOutput = ruleOutputIdentity();
     const ResolvedWindowRule rule = resolveWindowRules(
         config(), m_initialRulesAppId, m_initialRulesTitle, m_initialRulesXdgTag, m_initialRulesContentType,
-        m_initialRuleState, m_server->uptimeMs(), openingOutput ? &*openingOutput : nullptr, initialTitle()
+        m_initialRuleState, m_server->uptimeMs(), openingOutput ? &*openingOutput : nullptr, initialTitle(),
+        m_sandboxEngine
     );
     // A late title must not apply placement rules to a tool still waiting for its owner.
     if (attached() || (xwayland() && wantsAttach())) {
@@ -688,7 +689,7 @@ namespace umbriel {
     const std::optional<OutputIdentity> outputIdentity = ruleOutputIdentity(ruleOutput);
     m_rules = resolveWindowRules(
         config(), ruleAppId, ruleTitle, m_xdgTag, m_contentType, state, m_server->uptimeMs(),
-        outputIdentity ? &*outputIdentity : nullptr, ruleInitialTitle
+        outputIdentity ? &*outputIdentity : nullptr, ruleInitialTitle, m_sandboxEngine
     );
     m_rulesGeneration = generation;
     m_rulesState = state;

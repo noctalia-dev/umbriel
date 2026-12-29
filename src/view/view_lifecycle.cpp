@@ -13,6 +13,7 @@
 #include "scene/effect_registry.h"
 #include "scene/ssd_frame.h"
 #include "scene/surface_blur.h"
+#include "server/activation.h"
 #include "server/ipc.h"
 #include "server/server.h"
 #include "view/view.h"
@@ -261,7 +262,7 @@ namespace umbriel {
       }
       return resolveWindowRules(
           config(), ruleText(appId()), ruleText(title()), m_xdgTag, m_contentType, state, m_server->uptimeMs(),
-          identity ? &*identity : nullptr, initialTitle()
+          identity ? &*identity : nullptr, initialTitle(), m_sandboxEngine
       );
     };
 
@@ -302,6 +303,8 @@ namespace umbriel {
   }
 
   void View::handleMap() {
+    // An X11 window has no opening configure to claim at.
+    m_server->activation().claimInheritedLauncherOrigin(*this);
     m_hasEverMapped = true;
     // The XDG map signal is emitted before the root surface commit signal.
     // Refresh only the root cache here, then let each descendant's own commit
@@ -1053,6 +1056,8 @@ namespace umbriel {
     syncCaptureClip();
     syncXwaylandShape();
     if (openingConfigurePending() || reconfigureOpeningState) {
+      // The scratchpad must be known before the opening size is chosen (scratchpad/launcher_environment).
+      m_server->activation().claimInheritedLauncherOrigin(*this);
       m_openingFloatingRuleSize = {};
       // Resolve window rules early to influence initial tiled/float decision and size.
       WindowRuleState openingState = ruleState();

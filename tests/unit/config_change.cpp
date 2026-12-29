@@ -962,6 +962,10 @@ UMBRIEL_TEST(tearingPolicyDoesNotReapplyOutputStateOrInvalidateOverview) {
   CHECK(ConfigEffects::between(workspacePosition, workspaceMoved).tearingPolicy);
   CHECK(ConfigEffects::between(workspaceMoved, forcedByRule).tearingPolicy);
   CHECK(!ConfigEffects::between(workspaceMoved, workspaceMoved).tearingPolicy);
+  Config changedSandboxEngineMatcher = forcedByRule;
+  changedSandboxEngineMatcher.windowRules[0].sandboxEnginePatterns = RegexPatterns{}.add("^org\\.flatpak$");
+  CHECK(ConfigEffects::between(forcedByRule, changedSandboxEngineMatcher).tearingPolicy);
+  CHECK(ConfigChange::between(forcedByRule, changedSandboxEngineMatcher).windowRules);
 
   Config unrelatedRule = before;
   WindowRule translucent;
@@ -1312,7 +1316,10 @@ UMBRIEL_TEST(effectActionRootsAreUniqueAcrossKeybindsAndCorners) {
   }
   config.hotCorners.corners[0].enabled = true;
   config.hotCorners.corners[0].action = config.keybinds.front();
-  CHECK(umbriel::configuredEffectActionRoots(config) == std::vector<std::string>({"alpha", "zebra"}));
+  Keybind titleBarBind;
+  CHECK(umbriel::parseAction("effect-window-set gamma", titleBarBind));
+  config.appearance.titleBar.actions.rightClick = titleBarBind;
+  CHECK(umbriel::configuredEffectActionRoots(config) == std::vector<std::string>({"alpha", "gamma", "zebra"}));
 }
 
 UMBRIEL_TEST(titleBarGeometryReloadRearrangesWorkspaces) {
@@ -1328,6 +1335,17 @@ UMBRIEL_TEST(titleBarGeometryReloadRearrangesWorkspaces) {
   after.colors.titleBar.close[0] = 0.25F;
   CHECK(!ConfigEffects::between(before, after).workspaceLayout);
   CHECK(ConfigEffects::between(before, after).viewChrome);
+}
+
+UMBRIEL_TEST(titleBarActionReloadSkipsLayoutAndChrome) {
+  Config before;
+  Config after = before;
+  Keybind bind;
+  CHECK(umbriel::parseAction("window-close", bind));
+  after.appearance.titleBar.actions.rightClick = bind;
+  const ConfigEffects effects = ConfigEffects::between(before, after);
+  CHECK(!effects.workspaceLayout);
+  CHECK(!effects.viewChrome);
 }
 
 int main() { return RUN_TESTS(); }
