@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # harness: outputs=2
 # Pushing the pointer past an outer output edge runs the edge action once the over-travel reaches the resistance. It
-# fires once per excursion and re-arms after the pointer leaves the edge. Shared edges and fullscreen windows never fire.
+# fires once per excursion and re-arms after the pointer leaves the edge, not while it slides along it. Mostly
+# vertical motion counts nothing toward a side edge. Shared edges and fullscreen windows never fire.
 set -euo pipefail
 
 pointer() { "$UMBRIEL_POINTER_CLIENT" 2560 720 "$@"; }
@@ -71,13 +72,30 @@ focus edge-b
 pointer relative -500 0 relative -500 0
 stays_active edge-b
 
+# Sliding along the edge, or leaning on it while moving mostly along it, keeps it latched.
+pointer relative 0 5 relative -400 0
+stays_active edge-b
+pointer relative -30 -40 relative -400 0
+stays_active edge-b
+
 # Moving off the edge re-arms it.
 pointer relative 50 0 relative -400 0
 wait_active edge-a
 
-# A vertical-dominant push at the left edge counts nothing.
+# Sliding along the edge keeps the travel counted so far, so two short pushes add up.
 focus edge-b
-pointer move 5 360 relative -20 -400 relative -20 -400
+pointer move 5 360 relative -200 0 relative 0 5
+stays_active edge-b
+pointer relative -200 0
+wait_active edge-a
+
+# Mostly vertical motion up the middle of the left edge counts nothing, however far it leans on the edge.
+focus edge-b
+steep=()
+for _ in $(seq 12); do
+  steep+=(relative -30 -40)
+done
+pointer move 5 600 "${steep[@]}"
 stays_active edge-b
 
 # Crossing the shared edge to the other output does not fire either edge. Hover focus leaves the window.

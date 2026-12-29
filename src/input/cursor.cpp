@@ -496,12 +496,12 @@ namespace umbriel {
 
   void Cursor::resetHotEdge() { m_hotEdge.reset(); }
 
-  void Cursor::updateHotEdge(double requestedX, double requestedY, double oldX, double oldY) {
-    const double overX = requestedX - m_cursor->x;
-    const double overY = requestedY - m_cursor->y;
-    const auto side = hotEdgeSide(overX, overY);
+  void Cursor::updateHotEdge(double dx, double dy, double oldX, double oldY) {
+    const double overX = oldX + dx - m_cursor->x;
+    const double overY = oldY + dy - m_cursor->y;
+    m_hotEdge.release(dx, dy, overX, overY);
+    const auto side = hotEdgeSide(dx, dy, overX, overY);
     if (!side) {
-      resetHotEdge();
       return;
     }
     const Config::HotEdge& edge = config().hotEdges.edges[static_cast<size_t>(*side)];
@@ -509,9 +509,7 @@ namespace umbriel {
     wlr_output* output = wlr_output_layout_output_at(layout, m_cursor->x, m_cursor->y);
     const bool overviewOpen = m_server->overview() != nullptr && m_server->overview()->interactive();
     wlr_seat* seat = m_server->seat()->wlr();
-    if (!edge.enabled
-        || !edge.action
-        || output == nullptr
+    if (output == nullptr
         || output != wlr_output_layout_output_at(layout, oldX, oldY)
         || !isPassthrough()
         || m_server->sessionLocked()
@@ -519,9 +517,12 @@ namespace umbriel {
         || seat->drag != nullptr
         || wlr_seat_pointer_has_grab(seat)
         || seat->pointer_state.button_count != 0
-        || (overviewOpen && !edge.overview)
         || fullscreenBlocksHotZone(m_server->outputFromWlr(output))) {
       resetHotEdge();
+      return;
+    }
+    if (!edge.enabled || !edge.action || (overviewOpen && !edge.overview)) {
+      m_hotEdge.reset(*side);
       return;
     }
 
@@ -539,7 +540,7 @@ namespace umbriel {
       boxes.push_back({box.x, box.y, box.width, box.height});
     }
     if (adjacentOutputIndex(boxes, referenceIndex, *side, m_cursor->x, m_cursor->y)) {
-      resetHotEdge();
+      m_hotEdge.reset(*side);
       return;
     }
 
@@ -1123,7 +1124,7 @@ namespace umbriel {
     const double oldY = m_cursor->y;
     wlr_cursor_move(m_cursor, &event->pointer->base, dx, dy);
     if (m_activeConstraint == nullptr && dx == requestedDx && dy == requestedDy) {
-      updateHotEdge(oldX + dx, oldY + dy, oldX, oldY);
+      updateHotEdge(dx, dy, oldX, oldY);
     } else {
       resetHotEdge();
     }

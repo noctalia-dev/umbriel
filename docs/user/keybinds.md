@@ -225,7 +225,7 @@ Available sections are `left`, `right`, `top`, and `bottom`. All are disabled by
 | `action`        | unset   | Any action accepted by a keybind.                     |
 | `overview`      | `false` | Also run while the overview is open.                  |
 
-Only relative pointer motion counts. Travel past the edge accumulates while it is mostly along the edge's axis, and a tie goes to `left` and `right`. When the total reaches `resistance_px` the action runs once. Moving the pointer off the edge, or any suppression below, re-arms it.
+Only relative pointer motion counts. A motion adds its travel past an edge when it points mostly at that edge, so mostly vertical motion adds nothing to `left` and `right`, and a tie goes to `left` and `right`. When the total reaches `resistance_px` the action runs once. While the pointer rests on the edge or slides along it, the edge keeps its total and does not run again. Moving the pointer off the edge, or any suppression below, re-arms it.
 
 An edge is inactive while the session is locked, a button is held or a drag or grab is active, a pointer constraint is active, an exclusive-keyboard layer surface is mapped (not while the overview is open), or the output's focused window is fullscreen. An edge with another output on that side never fires, and neither does a push that moves the pointer onto another output. Effect action references are checked like hot corners, and enabled edges prepare their effects the same way.
 

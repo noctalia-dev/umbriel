@@ -4,33 +4,47 @@
 
 namespace umbriel {
 
-  std::optional<OutputDirection> hotEdgeSide(double overX, double overY) {
-    if (overX != 0 && std::abs(overX) >= std::abs(overY)) {
+  std::optional<OutputDirection> hotEdgeSide(double dx, double dy, double overX, double overY) {
+    if (std::abs(dx) >= std::abs(dy)) {
+      if (overX == 0) {
+        return std::nullopt;
+      }
       return overX > 0 ? OutputDirection::Right : OutputDirection::Left;
     }
-    if (overY != 0) {
-      return overY > 0 ? OutputDirection::Down : OutputDirection::Up;
+    if (overY == 0) {
+      return std::nullopt;
     }
-    return std::nullopt;
+    return overY > 0 ? OutputDirection::Down : OutputDirection::Up;
+  }
+
+  void HotEdgeAccumulator::release(double dx, double dy, double overX, double overY) {
+    const auto releaseAxis = [this](double delta, double over, OutputDirection low, OutputDirection high) {
+      if (delta == 0 && over == 0) {
+        return;
+      }
+      if (over >= 0) {
+        reset(low);
+      }
+      if (over <= 0) {
+        reset(high);
+      }
+    };
+    releaseAxis(dx, overX, OutputDirection::Left, OutputDirection::Right);
+    releaseAxis(dy, overY, OutputDirection::Up, OutputDirection::Down);
   }
 
   bool HotEdgeAccumulator::push(OutputDirection side, double amount, double resistance) {
-    if (m_side != side) {
-      reset();
-      m_side = side;
-    }
-    m_total += amount;
-    if (m_latched || m_total < resistance) {
+    Edge& edge = m_edges[static_cast<size_t>(side)];
+    edge.total += amount;
+    if (edge.latched || edge.total < resistance) {
       return false;
     }
-    m_latched = true;
+    edge.latched = true;
     return true;
   }
 
-  void HotEdgeAccumulator::reset() {
-    m_side.reset();
-    m_total = 0;
-    m_latched = false;
-  }
+  void HotEdgeAccumulator::reset(OutputDirection side) { m_edges[static_cast<size_t>(side)] = {}; }
+
+  void HotEdgeAccumulator::reset() { m_edges = {}; }
 
 } // namespace umbriel
