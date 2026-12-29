@@ -678,15 +678,6 @@ namespace umbriel {
     if (!m_dragPhysics.grabbed() && !m_dragPhysics.active()) {
       return;
     }
-    if (!m_dragPhysics.grabbed()) {
-      const std::optional<wlr_box> bounds = dragPhysicsBounds();
-      if (!bounds || wlr_box_equal(&*bounds, &m_dragBounds)) {
-        return;
-      }
-      m_dragBounds = *bounds;
-      m_dragPhysics.resize(static_cast<float>(bounds->width), static_cast<float>(bounds->height), 0.5F, 0.5F);
-      return;
-    }
     const std::optional<DragFit> fit = dragPhysicsFit();
     if (!fit || (!grabMoved && wlr_box_equal(&fit->bounds, &m_dragBounds))) {
       return;

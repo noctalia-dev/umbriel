@@ -184,9 +184,6 @@ namespace umbriel {
   }
 
   void DragPhysics::moveResize(float dw, float dh, ResizeAxes axes) {
-    if (!std::isfinite(dw) || !std::isfinite(dh)) {
-      return;
-    }
     move(dw * static_cast<float>(axes.x) * kResizeResponse, dh * static_cast<float>(axes.y) * kResizeResponse);
   }
 

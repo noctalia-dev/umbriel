@@ -19,9 +19,9 @@ namespace umbriel {
     static constexpr float kContraction = 0.7F;
     using Sheet = std::array<std::array<float, 2>, kPoints>;
     // Spring sheet tuning from `[animation.windows_drag]` (shared with `[animation.windows_resize]`); the defaults
-    // are the shipped values. Stiffness pulls each
-    // mass home, damping bleeds energy, coupling ties neighbouring masses, pointer response scales how far a motion
-    // loads the sheet, max displacement caps its excursion, and settle-after-pause is the frame-stall threshold.
+    // are the shipped values. Stiffness pulls each mass home, damping bleeds energy, coupling ties neighbouring masses,
+    // pointer response scales how far a motion loads the sheet, max displacement caps its excursion, and
+    // settle-after-pause is the frame-stall threshold.
     struct Tuning {
       float stiffness = 36.0F;
       float damping = 6.5F;
@@ -49,7 +49,6 @@ namespace umbriel {
       int8_t x = 0;
       int8_t y = 0;
       bool active() const { return x != 0 || y != 0; }
-      bool operator==(const ResizeAxes&) const = default;
     };
     // Scales a committed size change before feeding move() during a resize grab.
     static constexpr float kResizeResponse = 0.25F;
