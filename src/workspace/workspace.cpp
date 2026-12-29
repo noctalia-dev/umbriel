@@ -2178,7 +2178,7 @@ namespace umbriel {
           entry.view->setHeldSnapshotMasking(true);
         }
       }
-      if (resized && wait && m_motion.animateAfterWait) {
+      if (resized && wait && m_motion.animateAfterWait && animation.windowsResize.enabled) {
         entry.view->beginResizeCrossfade();
       }
       if (entry.presentedFrom) {

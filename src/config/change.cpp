@@ -109,6 +109,7 @@ namespace umbriel {
         return rule.animationWindowsInEnabled.has_value()
             || rule.animationWindowsOutEnabled.has_value()
             || rule.animationWindowsMoveEnabled.has_value()
+            || rule.animationWindowsResizeEnabled.has_value()
             || rule.animationBorderEnabled.has_value()
             || rule.animationDimUnfocusedEnabled.has_value()
             || rule.animationWindowsInStyle.has_value()

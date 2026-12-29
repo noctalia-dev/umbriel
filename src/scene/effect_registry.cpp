@@ -388,7 +388,11 @@ vec4 animation(vec2 uv) {
     } else if (!fadeNeeded) {
       m_builtinFade.reset();
     }
-    const bool resizeNeeded = settings.animation.enabled && settings.animation.windowsResize.enabled;
+    const bool resizeNeeded = settings.animation.enabled
+        && (settings.animation.windowsResize.enabled
+            || std::ranges::any_of(settings.windowRules, [](const WindowRule& rule) {
+                 return rule.animationWindowsResizeEnabled.value_or(false);
+               }));
     if (resizeNeeded && m_resizeCrossfade == nullptr) {
       m_resizeCrossfade = {
           fx_effect_shader_create(m_renderer, FX_EFFECT_ANIMATION, kResizeCrossfade, "animation.windows_resize"),
@@ -541,8 +545,7 @@ vec4 animation(vec2 uv) {
   }
 
   fx_effect_shader* EffectRegistry::resizeCrossfadeShader() const {
-    const Config::Animation& settings = config().animation;
-    return settings.enabled && settings.windowsResize.enabled ? m_resizeCrossfade.get() : nullptr;
+    return config().animation.enabled ? m_resizeCrossfade.get() : nullptr;
   }
 
   const EffectPreset* EffectRegistry::animationPreset(AnimationEvent event, const std::string* effectOverride) const {

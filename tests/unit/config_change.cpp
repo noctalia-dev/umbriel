@@ -1365,6 +1365,10 @@ UMBRIEL_TEST(ruleAnimationStyleOrEnablementChangeRepreparesAnimations) {
   Config enabled = before;
   enabled.windowRules[0].animationWindowsInEnabled = true;
   CHECK(ConfigEffects::between(before, enabled).effects);
+
+  Config resizeEnabled = before;
+  resizeEnabled.windowRules[0].animationWindowsResizeEnabled = true;
+  CHECK(ConfigEffects::between(before, resizeEnabled).effects);
 }
 
 UMBRIEL_TEST(titleBarActionReloadSkipsLayoutAndChrome) {
