@@ -130,6 +130,41 @@ namespace umbriel {
     setFadeAlpha(m_fadeAlpha);
   }
 
+  void View::applyOpacityTarget(double target) {
+    const auto& opacityAnimation = config().animation.windowsOpacity;
+    const bool animate = m_mapped && config().animation.enabled && opacityAnimation.enabled;
+    const auto now = static_cast<double>(m_server->animationClockMsec());
+    if (animate && m_ruleOpacity.target() != target) {
+      m_ruleOpacity.tick(now);
+      m_ruleOpacity.retarget(target, opacityAnimation.durationMs, opacityAnimation.curve);
+      m_ruleOpacity.tick(now);
+      scheduleFrame();
+    } else if (!animate || m_ruleOpacity.target() != target) {
+      m_ruleOpacity.snap(target);
+    }
+    setFadeAlpha(m_fadeAlpha);
+    m_presentation.setFullscreenOpaque(fullscreenOpaque());
+    updateBlur();
+    if (m_workspace != nullptr) {
+      m_workspace->syncViewPresentation(this);
+    }
+  }
+
+  void View::setOpacityOverride(double opacity) {
+    m_opacityOverride = std::clamp(opacity, 0.0, 1.0);
+    applyOpacityTarget(*m_opacityOverride);
+  }
+
+  void View::modifyOpacityOverride(double delta) { setOpacityOverride(m_ruleOpacity.target() + delta); }
+
+  void View::clearOpacityOverride() {
+    if (!m_opacityOverride.has_value()) {
+      return;
+    }
+    m_opacityOverride.reset();
+    applyOpacityTarget(resolvedRules().opacity.value_or(1.0));
+  }
+
   void View::applyEffectiveOpacity() {
     if (m_sceneTree == nullptr) {
       return;

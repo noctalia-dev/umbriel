@@ -89,7 +89,7 @@ opaque_fullscreen = true
 | `corner_radius`      | `12`       | Radius of the whole decorated window; `0` keeps it square.                                                                             |
 | `corner_shape`       | `"smooth"` | `"smooth"` corners ease out of the straight edges; `"circular"` uses plain circular arcs. Full-radius corners stay circles either way. |
 | `drag_opacity`       | `0.75`     | Opacity while dragging a window.                                                                                                       |
-| `opaque_fullscreen`  | `true`     | Draw fullscreen windows over the backdrop and ignore window rule `opacity`.                                                            |
+| `opaque_fullscreen`  | `true`     | Draw fullscreen windows over the backdrop and ignore opacity from window rules and actions.                                            |
 
 - Borders draw outside the window content and count in layout spacing.
 - A [window rule](window-rules-appearance.md#borders-corners-and-shadow) can override the border widths and corner radius for matching windows.

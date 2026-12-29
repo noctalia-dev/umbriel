@@ -458,4 +458,25 @@ UMBRIEL_TEST(regionActionLabelsNameTheRegion) {
   CHECK_EQ(clearRows[0].action, std::string{"window-clear-region"});
 }
 
+UMBRIEL_TEST(opacityActionsLabelAndGroupUnderWindows) {
+  CHECK(umbriel::groupForAction(KeybindAction::WindowSetOpacity) == umbriel::Group::Windows);
+  CHECK(umbriel::groupForAction(KeybindAction::WindowModifyOpacity) == umbriel::Group::Windows);
+
+  for (const auto& [action, label] : std::vector<std::pair<std::string, std::string>>{
+           {"window-set-opacity 0.8", "window-set-opacity 0.8"},
+           {"window-set-opacity reset", "window-set-opacity reset"},
+           {"window-set-opacity 0.8 --window w1", "window-set-opacity 0.8 --window \xe2\x80\xa6"},
+           {"window-modify-opacity +0.1", "window-modify-opacity +0.1"},
+           {"window-modify-opacity -0.2", "window-modify-opacity -0.2"},
+           {"window-modify-opacity +0.1 --window w1", "window-modify-opacity +0.1 --win\xe2\x80\xa6"},
+       }) {
+    Keybind binding;
+    CHECK(umbriel::parseChord("Mod+o", binding));
+    CHECK(umbriel::parseAction(action, binding));
+    const auto rows = buildCheatsheetRows(std::vector{binding});
+    CHECK_EQ(rows.size(), size_t{1});
+    CHECK_EQ(rows.front().action, label);
+  }
+}
+
 int main() { return RUN_TESTS(); }
