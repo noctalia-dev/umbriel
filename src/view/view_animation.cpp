@@ -202,6 +202,7 @@ namespace umbriel {
   bool View::openingAnimationActive() const {
     return m_mapped
         && fadeEvent() == AnimationEvent::WindowsIn
+        && !m_minimizeFade
         && m_fade.animating()
         && m_fade.target() > m_fade.from()
         && !sizeGrabActive();
@@ -1171,11 +1172,11 @@ namespace umbriel {
     }
     bindAnimationEffect(&target->node, AnimationEvent::DimUnfocused, m_focusDim);
     const AnimationEvent fade = fadeEvent();
-    if (fade == AnimationEvent::Scratchpad || !m_minimizeFade) {
-      bindAnimationEffect(&target->node, fade, m_fade);
-    } else {
-      // Drop a shader an earlier open bound to this node; minimize has no effect slot of its own.
+    if (m_minimizeFade) {
+      // Minimize has no effect slot; drop whatever an earlier open bound.
       wlr_scene_node_set_animation(&target->node, static_cast<unsigned>(fade), nullptr, nullptr);
+    } else {
+      bindAnimationEffect(&target->node, fade, m_fade);
     }
     wlr_scene_node_set_animation(
         &target->node,
