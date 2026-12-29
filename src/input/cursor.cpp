@@ -175,7 +175,6 @@ namespace umbriel {
     m_tabletToolButton.notify = onTabletToolButton;
     wl_signal_add(&m_cursor->events.tablet_tool_button, &m_tabletToolButton);
 
-    m_constraintDestroy.link.next = nullptr;
     m_clientCursorOwnerDestroy.notify = onClientCursorOwnerDestroy;
     m_clientCursorOwnerDestroy.link.next = nullptr;
     m_clientCursorDestroy.notify = onClientCursorDestroy;
@@ -212,9 +211,14 @@ namespace umbriel {
     if (m_sceneRefocusIdle != nullptr) {
       wl_event_source_remove(m_sceneRefocusIdle);
     }
-    if (m_constraintDestroy.link.next != nullptr) {
-      wl_list_remove(&m_constraintDestroy.link);
+    if (m_constraintUpdateIdle != nullptr) {
+      wl_event_source_remove(m_constraintUpdateIdle);
     }
+    for (const auto& [_, watch] : m_constraintWatches) {
+      wl_list_remove(&watch->setRegion.link);
+      wl_list_remove(&watch->destroy.link);
+    }
+    m_constraintWatches.clear();
     if (m_clientCursorOwnerDestroy.link.next != nullptr) {
       wl_list_remove(&m_clientCursorOwnerDestroy.link);
     }
@@ -1218,6 +1222,8 @@ namespace umbriel {
       }
       setCompositorCursor(nullptr);
       refreshPointerFocus();
+      // Also picks up a constraint requested while the selection held the pointer focus.
+      updateConstraintForSurface(m_server->seat()->wlr()->pointer_state.focused_surface);
     }
   }
 
