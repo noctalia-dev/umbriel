@@ -6519,7 +6519,7 @@ UMBRIEL_TEST(overrideAppliesWithoutConfigFile) {
   const ScopedEnvironment configHome("XDG_CONFIG_HOME", tree.path("user").string());
   const ScopedEnvironment configDirs("XDG_CONFIG_DIRS", tree.path("system").string());
   ConfigStore& store = umbriel::configStore();
-  store.load(nullptr);
+  store.load(nullptr, nullptr, tree.path("data").c_str());
   CHECK(store.fileMissing());
   const size_t defaultBinds = store.config().keybinds.size();
   CHECK(defaultBinds > 0);
