@@ -57,3 +57,14 @@ for zoom in 0.5 0.75; do
   ((r > 200 && g > 200 && b > 200)) || { echo "overview glass corner at zoom $zoom: $r,$g,$b"; exit 1; }
   "$UMBRIEL" msg overview-close > /dev/null
 done
+
+# A runtime selection made while the overview is open reaches a card laid out without a backdrop.
+id=$("$UMBRIEL" windows --json | jq -r '.[] | select(.title == "glass-overview").id')
+"$UMBRIEL" msg effect-backdrop-set off --window "$id" > /dev/null
+"$UMBRIEL" msg overview-open > /dev/null
+"$UMBRIEL" settle > /dev/null
+"$UMBRIEL" msg effect-backdrop-set white --window "$id" > /dev/null
+"$UMBRIEL" settle > /dev/null
+grim -o HEADLESS-1 "$image"
+read -r _ _ w h < <("$UMBRIEL_PIXEL_PROBE" "$image" bbox 'r < 0.02 && g < 0.02 && b > 0.9')
+((w > 0 && h > 0)) || { echo "runtime backdrop did not reach the open overview card"; exit 1; }

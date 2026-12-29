@@ -781,6 +781,7 @@ namespace umbriel {
     resolve(EffectKind::Window, config().effects.window, rule.windowEffect);
     resolve(EffectKind::Backdrop, config().effects.backdrop, rule.backdropEffect);
     const bool hadBackdrop = !m_effects.backdropName().empty();
+    const bool backdropChanged = m_effects.backdropName() != m_effects.slot(EffectKind::Backdrop).effectiveName();
     m_effects.syncNames(config().effects);
     // Tile spacing stays on the global border width, so a decoration change redraws this window without an arrange.
     const bool ringChanged = m_decoration.applyRule(rule, m_effects.backdropName());
@@ -790,8 +791,8 @@ namespace umbriel {
       applyCornerRadius();
       updateShadow();
     }
-    if (paddingChanged) {
-      // Overview cards lay their rings out from the padding too.
+    if (paddingChanged || backdropChanged) {
+      // Overview cards lay out their rings from the padding and their blur node from the backdrop.
       if (Overview* overview = m_server->overview(); overview != nullptr && overview->active()) {
         overview->onViewPresentationChanged(this);
         scheduleFrame();
