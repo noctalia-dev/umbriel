@@ -1,140 +1,139 @@
 #include "scene/region_overlay.h"
 
 #include "config/config.h"
-#include "scene/color.h"
-#include "scene/text_buffer.h"
 #include "wlr.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <format>
 
 namespace umbriel {
-  namespace {
-    void place(wlr_scene_rect* rect, int x, int y, int width, int height) {
-      const bool visible = width > 0 && height > 0;
-      wlr_scene_node_set_enabled(&rect->node, visible);
-      if (visible) {
-        wlr_scene_rect_set_size(rect, width, height);
-        wlr_scene_node_set_position(&rect->node, x, y);
-      }
-    }
-  } // namespace
+  // Center the handles on the outside stroke and leave four pixels visible beyond each side.
+  int RegionOverlay::handleOffset() const { return static_cast<int>(std::ceil(borderWidth * 0.5F)); }
+  int RegionOverlay::handleRadius() const { return std::max(5, handleOffset() + 4); }
+  int RegionOverlay::handleReach() const { return handleOffset() + handleRadius(); }
 
-  RegionOverlay::~RegionOverlay() {
-    if (m_tree) {
-      wlr_scene_node_destroy(&m_tree->node);
-    }
-  }
-
-  void RegionOverlay::hide() { wlr_scene_node_set_enabled(&m_tree->node, false); }
-
-  bool RegionOverlay::create(wlr_scene_tree* parent) {
-    m_tree = wlr_scene_tree_create(parent);
-    if (!m_tree || !umbrielfx_scene_node_set_capture_excluded(&m_tree->node, true)) {
-      return false;
-    }
-    m_images = wlr_scene_tree_create(m_tree);
-    if (!m_images) {
-      return false;
-    }
+  bool RegionOverlay::create(CaptureOverlay& overlay) {
     const auto& colors = config().colors;
-    auto createRects = [this](auto& rects, const auto& color, float opacity, int radius) {
-      float rgba[4]{};
-      premultiplied(rgba, color, opacity);
-      for (auto& rect : rects) {
-        rect = wlr_scene_rect_create(m_tree, 1, 1, rgba);
-        if (!rect) {
-          return false;
-        }
-        wlr_scene_rect_set_corner_radius(rect, radius);
-      }
-      return true;
-    };
-    if (!createRects(m_shade, colors.background, 0.52F, 0)
-        || !createRects(m_edges, colors.accentPrimary, 1.0F, 0)
-        || !createRects(m_handles, colors.accentPrimary, 1.0F, 4)) {
+    if (!overlay.createRects(m_shade, colors.background, dimOpacity, 0)
+        || !overlay.createRects(m_edges, colors.accentPrimary, 1.0F, 0)
+        || !overlay.createRects(m_handles, colors.accentPrimary, 1.0F, handleRadius())) {
       return false;
     }
-    float bg[4]{};
-    premultiplied(bg, colors.background, 0.96F);
-    m_panel = wlr_scene_rect_create(m_tree, 1, 1, bg);
-    m_label = wlr_scene_buffer_create(m_tree, nullptr);
-    if (!m_panel || !m_label) {
-      return false;
+    // Dimming affects the image only. Keep the hint and dimensions readable even at full opacity.
+    for (auto* shade : m_shade) {
+      wlr_scene_node_lower_to_bottom(&shade->node);
     }
-    wlr_scene_rect_set_corner_radius(m_panel, std::min(config().appearance.cornerRadius, 14));
-    return true;
+    for (auto* edge : m_edges) {
+      wlr_scene_node_raise_to_top(&edge->node);
+    }
+    // Created last so the handles never cover the size.
+    return overlay.createLabel(m_dimensions, colors.accentPrimary, 1.0F, 6);
   }
 
-  bool RegionOverlay::addOutput(wlr_buffer* image, const wlr_box& box) {
-    auto* node = wlr_scene_buffer_create(m_images, image);
-    if (!node) {
-      return false;
+  wlr_box RegionOverlay::placeDimensions(
+      const wlr_box& selection, const wlr_box& output, int width, int height, int gap, const wlr_box& avoid
+  ) {
+    wlr_box visible{};
+    if (!wlr_box_intersection(&visible, &selection, &output)) {
+      visible = selection;
     }
-    wlr_scene_buffer_set_dest_size(node, box.width, box.height);
-    wlr_scene_node_set_position(&node->node, box.x, box.y);
-    return true;
+    const auto clamped = [&](int x, int y) {
+      return wlr_box{
+          std::max(output.x, std::min(x, output.x + output.width - width)),
+          std::max(output.y, std::min(y, output.y + output.height - height)), width, height
+      };
+    };
+    for (const int y : {visible.y - gap - height, visible.y + visible.height + gap}) {
+      const auto box = clamped(visible.x, y);
+      wlr_box overlap{};
+      if (box.y == y && !wlr_box_intersection(&overlap, &box, &avoid)) {
+        return box;
+      }
+    }
+    return clamped(visible.x + gap, visible.y + gap);
   }
 
   void RegionOverlay::update(
-      const wlr_box& bounds, const wlr_box& selection, const wlr_box& output, double scale, bool confirm, int width,
-      int height
+      CaptureOverlay& overlay, const wlr_box& bounds, const wlr_box& selection, const wlr_box& output, double scale,
+      bool confirm, const wlr_box& labelOutput, double selectionScale, bool pickOutput, Shortcuts shortcuts
   ) {
     const auto [x, y, w, h] = selection;
     const bool selected = w > 0 && h > 0;
     const int right = x + w;
     const int bottom = y + h;
-    const int line = selected ? 2 : 0;
-    place(m_shade[0], bounds.x, bounds.y, bounds.width, selected ? y - bounds.y : bounds.height);
-    place(m_shade[1], bounds.x, bottom, bounds.width, selected ? bounds.y + bounds.height - bottom : 0);
-    place(m_shade[2], bounds.x, y, x - bounds.x, selected ? h : 0);
-    place(m_shade[3], right, y, bounds.x + bounds.width - right, selected ? h : 0);
-    place(m_edges[0], x, y - line, w, line);
-    place(m_edges[1], x, bottom, w, line);
-    place(m_edges[2], x - line, y - line, line, h + 2 * line);
-    place(m_edges[3], right, y - line, line, h + 2 * line);
+    const int line = selected ? static_cast<int>(std::ceil(borderWidth)) : 0;
+    CaptureOverlay::place(m_shade[0], bounds.x, bounds.y, bounds.width, selected ? y - bounds.y : bounds.height);
+    CaptureOverlay::place(m_shade[1], bounds.x, bottom, bounds.width, selected ? bounds.y + bounds.height - bottom : 0);
+    CaptureOverlay::place(m_shade[2], bounds.x, y, x - bounds.x, selected ? h : 0);
+    CaptureOverlay::place(m_shade[3], right, y, bounds.x + bounds.width - right, selected ? h : 0);
+    CaptureOverlay::place(m_edges[0], x, y - line, w, line);
+    CaptureOverlay::place(m_edges[1], x, bottom, w, line);
+    CaptureOverlay::place(m_edges[2], x - line, y - line, line, h + 2 * line);
+    CaptureOverlay::place(m_edges[3], right, y - line, line, h + 2 * line);
+    // Keep fractional strokes flush with the crop at every output scale.
+    if (line > 0 && static_cast<float>(line) != borderWidth) {
+      const double inset = line - static_cast<double>(borderWidth);
+      const double thickness = borderWidth / static_cast<double>(line);
+      const double length = (h + 2.0 * borderWidth) / (h + 2.0 * line);
+      wlr_scene_node_set_fractional_transform(&m_edges[0]->node, 0, inset, 1, thickness);
+      wlr_scene_node_set_fractional_transform(&m_edges[1]->node, 0, 0, 1, thickness);
+      wlr_scene_node_set_fractional_transform(&m_edges[2]->node, inset, inset, thickness, length);
+      wlr_scene_node_set_fractional_transform(&m_edges[3]->node, 0, inset, thickness, length);
+    }
+    const int offset = handleOffset();
+    const int radius = handleRadius();
+    const int minSpan = std::max(32, 4 * radius - 2 * offset);
+    const std::array xs{x - offset, x + w / 2, right + offset};
+    const std::array ys{y - offset, y + h / 2, bottom + offset};
     size_t i = 0;
     for (int row = 0; row < 3; ++row) {
       for (int col = 0; col < 3; ++col) {
         if (row == 1 && col == 1) {
           continue;
         }
-        const int size = selected && (row != 1 || h > 32) && (col != 1 || w > 32) ? 10 : 0;
-        place(m_handles[i++], x + col * w / 2 - size / 2, y + row * h / 2 - size / 2, size, size);
+        // A drag that captures on release leaves nothing to resize.
+        const bool visible = confirm && selected && (row != 1 || h > minSpan) && (col != 1 || w > minSpan);
+        const int size = visible ? 2 * radius : 0;
+        CaptureOverlay::place(m_handles[i++], xs[col] - radius, ys[row] - radius, size, size);
       }
     }
-    const auto text = selected
-        ? std::format(
-              "{} × {} px     {}     Esc  Cancel", width, height, confirm ? "Enter  Capture" : "Release to capture"
-          )
-        : "Drag to select     Ctrl+A  Select all     Esc  Cancel";
-    const double density = std::ceil(scale);
-    if (m_text != text || m_scale != density || m_width > output.width) {
-      const auto& colors = config().colors;
-      auto rendered = renderTextBuffer(
-          {.markup = std::format("<span foreground='{}'>{}</span>", rgbaHex(colors.textPrimary), text),
-           .font = "Sans Bold 10",
-           .maxWidth = std::max(1, output.width - 48),
-           .padding = 10,
-           .scale = density}
-      );
-      if (!rendered.buffer) {
-        return;
+    std::string text;
+    if (pickOutput) {
+      text = "Click to capture display     Esc  Cancel";
+    } else {
+      if (showHint) {
+        if (!selected) {
+          text += "Drag to select     Ctrl+A  Select all";
+        } else if (confirm) {
+          text += "Enter  Capture";
+          if (shortcuts.copy) {
+            text += "     Ctrl+C  Copy";
+          }
+          if (shortcuts.save) {
+            text += "     Ctrl+S  Save";
+          }
+        } else {
+          text += "Release to capture";
+        }
+        text += "     Esc  Cancel";
       }
-      m_width = rendered.logicalWidth;
-      m_height = rendered.logicalHeight;
-      m_text = text;
-      m_scale = density;
-      wlr_scene_buffer_set_buffer(m_label, rendered.buffer);
-      wlr_buffer_drop(rendered.buffer);
-      wlr_scene_buffer_set_dest_size(m_label, m_width, m_height);
     }
-    const int left = output.x + (output.width - m_width) / 2;
-    const int top = selected && bottom > output.y + output.height - m_height - 42 && y > output.y + m_height + 42
-        ? output.y + 22
-        : output.y + output.height - m_height - 22;
-    place(m_panel, left, top, m_width, m_height);
-    wlr_scene_node_set_position(&m_label->node, left, top);
+    const auto hint = overlay.hint(output, scale, text, selection, CaptureOverlay::HintPlacement::Selection);
+    std::string dimensions;
+    if (selected && showDimensions && !pickOutput) {
+      dimensions = std::format("{:.0f} × {:.0f} px", std::round(w * selectionScale), std::round(h * selectionScale));
+    }
+    // A translucent theme background must not fade the text.
+    auto textColor = config().colors.background;
+    textColor[3] = 1.0F;
+    const CaptureOverlay::LabelStyle style{.color = textColor, .font = "Sans Bold 11", .padding = 6};
+    if (CaptureOverlay::setText(m_dimensions, dimensions, style, labelOutput, selectionScale)) {
+      const auto box =
+          placeDimensions(selection, labelOutput, m_dimensions.width, m_dimensions.height, handleReach() + 4, hint);
+      CaptureOverlay::placeLabel(m_dimensions, box.x, box.y);
+    }
   }
+
 } // namespace umbriel

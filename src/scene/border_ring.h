@@ -5,8 +5,8 @@
 #include <cmath> // IWYU pragma: keep
 #include "wlr.h"
 // clang-format on
+#include "scene/chrome_attachment.h"
 #include "scene/chrome_frame.h"
-#include "view/chrome_attachment.h"
 
 namespace umbriel {
 

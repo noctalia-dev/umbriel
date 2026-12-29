@@ -194,12 +194,7 @@ namespace {
       case umbriel::ActionArgKind::Screenshot:
       case umbriel::ActionArgKind::ScreenshotOutput:
         if (const auto* arg = umbriel::payloadIf<umbriel::ScreenshotArg>(bind)) {
-          if (!arg->output.empty()) {
-            name += " " + arg->output;
-          }
-          if (!arg->pipe.empty()) {
-            name += " --pipe '" + arg->pipe + "'";
-          }
+          name += umbriel::screenshotArgText(*arg);
         }
         return name;
       case umbriel::ActionArgKind::Command:
@@ -340,6 +335,11 @@ namespace {
       case umbriel::ActionArgKind::SkipConfirmation:
         if (const auto* quit = umbriel::payloadIf<umbriel::QuitArg>(bind); quit != nullptr && quit->skipConfirmation) {
           return name + " skip-confirmation";
+        }
+        return name;
+      case umbriel::ActionArgKind::WindowSwitcher:
+        if (const auto* arg = umbriel::payloadIf<umbriel::WindowSwitcherArg>(bind)) {
+          return name + (arg->scope.empty() ? "" : " " + arg->scope) + (arg->reverse ? " reverse" : "");
         }
         return name;
       case umbriel::ActionArgKind::OverviewMode:
@@ -580,6 +580,10 @@ namespace {
     case A::OverviewToggle:
     case A::OverviewOpen:
     case A::OverviewClose:
+    case A::WindowSwitcherOpen:
+    case A::WindowSwitcherClose:
+    case A::WindowSwitcherCycle:
+    case A::WindowSwitcherHold:
       return Group::Overview;
     case A::ConfigReload:
     case A::CursorHide:
@@ -593,6 +597,7 @@ namespace {
     case A::OutputEnable:
     case A::OutputToggle:
     case A::OutputSdrWhite:
+    case A::SessionLock:
     case A::SessionQuit:
     case A::Submap:
     case A::CheatsheetToggle:

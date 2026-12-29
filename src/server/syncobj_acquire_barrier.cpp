@@ -25,6 +25,7 @@ namespace umbriel {
       wlr_drm_syncobj_timeline_waiter waiter{};
       SurfaceWatch* watch = nullptr;
       uint32_t seq = 0;
+      bool waitsForSelf = false;
     };
 
     struct SurfaceWatch {
@@ -71,7 +72,12 @@ namespace umbriel {
       auto previous = std::move(watch->previous);
       watch->previous.reset(wlr_drm_syncobj_timeline_ref(timeline));
       const uint64_t previousPoint = std::exchange(watch->previousPoint, point);
-      if (wl_list_empty(&surface->pending.frame_callback_list) && ScanoutSurface::active(surface)) {
+      // Mailbox clients can request callbacks intermittently. Switching from a current-buffer wait
+      // to a predecessor wait mid-queue would unlock two commits on the same fence, dropping the first.
+      const bool canPipeline = watch->locks.empty() ? wl_list_empty(&surface->pending.frame_callback_list)
+                                                    : !watch->locks.back()->waitsForSelf;
+      const bool pipeline = canPipeline && ScanoutSurface::active(surface);
+      if (pipeline) {
         // KMS still waits on the incoming fence. Don't let a third unfinished frame replace the
         // second while the first is flipping. wlroots handles materialization of the incoming point.
         timeline = previous.get();
@@ -88,6 +94,7 @@ namespace umbriel {
       }
       auto* lock = new AcquireLock();
       lock->watch = watch;
+      lock->waitsForSelf = !pipeline;
       // No flags: wait for the point to signal, not just to materialize.
       if (!wlr_drm_syncobj_timeline_waiter_init(&lock->waiter, timeline, point, 0, watch->loop, onAcquireSignalled)) {
         delete lock;

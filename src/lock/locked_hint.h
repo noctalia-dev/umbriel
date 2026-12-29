@@ -23,6 +23,7 @@ namespace umbriel {
     LockedHint(const LockedHint&) = delete;
     LockedHint& operator=(const LockedHint&) = delete;
 
+    bool active() const { return m_timer != nullptr; }
     void setLocked(bool locked);
 
   private:

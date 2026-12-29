@@ -4,7 +4,9 @@
 #include "wlr.h"
 
 #include <cstdint>
+#include <memory>
 #include <sys/types.h>
+#include <utility>
 
 namespace umbriel {
 
@@ -12,18 +14,56 @@ namespace umbriel {
 
     constexpr Logger kLog("syncobj");
 
+    struct TimelineDeleter {
+      void operator()(wlr_drm_syncobj_timeline* timeline) const { wlr_drm_syncobj_timeline_unref(timeline); }
+    };
+
+    struct HeldPoint {
+      std::unique_ptr<wlr_drm_syncobj_timeline, TimelineDeleter> timeline;
+      uint64_t point = 0;
+    };
+
     struct SurfaceWatch {
       wlr_surface* surface = nullptr;
-      bool logged = false;
+      HeldPoint acquire;
+      HeldPoint release;
+      bool loggedHold = false;
+      bool loggedUse = false;
       wl_listener clientCommit{};
       wl_listener destroy{};
     };
+
+    pid_t clientPid(const wlr_surface* surface) {
+      pid_t pid = 0;
+      wl_client_get_credentials(wl_resource_get_client(surface->resource), &pid, nullptr, nullptr);
+      return pid;
+    }
+
+    void useHeldPoints(SurfaceWatch* watch) {
+      const HeldPoint acquire = std::exchange(watch->acquire, {});
+      const HeldPoint release = std::exchange(watch->release, {});
+      if (acquire.timeline == nullptr && release.timeline == nullptr) {
+        return;
+      }
+      if (umbrielfx_linux_drm_syncobj_fill_pending_points(
+              watch->surface, acquire.timeline.get(), acquire.point, release.timeline.get(), release.point
+          )
+          && !watch->loggedUse) {
+        watch->loggedUse = true;
+        kLog.info(
+            "used held explicit-sync points for a buffer without its own (pid {}); further ones on this surface are "
+            "used silently",
+            clientPid(watch->surface)
+        );
+      }
+    }
 
     void onClientCommit(wl_listener* listener, void* /*data*/) {
       SurfaceWatch* watch;
       watch = wl_container_of(listener, watch, clientCommit);
       wlr_surface* surface = watch->surface;
       if ((surface->pending.committed & WLR_SURFACE_STATE_BUFFER) != 0 && surface->pending.buffer != nullptr) {
+        useHeldPoints(watch);
         return;
       }
       wlr_drm_syncobj_timeline* acquireTimeline = nullptr;
@@ -35,16 +75,20 @@ namespace umbriel {
           )) {
         return;
       }
-      wlr_drm_syncobj_timeline_unref(acquireTimeline);
-      wlr_drm_syncobj_timeline_unref(releaseTimeline);
-      if (!watch->logged) {
-        watch->logged = true;
-        pid_t pid = 0;
-        wl_client_get_credentials(wl_resource_get_client(surface->resource), &pid, nullptr, nullptr);
+      if (acquireTimeline != nullptr) {
+        watch->acquire.timeline.reset(acquireTimeline);
+        watch->acquire.point = acquirePoint;
+      }
+      if (releaseTimeline != nullptr) {
+        watch->release.timeline.reset(releaseTimeline);
+        watch->release.point = releasePoint;
+      }
+      if (!watch->loggedHold) {
+        watch->loggedHold = true;
         kLog.info(
-            "ignored explicit-sync points on a commit without a buffer (pid {}); further ones on this surface are "
-            "ignored silently",
-            pid
+            "held explicit-sync points from a commit without a buffer (pid {}); further ones on this surface are held "
+            "silently",
+            clientPid(surface)
         );
       }
     }
