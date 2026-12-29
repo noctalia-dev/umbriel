@@ -1569,6 +1569,8 @@ namespace umbriel {
       }
     }
     syncAnimationEffects();
+    // A sheet can come to rest before its release is due, which only a later tick performs.
+    active = active || m_moveSheet;
     if (!active && m_mapped && m_xsurface != nullptr) {
       syncXwaylandConfigure();
     }
@@ -1599,6 +1601,7 @@ namespace umbriel {
         || m_ruleBlur.animating()
         || m_focusDim.animating()
         || m_modalShadeAlpha.animating()
+        || m_moveSheet
         || m_dragPhysics.active();
   }
 
