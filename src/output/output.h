@@ -67,9 +67,6 @@ namespace umbriel {
     wlr_output* wlr() const { return m_output; }
     // Binds the output to the server's renderer and the allocator its GPU needs.
     void initRender();
-    // A state that enables an output never committed past wlroots' default
-    // XRGB8888 gets the SDR8 format this output can render.
-    void stageEnableRenderFormat(wlr_output_state& state) const;
     OutputIdentity identity() const;
     // Drive all outputs together under a single shutdown deadline.
     [[nodiscard]] bool advanceHandoff();

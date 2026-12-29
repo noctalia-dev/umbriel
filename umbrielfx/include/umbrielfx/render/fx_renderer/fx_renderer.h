@@ -21,11 +21,6 @@ struct fx_renderer* fx_get_renderer(struct wlr_renderer* wlr_renderer);
 bool fx_renderer_check_ext(struct wlr_renderer* renderer, const char* ext);
 
 /**
- * DMA-BUF layouts passes can render into, readback layouts included.
- */
-const struct wlr_drm_format_set* fx_renderer_get_render_formats(struct wlr_renderer* renderer);
-
-/**
  * Whether passes reach this DMA-BUF layout only by reading pixels back into it.
  */
 bool fx_renderer_layout_needs_readback(struct wlr_renderer* renderer, uint32_t format, uint64_t modifier);

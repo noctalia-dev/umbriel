@@ -67,25 +67,6 @@ namespace umbriel {
   namespace {
     constexpr Logger kLog("output");
 
-    uint32_t sdr8RenderFormat(const wlr_drm_format_set* primaryFormats, wlr_renderer* renderer) {
-      if (primaryFormats == nullptr) {
-        return DRM_FORMAT_XRGB8888;
-      }
-      const wlr_drm_format_set* renderFormats = fx_renderer_get_render_formats(renderer);
-      return selectSdr8RenderFormat([&](uint32_t fmt) {
-        const wlr_drm_format* display = wlr_drm_format_set_get(primaryFormats, fmt);
-        if (display == nullptr) {
-          return false;
-        }
-        for (size_t i = 0; i < display->len; ++i) {
-          if (wlr_drm_format_set_has(renderFormats, fmt, display->modifiers[i])) {
-            return true;
-          }
-        }
-        return false;
-      });
-    }
-
     // Only inputs read by this screen program can cause damage. An empty but
     // present snapshot still matters to a shader reading feed availability.
     std::optional<LiveEffectUniforms>
@@ -1183,7 +1164,6 @@ namespace umbriel {
           .modeFallbackAlreadyWarned = m_modeFallbackWarned,
           .vrrDroppedTier = m_vrrDroppedTier,
           .earlyHdrFail = earlyHdrFail,
-          .sdr8Format = sdr8RenderFormat(primaryFormats, m_server->renderer()),
       };
 
       const FormatSequenceOps seqOps{
@@ -1250,8 +1230,6 @@ namespace umbriel {
           kLog.info(
               "output '{}': selected 10-bit SDR render format {}", m_output->name, tenBitFormatName(seq.committedFormat)
           );
-        } else if (seq.committedFormat == DRM_FORMAT_ARGB8888 && seqParams.currentRenderFormat != seq.committedFormat) {
-          kLog.info("output '{}': no XRGB8888 layout shared with the renderer, rendering ARGB8888", m_output->name);
         }
       }
       pendingHdrFail = seq.hdrFail;
@@ -1889,21 +1867,6 @@ namespace umbriel {
 #endif
     if (!wlr_output_init_render(m_output, allocator, renderer)) {
       kLog.error("output '{}': failed to initialize rendering", m_output->name);
-    }
-  }
-
-  void Output::stageEnableRenderFormat(wlr_output_state& state) const {
-    const bool enables = (state.committed & WLR_OUTPUT_STATE_ENABLED) != 0 && state.enabled;
-    if (!enables
-        || (state.committed & WLR_OUTPUT_STATE_RENDER_FORMAT) != 0
-        || m_output->render_format != DRM_FORMAT_XRGB8888) {
-      return;
-    }
-    const uint32_t format = sdr8RenderFormat(
-        wlr_output_get_primary_formats(m_output, m_server->allocator()->buffer_caps), m_server->renderer()
-    );
-    if (format != DRM_FORMAT_XRGB8888) {
-      wlr_output_state_set_render_format(&state, format);
     }
   }
 

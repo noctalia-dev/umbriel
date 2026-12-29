@@ -79,7 +79,7 @@ fx_get_texture_formats(struct wlr_renderer* wlr_renderer, uint32_t buffer_caps) 
   }
 }
 
-const struct wlr_drm_format_set* fx_renderer_get_render_formats(struct wlr_renderer* wlr_renderer) {
+static const struct wlr_drm_format_set* fx_get_render_formats(struct wlr_renderer* wlr_renderer) {
   struct fx_renderer* renderer = fx_get_renderer(wlr_renderer);
   return &renderer->render_formats;
 }
@@ -431,7 +431,7 @@ static void fx_render_timer_destroy(struct wlr_render_timer* wlr_timer) {
 static const struct wlr_renderer_impl renderer_impl = {
     .destroy = fx_renderer_destroy,
     .get_texture_formats = fx_get_texture_formats,
-    .get_render_formats = fx_renderer_get_render_formats,
+    .get_render_formats = fx_get_render_formats,
     .get_drm_fd = fx_get_drm_fd,
     .texture_from_buffer = fx_texture_from_buffer,
     .begin_buffer_pass = begin_buffer_pass,
