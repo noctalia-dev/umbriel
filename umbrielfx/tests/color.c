@@ -4320,8 +4320,6 @@ static bool test_blur_region_coverage(struct fixture* fixture, bool optimized, b
           wlr_scene_node_set_enabled(&panel->node, true);
           wlr_output_state_init(&state);
           ok = wlr_scene_output_build_state(output, &state, NULL) && state.buffer != NULL && ok;
-          const int start = 0;
-          const int end = transformed_height;
           ok = ok && read_region_coverage(fixture, state.buffer, reference);
           wlr_output_state_finish(&state);
           wlr_scene_node_set_enabled(&blur->node, true);
@@ -4336,21 +4334,21 @@ static bool test_blur_region_coverage(struct fixture* fixture, bool optimized, b
             }
             uint8_t rendered[160 * 144 * 4];
             ok = ok && read_region_coverage(fixture, state.buffer, rendered);
-            for (int y = start; y < end && ok; y++) {
-              for (int x = start; x < transformed_width && ok; x++) {
+            for (int y = 0; y < transformed_height && ok; y++) {
+              for (int x = 0; x < transformed_width && ok; x++) {
                 struct wlr_box pixel = {x, y, 1, 1};
                 wlr_box_transform(
                     &pixel, &pixel, wlr_output_transform_invert(transform), transformed_width, transformed_height
                 );
-                uint8_t actual[4];
-                memcpy(actual, &rendered[(pixel.y * 160 + pixel.x) * 4], 4);
-                const int expected = reference[(pixel.y * 160 + pixel.x) * 4];
-                if (ok && abs((int)actual[0] - expected) > 2) {
+                const int offset = (pixel.y * 160 + pixel.x) * 4;
+                const int actual = rendered[offset];
+                const int expected = reference[offset];
+                if (abs(actual - expected) > 2) {
                   fprintf(
                       stderr,
                       "region/panel scale=%.2f optimized=%d continuous=%d transform=%d shape=%d phase=%d cutoff=%d "
-                      "at=%d,%d got=%u expected=%d\n",
-                      scale, optimized, continuous, transform, shape, phase, cutoff, x, y, actual[0], expected
+                      "at=%d,%d got=%d expected=%d\n",
+                      scale, optimized, continuous, transform, shape, phase, cutoff, x, y, actual, expected
                   );
                   ok = false;
                 }
