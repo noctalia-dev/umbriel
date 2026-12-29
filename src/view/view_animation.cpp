@@ -144,15 +144,11 @@ namespace umbriel {
   }
 
   void View::setOpacityOverride(double opacity) {
-    const double clamped = std::clamp(opacity, 0.0, 1.0);
-    m_opacityOverride = clamped;
-    applyOpacityTarget(clamped);
+    m_opacityOverride = std::clamp(opacity, 0.0, 1.0);
+    applyOpacityTarget(*m_opacityOverride);
   }
 
-  void View::modifyOpacityOverride(double delta) {
-    const double base = m_opacityOverride.value_or(m_ruleOpacity.target());
-    setOpacityOverride(std::clamp(base + delta, 0.0, 1.0));
-  }
+  void View::modifyOpacityOverride(double delta) { setOpacityOverride(m_ruleOpacity.target() + delta); }
 
   void View::clearOpacityOverride() {
     if (!m_opacityOverride.has_value()) {
