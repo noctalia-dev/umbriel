@@ -13,6 +13,7 @@
 #include "output/output.h"
 #include "output/output_zoom.h"
 #include "overview/overview.h"
+#include "scene/presentation_coords.h"
 #include "scene/ssd_frame.h"
 #include "server/overlays.h"
 #include "server/server.h"
@@ -97,23 +98,22 @@ namespace umbriel {
 
       struct SurfacePosition {
         wlr_surface* target;
-        int x = 0;
-        int y = 0;
+        double x = 0;
+        double y = 0;
         wlr_box clip{};
         bool found = false;
       } position{target};
 
       wlr_scene_node_for_each_buffer(
           &scene->tree.node,
-          [](wlr_scene_buffer* buffer, int x, int y, void* data) {
+          [](wlr_scene_buffer* buffer, int /*x*/, int /*y*/, void* data) {
             auto* position = static_cast<SurfacePosition*>(data);
             if (position->found) {
               return;
             }
             wlr_scene_surface* sceneSurface = wlr_scene_surface_try_from_buffer(buffer);
             if (sceneSurface != nullptr && sceneSurface->surface == position->target) {
-              position->x = x;
-              position->y = y;
+              sceneNodePresentationCoords(&buffer->node, &position->x, &position->y);
               wlr_scene_surface_get_clip(sceneSurface, &position->clip);
               position->found = true;
             }

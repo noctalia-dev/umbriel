@@ -6,6 +6,7 @@
 #include "layer/layer_surface.h"
 #include "output/output.h"
 #include "overview/overview.h"
+#include "scene/presentation_coords.h"
 #include "server/server.h"
 #include "view/view.h"
 #include "wlr.h"
@@ -310,10 +311,14 @@ namespace umbriel {
     }
     // Scene coordinates include workspace movement; presented size excludes decorations and shadows.
     // Match the output's scene-root clipping at shared monitor edges.
-    wlr_box bounds = view->presentedBox();
-    if (!wlr_scene_node_coords(&view->sceneTree()->node, &bounds.x, &bounds.y)) {
+    double presentedX = 0;
+    double presentedY = 0;
+    if (!sceneNodePresentationCoords(&view->sceneTree()->node, &presentedX, &presentedY)) {
       return std::nullopt;
     }
+    wlr_box bounds = view->presentedBox();
+    bounds.x = static_cast<int>(std::lround(presentedX));
+    bounds.y = static_cast<int>(std::lround(presentedY));
     const wlr_box outputBox = output->layoutBox();
     if (!wlr_box_intersection(&bounds, &bounds, &outputBox)
         || !wlr_box_contains_point(&bounds, m_cursor->x, m_cursor->y)) {

@@ -1019,6 +1019,11 @@ namespace umbriel {
 
   bool ScrollingLayout::setRestOffset(double scroll) {
     const double rest = std::round(scroll);
+    if (m_interactiveScroll) {
+      m_releasedScrollOffset = static_cast<double>(m_interactiveScrollAnchor) - m_scroll;
+      m_interactiveScroll = false;
+    }
+    m_interactiveScrollAnchor = static_cast<int>(rest);
     return std::exchange(m_scroll, rest) != rest;
   }
 
@@ -1029,17 +1034,30 @@ namespace umbriel {
   }
 
   void ScrollingLayout::setInteractiveScroll(double scroll) {
+    if (!m_interactiveScroll) {
+      m_interactiveScrollAnchor = static_cast<int>(std::lround(m_scroll));
+      m_interactiveScroll = true;
+      m_releasedScrollOffset = 0.0;
+    }
     m_scroll = scroll;
     m_centeredRest = false;
     m_policyCenteredRest = false;
   }
 
-  bool ScrollingLayout::settleScroll() { return setRestOffset(m_scroll); }
+  bool ScrollingLayout::settleScroll() {
+    const bool wasInteractive = m_interactiveScroll;
+    return setRestOffset(m_scroll) || wasInteractive;
+  }
+
+  int ScrollingLayout::scrollPresentationBase() const {
+    return m_interactiveScroll ? m_interactiveScrollAnchor : static_cast<int>(std::lround(m_scroll));
+  }
 
   double ScrollingLayout::scrollPresentationOffset() const {
-    // Only interactive scroll can have a remainder.
-    return std::round(m_scroll) - m_scroll;
+    return (m_interactiveScroll ? static_cast<double>(m_interactiveScrollAnchor) : std::round(m_scroll)) - m_scroll;
   }
+
+  double ScrollingLayout::consumeReleasedScrollOffset() { return std::exchange(m_releasedScrollOffset, 0.0); }
 
   bool ScrollingLayout::centerColumn(int columnIndex, int viewportPrimary) {
     if (columnIndex < 0 || columnIndex >= static_cast<int>(m_columns.size()) || viewportPrimary <= 0) {
@@ -1426,8 +1444,8 @@ namespace umbriel {
         continue;
       }
       ensureWeightCount(column);
-      const int primary =
-          (v ? usable.y : usable.x) + edgePad + runningColumnX - static_cast<int>(std::lround(m_scroll));
+      const int scrollBase = scrollPresentationBase();
+      const int primary = (v ? usable.y : usable.x) + edgePad + runningColumnX - scrollBase;
       runningColumnX += primarySize + gap + bleed.after;
       // Rows stack as units: a window standing alone, or a tab group whose tabs all take the group's one share.
       const int rowCount = static_cast<int>(column.tabs.unitCount(column.views.size()));
@@ -2071,10 +2089,12 @@ namespace umbriel {
   } // namespace
 
   uint32_t ScrollingLayout::resizeEdgesAt(const View* view, double cx, double cy) const {
-    const wlr_box box = targetBox(view);
+    wlr_box box = targetBox(view);
     if (box.width <= 0 || box.height <= 0) {
       return WLR_EDGE_RIGHT;
     }
+    const int offset = static_cast<int>(std::lround(scrollPresentationOffset()));
+    (vertical() ? box.y : box.x) += offset;
     return sanitizeResizeEdges(view, resizeEdgesForPoint(box, cx, cy));
   }
 

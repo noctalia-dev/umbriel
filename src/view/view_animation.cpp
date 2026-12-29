@@ -7,6 +7,7 @@
 #include "output/output.h"
 #include "overview/overview.h"
 #include "scene/effect_registry.h"
+#include "scene/presentation_coords.h"
 #include "scene/ssd_frame.h"
 #include "scene/surface_blur.h"
 #include "scene/update_batch.h"
@@ -798,14 +799,15 @@ namespace umbriel {
   }
 
   bool View::dragPhysicsOn(const Output* output) const {
-    int x = 0;
-    int y = 0;
-    if (output == nullptr || !wlr_scene_node_coords(&m_contentTree->node, &x, &y)) {
+    double x = 0.0;
+    double y = 0.0;
+    if (output == nullptr || !sceneNodePresentationCoords(&m_contentTree->node, &x, &y)) {
       return false;
     }
     const int expand = dragPhysicsExpand();
     const wlr_box drawn{
-        x + m_dragBounds.x - expand, y + m_dragBounds.y - expand, m_dragBounds.width + 2 * expand,
+        static_cast<int>(std::lround(x)) + m_dragBounds.x - expand,
+        static_cast<int>(std::lround(y)) + m_dragBounds.y - expand, m_dragBounds.width + 2 * expand,
         m_dragBounds.height + 2 * expand
     };
     const wlr_box outputBox = output->layoutBox();
@@ -963,28 +965,31 @@ namespace umbriel {
 
   void View::presentTiledBox(const wlr_box& box) { presentTiledBox(fractionalBox(box)); }
 
-  void View::presentTiledBox(const wlr_fbox& box) {
+  void View::presentTiledBox(const wlr_fbox& box, std::optional<int> anchorX, std::optional<int> anchorY) {
     m_presentedTiledBox = box;
-    presentBox(box);
+    presentBox(box, anchorX, anchorY);
   }
 
   void View::placePresentedBox(const wlr_box& box) { placePresentedBox(fractionalBox(box)); }
 
-  void View::placePresentedBox(const wlr_fbox& box) {
+  void View::placePresentedBox(const wlr_fbox& box, std::optional<int> anchorX, std::optional<int> anchorY) {
     const wlr_fbox presented = openingInsetBox(box);
-    setScenePosition(presented.x, presented.y);
+    setScenePosition(
+        presented.x, presented.y, presented.width == box.width ? anchorX : std::nullopt,
+        presented.height == box.height ? anchorY : std::nullopt
+    );
     m_presentation.setSize(presented.width, presented.height);
   }
 
   void View::presentBox(const wlr_box& box) { presentBox(fractionalBox(box)); }
 
-  void View::presentBox(const wlr_fbox& box) {
+  void View::presentBox(const wlr_fbox& box, std::optional<int> anchorX, std::optional<int> anchorY) {
     if ((tiledOpeningActive() || fullscreenOpeningActive() || floatingOpeningActive()) && m_presentation.animating()) {
       // windows_in owns lifecycle composition. A resize tween started by the admitting arrange would otherwise win
       // shader selection and apply a second windows_move over the workspace-owned logical presentation.
       m_presentation.setRegion(m_presentation.width(), m_presentation.height());
     }
-    placePresentedBox(box);
+    placePresentedBox(box, anchorX, anchorY);
     applyPresentedSize();
     if (Overview* overview = m_server->overview(); overview != nullptr && overview->active()) {
       overview->onViewPresentationChanged(this);
@@ -1189,10 +1194,9 @@ namespace umbriel {
     }
     const int fromX = layoutX();
     const int fromY = layoutY();
-    if (fromX == x && fromY == y) {
+    if (fromX == x && fromY == y && m_fractionalX == 0.0 && m_fractionalY == 0.0) {
       m_posX.snap(x);
       m_posY.snap(y);
-      // The integer node can reach the target before its fractional correction does.
       setScenePosition(x, y);
       return;
     }
@@ -1989,18 +1993,7 @@ namespace umbriel {
       setPosition(fullArea.x, fullArea.y);
     }
 
-    // Present at the node's absolute position: a workspace mid-slide offsets its
-    // whole tree on either axis, and the local origin does not carry that.
-    int lx = 0;
-    int ly = 0;
-    wlr_scene_node_coords(&m_sceneTree->node, &lx, &ly);
-    const wlr_box target{
-        lx,
-        ly,
-        fullArea.width,
-        fullArea.height,
-    };
-    applyPresentation(target);
+    applyPresentation({.x = layoutX(), .y = layoutY(), .width = fullArea.width, .height = fullArea.height});
   }
 
   void View::applyPresentation(const wlr_box& target) {

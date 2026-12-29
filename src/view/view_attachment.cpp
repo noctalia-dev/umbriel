@@ -2,11 +2,13 @@
 #include "input/seat.h"
 #include "output/output.h"
 #include "overview/overview.h"
+#include "scene/presentation_coords.h"
 #include "server/server.h"
 #include "view/view.h"
 // clang-format off
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <vector>
 #include "wlr.h"
 // clang-format on
@@ -215,14 +217,22 @@ namespace umbriel {
     }
   }
 
-  View* View::unlinkAttachment() {
+  View* View::unlinkAttachment(UnlinkCoords coords) {
     View* parent = m_attachedTo;
-    const int x = layoutX();
-    const int y = layoutY();
+    double x = 0.0;
+    double y = 0.0;
+    static_cast<void>(sceneNodePresentationCoords(&m_sceneTree->node, &x, &y));
+    if (coords == UnlinkCoords::WorkspaceLocal) {
+      if (const View* root = placementRoot(); root->m_workspace != nullptr && !root->pinned()) {
+        x -= root->m_workspace->slideX();
+        y -= root->m_workspace->slideY();
+      }
+    }
     std::erase(parent->m_attachments, this);
     m_attachedTo = nullptr;
     wlr_scene_node_reparent(&m_sceneTree->node, m_server->sceneRoots().tree(SceneRoot::Windows));
-    setPosition(x, y);
+    setLayoutTarget(static_cast<int>(std::lround(x)), static_cast<int>(std::lround(y)));
+    setScenePosition(x, y);
     parent->layoutAttachments();
     parent->retargetModalShade();
     if (Overview* overview = m_server->overview()) {
@@ -292,9 +302,18 @@ namespace umbriel {
         // A side tool can still intersect the output after its owning column has scrolled completely away.
         const wlr_box box = output->layoutBox();
         wlr_box overlap{};
+        const wlr_fbox fpresented = fractionalPresentedBox();
+        const int left = static_cast<int>(std::floor(fpresented.x));
+        const int top = static_cast<int>(std::floor(fpresented.y));
+        const wlr_box presented{
+            .x = left,
+            .y = top,
+            .width = static_cast<int>(std::ceil(fpresented.x + fpresented.width)) - left,
+            .height = static_cast<int>(std::ceil(fpresented.y + fpresented.height)) - top,
+        };
         wlr_scene_node_set_enabled(
             &m_attachmentTree->node,
-            dragPresentationOwnsVisibility() || wlr_box_intersection(&overlap, &m_presentedBox, &box)
+            dragPresentationOwnsVisibility() || wlr_box_intersection(&overlap, &presented, &box)
         );
       }
     }

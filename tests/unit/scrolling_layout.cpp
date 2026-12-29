@@ -734,6 +734,21 @@ UMBRIEL_TEST(resizeEdgesComeFromTileThirds) {
   CHECK_EQ(fixture.layout.resizeEdgesAt(stub(1), 700, 650), static_cast<uint32_t>(WLR_EDGE_LEFT | WLR_EDGE_BOTTOM));
 }
 
+UMBRIEL_TEST(resizeEdgesAtUsesLiveScrollPresentationOffset) {
+  Fixture fixture;
+  fixture.addColumns(3);
+  CHECK(fixture.layout.setWidthFraction(0, 0.5));
+  CHECK(fixture.layout.setWidthFraction(1, 0.5));
+  CHECK(fixture.layout.setWidthFraction(2, 0.5));
+  fixture.layout.arrange(kUsable);
+
+  // Shift the strip left by 300 px via interactive scroll without moving the resting base.
+  fixture.layout.setInteractiveScroll(300.0);
+  const wlr_box resting = fixture.layout.targetBox(stub(1));
+  const int presentedRight = resting.x - 300 + resting.width - 20;
+  CHECK_EQ(fixture.layout.resizeEdgesAt(stub(1), presentedRight, 360), static_cast<uint32_t>(WLR_EDGE_RIGHT));
+}
+
 UMBRIEL_TEST(onlyAnEdgeDragMovesTheFirstColumnLeftEdgeWhichReturnsToTheStart) {
   Fixture fixture;
   fixture.config.scrolling.underfullStrip = UnderfullStripAlign::Start;
@@ -1752,11 +1767,13 @@ UMBRIEL_TEST(scrollPresentationUsesFractionsOnlyDuringDirectManipulation) {
 
   fixture.layout.setInteractiveScroll(100.75);
   CHECK_EQ(fixture.layout.scroll(), 100.75);
-  CHECK_EQ(fixture.layout.scrollPresentationOffset(), 0.25);
+  CHECK_EQ(fixture.layout.scrollPresentationOffset(), -100.75);
 
   CHECK(fixture.layout.settleScroll());
   CHECK_EQ(fixture.layout.scroll(), 101.0);
   CHECK_EQ(fixture.layout.scrollPresentationOffset(), 0.0);
+  CHECK_EQ(fixture.layout.consumeReleasedScrollOffset(), -100.75);
+  CHECK_EQ(fixture.layout.consumeReleasedScrollOffset(), 0.0);
   CHECK(!fixture.layout.settleScroll());
 
   fixture.layout.setScroll(-100.5, true);

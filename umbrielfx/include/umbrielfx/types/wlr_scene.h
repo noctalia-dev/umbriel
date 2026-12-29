@@ -215,12 +215,13 @@ struct wlr_scene_rect {
 struct wlr_scene_border {
   struct wlr_scene_node node;
   int width, height;
-  int inner_width, outer_width;
+  float inner_width, outer_width;
   float inner_color[4];
   float outer_color[4];
   struct clipped_region clipped_region;
   struct fx_corner_radii seam_corners;
   struct fx_corner_radii outer_corners;
+  bool continuous_sampling;
 };
 
 /** A scene-graph node displaying a shadow */
@@ -521,6 +522,14 @@ void wlr_scene_node_set_position(struct wlr_scene_node* node, int x, int y);
 bool wlr_scene_node_set_fractional_transform(
     struct wlr_scene_node* node, double x, double y, double scale_x, double scale_y
 );
+
+/**
+ * Store a rigid 1:1 fractional translation on `node`. Physical output rounding
+ * shifts the resting integer box by round(offset * scale) so sizes stay
+ * invariant across slides, scrolls, and pure moves without affecting mixed
+ * resize+move motions. Returns false on allocation failure.
+ */
+bool wlr_scene_node_set_fractional_translation(struct wlr_scene_node* node, double x, double y);
 
 /** Map a layout-coordinate box through this node's effective presentation without rounding. */
 void wlr_scene_node_get_presentation_box(
@@ -901,13 +910,16 @@ wlr_scene_border_create(struct wlr_scene_tree* parent, const float inner_color[4
  * Seam and outer radii describe the other two nested contours explicitly.
  */
 void wlr_scene_border_set_geometry(
-    struct wlr_scene_border* border, int width, int height, int inner_width, int outer_width,
+    struct wlr_scene_border* border, int width, int height, float inner_width, float outer_width,
     struct clipped_region clipped_region, struct fx_corner_radii seam_corners, struct fx_corner_radii outer_corners
 );
 
 void wlr_scene_border_set_colors(
     struct wlr_scene_border* border, const float inner_color[4], const float outer_color[4]
 );
+
+/** Preserve continuous sub-pixel border geometry and coverage while presentation bounds animate. */
+void wlr_scene_border_set_continuous_sampling(struct wlr_scene_border* border, bool enabled);
 
 /**
  * Add a node displaying a shadow to the scene-graph.

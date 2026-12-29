@@ -588,7 +588,7 @@ static void scale_box(struct wlr_box* box, float scale) {
   box->y = round(box->y * scale);
 }
 
-static void scale_output_box(struct wlr_box* box, const struct render_data* data) {
+void scale_output_box(struct wlr_box* box, const struct render_data* data) {
   bool touches_right = box->width > 0 && box->x + box->width == data->logical.width;
   bool touches_bottom = box->height > 0 && box->y + box->height == data->logical.height;
   scale_box(box, data->scale);
@@ -1009,7 +1009,7 @@ bool wlr_scene_node_visible_in_box(struct wlr_scene_node* node, const struct wlr
   return result;
 }
 
-void scene_node_bounds(struct wlr_scene_node* node, int x, int y, pixman_region32_t* visible) {
+static void scene_node_bounds_impl(struct wlr_scene_node* node, int x, int y, pixman_region32_t* visible, bool exact) {
   if (!node->enabled) {
     return;
   }
@@ -1018,7 +1018,7 @@ void scene_node_bounds(struct wlr_scene_node* node, int x, int y, pixman_region3
     struct wlr_scene_tree* scene_tree = wlr_scene_tree_from_node(node);
     struct wlr_scene_node* child;
     wl_list_for_each(child, &scene_tree->children, link) {
-      scene_node_bounds(child, x + child->x, y + child->y, visible);
+      scene_node_bounds_impl(child, x + child->x, y + child->y, visible, exact);
     }
     return;
   }
@@ -1028,8 +1028,20 @@ void scene_node_bounds(struct wlr_scene_node* node, int x, int y, pixman_region3
   int lx, ly;
   wlr_scene_node_coords(node, &lx, &ly);
   struct wlr_box box = {lx, ly, width, height};
-  scene_presentation_bounds(node, &box);
+  if (exact) {
+    scene_presentation_exact_bounds(node, &box);
+  } else {
+    scene_presentation_bounds(node, &box);
+  }
   pixman_region32_union_rect(visible, visible, box.x + x - lx, box.y + y - ly, box.width, box.height);
+}
+
+void scene_node_bounds(struct wlr_scene_node* node, int x, int y, pixman_region32_t* visible) {
+  scene_node_bounds_impl(node, x, y, visible, false);
+}
+
+void scene_node_exact_bounds(struct wlr_scene_node* node, int x, int y, pixman_region32_t* visible) {
+  scene_node_bounds_impl(node, x, y, visible, true);
 }
 
 void scene_update_region_collect(
@@ -2297,15 +2309,30 @@ void scene_entry_render(struct render_list_entry* entry, const struct render_dat
     // A corner box lives in scene coordinates, so its radii follow the
     // output transform alone. Radii on the buffer's own quad follow the
     // buffer transform too.
+    const bool continuous = scene_buffer->continuous_sampling;
+    struct wlr_fbox sampling_box = {0};
+    struct wlr_fbox sampling_clip_box = {0};
     struct wlr_box corner_box = scene_buffer->corner_box;
     const bool has_corner_box = !wlr_box_empty(&corner_box);
+    if (continuous) {
+      sampling_box = node_sampling_box(&logical_dst_box, data, &presentation);
+      if (has_corner_box || !fx_corner_radii_is_empty(&buffer_corners)) {
+        dst_box = presentation_bounds(&sampling_box, true);
+      }
+    }
     if (has_corner_box) {
       // Node relative -> Root relative
       corner_box.x += x;
       corner_box.y += y;
+      if (continuous) {
+        sampling_clip_box = node_sampling_box(&corner_box, data, &presentation);
+      }
       transform_node_box(&corner_box, data, node);
       fx_corner_radii_transform(node_transform, &buffer_corners);
     } else {
+      if (continuous && !fx_corner_radii_is_empty(&buffer_corners)) {
+        sampling_clip_box = sampling_box;
+      }
       fx_corner_radii_transform(transform, &buffer_corners);
     }
 
@@ -2389,8 +2416,8 @@ void scene_entry_render(struct render_list_entry* entry, const struct render_dat
         .corners = fx_corner_radii_scale(buffer_corners, data->scale),
         .clipped_region = {0},
         .sample_box = sample_box,
-        .sampling_box = scene_buffer->continuous_sampling ? node_sampling_box(&logical_dst_box, data, &presentation)
-                                                          : (struct wlr_fbox){0},
+        .sampling_box = sampling_box,
+        .sampling_clip_box = sampling_clip_box,
         .luminances = scene_buffer->luminances.reference > 0.0f ? &scene_buffer->luminances : NULL,
         .map_hdr_to_sdr = !data->hdr
             && (source_tf == WLR_COLOR_TRANSFER_FUNCTION_ST2084_PQ

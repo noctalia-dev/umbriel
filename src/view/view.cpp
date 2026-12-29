@@ -1185,15 +1185,16 @@ namespace umbriel {
     syncFractionalPresentation();
   }
 
-  void View::setScenePosition(double x, double y) {
+  void View::setScenePosition(double x, double y, std::optional<int> anchorX, std::optional<int> anchorY) {
     // An attached dialog's frame offset belongs to its parent's layoutAttachments().
     if (attached()) {
       return;
     }
-    const int ix = static_cast<int>(std::lround(x));
-    const int iy = static_cast<int>(std::lround(y));
+    const int ix = anchorX.value_or(static_cast<int>(std::lround(x)));
+    const int iy = anchorY.value_or(static_cast<int>(std::lround(y)));
     m_fractionalX = x - ix;
     m_fractionalY = y - iy;
+    m_rigidPresentation = anchorX.has_value() && anchorY.has_value();
     wlr_scene_node_set_position(&m_sceneTree->node, ix, iy);
     m_decoration.setShadowPosition(ix, iy);
     syncFractionalPresentation();
@@ -1203,20 +1204,26 @@ namespace umbriel {
   }
 
   wlr_fbox View::fractionalPresentedBox() const {
+    int lx = 0;
+    int ly = 0;
+    wlr_scene_node_coords(&m_sceneTree->node, &lx, &ly);
+    const wlr_box base{lx, ly, m_presentedBox.width, m_presentedBox.height};
     wlr_fbox box{};
-    wlr_scene_node_get_presentation_box(&m_sceneTree->node, &m_presentedBox, &box);
+    wlr_scene_node_get_presentation_box(&m_sceneTree->node, &base, &box);
     return box;
   }
 
   void View::syncFractionalPresentation() {
     double x = attached() ? 0.0 : m_fractionalX;
     double y = attached() ? 0.0 : m_fractionalY;
+    bool hasScrollOffset = false;
     const Cursor* cursor = m_server->cursor();
     if (m_tiled && m_workspace != nullptr && (cursor == nullptr || !cursor->isDraggingView(this))) {
       if (const ScrollingLayout* scrolling = m_workspace->scrollingLayout()) {
         const double remainder = scrolling->scrollPresentationOffset();
         if (remainder != 0.0 && scrolling->columnOf(this) >= 0) {
           (m_workspace->scrollingVertical() ? y : x) += remainder;
+          hasScrollOffset = true;
         }
       }
     }
@@ -1227,8 +1234,11 @@ namespace umbriel {
     const double sy = fractionalSize && m_presentedBox.height > 0 && m_presentation.height() == m_presentedBox.height
         ? std::max(1.0, m_presentation.fractionalHeight()) / m_presentedBox.height
         : 1.0;
-    if (!wlr_scene_node_set_fractional_transform(&m_sceneTree->node, x, y, sx, sy)
-        || !m_decoration.setShadowFractionalTransform(x, y, sx, sy)) {
+    const bool rigid = (sx == 1.0 && sy == 1.0)
+        && (m_rigidPresentation || (m_fractionalX == 0.0 && m_fractionalY == 0.0 && hasScrollOffset));
+    const bool nodeOk = rigid ? wlr_scene_node_set_fractional_translation(&m_sceneTree->node, x, y)
+                              : wlr_scene_node_set_fractional_transform(&m_sceneTree->node, x, y, sx, sy);
+    if (!nodeOk || !m_decoration.setShadowFractionalTransform(x, y, sx, sy, rigid)) {
       kLog.error("failed to store fractional presentation");
     }
   }
@@ -1333,14 +1343,14 @@ namespace umbriel {
     const bool inLayout = m_workspace != nullptr && m_workspace->layout().columnOf(this) >= 0;
     if (inLayout) {
       m_workspace->flushArrange();
+      if (const wlr_box box = m_workspace->scrolledTargetBox(this); box.width > 0 && box.height > 0) {
+        return box;
+      }
     }
     if (scheduledFullscreen()) {
       // Fullscreen takes the output's size; the strip still places a tiled one at its column.
       const wlr_box area = fullscreenArea();
       return {layoutTargetX(), layoutTargetY(), area.width, area.height};
-    }
-    if (inLayout) {
-      return m_workspace->presentedTiledBox(this);
     }
     // A float's scheduled size is the one a maximize or resize is taking it to, and the client's own once it settled.
     const wlr_box& geometry = geometryBox();

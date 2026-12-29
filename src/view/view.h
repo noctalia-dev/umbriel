@@ -396,11 +396,15 @@ namespace umbriel {
     // Per-frame presentation of a layout-assigned tiled slot. Remembers the unscaled logical box underneath an
     // opening popin or zoom.
     void presentTiledBox(const wlr_box& box);
-    void presentTiledBox(const wlr_fbox& box);
+    void presentTiledBox(
+        const wlr_fbox& box, std::optional<int> anchorX = std::nullopt, std::optional<int> anchorY = std::nullopt
+    );
     // Present `box` carrying whatever opening inset is running: position the node, adopt the presented size, refresh
     // the derived chrome. Width and height are clamped to at least 1.
     void presentBox(const wlr_box& box);
-    void presentBox(const wlr_fbox& box);
+    void presentBox(
+        const wlr_fbox& box, std::optional<int> anchorX = std::nullopt, std::optional<int> anchorY = std::nullopt
+    );
     // Keep a fresh tiled opener invisible from map until the admitting arrange places it. Resuming starts a fresh
     // windows_in at that slot.
     void deferTiledOpening();
@@ -623,7 +627,9 @@ namespace umbriel {
     bool canUseRegionGeometry() const;
 
     // Move the frame, and a lent shadow with it.
-    void setScenePosition(double x, double y);
+    void setScenePosition(
+        double x, double y, std::optional<int> anchorX = std::nullopt, std::optional<int> anchorY = std::nullopt
+    );
     void syncFractionalPresentation();
     // Shared by both constructors once the role pointer is set.
     void initCommon();
@@ -881,7 +887,9 @@ namespace umbriel {
     // Position the node at `box` with any opening inset applied and adopt that presented size, without refreshing the
     // chrome derived from it.
     void placePresentedBox(const wlr_box& box);
-    void placePresentedBox(const wlr_fbox& box);
+    void placePresentedBox(
+        const wlr_fbox& box, std::optional<int> anchorX = std::nullopt, std::optional<int> anchorY = std::nullopt
+    );
     // Last fractional tiled box before the opening inset. A retarget starts here
     // while windows_in can retain its independent lifecycle effect.
     std::optional<wlr_fbox> tiledMotionPresentationBox() const;
@@ -1017,8 +1025,10 @@ namespace umbriel {
     void attach(View* parent);
     // Leave the parent and become an ordinary float where the dialog showed.
     void detach();
+    enum class UnlinkCoords : std::uint8_t { WorkspaceLocal, Presented };
+
     // Remove this view from its parent's attachments, keeping the frame where it shows, and return the old parent.
-    View* unlinkAttachment();
+    View* unlinkAttachment(UnlinkCoords coords = UnlinkCoords::WorkspaceLocal);
     // This view is going away: hand its attachments to its own parent, or let them go as floats.
     void releaseAttachments();
     // Centre dialogs and preserve client offsets for tools.
@@ -1273,6 +1283,7 @@ namespace umbriel {
     PositionPixelAlignment m_positionAlignmentY;
     double m_fractionalX = 0;
     double m_fractionalY = 0;
+    bool m_rigidPresentation = false;
     DragPhysics m_dragPhysics;
     double m_dragPhysicsMsec = 0; // animation clock at the sheet's last tick
     // The resting re-home requested while the released sheet was still

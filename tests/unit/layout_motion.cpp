@@ -139,6 +139,95 @@ UMBRIEL_TEST(presentationMoveKeepsLogicalSize) {
   }
 }
 
+UMBRIEL_TEST(presentationMoveKeepsTouchingTilesSealed) {
+  // Pure horizontal scroll at 1.5x with odd column width (427 * 1.5 = 640.5).
+  {
+    constexpr double scale = 1.5;
+    const wlr_box output{0, 0, 853, 480};
+    const wlr_box fromA{0, 0, 427, 480};
+    const wlr_box toA{-427, 0, 427, 480};
+    const wlr_box fromB{427, 0, 427, 480};
+    const wlr_box toB{0, 0, 427, 480};
+    for (int step = 1; step < 20; ++step) {
+      const double p = step * 0.05;
+      const wlr_fbox a = umbriel::interpolatePresentationBox(fromA, toA, p, p, scale, output, 1280, 720);
+      const wlr_fbox b = umbriel::interpolatePresentationBox(fromB, toB, p, p, scale, output, 1280, 720);
+      CHECK_EQ(std::lround((a.x + a.width - output.x) * scale), std::lround((b.x - output.x) * scale));
+    }
+  }
+  // Pure horizontal scroll at 1.25x.
+  {
+    constexpr double scale = 1.25;
+    const wlr_box output{0, 0, 1024, 576};
+    const wlr_box fromA{0, 0, 342, 576};
+    const wlr_box toA{-342, 0, 342, 576};
+    const wlr_box fromB{342, 0, 342, 576};
+    const wlr_box toB{0, 0, 342, 576};
+    for (int step = 1; step < 20; ++step) {
+      const double p = step * 0.05;
+      const wlr_fbox a = umbriel::interpolatePresentationBox(fromA, toA, p, p, scale, output, 1280, 720);
+      const wlr_fbox b = umbriel::interpolatePresentationBox(fromB, toB, p, p, scale, output, 1280, 720);
+      CHECK_EQ(std::lround((a.x + a.width - output.x) * scale), std::lround((b.x - output.x) * scale));
+    }
+  }
+  // Pure vertical scroll at 1.5x.
+  {
+    constexpr double scale = 1.5;
+    const wlr_box output{0, 0, 853, 480};
+    const wlr_box fromA{0, 0, 853, 241};
+    const wlr_box toA{0, -241, 853, 241};
+    const wlr_box fromB{0, 241, 853, 241};
+    const wlr_box toB{0, 0, 853, 241};
+    for (int step = 1; step < 20; ++step) {
+      const double p = step * 0.05;
+      const wlr_fbox a = umbriel::interpolatePresentationBox(fromA, toA, p, p, scale, output, 1280, 720);
+      const wlr_fbox b = umbriel::interpolatePresentationBox(fromB, toB, p, p, scale, output, 1280, 720);
+      CHECK_EQ(std::lround((a.y + a.height - output.y) * scale), std::lround((b.y - output.y) * scale));
+    }
+  }
+}
+
+UMBRIEL_TEST(presentationMixedResizeAndMoveKeepsTouchingTilesSealed) {
+  // 3-column mixed resize+move at 1.25x with gap 0: A resizes 361 -> 458 px,
+  // B and C move right. Both A|B and B|C seams must stay sealed.
+  constexpr double scale = 1.25;
+  const wlr_box output{0, 0, 1024, 576};
+  {
+    const wlr_box fromA{0, 0, 361, 576};
+    const wlr_box toA{0, 0, 458, 576};
+    const wlr_box fromB{361, 0, 361, 576};
+    const wlr_box toB{458, 0, 361, 576};
+    const wlr_box fromC{722, 0, 200, 576};
+    const wlr_box toC{819, 0, 200, 576};
+    for (int step = 1; step < 100; ++step) {
+      const double p = step * 0.01;
+      const wlr_fbox a =
+          umbriel::interpolatePresentationBox(fromA, toA, p, p, scale, output, 1280, 720, nullptr, false, true);
+      const wlr_fbox b =
+          umbriel::interpolatePresentationBox(fromB, toB, p, p, scale, output, 1280, 720, nullptr, false, true);
+      const wlr_fbox c =
+          umbriel::interpolatePresentationBox(fromC, toC, p, p, scale, output, 1280, 720, nullptr, false, true);
+      CHECK_EQ(std::lround((a.x + a.width - output.x) * scale), std::lround((b.x - output.x) * scale));
+      CHECK_EQ(std::lround((b.x + b.width - output.x) * scale), std::lround((c.x - output.x) * scale));
+    }
+  }
+  // Stationary tile to the left of a resizing tile must also keep its shared edge sealed.
+  {
+    const wlr_box fromB{361, 0, 361, 576};
+    const wlr_box toB{361, 0, 361, 576};
+    const wlr_box fromA{722, 0, 200, 576};
+    const wlr_box toA{722, 0, 302, 576};
+    for (int step = 1; step < 20; ++step) {
+      const double p = step * 0.05;
+      const wlr_fbox b =
+          umbriel::interpolatePresentationBox(fromB, toB, p, p, scale, output, 1280, 720, nullptr, false, true);
+      const wlr_fbox a =
+          umbriel::interpolatePresentationBox(fromA, toA, p, p, scale, output, 1280, 720, nullptr, false, true);
+      CHECK_EQ(std::lround((b.x + b.width - output.x) * scale), std::lround((a.x - output.x) * scale));
+    }
+  }
+}
+
 UMBRIEL_TEST(establishedColumnsStaySeparateDuringInsertionReflow) {
   const std::vector<MotionBox> peers{
       {{0, 0, 600, 800}, kColumnA},

@@ -1023,8 +1023,7 @@ namespace umbriel {
             layout = entry->second.get();
           }
         }
-        const wlr_box box = view.layoutFullscreen() ? workspace->fullscreenTargetBox(&view, layout)
-                                                    : workspace->presentedTiledBox(&view, layout);
+        const wlr_box box = workspace->scrolledTargetBox(&view, layout);
         entry["x"] = box.x;
         entry["y"] = box.y;
       } else if (

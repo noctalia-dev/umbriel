@@ -182,12 +182,15 @@ namespace umbriel {
     }
   }
 
-  bool ViewDecoration::setShadowFractionalTransform(double x, double y, double scaleX, double scaleY) {
-    return m_shadowContainer == nullptr
-        || wlr_scene_node_set_fractional_transform(
-               &m_shadowContainer->node, m_shadowPooled ? x : 0.0, m_shadowPooled ? y : 0.0,
-               m_shadowPooled ? scaleX : 1.0, m_shadowPooled ? scaleY : 1.0
-        );
+  bool ViewDecoration::setShadowFractionalTransform(double x, double y, double scaleX, double scaleY, bool rigid) {
+    if (m_shadowContainer == nullptr) {
+      return true;
+    }
+    if (!m_shadowPooled) {
+      return wlr_scene_node_set_fractional_transform(&m_shadowContainer->node, 0.0, 0.0, 1.0, 1.0);
+    }
+    return rigid ? wlr_scene_node_set_fractional_translation(&m_shadowContainer->node, x, y)
+                 : wlr_scene_node_set_fractional_transform(&m_shadowContainer->node, x, y, scaleX, scaleY);
   }
 
   void ViewDecoration::updateShadow(

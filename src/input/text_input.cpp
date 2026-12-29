@@ -3,9 +3,12 @@
 #include "input/input_capture.h"
 #include "input/seat.h"
 #include "layer/layer_surface.h"
+#include "scene/presentation_coords.h"
 #include "server/keyboards.h"
 #include "server/server.h"
 #include "wlr.h"
+
+#include <cmath>
 
 namespace umbriel {
 
@@ -399,22 +402,22 @@ namespace umbriel {
     if (wlr_xdg_surface* xdg = root != nullptr ? wlr_xdg_surface_try_from_wlr_surface(root) : nullptr;
         xdg != nullptr && xdg->data != nullptr) {
       auto* tree = static_cast<wlr_scene_tree*>(xdg->data);
-      int lx = 0;
-      int ly = 0;
-      wlr_scene_node_coords(&tree->node, &lx, &ly);
-      cursorRect.x += lx - xdg->geometry.x;
-      cursorRect.y += ly - xdg->geometry.y;
+      double lx = 0;
+      double ly = 0;
+      sceneNodePresentationCoords(&tree->node, &lx, &ly);
+      cursorRect.x += static_cast<int>(std::lround(lx)) - xdg->geometry.x;
+      cursorRect.y += static_cast<int>(std::lround(ly)) - xdg->geometry.y;
     } else if (
         wlr_layer_surface_v1* layerSurface =
             root != nullptr ? wlr_layer_surface_v1_try_from_wlr_surface(root) : nullptr;
         layerSurface != nullptr && layerSurface->data != nullptr
     ) {
       auto* layer = static_cast<LayerSurface*>(layerSurface->data);
-      int lx = 0;
-      int ly = 0;
-      wlr_scene_node_coords(&layer->scene()->tree->node, &lx, &ly);
-      cursorRect.x += lx;
-      cursorRect.y += ly;
+      double lx = 0;
+      double ly = 0;
+      sceneNodePresentationCoords(&layer->scene()->tree->node, &lx, &ly);
+      cursorRect.x += static_cast<int>(std::lround(lx));
+      cursorRect.y += static_cast<int>(std::lround(ly));
     } else {
       return;
     }

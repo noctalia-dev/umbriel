@@ -11,6 +11,8 @@ struct scene_presentation {
   double x, y, scale_x, scale_y;
   // Ancestor clips still transform when a child's correction cancels their map.
   bool active;
+  // True only when every active transform in the chain is a rigid translation.
+  bool rigid;
 };
 
 struct scene_presentation scene_presentation_transform(struct wlr_scene_node* node);
@@ -22,6 +24,7 @@ struct wlr_box presentation_bounds(const struct wlr_fbox* box, bool outward);
 void scene_presentation_region(struct wlr_scene_node* node, pixman_region32_t* region, bool outward);
 
 void scene_presentation_bounds(struct wlr_scene_node* node, struct wlr_box* box);
+void scene_presentation_exact_bounds(struct wlr_scene_node* node, struct wlr_box* box);
 
 void scale_independent_box(struct wlr_box* box, const struct render_data* data);
 

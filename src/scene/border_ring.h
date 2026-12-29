@@ -30,8 +30,9 @@ namespace umbriel {
   }
 
   // `padding` is transparent space around the ring that a border effect may paint into.
-  BorderRing
-  makeBorderRing(int contentWidth, int contentHeight, int outerRadius, int innerWidth, int outerWidth, int padding = 0);
+  BorderRing makeBorderRing(
+      int contentWidth, int contentHeight, int outerRadius, float innerWidth, float outerWidth, int padding = 0
+  );
 
   // `radius` on every corner but those along an edge the chrome reaches past.
   fx_corner_radii seamCorners(int radius, const FrameExtension& extension);
@@ -41,8 +42,8 @@ namespace umbriel {
 
   // The ring around content at the origin and the chrome it shares its border with.
   BorderRing makeFrameRing(
-      int contentWidth, int contentHeight, const ChromeFrame& frame, int outerRadius, int innerWidth, int outerWidth,
-      int padding
+      int contentWidth, int contentHeight, const ChromeFrame& frame, int outerRadius, float innerWidth,
+      float outerWidth, int padding
   );
 
   // The rounded frame around a view's content and chrome, `outset` pixels into its border, for a node at `x`, `y`.

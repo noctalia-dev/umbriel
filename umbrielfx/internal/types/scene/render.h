@@ -52,6 +52,8 @@ struct render_data {
 
 void transform_output_box(struct wlr_box* box, const struct render_data* data);
 
+void scale_output_box(struct wlr_box* box, const struct render_data* data);
+
 struct render_list_entry {
   struct wlr_scene_node* node;
   bool highlight_transparent_region;
