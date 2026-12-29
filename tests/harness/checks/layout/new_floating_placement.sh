@@ -23,6 +23,10 @@ default_scrolling_extent = 0.5
 match.title = "^float-"
 default_floating = true
 
+[[window_rule]]
+match.title = "^float-cursor-resized$"
+default_floating_size_px = { width = 300, height = 200 }
+
 [[workspace]]
 index = 2
 layout.mode = "dwindle"
@@ -81,18 +85,28 @@ workspace 2
 "$UMBRIEL_POINTER_CLIENT" 1280 720 move 200 180 > /dev/null
 mkfifo "$UMBRIEL_RUNTIME_DIR/remap"
 exec {control_fd}<>"$UMBRIEL_RUNTIME_DIR/remap"
-REMAP_ON_STDIN=1 "$UMBRIEL_UNMAP_CLIENT" float-cursor 240 160 <&"$control_fd" > "$UMBRIEL_RUNTIME_DIR/cursor.log" 2>&1 &
+REMAP_ON_STDIN=1 TITLE_AFTER_MAP=float-cursor-resized RESIZE_FILL_COLOR=0xFF0000FF "$UMBRIEL_UNMAP_CLIENT" float-cursor 240 160 <&"$control_fd" > "$UMBRIEL_RUNTIME_DIR/cursor.log" 2>&1 &
 await_window float-cursor
 "$UMBRIEL" settle > /dev/null
 assert_window float-cursor '.floating and .x == 80 and .y == 100 and .w == 240 and .h == 160'
 
-msg window-close "$(window_by_title float-cursor | jq -r .id)"
-await_window_closed float-cursor
+# A late default_floating_size rule resizes a remembered float in place instead of recentering it.
+printf t >&"$control_fd"
+await_window float-cursor-resized
+for _ in $(seq 100); do
+  window_by_title float-cursor-resized | jq -e '.w == 300 and .h == 200' > /dev/null && break
+  sleep 0.025
+done
+"$UMBRIEL" settle > /dev/null
+assert_window float-cursor-resized '.floating and .x == 80 and .y == 100 and .w == 300 and .h == 200'
+
+msg window-close "$(window_by_title float-cursor-resized | jq -r .id)"
+await_window_closed float-cursor-resized
 "$UMBRIEL_POINTER_CLIENT" 1280 720 move 900 450 > /dev/null
 printf r >&"$control_fd"
 await_window float-cursor
 "$UMBRIEL" settle > /dev/null
-assert_window float-cursor '.x == 780 and .y == 370'
+assert_window float-cursor '.x == 750 and .y == 350 and .w == 300 and .h == 200'
 
 "$UMBRIEL_POINTER_CLIENT" 1280 720 move 5 5 > /dev/null
 spawn float-edge
@@ -102,7 +116,7 @@ workspace 3
 spawn float-center
 spawn float-center-next
 assert_window float-center '.floating and .x == 520 and .y == 280'
-assert_window float-center-next '.floating and .x > 520 and .y > 280 and .x + .w <= 1280 and .y + .h <= 720 and .w == 240 and .h == 160'
+assert_window float-center-next '.floating and .x == 520 and .y == 280 and .w == 240 and .h == 160'
 
 workspace 4
 # Stacking floats an unruled client. Bound every random origin without assuming a particular sample.

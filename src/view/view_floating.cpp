@@ -424,7 +424,6 @@ namespace umbriel {
       policy.reset();
     }
     NewFloatingPlacement placement = policy.value_or(NewFloatingPlacement::Center);
-    const bool useFramePlacement = stacking || policy.has_value();
     const auto restored = placement == NewFloatingPlacement::Random || placement == NewFloatingPlacement::Remaining
         ? m_floating.restoredOrigin(usable)
         : std::nullopt;
@@ -435,6 +434,7 @@ namespace umbriel {
         placement = NewFloatingPlacement::Center;
       }
     }
+    const bool useFramePlacement = stacking || placement != NewFloatingPlacement::Center;
     const int border = borderInset();
     const int bar = titleBarHeight();
     // The normal margin includes the configured border. Place complete frames using only the gap.
