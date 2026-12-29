@@ -1077,6 +1077,7 @@ core_sources = files(
   'src/lock/greeter_process.cpp',
   'src/lock/locked_hint.cpp',
   'src/lock/session_lock.cpp',
+  'src/overview/drag_navigation.cpp',
   'src/overview/overview.cpp',
   'src/overview/search.cpp',
   'src/overview/app_icons.cpp',
