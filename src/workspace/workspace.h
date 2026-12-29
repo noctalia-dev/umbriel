@@ -118,6 +118,8 @@ namespace umbriel {
     size_t index() const { return m_index; }
     bool active() const { return m_active; }
     bool scratchpad() const { return m_scratchpad; }
+    bool captureBlocked() const;
+    void rememberCaptureContext();
     const std::shared_ptr<const DisplacedWorkspace>& displacedWorkspace() const { return m_displacedWorkspace; }
     std::shared_ptr<WorkspaceLaunchAnchor> reserveForLaunch() const { return m_launchAnchor; }
     bool launchReserved() const { return m_launchAnchor.use_count() > 1; }
@@ -474,6 +476,9 @@ namespace umbriel {
     std::string m_id;
     std::string m_name;
     size_t m_index = 0;
+    // Keep positional privacy tied to the last output while this workspace is detached.
+    std::optional<OwnedOutputIdentity> m_captureOutput;
+    size_t m_captureIndex = 0;
     bool m_named = false;
     WorkspaceOrigin m_origin = WorkspaceOrigin::Anonymous;
     bool m_persistent = false;
@@ -601,6 +606,9 @@ namespace umbriel {
     void activate(Workspace* workspace, bool animate = true);
     void select(Workspace* workspace);
     void deactivate(Workspace* workspace);
+    // Ending a browse makes `previous` the workspace it began on, or leaves it as it was when that one is active again.
+    void beginBrowse();
+    void endBrowse();
     // Dynamic groups reuse their highest empty anonymous workspace before appending. Static groups reject protocol
     // create requests because their configured inventory is exact.
     Workspace* createWorkspace(const char* name);
@@ -708,6 +716,12 @@ namespace umbriel {
     wlr_ext_workspace_group_handle_v1* m_handle = nullptr;
     Workspace* m_active = nullptr;
     Workspace* m_previous = nullptr;
+    // Ids, because browsing can prune either workspace.
+    struct BrowseStart {
+      std::string active;
+      std::string previous;
+    };
+    BrowseStart m_browseStart;
     bool m_dynamic = false;
     bool m_global = false;
     WorkspaceAxis m_workspaceAxis = WorkspaceAxis::Vertical;

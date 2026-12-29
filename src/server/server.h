@@ -6,12 +6,16 @@
 #include "core/dirty.h"
 #include "input/pending_releases.h"
 #include "input/shortcuts_inhibit.h"
+#include "lock/greeter_process.h"
 #include "output/connector_hdr_state.h"
 #include "output/enable_overrides.h"
+#include "output/greeter_layout.h"
+#include "output/session_handoff.h"
 #include "scene/border_rect.h"
 #include "scene/effect_registry.h"
 #include "scene/effect_selection.h"
 #include "scene/surface_shadow.h"
+#include "server/display_gpu_allocators.h"
 #include "server/focus.h"
 #include "server/permissions.h"
 #include "server/scene_roots.h"
@@ -22,6 +26,7 @@
 #include <chrono>
 #include <cstdint>
 #include <expected>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -108,7 +113,6 @@ namespace umbriel {
   inline constexpr double kRedrawWaitMs = 150.0;
   // Longest a held close snapshot stays: a safety net well past kRedrawWaitMs, released by the switch before then.
   inline constexpr double kMaxCloseHoldMs = 1000.0;
-  inline constexpr std::string_view kLaunchTokenEnvironment = "UMBRIEL_LAUNCH_TOKEN";
 
   // The pid of the process owning a surface's Wayland connection, or -1 when the surface has no client or the kernel
   // cannot represent that pid in the compositor's pid namespace.
@@ -174,10 +178,12 @@ namespace umbriel {
     Server& operator=(const Server&) = delete;
 
     bool start(const char* startupCmd = nullptr);
+    bool startGreeter(const char* executable);
     void run();
     void stop();
     void requestSessionExit();
     bool stopping() const { return m_stopping; }
+    bool loginSession() const { return m_loginSession; }
 
     wl_display* display() const { return m_display; }
     wlr_compositor* compositor() const { return m_compositor; }
@@ -191,6 +197,9 @@ namespace umbriel {
     wlr_session* session() const { return m_session; }
     wlr_renderer* renderer() const { return m_renderer; }
     wlr_allocator* allocator() const { return m_allocator; }
+    // Allocator for every output of a secondary GPU's backend, freed with that backend.
+    // See createDisplayGpuAllocator for how it routes allocations.
+    wlr_allocator* displayGpuAllocator(wlr_backend* outputBackend);
     wlr_scene* scene() const { return m_scene; }
     ContentType surfaceContentType(wlr_surface* surface) const;
     // The security-context metadata for a restricted client, or null for a
@@ -281,6 +290,11 @@ namespace umbriel {
     [[nodiscard]] HintRect& insertHint();
     void hideInsertHint();
     uint64_t uptimeMs() const;
+    enum class LockState : uint8_t { Unlocked, Pending, Locked };
+    uint64_t lockCycle() const { return m_lockCycle; }
+    LockState lockState() const { return m_lockState; }
+    const char* lockHintOwner() const;
+    [[nodiscard]] bool requestSessionLock(std::string* error);
     SessionLock* sessionLock() const { return m_sessionLock.get(); }
     ConnectorHdrState& connectorHdrState() { return m_connectorHdrState; }
     bool sessionLocked() const { return m_sessionLocked; }
@@ -328,13 +342,7 @@ namespace umbriel {
     // Rebuilds stale server-wide chrome: what markDirty recorded plus the chrome bits an output recorded for itself.
     // Runs after the output's own layer and layout work, since the chrome sits over the result.
     void flushChrome(Dirty fromOutput);
-    bool takeScreenshot(const Keybind& bind, std::string* error) { return m_screenshots.capture(*this, bind, error); }
-    bool selectingRegion() const { return m_screenshots.selecting(); }
-    void regionKey(uint32_t key, uint32_t modifiers) { m_screenshots.key(key, modifiers); }
-    void regionSpaceReleased() { m_screenshots.spaceReleased(); }
-    void regionButton(uint32_t button, bool pressed) { m_screenshots.button(button, pressed); }
-    void regionAxis(double delta) { m_screenshots.axis(delta); }
-    const char* regionMotion() { return m_screenshots.motion(); }
+    Screenshots& screenshots() { return m_screenshots; }
     void spawn(
         const char* command, const char* description = nullptr, bool withActivationToken = false, bool floating = false,
         std::string_view scratchpad = {}, int stdinFd = -1
@@ -348,6 +356,9 @@ namespace umbriel {
     // Re-derive every toplevel's suspended state once the current dispatch settles, so a transition that hides and
     // shows a window within one dispatch never reaches the client.
     void scheduleSuspensionSync();
+    // Start the background frame tick after a change that can leave a window waiting on it. It stops by itself once no
+    // window does.
+    void armBackgroundFrameTimer();
     // True while `view`'s client must keep drawing although its frame is hidden: an overview card or a toplevel capture
     // draws its content off the shared scene, or a `background_render` rule asks for it.
     bool viewRenderedOffscreen(const View& view) const;
@@ -368,22 +379,7 @@ namespace umbriel {
     // Same pacing for the output list.
     void scheduleIpcOutputsEvent();
 
-    // Focus lives in FocusManager; these forward so call sites that already
-    // hold a Server do not need a second reference.
-    void focusView(View* view, FocusReason reason = FocusReason::Startup) { m_focus.focusView(view, reason); }
-    void xwaylandHintsChanged(View* view) { m_focus.xwaylandHintsChanged(view); }
-    void notePointerHover(View* view, bool entered = false) { m_focus.notePointerHover(view, entered); }
-    void restoreActivatedViewKeyboardFocus() { m_focus.restoreActivatedViewKeyboardFocus(); }
-    void noteSeatHandoffToLayer(View* from) { m_focus.noteSeatHandoffToLayer(from); }
-    View* viewAt(double lx, double ly, wlr_surface** surface, double* sx, double* sy, LayerSurface** layer = nullptr) {
-      return m_focus.viewAt(lx, ly, surface, sx, sy, layer);
-    }
-    View* viewAt(const SceneHit& hit, wlr_surface** surface, double* sx, double* sy, LayerSurface** layer = nullptr) {
-      return m_focus.viewAt(hit, surface, sx, sy, layer);
-    }
-    std::optional<SsdFrameHit> ssdFrameAt(double lx, double ly) const { return m_focus.ssdFrameAt(lx, ly); }
-    std::optional<SsdFrameHit> ssdFrameAt(const SceneHit& hit) const { return m_focus.ssdFrameAt(hit); }
-    SceneHit sceneHitAt(double lx, double ly) const { return m_focus.sceneHitAt(lx, ly); }
+    FocusManager& focus() { return m_focus; }
     std::optional<Keybind> handleKeybind(uint32_t keysym, uint32_t rawKeysym, uint32_t modifiers);
     // Match the selected trigger phase without dispatching, respecting lock and keyboard inhibition permissions.
     const Keybind* matchKeybind(uint32_t keysym, uint32_t rawKeysym, uint32_t modifiers, bool onRelease = false) const;
@@ -453,6 +449,10 @@ namespace umbriel {
     void recordFocusedWorkspace(Workspace* workspace);
     // Records the focused output's active workspace, which focus can reach without a workspace switch.
     void syncFocusedWorkspace();
+    // Browsing in the overview counts as one switch, from the workspace it began on to `landed`: the workspaces passed
+    // through in between leave the history.
+    void beginWorkspaceBrowse();
+    void endWorkspaceBrowse(Workspace* landed);
     void onWorkspaceDestroyed(Workspace* workspace);
     // Pure lookup of a live named workspace across enabled outputs (and unattached workspaces).
     [[nodiscard]] std::expected<Workspace*, std::string> resolveNamedWorkspace(
@@ -481,6 +481,7 @@ namespace umbriel {
     void removeLayerSurface(LayerSurface* layerSurface, wlr_output* output);
     void removeSessionLock(SessionLock* lock);
     void activateSessionLock(SessionLock* lock);
+    void confirmSessionLock() { setLockState(LockState::Locked); }
     void unlockSession();
     void updateLockBlank();
     // Continuations such as releases and repeats still reset the idle timer, but only a new press or motion may wake
@@ -490,19 +491,12 @@ namespace umbriel {
     // Input wake applies only when every configured output is powered off. A named DPMS action therefore remains in
     // effect while another configured output is still awake.
     void wakeDpmsOutputs();
-    void refocus() { m_focus.refocus(); }
-    void refocus(Output* preferred) { m_focus.refocus(preferred); }
-    void refocusExplicit(Output* preferred) { m_focus.refocusExplicit(preferred); }
-    void refreshLayerFocus(Output* output) { m_focus.refreshLayerFocus(output); }
     void reconcileDynamicWorkspaces();
-    void clearKeyboardFocus() { m_focus.clearKeyboardFocus(); }
-    void deactivateViews(View* except = nullptr) { m_focus.deactivateViews(except); }
-    LayerSurface* exclusiveKeyboardLayer() const { return m_focus.exclusiveKeyboardLayer(); }
     // Lets a caller other than View's own close animation drive the snapshot with its own duration/curve/style.
     struct CloseSnapshotOverrides {
       int durationMs = 0;
       AnimationCurve curve{.easing = Easing::EaseOutCubic};
-      std::string style = "fade";
+      WindowAnimationStyle style = WindowAnimationStyle::Fade;
       double scale = 0.8;
       AnimationEvent event = AnimationEvent::WindowsOut;
       // Show the captured frame unchanged, without any lifecycle, until releaseCloseSnapshot or kMaxCloseHoldMs.
@@ -537,6 +531,9 @@ namespace umbriel {
     void releaseCloseSnapshot(CloseSnapshotId id);
 
   private:
+    bool startBackend();
+    void finishGreeterLayout();
+    bool applyGreeterLayout(const GreeterLayout& layout);
     void inputCaptureStateChanged(bool active);
     void updateBackdrop();
     static void onSessionActive(wl_listener* listener, void* data);
@@ -596,11 +593,11 @@ namespace umbriel {
       wl_listener destroy{};
     };
     static void destroyPendingVirtualKeyboard(PendingVirtualKeyboard* pending);
+    void setLockState(LockState state);
     void beginSessionLock(wlr_session_lock_v1* lock);
     void recreateRenderer();
     bool applyConfig(const ConfigEffects& effects, bool preview = false);
     void showConfigDiagnostics();
-    void clearNormalFocus() { m_focus.clearNormalFocus(); }
     void setLockBlankEnabled(bool enabled);
     void handleWorkspaceCommit(void* data);
     Workspace* workspaceFromHandle(wlr_ext_workspace_handle_v1* handle) const;
@@ -640,10 +637,12 @@ namespace umbriel {
     std::unique_ptr<BackendManager> m_backendManager;
     std::unique_ptr<DrmLeaseManager> m_drmLeaseManager;
     wlr_backend* m_backend = nullptr;
+    SessionHandoff m_handoff;
     wlr_session* m_session = nullptr;
     wl_listener m_sessionActive{};
     wlr_renderer* m_renderer = nullptr;
     wlr_allocator* m_allocator = nullptr;
+    DisplayGpuAllocators m_displayGpuAllocators;
     wlr_compositor* m_compositor = nullptr;
     wlr_output_layout* m_outputLayout = nullptr;
     wlr_scene* m_scene = nullptr;
@@ -680,6 +679,12 @@ namespace umbriel {
     std::vector<std::unique_ptr<Workspace>> m_unattachedWorkspaces;
     Workspace* m_currentFocusedWorkspace = nullptr;
     Workspace* m_lastFocusedWorkspace = nullptr;
+    // The focused workspace history when overview browsing began; empty outside it.
+    struct WorkspaceBrowse {
+      Workspace* current = nullptr;
+      Workspace* last = nullptr;
+    };
+    std::optional<WorkspaceBrowse> m_workspaceBrowse;
     wlr_pointer_constraints_v1* m_pointerConstraints = nullptr;
     wlr_relative_pointer_manager_v1* m_relativePointerManager = nullptr;
     wlr_pointer_gestures_v1* m_pointerGestures = nullptr;
@@ -699,6 +704,10 @@ namespace umbriel {
     std::unique_ptr<SceneRoots> m_sceneRoots;
     wlr_scene_rect* m_lockBlank = nullptr;
     wlr_scene_rect* m_backdrop = nullptr;
+    GreeterProcess m_greeter;
+    uint64_t m_lockCycle = 0;
+    LockState m_lockState = LockState::Unlocked;
+    // Input and scene isolation starts before the presentation barrier confirms the lock.
     bool m_sessionLocked = false;
     // Name of the output that held keyboard focus when the session locked, so
     // unlocking restores focus there instead of wherever the cursor rests.
@@ -727,8 +736,8 @@ namespace umbriel {
       CloseSnapshot(
           Server& server, CloseSnapshotId id, Output* output, wlr_scene_tree* tree, wlr_scene_tree* content,
           std::vector<BorderSnapshot> borders, const wlr_box& box, int durationMs, const AnimationCurve& curve,
-          std::string_view style, double scale, AnimationEvent event, ShadowSnapshot shadow, const ChromeFrame& frame,
-          bool held
+          WindowAnimationStyle style, double scale, AnimationEvent event, ShadowSnapshot shadow,
+          const ChromeFrame& frame, bool held
       );
       ~CloseSnapshot() override;
 
@@ -852,6 +861,9 @@ namespace umbriel {
 
     bool m_nested = false;
     bool m_stopping = false;
+    bool m_loginSession = false;
+    std::optional<GreeterLayout> m_greeterLayout;
+    wl_event_source* m_greeterLayoutIdle = nullptr;
     bool m_applicationScopesRequired = false;
     bool m_sessionShutdownAvailable = false;
     bool m_sessionExitRequested = false;
@@ -861,6 +873,7 @@ namespace umbriel {
     std::string m_systemdRunExecutable;
     std::string m_systemctlExecutable;
     std::string m_dinitControlCommand;
+    std::function<bool()> m_clearActivationEnvironment;
     std::string m_applicationScopePartOfProperty;
     std::string m_applicationScopeBindsToProperty;
     std::string m_applicationScopeAfterProperty;
@@ -874,6 +887,7 @@ namespace umbriel {
     std::unique_ptr<GlobalShortcuts> m_globalShortcuts;
     uint32_t m_inputCaptureCapabilities = 0;
     wl_event_source* m_backgroundFrameTimer = nullptr;
+    bool m_backgroundFrameTimerArmed = false;
     // Paces hidden `background_render` windows at their output's refresh rate; disarmed while none is hidden.
     wl_event_source* m_backgroundRenderTimer = nullptr;
     // One-shot refresh when dynamic startup rules expire.

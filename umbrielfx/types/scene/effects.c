@@ -1,6 +1,7 @@
 #include "types/scene/effects.h"
 
 #include "render/fx_renderer/fx_renderer.h"
+#include "types/scene/clip.h"
 #include "types/scene/output_effects.h"
 #include "types/scene/render.h"
 #include "types/scene/update.h"
@@ -116,7 +117,7 @@ static bool node_within(struct wlr_scene_node* node, const struct wlr_scene_node
 
 void scene_effects_note_update(struct wlr_scene_node* changed) {
   struct scene_effects* effects = scene_effects_get(scene_node_get_root(changed), false);
-  if (effects == NULL || effects->persistent == 0) {
+  if (effects == NULL || (effects->persistent == 0 && effects->bounded == 0)) {
     return;
   }
   // A subtree update changes what the program captures; an ancestor update
@@ -125,6 +126,13 @@ void scene_effects_note_update(struct wlr_scene_node* changed) {
   wl_list_for_each(animation, &effects->animations, link) {
     if (animation->persistent && (node_within(changed, animation->node) || node_within(animation->node, changed))) {
       animation->content_serial = ++effects->content_clock;
+    }
+  }
+  struct wlr_scene* scene = effects->scene;
+  struct animation_shadow* shadow;
+  wl_list_for_each(shadow, &scene->cast_shadows, link) {
+    if (shadow->source != NULL && (node_within(changed, shadow->source) || node_within(shadow->source, changed))) {
+      shadow->source_serial = ++scene->cast_shadow_clock;
     }
   }
 }
@@ -177,6 +185,7 @@ static void animation_shadow_destroy(struct wlr_addon* addon) {
   if (shadow->source != NULL) {
     wl_list_remove(&shadow->source_destroy.link);
   }
+  wl_list_remove(&shadow->link);
   wlr_addon_finish(addon);
   free(shadow);
 }
@@ -229,6 +238,9 @@ void wlr_scene_shadow_set_animation_source(
   shadow->source_destroy.notify = animation_shadow_source_destroy;
   wl_signal_add(&source->events.destroy, &shadow->source_destroy);
   wlr_addon_init(&shadow->addon, &node->node.addons, &animation_shadow_impl, &animation_shadow_impl);
+  struct wlr_scene* scene = scene_node_get_root(&node->node);
+  shadow->source_serial = ++scene->cast_shadow_clock;
+  wl_list_insert(&scene->cast_shadows, &shadow->link);
 }
 
 static void scene_light_destroy(struct wlr_addon* addon) {
@@ -547,7 +559,13 @@ static void scene_effect_damage(struct wlr_scene_node* node, int min_expand) {
   }
   pixman_region32_t bounds;
   pixman_region32_init(&bounds);
-  scene_node_bounds(node, x, y, &bounds);
+  // A layer's backdrop uniforms can change with each card move. Damage only the working clip;
+  // updating that clip already damages the previous coverage.
+  if (node->type != WLR_SCENE_NODE_BLUR
+      || wlr_scene_blur_get_region(wlr_scene_blur_from_node(node)) == NULL
+      || !scene_node_local_clip(node, x, y, &bounds)) {
+    scene_node_bounds(node, x, y, &bounds);
+  }
   const int expand = scene_node_effect_expand(node);
   const int margin = expand > min_expand ? expand : min_expand;
   if (margin > 0) {
@@ -652,6 +670,17 @@ bool wlr_scene_node_set_animation_isolation(struct wlr_scene_node* node, unsigne
   return true;
 }
 
+// A changed program can switch a shadow between cast and regular, which differ over the whole shadow.
+static void scene_damage_shadows_of(struct wlr_scene_node* node) {
+  struct wlr_scene* scene = scene_node_get_root(node);
+  struct animation_shadow* shadow;
+  wl_list_for_each(shadow, &scene->cast_shadows, link) {
+    if (shadow->source != NULL && node_within(node, shadow->source)) {
+      scene_damage_outputs(scene, &shadow->shadow->node.visible);
+    }
+  }
+}
+
 void wlr_scene_node_set_animation(
     struct wlr_scene_node* node, unsigned slot, struct fx_effect_shader* shader,
     const struct fx_animation_parameters* parameters
@@ -714,6 +743,9 @@ void wlr_scene_node_set_animation(
   // Transient slots update the scene root below. Preserve the changed subtree
   // identity for callers tracking only a background layer.
   scene_node_note_update(node);
+  if (previous != shader) {
+    scene_damage_shadows_of(node);
+  }
   if (previous != shader || restarted) {
     fx_animation_history_reset(&animation->histories[slot]);
     if (slot == FX_SLOT_WINDOWS_OUT) {
@@ -777,6 +809,7 @@ void wlr_scene_node_clear_animations(struct wlr_scene_node* node) {
     const bool transient = animation->transient;
     if (!transient) {
       scene_effect_damage(node, 0);
+      scene_damage_shadows_of(node);
     }
     scene_animation_destroy(&animation->addon);
     if (transient) {

@@ -22,9 +22,12 @@ readonly LOG="$UMBRIEL_RUNTIME_DIR/screenshot.log"
 "$UMBRIEL_LAYER_CLIENT" HEADLESS-2 0 overlay-layer > "$MARKER" 2>&1 &
 await_lines "$MARKER" ready 1
 "$UMBRIEL" settle > /dev/null
+# The batch can finish during a press. The display picker waits for a new click.
+pointer_hold 1184 600 move 40 20 press 272 -- release 272
 "$UMBRIEL_SCREENSHOT_CLIENT" > "$LOG" &
 client=$!
 await_lines "$LOG" 'request 3' 1
+pointer_release
 "$UMBRIEL_POINTER_CLIENT" 1184 600 move 830 40 press 272 release 272
 await_lines "$LOG" 'request 4' 1
 "$UMBRIEL_POINTER_CLIENT" 1184 600 move 0 0 move 799 599 move 830 40 notch -1 tap 106

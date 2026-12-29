@@ -8,6 +8,7 @@
 #include "core/log.h"
 #include "core/process.h"
 #include "core/scheduling.h"
+#include "lock/greeter_process.h"
 #include "scene/cheatsheet_rows.h"
 #include "server/ipc.h"
 #include "server/ipc_commands.h"
@@ -136,12 +137,16 @@ namespace {
 
     std::println(stream, "umbriel {}: a wayland compositor\n", umbriel::build_info::version());
     std::println(stream, "Usage: umbriel [-s <command>] [-c <config>] [--overrides <file>]   run the compositor");
+    std::println(
+        stream, "       umbriel --greeter <absolute-path>                          host a private Pollen login"
+    );
     std::println(stream, "       umbriel <command> [args...]                                 run a command");
 
     heading("Compositor options");
     row("-s <command>", "spawn <command> once the compositor starts");
     row("-c <config>", "use <config> instead of the default config path");
     row("--overrides <file>", "layer a sparse override TOML file after the config and its includes");
+    row("--greeter <absolute-path>", "run only the login greeter on a private Wayland connection");
 
     heading("Control the running compositor");
     row("msg <action> [args...]", "send an action to the compositor");
@@ -188,6 +193,23 @@ namespace {
     );
   }
 
+  void printScreenshotOptions() {
+    using Spec = umbriel::ScreenshotOptionSpec;
+    const auto print = [](std::string_view name, std::string_view summary) {
+      std::println("    {:<36}  {}", name, summary);
+    };
+    std::println("  Options (* needs a shell that handles screenshots):");
+    print(umbriel::kScreenshotPickWord, "Click the output to capture (screenshot-output only)");
+    print(std::format("{} <command>", umbriel::kScreenshotPipeWord), "Send the PNG to a command instead");
+    for (const Spec& spec : umbriel::screenshotOptionSpecs()) {
+      print(
+          spec.kind == Spec::Kind::Switch ? std::format("--[no-]{}", spec.name)
+                                          : std::format("--{} {}", spec.name, spec.value),
+          std::format("{}{}", spec.summary, spec.scope == Spec::Scope::Shell ? " *" : "")
+      );
+    }
+  }
+
   // `umbriel msg --help`: every action with its arguments, grouped as the cheatsheet groups them.
   void printActionHelp() {
     std::println("Usage: umbriel msg <action> [args...]");
@@ -204,10 +226,7 @@ namespace {
         if (umbriel::groupForAction(actionSpec.action) != group) {
           continue;
         }
-        names.emplace_back(
-            actionSpec.param.empty() ? std::string(actionSpec.name)
-                                     : std::format("{} {}", actionSpec.name, actionSpec.param)
-        );
+        names.push_back(actionSpec.usage());
         summaries.push_back(actionSpec.summary);
       }
       if (names.empty()) {
@@ -223,6 +242,9 @@ namespace {
       std::println("{}", umbriel::groupTitle(group));
       for (size_t i = 0; i < names.size(); ++i) {
         std::println("  {:<{}}  {}", names[i], width, summaries[i]);
+      }
+      if (group == umbriel::groupForAction(umbriel::KeybindAction::ScreenshotAll)) {
+        printScreenshotOptions();
       }
     }
     std::println("");
@@ -670,8 +692,20 @@ int main(int argc, char** argv) {
     return EXIT_FAILURE;
   }
 
-  initLogFile();
-  umbriel::setConfigDiagnosticLogging(true);
+  const char* greeter = nullptr;
+  if (argc >= 2 && std::strcmp(argv[1], "--greeter") == 0) {
+    if (argc != 3 || argv[2][0] != '/' || !umbriel::GreeterProcess::hasLoginSocket()) {
+      std::println(
+          stderr, "error: --greeter requires absolute executable and POLLEN_LOGIN_SOCKET paths and no other options"
+      );
+      return EXIT_FAILURE;
+    }
+    greeter = argv[2];
+    redirectGreeterTty();
+  } else {
+    initLogFile();
+    umbriel::setConfigDiagnosticLogging(true);
+  }
   // wlroots debug output is mostly per-frame scan-out and buffer chatter, so it stays opt-in.
   const char* wlrDebug = std::getenv("UMBRIEL_WLR_DEBUG");
   const bool wlrDebugEnabled = wlrDebug != nullptr && std::strcmp(wlrDebug, "1") == 0;
@@ -683,7 +717,7 @@ int main(int argc, char** argv) {
   const char* startupCmd = nullptr;
   const char* configPath = nullptr;
   const char* overridesPath = nullptr;
-  for (int i = 1; i < argc; ++i) {
+  for (int i = 1; greeter == nullptr && i < argc; ++i) {
     if (std::strcmp(argv[i], "-s") == 0 && i + 1 < argc) {
       startupCmd = argv[++i];
     } else if (std::strcmp(argv[i], "-c") == 0 && i + 1 < argc) {
@@ -703,7 +737,10 @@ int main(int argc, char** argv) {
   try {
     kLog.info("starting umbriel version={} commit={}", umbriel::build_info::version(), umbriel::build_info::revision());
     umbriel::setNestedSession(nested);
-    umbriel::loadConfig(configPath, overridesPath);
+    // Config{} has no bindings. Even the fallback keybinds installed by loadConfig are desktop actions.
+    if (greeter == nullptr) {
+      umbriel::loadConfig(configPath, overridesPath);
+    }
     umbriel::Server server;
 
     // SIGINT and SIGTERM are handled on the event loop by the server itself.
@@ -711,7 +748,8 @@ int main(int argc, char** argv) {
     // restores the default before exec.
     umbriel::installChildReaper();
 
-    if (!server.start(startupCmd)) {
+    const bool started = greeter != nullptr ? server.startGreeter(greeter) : server.start(startupCmd);
+    if (!started) {
       kLog.error("failed to start server");
       return EXIT_FAILURE;
     }

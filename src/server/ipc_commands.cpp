@@ -11,6 +11,7 @@
 #include "layer/layer_surface.h"
 #include "output/identity.h"
 #include "output/output.h"
+#include "scene/cheatsheet_rows.h"
 #include "scene/effect_registry.h"
 #include "scene/effect_selection.h"
 #include "server/action_request.h"
@@ -25,6 +26,7 @@
 #include "wlr.h"
 #include "workspace/scratchpad.h"
 #include "workspace/workspace.h"
+#include "xwayland/xwayland.h"
 
 #include <algorithm>
 #include <array>
@@ -147,6 +149,26 @@ namespace umbriel {
       return nlohmann::json{{"err", "unable to save global shortcut revocation; matching live sessions were stopped"}};
     }
     return nlohmann::json{{"ok", true}};
+  }
+
+  nlohmann::json IpcCommands::lockSnapshot(const Server& server) {
+    constexpr std::array kStates{"unlocked", "pending", "locked"};
+    return {
+        {"id", server.lockCycle()},
+        {"state", kStates[static_cast<size_t>(server.lockState())]},
+        {"logind", server.lockHintOwner()}
+    };
+  }
+
+  nlohmann::json IpcCommands::lock(Server& server, IpcArgs args) {
+    if (!args.empty()) {
+      return {{"err", "usage: lock"}};
+    }
+    std::string error;
+    if (!server.requestSessionLock(&error)) {
+      return {{"err", error}};
+    }
+    return {{"ok", lockSnapshot(server)}};
   }
 
   nlohmann::json IpcCommands::globalShortcutsConfigure(Server& server, IpcArgs args) {
@@ -1122,6 +1144,22 @@ namespace umbriel {
     };
   }
 
+  nlohmann::json IpcCommands::xwaylandSettings(Server& server, IpcArgs args) {
+    if (args.size() != 2) {
+      return nlohmann::json{{"err", "usage: xwayland-settings <font> <icon-theme>"}};
+    }
+    if (std::ranges::any_of(args, [](std::string_view value) {
+          return value.size() > 4096 || value.find_first_of("\r\n\0", 0, 3) != std::string_view::npos;
+        })) {
+      return nlohmann::json{{"err", "expected single-line names of at most 4096 bytes"}};
+    }
+    auto* xwayland = server.xwayland();
+    if (!xwayland || !xwayland->setXsettingsAppearance({args[0], args[1]})) {
+      return nlohmann::json{{"err", "Xwayland or its XSETTINGS manager is disabled"}};
+    }
+    return nlohmann::json{{"ok", nullptr}};
+  }
+
   nlohmann::json IpcCommands::workspaceActivate(Server& server, IpcArgs args) {
     if (args.size() != 2 || args[0].empty() || args[1].empty()) {
       return nlohmann::json{{"err", "usage: workspace-activate <id> <output>"}};
@@ -1531,6 +1569,20 @@ namespace umbriel {
     return nlohmann::json{{"ok", {{"names", state->names}, {"current_index", state->currentIndex}}}};
   }
 
+  nlohmann::json IpcCommands::actions() {
+    auto list = nlohmann::json::array();
+    for (const Group group : fixedGroupOrder()) {
+      for (const ActionSpec& spec : actionSpecs()) {
+        if (groupForAction(spec.action) == group) {
+          list.push_back(
+              {{"name", spec.name}, {"arguments", spec.param}, {"summary", spec.summary}, {"group", groupTitle(group)}}
+          );
+        }
+      }
+    }
+    return {{"ok", std::move(list)}};
+  }
+
   nlohmann::json IpcCommands::action(Server& server, const nlohmann::json& request) {
     std::string error;
     const std::optional<Keybind> bind = actionFromRequest(request, error);
@@ -1898,6 +1950,7 @@ namespace umbriel {
   } // namespace
 
   static constexpr IpcCommandSpec kIpcCommands[] = {
+      {"lock", "", "request a session lock", IpcCommandGroup::Control, false, &IpcCommands::lock, nullptr},
       {"global-shortcuts", "", "inspect live and remembered application shortcuts", IpcCommandGroup::Inspect, false,
        &IpcCommands::globalShortcuts, &printGlobalShortcuts},
       {"global-shortcuts-configure", "", "open the application global shortcut editor", IpcCommandGroup::Control, false,
@@ -1911,6 +1964,8 @@ namespace umbriel {
       {"input-capture-revoke", "<id|all>", "forget capture permission and stop sessions using it",
        IpcCommandGroup::Control, true, &IpcCommands::inputCaptureRevoke, nullptr, 2,
        IpcArgCompletion(IpcArgCompletion::Kind::Choice, kRevokeChoices, "every remembered grant")},
+      {"xwayland-settings", "<font> <icon-theme>", "announce a font and icon theme to X11 applications",
+       IpcCommandGroup::Control, true, &IpcCommands::xwaylandSettings, nullptr},
       {"workspace-activate", "<id> <output>", "activate an existing workspace by ID on its output",
        IpcCommandGroup::Control, true, &IpcCommands::workspaceActivate, nullptr},
       {"output-create", "<name> [mode]", "create a virtual output (optional mode, as 1920x1080@60)",

@@ -26,6 +26,15 @@ UMBRIEL_TEST(anIdenticalConfigChangesNothing) {
   CHECK(!change.any());
 }
 
+UMBRIEL_TEST(combinedNativeBlurReloadRefreshesBothSceneAndChrome) {
+  const Config before;
+  Config after = before;
+  after.appearance.blur.includeTitleBar = true;
+  const auto effects = ConfigEffects::between(before, after);
+  CHECK(effects.sceneBlur);
+  CHECK(effects.viewChrome);
+}
+
 UMBRIEL_TEST(aFirstLoadReportsEverything) {
   const ConfigChange change = ConfigChange::everything();
   CHECK(change.any());

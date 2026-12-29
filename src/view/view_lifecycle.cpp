@@ -55,7 +55,7 @@ namespace umbriel {
     View* tiledViewAtLayoutPoint(Workspace& workspace, double lx, double ly) {
       for (const Column& column : workspace.layout().columns()) {
         for (View* candidate : column.views) {
-          if (candidate == nullptr || !candidate->mapped() || !candidate->tiled()) {
+          if (candidate == nullptr || !candidate->mapped() || !candidate->tiled() || hiddenTab(column, candidate)) {
             continue;
           }
           const wlr_box target = workspace.presentedTiledBox(candidate);
@@ -156,6 +156,12 @@ namespace umbriel {
     View* self = wl_container_of(listener, self, m_commit);
     self->applyPendingXdgToplevelIcon();
     self->handleCommit();
+  }
+
+  void View::onConfigure(wl_listener* listener, void* /*data*/) {
+    View* self = wl_container_of(listener, self, m_configure);
+    // A client that draws only on frame callbacks needs one to commit the new state, even while nothing draws it.
+    self->m_server->armBackgroundFrameTimer();
   }
 
   void View::onViewSurfaceCommit(wl_listener* listener, void* /*data*/) {
@@ -315,6 +321,8 @@ namespace umbriel {
     }
     const auto openingFloatingRuleSize = std::exchange(m_openingFloatingRuleSize, std::array<int, 2>{});
     m_mapped = true;
+    // A remap can keep its hidden place, so no visibility change would schedule this.
+    m_server->scheduleSuspensionSync();
     if (m_workspace != nullptr && m_workspace->group() != nullptr) {
       m_workspace->group()->restoreLaunchWorkspace(*m_workspace);
     }
@@ -538,10 +546,10 @@ namespace umbriel {
       if (m_tiled && m_workspace != nullptr) {
         m_workspace->deferFocusChrome();
       }
-      m_server->focusView(this, activateOnMap ? FocusReason::XdgActivation : FocusReason::Startup);
+      m_server->focus().focusView(this, activateOnMap ? FocusReason::XdgActivation : FocusReason::Startup);
       Overview* overview = m_server->overview();
       warpOnMap = config().input.cursor.warpOnOpen && (overview == nullptr || !overview->active());
-    } else if (deferredActivation.has_value()) {
+    } else if (deferredActivation.has_value() || xwaylandWantsAttention()) {
       setUrgent(true);
     }
 
@@ -592,7 +600,8 @@ namespace umbriel {
       const auto& open = animation.windowsIn;
       const bool customShader = effectRegistry().animationEffect(AnimationEvent::WindowsIn) != nullptr;
       m_customFade = animation.enabled && open.enabled && customShader;
-      const bool animates = animation.enabled && open.enabled && (open.style != "none" || customShader);
+      const bool animates =
+          animation.enabled && open.enabled && (open.style != WindowAnimationStyle::None || customShader);
       const bool tiledMember =
           m_tiled && !layoutFullscreen() && m_workspace != nullptr && m_workspace->layout().columnOf(this) >= 0;
       if (!animates) {
@@ -611,9 +620,9 @@ namespace umbriel {
 
         // Fullscreen and floating windows apply the inset to the box they rest in on every fade tick: the output box
         // the arrange after this map assigns, or the float's position at the size its client draws by then.
-        if (!m_customFade && (open.style == "popin" || open.style == "zoom")) {
-          m_openingScale = std::clamp(open.style == "zoom" ? 0.5 : open.scale, 0.0, 1.0);
-        } else if (!m_customFade && open.style == "slide") {
+        if (!m_customFade && (open.style == WindowAnimationStyle::Popin || open.style == WindowAnimationStyle::Zoom)) {
+          m_openingScale = std::clamp(open.style == WindowAnimationStyle::Zoom ? 0.5 : open.scale, 0.0, 1.0);
+        } else if (!m_customFade && open.style == WindowAnimationStyle::Slide) {
           m_openingSlide = kOpenSlidePx;
         }
         if (openingInsetPending() && layoutFullscreen()) {
@@ -693,7 +702,7 @@ namespace umbriel {
       View* root = placementRoot();
       unlinkAttachment();
       if (heldInput) {
-        m_server->focusView(root, FocusReason::Directional);
+        m_server->focus().focusView(root, FocusReason::Directional);
       }
     }
     Workspace* closingWorkspace = m_workspace;
@@ -706,8 +715,9 @@ namespace umbriel {
       double pointerSx = 0.0;
       double pointerSy = 0.0;
       LayerSurface* pointerLayer = nullptr;
-      pointerView =
-          m_server->viewAt(cursor->wlr()->x, cursor->wlr()->y, &pointerSurface, &pointerSx, &pointerSy, &pointerLayer);
+      pointerView = m_server->focus().viewAt(
+          cursor->wlr()->x, cursor->wlr()->y, &pointerSurface, &pointerSx, &pointerSy, &pointerLayer
+      );
       if (pointerLayer != nullptr) {
         pointerView = nullptr;
       }
@@ -725,7 +735,7 @@ namespace umbriel {
         && !shellParentRequested()
         && config().input.focus.followsMouseEnabled()
         && !m_server->sessionLocked()
-        && m_server->exclusiveKeyboardLayer() == nullptr
+        && m_server->focus().exclusiveKeyboardLayer() == nullptr
         && (overview == nullptr || !overview->active())
         && cursor != nullptr
         && cursor->isPassthrough()
@@ -750,7 +760,7 @@ namespace umbriel {
     m_floatingMaximized = false;
     m_remaximizeOnTile = false;
     m_maximizedToEdges = false;
-    m_hasFullscreenRestoreBox = false;
+    m_fullscreenRestoreBox.reset();
     clearRegionState();
     m_restorePinnedAfterFullscreen = false;
     m_xCompositorFullscreen = false;
@@ -801,7 +811,7 @@ namespace umbriel {
             && View::fromSurface(seat->keyboard_state.focused_surface) == this
             && !m_server->sessionLocked()
             && !padTookFocus) {
-          m_server->focusView(replacement, m_tiled ? FocusReason::Directional : FocusReason::Refocus);
+          m_server->focus().focusView(replacement, m_tiled ? FocusReason::Directional : FocusReason::Refocus);
         } else {
           m_workspace->setFocusedView(replacement);
         }
@@ -855,6 +865,9 @@ namespace umbriel {
     m_decoration.setBordersEnabled(false);
     m_decoration.hideEffects();
     m_presentation.setBackdropEnabled(false);
+    if (m_sceneTree != nullptr) {
+      setNodeEnabled(false);
+    }
     if (currentFullscreen() || scheduledFullscreen()) {
       // Move out of the fullscreen layer back to the normal workspace/xdg tree.
       setSceneParent(m_workspace ? m_workspace->viewLayer(m_tiled) : m_server->sceneRoots().tree(SceneRoot::Windows));
@@ -903,7 +916,7 @@ namespace umbriel {
         m_workspace->flushArrange();
         View* replacement = tiledViewAtLayoutPoint(*m_workspace, closePointerX, closePointerY);
         if (replacement != nullptr && m_workspace->focusedView() != replacement) {
-          m_server->focusView(replacement, FocusReason::PointerHover);
+          m_server->focus().focusView(replacement, FocusReason::PointerHover);
         }
       }
     }
@@ -935,6 +948,7 @@ namespace umbriel {
     m_namedScrollingColumnOrder.reset();
     m_ownsNamedScrollingColumnExtent = false;
     m_ruleOpacity.snap(1.0);
+    m_opacityOverride.reset();
     m_ruleBlur.snap(0.0);
     m_outerBorderColorAnim.snap(m_outerBorderColorAnim.target());
     m_appliedRuleState = {};
@@ -945,7 +959,7 @@ namespace umbriel {
     m_lastAloneDelta = {};
     m_aloneSavedWidthFrac.reset();
     m_aloneOpeningSeed = AloneSeed::None;
-    m_hasMaximizeRestoreBox = false;
+    m_maximizeRestoreBox.reset();
     clearFloatingSizeRequest();
     m_pendingFloatingWidthPx.reset();
     m_pendingFloatingHeightPx.reset();
@@ -1050,6 +1064,7 @@ namespace umbriel {
       openingState.floating = !looksTiled();
       openingState.alone = false;
       ResolvedWindowRule rule = resolveRulesForOpening(openingState);
+      syncXdgDecorationMode(rule.titleBar.value_or(config().appearance.titleBar.mode));
       if (m_launchFloating && !rule.defaultFloating) {
         rule.defaultFloating = true;
       }
@@ -1172,6 +1187,16 @@ namespace umbriel {
       Output* targetOutput = targetGroup != nullptr ? targetGroup->output() : preferred;
       if (openingInScratchpad) {
         targetOutput = scratchpadManager->presentationOutput(openingScratchpad, targetOutput);
+      }
+
+      // Before map the view can still resolve to another output. Tell the client the scale of the output it opens on
+      // before its first configure: Wine converts its pixel size with that scale, and a correction after map leaves the
+      // window larger than its content. A dialog that will attach opens on its parent's output instead
+      // (output/opening_scale).
+      const View* attachParent = wantsAttach() ? shellParent() : nullptr;
+      Output* scaleOutput = attachParent != nullptr ? attachParent->currentOutput() : targetOutput;
+      if (scaleOutput != nullptr) {
+        forEachSurface(&Output::notifySurfaceScaleIter, scaleOutput);
       }
 
       // With prefer_no_csd, floating windows are told they are tiled too, so client decorations drop the rounded
@@ -1315,7 +1340,7 @@ namespace umbriel {
     }
     // The commit that leaves fullscreen uncovers top-layer surfaces, so an exclusive one takes the seat back.
     if (m_committedFullscreen && !currentFullscreen() && m_mapped) {
-      if (LayerSurface* layer = m_server->exclusiveKeyboardLayer()) {
+      if (LayerSurface* layer = m_server->focus().exclusiveKeyboardLayer()) {
         layer->focus();
       }
     }
@@ -1367,9 +1392,27 @@ namespace umbriel {
     clearViewSurfaceWatches();
 
     for (wl_listener* listener :
-         {&m_map, &m_unmap, &m_commit, &m_destroy, &m_requestMove, &m_requestResize, &m_requestMaximize,
-          &m_requestMinimize, &m_requestFullscreen, &m_setParent, &m_setTitle, &m_setAppId, &m_xRequestConfigure,
-          &m_xRequestActivate, &m_xSetHints, &m_xShapeChanged, &m_xSetIcon, &m_setDecorations}) {
+         {&m_map,
+          &m_unmap,
+          &m_commit,
+          &m_configure,
+          &m_destroy,
+          &m_requestMove,
+          &m_requestResize,
+          &m_requestMaximize,
+          &m_requestMinimize,
+          &m_requestFullscreen,
+          &m_setParent,
+          &m_setTitle,
+          &m_setAppId,
+          &m_xRequestConfigure,
+          &m_xRequestActivate,
+          &m_xSetHints,
+          &m_xRequestDemandsAttention,
+          &m_xShapeChanged,
+          &m_xSetOpacity,
+          &m_xSetIcon,
+          &m_setDecorations}) {
       removeListener(*listener);
     }
     m_sceneTree->node.data = nullptr;

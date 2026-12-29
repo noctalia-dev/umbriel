@@ -11,6 +11,10 @@ namespace umbriel {
 
   // Validation uses the same inventory rules as runtime resolution.
   bool workspaceRuleTargetExists(const Config& config, const WorkspaceConfig& rule);
+  // Privacy is additive: any matching workspace rule can require protection.
+  bool resolveWorkspaceCaptureBlocked(
+      const Config& config, std::optional<std::string_view> name, size_t index, const OutputIdentity* output = nullptr
+  );
 
   // Client identity a compositor may never have received. An unset value matches no pattern; a set but empty one
   // matches a pattern that accepts the empty string, such as `^$`.
