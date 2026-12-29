@@ -32,6 +32,17 @@ extern "C" {
 namespace umbriel {
   namespace {
     constexpr Logger kLog("view");
+
+    // An explicit request is always honored. A client without a preference draws its own controls when title bars are
+    // off, so it is never left without any (rule/decoration_no_preference).
+    wlr_xdg_toplevel_decoration_v1_mode
+    resolvedDecorationMode(const wlr_xdg_toplevel_decoration_v1& decoration, TitleBarMode mode) {
+      if (decoration.requested_mode != WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_NONE) {
+        return decoration.requested_mode;
+      }
+      return mode == TitleBarMode::Off ? WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE
+                                       : WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE;
+    }
   } // namespace
 
   int View::titleBarHeight() const {
@@ -77,12 +88,32 @@ namespace umbriel {
     refitFloatingMaximized();
   }
 
-  void View::setXdgDecorationPreference(std::optional<bool> serverSide) {
-    if (m_xdgDecorationPreference == serverSide) {
+  void View::setXdgDecoration(wlr_xdg_toplevel_decoration_v1* decoration) {
+    m_xdgDecoration = decoration;
+    std::optional<bool> serverSide;
+    if (decoration != nullptr) {
+      serverSide = decoration->requested_mode != WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE;
+    }
+    if (m_xdgDecorationPreference != serverSide) {
+      m_xdgDecorationPreference = serverSide;
+      refreshTitleBar();
+    }
+    // Every request gets an answer, even an unchanged one. Before the initial commit, the opening configure answers.
+    if (decoration != nullptr && decoration->toplevel->base->initialized) {
+      wlr_xdg_toplevel_decoration_v1_set_mode(
+          decoration, resolvedDecorationMode(*decoration, m_titleBarMode.value_or(config().appearance.titleBar.mode))
+      );
+    }
+  }
+
+  void View::syncXdgDecorationMode(TitleBarMode mode) {
+    if (m_xdgDecoration == nullptr || !m_xdgDecoration->toplevel->base->initialized) {
       return;
     }
-    m_xdgDecorationPreference = serverSide;
-    refreshTitleBar();
+    const auto resolved = resolvedDecorationMode(*m_xdgDecoration, mode);
+    if (resolved != m_xdgDecoration->scheduled_mode) {
+      wlr_xdg_toplevel_decoration_v1_set_mode(m_xdgDecoration, resolved);
+    }
   }
 
   void View::setLegacyDecorationPreference(std::optional<bool> serverSide) {
@@ -123,6 +154,10 @@ namespace umbriel {
     }
     if ((titleBarHeight() > 0 || !m_tiled) && m_ssdFrame == nullptr) {
       m_ssdFrame = std::make_unique<SsdFrame>(chromeParent(), TabLabelCache::shared(), m_sceneTree);
+      // The backdrop node outlives the frame across remaps and mode changes; the new title fill belongs above it.
+      if (wlr_scene_blur* backdrop = m_decoration.blurNode(); backdrop != nullptr) {
+        wlr_scene_node_lower_to_bottom(&backdrop->node);
+      }
     }
     if (m_ssdFrame == nullptr) {
       return;
@@ -185,6 +220,13 @@ namespace umbriel {
 
   int View::surfaceRadius() const {
     return decorated() && !scheduledFullscreen() ? nestedRadius(m_decoration.cornerRadius(), borderInset()) : 0;
+  }
+
+  int View::tuckedSurfaceRadius() const {
+    // Tuck the arc slightly under an opaque border so their antialiased edges overlap instead of letting the backdrop
+    // bleed through the seam.
+    const int radius = surfaceRadius();
+    return radius > 0 ? std::max(1, radius - std::min(opaqueBorderInset(), 2)) : 0;
   }
 
   int View::opaqueBorderInset() const {
@@ -386,10 +428,7 @@ namespace umbriel {
     // Every buffer under the toplevel's surface tree is rounded against the complete frame, so the arc
     // lands on the window's corners whichever surface (main or subsurface) draws them. Popups are excluded: their
     // surface is its own root.
-    const int baseRadius = surfaceRadius();
-    // Tuck the surface arc slightly under an opaque border so their antialiased edges overlap instead of letting the
-    // backdrop bleed through the seam.
-    const int radius = baseRadius > 0 ? std::max(1, baseRadius - std::min(opaqueBorderInset(), 2)) : 0;
+    const int radius = tuckedSurfaceRadius();
     // Layout targets, resize animations, and pending floating restores can lead committed geometry. Round the
     // presented frame while the client redraws.
     const ClientSize size = chromeContentSize();
@@ -465,6 +504,28 @@ namespace umbriel {
     auto options = m_decoration.blurOptions();
     // A disabled target must keep drawing until its focus transition reaches zero.
     options.enabled = m_ruleBlur.current() > 0.0 || m_ruleBlur.target() > 0.0;
+    const auto* backdrop = effectRegistry().preset(options.backdropEffect, EffectKind::Backdrop);
+    const auto* preset = effectRegistry().presetConfig(options.backdropEffect);
+    const bool sharedGlass = preset != nullptr && preset->backdropInput.includeTitleBar && backdrop != nullptr;
+    const auto& blur = config().appearance.blur;
+    const bool clientRequested = options.clientRequests.value_or(blur.clientRequests)
+        && rootSurface() != nullptr
+        && m_server->backgroundEffect() != nullptr
+        && m_server->backgroundEffect()->region(rootSurface()) != nullptr;
+    // Keep client requests on their existing path: they can give the client a
+    // different region and fade from the title bar. Cached blur remains separate.
+    const bool sharedNative = blur.includeTitleBar
+        && blur.enabled
+        && options.enabled.value_or(false)
+        && !options.optimized.value_or(blur.optimized)
+        && backdrop == nullptr
+        && !clientRequested;
+    const float titleAlpha =
+        (m_borderFocusedState ? m_titleBarColors.background : m_titleBarColors.backgroundUnfocused)[3];
+    if ((sharedGlass || sharedNative) && titleAlpha * chromeAlpha() < 1.0F && titleAlpha >= options.ignoreAlpha) {
+      options.frameTop = titleBarHeight();
+      options.frameSeparator = sharedGlass;
+    }
     return options;
   }
 
@@ -507,8 +568,9 @@ namespace umbriel {
 
   void View::updateBlur(int contentWidth, int contentHeight) {
     UMBRIEL_ZONE("View::updateBlur");
+    const auto options = blurOptions();
     if (m_ssdFrame != nullptr) {
-      m_ssdFrame->setBlurOptions(blurOptions());
+      m_ssdFrame->setBlurOptions(options);
       m_ssdFrame->setAlphas(chromeAlpha(), blurAlpha());
     }
     if (currentFullscreen() && fullscreenOpaque()) {
@@ -516,9 +578,10 @@ namespace umbriel {
       return;
     }
     const wlr_box nodeBox{0, 0, contentWidth, contentHeight};
-    const int radius = surfaceRadius();
-    // Content and its backdrop share a square seam beside the chrome.
-    const fx_corner_radii corners = seamCorners(radius, chromeFrame().extension);
+    // A shared title-bar backdrop rounds the whole frame; other attached chrome
+    // retains the content's square seam on its own edge.
+    const fx_corner_radii corners = options.frameTop > 0 ? corner_radii_all(tuckedSurfaceRadius())
+                                                         : seamCorners(surfaceRadius(), chromeFrame().extension);
     // A client request (ext_background_effect_v1) opts the surface in and clips the blur to its region.
     const pixman_region32_t* clientRegion =
         m_server->backgroundEffect() != nullptr ? m_server->backgroundEffect()->region(rootSurface()) : nullptr;
@@ -538,13 +601,15 @@ namespace umbriel {
                               },
     };
     m_decoration.updateBlur(
-        m_contentTree, rootSurface(), nodeBox, geometry, corners, nullptr, effectiveOpacity(), surfaceBlurAlpha(),
-        blurOptions(), clientBlur
+        m_contentTree, rootSurface(), nodeBox, geometry, corners, nullptr, surfaceOpacity(), surfaceBlurAlpha(),
+        options, clientBlur
     );
   }
 
   void View::updateShadow() {
-    if (scheduledFullscreen() || m_maximizedToEdges) {
+    // An unmap commit can carry a non-zero xdg window geometry; never re-enable the shadow while unmapped
+    // (pinned by render/unmap_shadow_linger).
+    if (!m_mapped || scheduledFullscreen() || m_maximizedToEdges) {
       m_decoration.hideShadow();
       return;
     }

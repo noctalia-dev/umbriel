@@ -9,6 +9,9 @@
 //                 for the toplevel buffer's release
 //   bufferless-shared  commits points without a buffer from a second surface at point 2 of the toplevel's release
 //                 timeline: the toplevel buffer's point 1 is held until the NULL attach
+//   bufferless-carried   sets points on a commit without a buffer, then attaches B without any: B uses them
+//   bufferless-split     the same, but the release point is set after the commit without a buffer
+//   bufferless-replaced  the same as carried, but B sets its own points and uses those
 // The superseded modes commit to a synchronized subsurface whose parent does not commit again, the way Firefox renders
 // a prompt panel before its main thread commits the parent, so wlroots keeps those commits cached:
 //   superseded                  queues A then B: A is released, B is not
@@ -28,7 +31,7 @@
 //   bufferless-reimported       queues A at acquire point 2 of a timeline, then commits release point 3 of a second
 //                               import of it without a buffer: neither is released
 // Prints "mapped" once the toplevel buffer has been shown. The NULL modes then print "released" once the release point
-// signals; the superseded modes print "ok" once every expectation holds. Exits 1 on the first one that does not.
+// signals; the other modes print "ok" once every expectation holds. Exits 1 on the first one that does not.
 #include "linear_bo.h"
 #include "linux-dmabuf-v1-client-protocol.h"
 #include "linux-drm-syncobj-v1-client-protocol.h"
@@ -278,6 +281,52 @@ namespace {
     return false;
   }
 
+  int runCarried(
+      std::string_view mode, wl_display* display, State& state, gbm_device* gbm, int drmFd, wl_surface* surface,
+      wp_linux_drm_syncobj_surface_v1* sync, const Timeline& acquire, const Timeline& release
+  ) {
+    wl_buffer* next = createBuffer(state, gbm);
+    if (next == nullptr) {
+      std::println(stderr, "syncobj-client: cannot allocate a second dmabuf");
+      return 1;
+    }
+    // Point 9 never signals, so B stays hidden if it takes it.
+    const uint64_t stray = mode == "bufferless-replaced" ? 9 : 2;
+    wp_linux_drm_syncobj_surface_v1_set_acquire_point(sync, acquire.object, 0, stray);
+    if (mode != "bufferless-split") {
+      wp_linux_drm_syncobj_surface_v1_set_release_point(sync, release.object, 0, stray);
+    }
+    wl_surface_commit(surface);
+    if (mode == "bufferless-split") {
+      wp_linux_drm_syncobj_surface_v1_set_release_point(sync, release.object, 0, 2);
+    } else if (mode == "bufferless-replaced") {
+      wp_linux_drm_syncobj_surface_v1_set_acquire_point(sync, acquire.object, 0, 2);
+      wp_linux_drm_syncobj_surface_v1_set_release_point(sync, release.object, 0, 2);
+    }
+    wl_surface_attach(surface, next, 0, 0);
+    wl_surface_damage_buffer(surface, 0, 0, kSize, kSize);
+    wl_surface_commit(surface);
+    if (wl_display_roundtrip(display) < 0) {
+      std::println(stderr, "syncobj-client: disconnected after a buffer that follows a commit without one");
+      return 1;
+    }
+
+    uint64_t signalled = 2;
+    if (!expectHeld(display, drmFd, release, 1, "the shown buffer before its replacement was ready")
+        || drmSyncobjTimelineSignal(drmFd, &acquire.handle, &signalled, 1) != 0
+        || !expectReleased(display, drmFd, release, 1, "the shown buffer once its replacement was ready")
+        || !expectHeld(display, drmFd, release, 2, "the replacement on screen")) {
+      return 1;
+    }
+    wl_surface_attach(surface, nullptr, 0, 0);
+    wl_surface_commit(surface);
+    if (!expectReleased(display, drmFd, release, 2, "the replacement after the NULL commit")) {
+      return 1;
+    }
+    std::println("ok");
+    return 0;
+  }
+
   int runSuperseded(
       std::string_view mode, wl_display* display, State& state, int drmFd, gbm_device* gbm, wl_surface* parent
   ) {
@@ -434,12 +483,18 @@ int main(int argc, char** argv) {
       || mode == "bufferless-cached"
       || mode == "bufferless-acquire"
       || mode == "bufferless-reimported";
-  if (mode != "role-destroy" && mode != "unmap" && mode != "bufferless" && mode != "bufferless-shared" && !superseded) {
+  const bool carried = mode == "bufferless-carried" || mode == "bufferless-split" || mode == "bufferless-replaced";
+  if (mode != "role-destroy"
+      && mode != "unmap"
+      && mode != "bufferless"
+      && mode != "bufferless-shared"
+      && !carried
+      && !superseded) {
     std::println(
         stderr,
         "usage: syncobj-client "
         "role-destroy|unmap|bufferless|bufferless-shared|bufferless-cached|bufferless-acquire|"
-        "bufferless-reimported|"
+        "bufferless-reimported|bufferless-carried|bufferless-split|bufferless-replaced|"
         "superseded[-displayed|-shared-timeline|-locked|-reattached|-interleaved]"
     );
     return 2;
@@ -524,6 +579,13 @@ int main(int argc, char** argv) {
 
   if (superseded) {
     return runSuperseded(mode, display, state, drmFd, gbm, surface);
+  }
+
+  if (carried) {
+    return runCarried(
+        mode, display, state, gbm, drmFd, surface, syncSurface, {.handle = acquire, .object = acquireTimeline},
+        {.handle = release, .object = releaseTimeline}
+    );
   }
 
   if (mode == "role-destroy") {
