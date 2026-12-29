@@ -12,7 +12,6 @@
 #include "lock/session_lock.h"
 #include "output/greeter_layout.h"
 #include "output/identity.h"
-#include "output/mode_selection.h"
 #include "output/output.h"
 #include "overview/overview.h"
 #include "scene/hint_rect.h"
@@ -26,6 +25,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <span>
 
 namespace umbriel {
 
@@ -641,12 +641,49 @@ namespace umbriel {
     }
   }
 
+  void Server::beginWorkspaceBrowse() {
+    if (m_workspaceBrowse) {
+      return;
+    }
+    syncFocusedWorkspace();
+    m_workspaceBrowse = {.current = m_currentFocusedWorkspace, .last = m_lastFocusedWorkspace};
+    for (const auto& output : m_outputs) {
+      if (WorkspaceGroup* group = output->workspaceGroup()) {
+        group->beginBrowse();
+      }
+    }
+  }
+
+  void Server::endWorkspaceBrowse(Workspace* landed) {
+    if (!m_workspaceBrowse) {
+      return;
+    }
+    m_currentFocusedWorkspace = m_workspaceBrowse->current;
+    m_lastFocusedWorkspace = m_workspaceBrowse->last;
+    m_workspaceBrowse.reset();
+    recordFocusedWorkspace(landed);
+    for (const auto& output : m_outputs) {
+      if (WorkspaceGroup* group = output->workspaceGroup()) {
+        group->endBrowse();
+      }
+    }
+    scheduleIpcWorkspacesEvent();
+  }
+
   void Server::onWorkspaceDestroyed(Workspace* workspace) {
     if (m_lastFocusedWorkspace == workspace) {
       m_lastFocusedWorkspace = nullptr;
     }
     if (m_currentFocusedWorkspace == workspace) {
       m_currentFocusedWorkspace = nullptr;
+    }
+    if (m_workspaceBrowse) {
+      if (m_workspaceBrowse->last == workspace) {
+        m_workspaceBrowse->last = nullptr;
+      }
+      if (m_workspaceBrowse->current == workspace) {
+        m_workspaceBrowse->current = nullptr;
+      }
     }
   }
 
@@ -1626,57 +1663,61 @@ namespace umbriel {
     wlr_output_manager_v1_set_configuration(m_outputManager, cfg);
   }
 
-  void Server::applyGreeterLayout() {
-    const auto layout = readGreeterLayout(std::getenv("UMBRIEL_GREETER_OUTPUTS"));
-    unsetenv("UMBRIEL_GREETER_OUTPUTS");
-    if (!layout || layout->size() != m_outputs.size()) {
-      return;
+  void Server::finishGreeterLayout() {
+    const bool applied = applyGreeterLayout(*m_greeterLayout);
+    // A partial reconnect can still be followed by the remaining outputs.
+    if (!applied && !m_greeter.login()) {
+      m_greeterLayout.reset();
+    }
+    for (const auto& output : m_outputs) {
+      output->finishGreeterLayout(applied);
+    }
+  }
+
+  bool Server::applyGreeterLayout(const GreeterLayout& layout) {
+    if (layout.size() != m_outputs.size()) {
+      return false;
     }
     std::unique_ptr<wlr_output_configuration_v1, decltype(&wlr_output_configuration_v1_destroy)> request(
         wlr_output_configuration_v1_create(), wlr_output_configuration_v1_destroy
     );
     if (!request) {
-      return;
+      return false;
     }
     bool changed = false;
     for (const auto& output : m_outputs) {
-      const auto identity = output->identity();
-      const auto saved = std::ranges::find(*layout, identity.connector, &GreeterDisplay::name);
-      const bool identified = !identity.make.empty() || !identity.model.empty() || !identity.serial.empty();
-      if (saved == layout->end() || saved->monitor != (identified ? outputDescriptor(identity) : "")) {
-        return;
-      }
       auto* device = output->wlr();
+      const auto match = matchGreeterHead(layout, output->identity(), device);
+      if (!match) {
+        return false;
+      }
       auto* head = wlr_output_configuration_head_v1_create(request.get(), device);
       if (!head) {
-        return;
+        return false;
       }
-      changed |= saved->enabled != output->desktopEnabled();
-      head->state.enabled = saved->enabled;
-      if (!saved->enabled) {
+      const auto& saved = match->display;
+      changed |= saved.enabled != output->desktopEnabled();
+      head->state.enabled = saved.enabled;
+      if (!saved.enabled) {
         continue;
       }
-      const OutputMode timing{.width = saved->width, .height = saved->height, .refreshMHz = saved->refresh};
-      auto* mode = selectOutputMode(device, timing);
-      if (!mode || mode->refresh != saved->refresh) {
-        return;
-      }
       auto& state = head->state;
-      state.mode = mode;
-      state.x = saved->x;
-      state.y = saved->y;
-      state.scale = static_cast<float>(saved->scale);
-      state.transform = static_cast<wl_output_transform>(saved->transform);
+      state.mode = match->mode;
+      state.x = saved.x;
+      state.y = saved.y;
+      state.scale = static_cast<float>(saved.scale);
+      state.transform = static_cast<wl_output_transform>(saved.transform);
       const auto box = output->layoutBox();
-      changed |= !liveModeMatches(*device, mode)
-          || box.x != state.x
-          || box.y != state.y
-          || device->scale != state.scale
-          || device->transform != state.transform;
+      changed |= !match->matchesGeometry(*device, {box.x, box.y});
     }
-    if (changed && !applyOutputManagerConfig(request.release(), false)) {
+    if (!changed) {
+      return true;
+    }
+    if (!applyOutputManagerConfig(request.release(), false)) {
       kLog.warn("could not apply login display layout");
+      return false;
     }
+    return true;
   }
 
   bool Server::initialOutputEnabled(const Output& output) {
@@ -1723,6 +1764,18 @@ namespace umbriel {
       return false;
     }
 
+    if (loginSession()) {
+      // Keep every head for logical placement, but don't modeset a live display when only its neighbour changed.
+      const auto unchanged = std::ranges::partition(std::span(states, statesLen), [](const auto& state) {
+        return state.base.enabled != state.output->enabled
+            || (state.base.enabled && !outputStateMatchesCurrentBackend(state.base, *state.output));
+      });
+      for (auto& state : unchanged) {
+        wlr_output_state_finish(&state.base);
+      }
+      statesLen -= unchanged.size();
+    }
+
     struct RequestedHead {
       wlr_output_configuration_head_v1* head = nullptr;
       Output* output = nullptr;
@@ -1756,14 +1809,7 @@ namespace umbriel {
       wlr_output_state_set_enabled(&states[i].base, false);
     }
 
-    struct SceneRectDestroy {
-      void operator()(wlr_scene_rect* rect) const {
-        if (rect != nullptr) {
-          wlr_scene_node_destroy(&rect->node);
-        }
-      }
-    };
-    std::vector<std::unique_ptr<wlr_scene_rect, SceneRectDestroy>> configuredFrameMasks;
+    std::vector<Output::FrameMask> configuredFrameMasks;
     const auto buildSceneStates = [this, &configuredFrameMasks](
                                       wlr_output_swapchain_manager& manager, wlr_backend_output_state* pending,
                                       size_t pendingLen
@@ -1778,11 +1824,13 @@ namespace umbriel {
                                                                                          : pending[i].output->enabled;
         const bool unbound = wlr_output_layout_get(m_outputLayout, pending[i].output) == nullptr;
         if (enabled && (m_sessionLocked || unbound)) {
-          wlr_scene_rect* mask = output->createConfiguredFrameMask(pending[i].base);
-          if (mask == nullptr) {
+          configuredFrameMasks.push_back(output->createConfiguredFrameMask(pending[i].base));
+          if (!configuredFrameMasks.back()) {
             return false;
           }
-          configuredFrameMasks.emplace_back(mask);
+        } else if (enabled && loginSession()) {
+          // The first frame at the new scale is rendered before the layout changes.
+          output->placeStartupFrame(&pending[i].base);
         }
         // This frame is built without the reveal pair, so resume native slide first.
         if (WorkspaceGroup* group = output->workspaceGroup()) {
@@ -1848,7 +1896,8 @@ namespace umbriel {
     wlr_output_swapchain_manager swapchainManager{};
     wlr_output_swapchain_manager_init(&swapchainManager, m_backend);
     bool swapchainManagerFinished = false;
-    bool ok = sleepingStateValid && wlr_output_swapchain_manager_prepare(&swapchainManager, states, statesLen);
+    bool ok = sleepingStateValid
+        && (statesLen == 0 || wlr_output_swapchain_manager_prepare(&swapchainManager, states, statesLen));
     bool commitAttempted = false;
     std::vector<BackendSnapshot> snapshots;
     std::vector<wlr_backend_output_state> rollbackStates;
@@ -1883,7 +1932,7 @@ namespace umbriel {
         // logical layout transaction is complete.
         m_deferOutputManagerConfig = true;
         commitAttempted = true;
-        ok = commitSceneStates(states, statesLen);
+        ok = statesLen == 0 || commitSceneStates(states, statesLen);
         if (ok) {
           wlr_output_swapchain_manager_apply(&swapchainManager);
         }

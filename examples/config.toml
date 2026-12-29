@@ -97,7 +97,7 @@ files = []
 # Outputs
 # Outputs are machine-specific. Run `umbriel outputs` to find names and modes.
 # With `--overrides`, a settings client can preview display changes for 15 seconds before saving.
-# These settings apply to the desktop. For the login screen, the login manager can provide
+# These settings apply to the desktop. For the login screen, pollen-login can provide
 # a separate layout through UMBRIEL_GREETER_OUTPUTS. See the security guide.
 # https://docs.noctalia.dev/umbriel/outputs/
 #
@@ -670,7 +670,9 @@ blur_optimized = false
 # [overview.spread]
 # all_workspaces = true
 # all_outputs = true
+# show_app_icon = false # Show the application icon above the title when available.
 # workspace_strip = true # Live workspace miniatures: click to switch, drop a card to move it.
+# strip_size = 1.0 # Scale on the built-in miniature size (0.25-4.0).
 #
 # [overview.switcher]
 # style = "carousel" # carousel, grid, compact or icons

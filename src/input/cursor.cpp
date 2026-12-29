@@ -1075,7 +1075,7 @@ namespace umbriel {
     }
 
     confineRuleDelta(&dx, &dy);
-    promotePendingModRightResize(m_cursor->x + dx, m_cursor->y + dy);
+    promotePendingResize(m_cursor->x + dx, m_cursor->y + dy);
     const double oldX = m_cursor->x;
     const double oldY = m_cursor->y;
     wlr_cursor_move(m_cursor, &event->pointer->base, dx, dy);
@@ -1128,7 +1128,7 @@ namespace umbriel {
       return;
     }
     confineRuleDelta(&dx, &dy);
-    promotePendingModRightResize(m_cursor->x + dx, m_cursor->y + dy);
+    promotePendingResize(m_cursor->x + dx, m_cursor->y + dy);
     wlr_cursor_move(m_cursor, &event->pointer->base, dx, dy);
     processMotion(event->time_msec, oldX, oldY);
   }

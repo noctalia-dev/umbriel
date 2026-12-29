@@ -76,7 +76,7 @@ namespace umbriel {
     void cycleSwitcher(bool reverse, bool hold, uint32_t modifiers, std::string_view scope = {}, bool openOnly = false);
     void cancelSwitcher();
     void switcherModifiers(uint32_t modifiers);
-    void refreshSwitcherIcons();
+    void refreshAppIcons(const View* changed = nullptr);
     // True while a card mirrors `view`, so its client must keep drawing although its real frame is hidden.
     bool presentsLive(const View* view) const;
 
@@ -267,6 +267,8 @@ namespace umbriel {
       wlr_scene_tree* tree = nullptr;
       wlr_scene_rect* closeBackground = nullptr;
       wlr_scene_buffer* closeIcon = nullptr;
+      wlr_scene_buffer* appIcon = nullptr;
+      int appIconPixels = 0;
       std::array<float, 4> closeGlyphColor{};
       int closeIconPixels = 0;
       TitleBarGlyph closeGlyph{};
@@ -381,6 +383,8 @@ namespace umbriel {
     void switcherButton(uint32_t button, bool pressed, double lx, double ly);
     bool switcherKey(uint32_t keysym);
     std::unique_ptr<Switcher> m_switcher;
+    AppIcons& appIcons();
+    void updateSpreadIcon(Card& card);
     std::unique_ptr<AppIcons> m_appIcons;
     struct ShortcutAssignment {
       View* view = nullptr;

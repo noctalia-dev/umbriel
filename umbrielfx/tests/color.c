@@ -3033,6 +3033,33 @@ static bool test_sdr_transfer_policy(struct fixture* fixture) {
             && ok;
       }
       wlr_output_state_finish(&state);
+
+      // A standalone exit image must match the scene on each PQ output, including its SDR decoding curve.
+      struct wlr_output_state final;
+      wlr_output_state_init(&final);
+      struct wlr_render_pass* pass = wlr_scene_output_begin_final_pass(scene_outputs[output], &final);
+      if (check(pass != NULL, "begin color-managed final pass")) {
+        wlr_render_pass_add_texture(
+            pass,
+            &(struct wlr_render_texture_options){
+                .texture = fill,
+                .dst_box = {.width = TEST_WIDTH, .height = TEST_HEIGHT},
+                .blend_mode = WLR_RENDER_BLEND_MODE_NONE,
+            }
+        );
+        ok = check(
+                 wlr_render_pass_submit(pass)
+                     && fixture_read_display_pixel(
+                         &outputs[output], final.buffer, TEST_WIDTH / 2, TEST_HEIGHT / 2, shown
+                     )
+                     && abs((int)shown[2] - expected) <= 1,
+                 "final SDR image matches the scene on PQ"
+             )
+            && ok;
+      } else {
+        ok = false;
+      }
+      wlr_output_state_finish(&final);
     }
   }
 

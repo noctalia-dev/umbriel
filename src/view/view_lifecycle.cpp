@@ -549,7 +549,7 @@ namespace umbriel {
       m_server->focus().focusView(this, activateOnMap ? FocusReason::XdgActivation : FocusReason::Startup);
       Overview* overview = m_server->overview();
       warpOnMap = config().input.cursor.warpOnOpen && (overview == nullptr || !overview->active());
-    } else if (deferredActivation.has_value()) {
+    } else if (deferredActivation.has_value() || xwaylandWantsAttention()) {
       setUrgent(true);
     }
 
@@ -1385,9 +1385,27 @@ namespace umbriel {
     clearViewSurfaceWatches();
 
     for (wl_listener* listener :
-         {&m_map, &m_unmap, &m_commit, &m_configure, &m_destroy, &m_requestMove, &m_requestResize, &m_requestMaximize,
-          &m_requestMinimize, &m_requestFullscreen, &m_setParent, &m_setTitle, &m_setAppId, &m_xRequestConfigure,
-          &m_xRequestActivate, &m_xSetHints, &m_xShapeChanged, &m_xSetIcon, &m_setDecorations}) {
+         {&m_map,
+          &m_unmap,
+          &m_commit,
+          &m_configure,
+          &m_destroy,
+          &m_requestMove,
+          &m_requestResize,
+          &m_requestMaximize,
+          &m_requestMinimize,
+          &m_requestFullscreen,
+          &m_setParent,
+          &m_setTitle,
+          &m_setAppId,
+          &m_xRequestConfigure,
+          &m_xRequestActivate,
+          &m_xSetHints,
+          &m_xRequestDemandsAttention,
+          &m_xShapeChanged,
+          &m_xSetOpacity,
+          &m_xSetIcon,
+          &m_setDecorations}) {
       removeListener(*listener);
     }
     m_sceneTree->node.data = nullptr;

@@ -755,7 +755,10 @@ struct wlr_renderer* fx_renderer_create_egl(struct wlr_egl* egl) {
 
   if (renderer->exts.KHR_debug) {
     glEnable(GL_DEBUG_OUTPUT_KHR);
+#ifndef NDEBUG
+    // Synchronous output makes Mesa run GL calls on the calling thread instead of its worker thread.
     glEnable(GL_DEBUG_OUTPUT_SYNCHRONOUS_KHR);
+#endif
     renderer->procs.glDebugMessageCallbackKHR(fx_log, NULL);
 
     // Silence unwanted message types

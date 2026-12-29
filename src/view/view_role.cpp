@@ -566,6 +566,29 @@ namespace umbriel {
     }
   }
 
+  void View::syncXwaylandOpacity() {
+    if (m_xsurface == nullptr) {
+      return;
+    }
+    applyEffectiveOpacity();
+    if (m_captureScene != nullptr) {
+      (void)wlr_scene_node_set_surface_opacity(&m_captureScene->tree.node, xwaylandOpacity());
+    }
+  }
+
+  void View::onXwaylandSetOpacity(wl_listener* listener, void* /*data*/) {
+    View* self = wl_container_of(listener, self, m_xSetOpacity); // NOLINT(modernize-use-auto)
+    self->syncXwaylandOpacity();
+    self->m_presentation.setFullscreenOpaque(self->fullscreenOpaque());
+    if (self->m_mapped) {
+      self->updateBlur();
+      if (Overview* overview = self->m_server->overview(); overview != nullptr && overview->active()) {
+        overview->onViewPresentationChanged(self);
+        self->scheduleFrame();
+      }
+    }
+  }
+
   void View::onXwaylandSetIcon(wl_listener* listener, void* /*data*/) {
     View* self = wl_container_of(listener, self, m_xSetIcon); // NOLINT(modernize-use-auto)
     self->syncXwaylandIcon();
@@ -596,6 +619,11 @@ namespace umbriel {
   void View::onXwaylandSetHints(wl_listener* listener, void* /*data*/) {
     View* self = wl_container_of(listener, self, m_xSetHints);
     self->handleXwaylandSetHints();
+  }
+
+  void View::onXwaylandRequestDemandsAttention(wl_listener* listener, void* /*data*/) {
+    View* self = wl_container_of(listener, self, m_xRequestDemandsAttention);
+    self->handleXwaylandRequestDemandsAttention();
   }
 
   void View::handleXwaylandRequestConfigure(const wlr_xwayland_surface_configure_event* event) {
@@ -665,7 +693,7 @@ namespace umbriel {
   void View::handleXwaylandRequestActivate() {
     // Client-initiated activation follows the untrusted xdg-activation policy.
     if (m_activated) {
-      setUrgent(false);
+      acknowledgeAttention();
       return;
     }
     if (!m_mapped) {
@@ -685,8 +713,35 @@ namespace umbriel {
     if (m_activated) {
       return;
     }
-    // Removing WM_HINTS clears urgency as well.
-    setUrgent(m_xsurface->hints != nullptr && xcb_icccm_wm_hints_get_urgency(m_xsurface->hints) != 0);
+    // Removing WM_HINTS clears urgency as well, unless the window still demands attention through _NET_WM_STATE.
+    setUrgent(xwaylandWantsAttention());
+  }
+
+  void View::handleXwaylandRequestDemandsAttention() {
+    // _NET_WM_STATE_DEMANDS_ATTENTION is the EWMH way to ask for attention; Wine sends it for FlashWindowEx (the
+    // flashing taskbar button on Windows). wlroots has already updated the flag; mirror it like the WM_HINTS urgency.
+    if (m_activated) {
+      // The window already has focus, so there is nothing to draw attention to: drop the request.
+      acknowledgeAttention();
+      return;
+    }
+    setUrgent(xwaylandWantsAttention());
+  }
+
+  bool View::xwaylandWantsAttention() const {
+    if (m_xsurface == nullptr) {
+      return false;
+    }
+    const bool hintUrgent = m_xsurface->hints != nullptr && xcb_icccm_wm_hints_get_urgency(m_xsurface->hints) != 0;
+    return hintUrgent || m_xsurface->demands_attention;
+  }
+
+  void View::acknowledgeAttention() {
+    // EWMH: the window manager removes DEMANDS_ATTENTION once the window has been activated.
+    if (m_xsurface != nullptr && m_xsurface->demands_attention) {
+      wlr_xwayland_surface_set_demands_attention(m_xsurface, false);
+    }
+    setUrgent(false);
   }
 
 } // namespace umbriel

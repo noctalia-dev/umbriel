@@ -9,6 +9,8 @@
 #include "lock/greeter_process.h"
 #include "output/connector_hdr_state.h"
 #include "output/enable_overrides.h"
+#include "output/greeter_layout.h"
+#include "output/session_handoff.h"
 #include "scene/border_rect.h"
 #include "scene/effect_registry.h"
 #include "scene/effect_selection.h"
@@ -443,6 +445,10 @@ namespace umbriel {
     void recordFocusedWorkspace(Workspace* workspace);
     // Records the focused output's active workspace, which focus can reach without a workspace switch.
     void syncFocusedWorkspace();
+    // Browsing in the overview counts as one switch, from the workspace it began on to `landed`: the workspaces passed
+    // through in between leave the history.
+    void beginWorkspaceBrowse();
+    void endWorkspaceBrowse(Workspace* landed);
     void onWorkspaceDestroyed(Workspace* workspace);
     // Pure lookup of a live named workspace across enabled outputs (and unattached workspaces).
     [[nodiscard]] std::expected<Workspace*, std::string> resolveNamedWorkspace(
@@ -522,7 +528,8 @@ namespace umbriel {
 
   private:
     bool startBackend();
-    void applyGreeterLayout();
+    void finishGreeterLayout();
+    bool applyGreeterLayout(const GreeterLayout& layout);
     void inputCaptureStateChanged(bool active);
     void updateBackdrop();
     static void onSessionActive(wl_listener* listener, void* data);
@@ -626,6 +633,7 @@ namespace umbriel {
     std::unique_ptr<BackendManager> m_backendManager;
     std::unique_ptr<DrmLeaseManager> m_drmLeaseManager;
     wlr_backend* m_backend = nullptr;
+    SessionHandoff m_handoff;
     wlr_session* m_session = nullptr;
     wl_listener m_sessionActive{};
     wlr_renderer* m_renderer = nullptr;
@@ -666,6 +674,12 @@ namespace umbriel {
     std::vector<std::unique_ptr<Workspace>> m_unattachedWorkspaces;
     Workspace* m_currentFocusedWorkspace = nullptr;
     Workspace* m_lastFocusedWorkspace = nullptr;
+    // The focused workspace history when overview browsing began; empty outside it.
+    struct WorkspaceBrowse {
+      Workspace* current = nullptr;
+      Workspace* last = nullptr;
+    };
+    std::optional<WorkspaceBrowse> m_workspaceBrowse;
     wlr_pointer_constraints_v1* m_pointerConstraints = nullptr;
     wlr_relative_pointer_manager_v1* m_relativePointerManager = nullptr;
     wlr_pointer_gestures_v1* m_pointerGestures = nullptr;
@@ -843,6 +857,8 @@ namespace umbriel {
     bool m_nested = false;
     bool m_stopping = false;
     bool m_loginSession = false;
+    std::optional<GreeterLayout> m_greeterLayout;
+    wl_event_source* m_greeterLayoutIdle = nullptr;
     bool m_applicationScopesRequired = false;
     bool m_sessionShutdownAvailable = false;
     bool m_sessionExitRequested = false;

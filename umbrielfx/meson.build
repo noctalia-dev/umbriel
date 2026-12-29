@@ -372,6 +372,8 @@ if build_tests
     'border-color-damage',
     'border-geometry',
     'blur-bounds',
+    'blur-mask-damage',
+    'blur-mask-opaque-cover',
     'border-geometry-tree',
     'border-light',
     'border-light-capture',
@@ -392,6 +394,7 @@ if build_tests
     'capture-exclusion',
     'in-place-shape',
     'corner-shape',
+    'rounded-texture',
     'output-effects',
     'audio-spectrum',
   ]

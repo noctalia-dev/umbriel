@@ -1297,6 +1297,9 @@ namespace umbriel {
         // Live miniatures of the output's workspaces along its workspace-axis edge: click to switch, drop a card to
         // move its window.
         bool workspaceStrip = true;
+        // Scale on the built-in miniature size.
+        double stripSize = 1.0;
+        bool showAppIcon = false;
         bool operator==(const Spread&) const = default;
       } spread;
       struct Switcher {

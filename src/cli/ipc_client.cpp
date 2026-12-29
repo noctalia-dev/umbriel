@@ -244,17 +244,14 @@ namespace umbriel {
   }
 
   int runIpcAction(std::span<const std::string> words, bool json) {
-    const ActionSpec* spec = words.empty() ? nullptr : findActionSpec(words.front());
-    if (spec == nullptr) {
+    Keybind bind;
+    const auto parsed = parseActionWords(words, bind);
+    if (parsed.spec == nullptr) {
       std::println(stderr, "error: unknown action: {}", words.empty() ? std::string{} : words.front());
       return EXIT_FAILURE;
     }
-    Keybind bind;
-    if (!parseActionWords(words, bind)) {
-      std::println(
-          stderr, "error: invalid arguments for {}; usage: {}{}{}", spec->name, spec->name,
-          spec->param.empty() ? "" : " ", spec->param
-      );
+    if (!parsed) {
+      std::println(stderr, "error: invalid arguments for {}; usage: {}", parsed.spec->name, parsed.spec->usage());
       return EXIT_FAILURE;
     }
     // The compositor has its own working directory.
