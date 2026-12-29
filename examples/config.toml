@@ -575,6 +575,13 @@ default_pinned = true
 # block_capture = true
 # match.output = "^DP-1$" # Optionally limit the rule to one monitor.
 
+# Keep sandboxed windows out of screenshots and recordings. The sandbox engine
+# labels the Wayland connection; the application cannot change it.
+# https://docs.noctalia.dev/umbriel/security/#rules-for-sandboxed-windows
+# [[window_rule]]
+# match.sandbox_engine = "^org[.]flatpak$"
+# block_capture = true
+
 # Manage one application's modal dialogs and fixed-size Xwayland tools independently.
 # [[window_rule]]
 # match.app_id = "^gimp"
