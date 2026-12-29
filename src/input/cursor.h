@@ -449,8 +449,8 @@ namespace umbriel {
     uint32_t hoverResizeEdges(View* view) const;
     // The window drag a press of `button` would start with the modifiers held now: a bound one, or the built-in
     // Mod+left and Mod+right.
-    [[nodiscard]] std::optional<WindowDrag> windowDragFor(uint32_t button) const;
-    [[nodiscard]] bool resizeDragReady() const;
+    std::optional<WindowDrag> windowDragFor(uint32_t button) const;
+    bool resizeDragReady() const;
     // True when this press completes a Mod+double-right-click with the
     // recorded one (same window, within the time window and pointer slop).
     bool isModRightDoubleClick(uint32_t timeMsec, const View* view) const;
