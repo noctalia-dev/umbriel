@@ -247,7 +247,7 @@ Every command advances the serial, even when it selects the same source or mode 
 
 ### Theme payload
 
-The `theme` event mirrors `[colors]`, `[colors.border]`, `[colors.overview]`, and `appearance.corner_radius`:
+The `theme` event mirrors `[colors]`, `[colors.border]`, `[colors.overview]`, and `appearance.corner_radius`. `overview.shadow` carries `colors.shadow` when `colors.overview.shadow` is omitted:
 
 ```json
 {
@@ -271,7 +271,8 @@ The `theme` event mirrors `[colors]`, `[colors.border]`, `[colors.overview]`, an
     "overview": {
       "background_tint": "#10101430",
       "workspace_background": "#00000044",
-      "badge": "#7AA3FFFF"
+      "badge": "#7AA3FFFF",
+      "shadow": "#0000007F"
     },
     "corner_radius": 12
   }
