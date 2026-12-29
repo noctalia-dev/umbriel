@@ -26,6 +26,15 @@ UMBRIEL_TEST(anIdenticalConfigChangesNothing) {
   CHECK(!change.any());
 }
 
+UMBRIEL_TEST(combinedNativeBlurReloadRefreshesBothSceneAndChrome) {
+  const Config before;
+  Config after = before;
+  after.appearance.blur.includeTitleBar = true;
+  const auto effects = ConfigEffects::between(before, after);
+  CHECK(effects.sceneBlur);
+  CHECK(effects.viewChrome);
+}
+
 UMBRIEL_TEST(aFirstLoadReportsEverything) {
   const ConfigChange change = ConfigChange::everything();
   CHECK(change.any());
@@ -929,6 +938,11 @@ UMBRIEL_TEST(tearingPolicyDoesNotReapplyOutputStateOrInvalidateOverview) {
   Config changedTagMatcher = forcedByRule;
   changedTagMatcher.windowRules[0].xdgTagPatterns = RegexPatterns{}.add("^game-launcher$");
   CHECK(ConfigEffects::between(forcedByRule, changedTagMatcher).tearingPolicy);
+
+  Config changedInitialTitleMatcher = forcedByRule;
+  changedInitialTitleMatcher.windowRules[0].initialTitlePatterns = RegexPatterns{}.add("^Untitled$");
+  CHECK(ConfigChange::between(forcedByRule, changedInitialTitleMatcher).windowRules);
+  CHECK(ConfigEffects::between(forcedByRule, changedInitialTitleMatcher).tearingPolicy);
 
   Config changedOutputMatcher = forcedByRule;
   changedOutputMatcher.windowRules[0].outputPatterns = RegexPatterns{}.add("^HDMI-A-1$");

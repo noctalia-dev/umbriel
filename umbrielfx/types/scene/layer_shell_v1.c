@@ -48,6 +48,16 @@ static void layer_surface_exclusive_zone(
   }
 }
 
+static bool layer_surface_size_sent(struct wlr_layer_surface_v1* surface, uint32_t width, uint32_t height) {
+  // The first configure can still be outstanding while configured is false.
+  if (!wl_list_empty(&surface->configure_list)) {
+    const struct wlr_layer_surface_v1_configure* last = wl_container_of(surface->configure_list.prev, last, link);
+    return last->width == width && last->height == height;
+  }
+  // An ACK removes its configure before the following commit updates current.
+  return surface->configured && surface->pending.actual_width == width && surface->pending.actual_height == height;
+}
+
 void wlr_scene_layer_surface_v1_configure(
     struct wlr_scene_layer_surface_v1* scene_layer_surface, const struct wlr_box* full_area, struct wlr_box* usable_area
 ) {
@@ -98,7 +108,9 @@ void wlr_scene_layer_surface_v1_configure(
   }
 
   wlr_scene_node_set_position(&scene_layer_surface->tree->node, box.x, box.y);
-  wlr_layer_surface_v1_configure(layer_surface, box.width, box.height);
+  if (!layer_surface_size_sent(layer_surface, box.width, box.height)) {
+    wlr_layer_surface_v1_configure(layer_surface, box.width, box.height);
+  }
 
   if (layer_surface->surface->mapped && state->exclusive_zone > 0) {
     enum wlr_edges edge = wlr_layer_surface_v1_get_exclusive_edge(layer_surface);

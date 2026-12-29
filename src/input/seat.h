@@ -26,6 +26,7 @@ namespace umbriel {
 
     void applyConfig();
     void updateCapabilities(bool hasKeyboard, bool hasTouch);
+    bool cancelPointerDrag();
     void notifyPointerModifiers(bool clear = false);
 
   private:

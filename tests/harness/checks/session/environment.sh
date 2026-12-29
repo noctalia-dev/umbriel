@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Configured values reach an enabled native systemd user manager before the session target. The same values stay local
-# when systemd is unavailable, omitted at build time or the compositor is nested, while D-Bus receives graphical variables.
+# Standalone sessions publish graphical variables to D-Bus. Desktop sessions
+# also publish their configured application settings. Nested sessions publish neither.
 set -euo pipefail
 
 HARNESS_PATH=$PATH
@@ -164,6 +164,23 @@ set -eu
 [ "$DBUS_SESSION_BUS_ADDRESS" = "unix:path=$FIXTURE_ROOT/control-dbus" ] || exit 1
 [ "$SYSTEMD_BUS_ADDRESS" = "unix:path=$FIXTURE_ROOT/control-systemd" ] || exit 1
 [ "${UMBRIEL_TEST_ONE+x}" != x ] && [ "${UMBRIEL_TEST_TWO+x}" != x ] || exit 1
+if [ "$1" = WAYLAND_DISPLAY= ]; then
+  [ "$1 $2 $3 $4 $5 $6 $7 $8" = "WAYLAND_DISPLAY= DISPLAY= XDG_CURRENT_DESKTOP= XDG_SESSION_DESKTOP= XDG_SESSION_TYPE= XCURSOR_THEME= XCURSOR_SIZE= UMBRIEL_SOCKET=" ] || exit 1
+  shift 8
+  if [ "$EXPECT_DESKTOP" = true ]; then
+    [ "$#" -eq 3 ] || exit 1
+    for item in "$@"; do
+      case "$item" in
+        UMBRIEL_TEST_ONE=|UMBRIEL_TEST_TWO=|PATH) ;;
+        *) exit 1 ;;
+      esac
+    done
+  else
+    [ "$#" -eq 0 ] || exit 1
+  fi
+  : > "$TRACE_DIR/cleared"
+  exit 0
+fi
 [ "$WAYLAND_DISPLAY" = wayland-0 ] || exit 1
 if [ "$EXPECT_DISPLAY" = true ]; then
   case "$DISPLAY" in :[0-9] | :[0-9][0-9]) ;; *) exit 1 ;; esac
@@ -171,8 +188,22 @@ else
   [ "${DISPLAY+x}" != x ] || exit 1
 fi
 [ "$UMBRIEL_SOCKET" = "$FIXTURE_ROOT/umbriel-$WAYLAND_DISPLAY.sock" ] || exit 1
-[ "$*" = "WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE XCURSOR_THEME XCURSOR_SIZE UMBRIEL_SOCKET" ] ||
-  exit 1
+[ "$1 $2 $3 $4 $5 $6 $7 $8" = "WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE XCURSOR_THEME XCURSOR_SIZE UMBRIEL_SOCKET" ] || exit 1
+shift 8
+if [ "$EXPECT_DESKTOP" = true ]; then
+  [ "$#" -eq 3 ] || exit 1
+  for item in "$@"; do
+    case "$item" in
+      'UMBRIEL_TEST_ONE=alpha beta') one=true ;;
+      "UMBRIEL_TEST_TWO=literal;\$HOME's") two=true ;;
+      "PATH=$FIXTURE_ROOT/hostile-bin") path=true ;;
+      *) exit 1 ;;
+    esac
+  done
+  [ "$one" = true ] && [ "$two" = true ] && [ "$path" = true ] || exit 1
+else
+  [ "$#" -eq 0 ] || exit 1
+fi
 
 printf '%s\n' dbus-graphical >> "$TRACE_DIR/order"
 : > "$TRACE_DIR/dbus-graphical"
@@ -199,16 +230,20 @@ start_private() {
     "MANAGER_DIR=$runtime/manager"
     "SYSTEMCTL_UNAVAILABLE=$unavailable"
     "EXPECT_DISPLAY=$expect_display"
+    "EXPECT_DESKTOP=${5:-false}"
     "WLR_BACKENDS=headless"
     "WLR_LIBINPUT_NO_DEVICES=1"
     "WLR_HEADLESS_OUTPUTS=1"
   )
   local -a unset=(
-    -u WAYLAND_SOCKET -u DISPLAY -u UMBRIEL_SOCKET
+    -u WAYLAND_SOCKET -u DISPLAY -u UMBRIEL_SOCKET -u UMBRIEL_DESKTOP_ID
     -u XDG_CURRENT_DESKTOP -u XDG_SESSION_DESKTOP -u XDG_SESSION_TYPE
     -u UMBRIEL_TEST_ONE -u UMBRIEL_TEST_TWO -u SYSTEMD_EXEC_PID
   )
 
+  if [[ ${5:-false} == true ]]; then
+    environment+=(UMBRIEL_DESKTOP_ID=sample)
+  fi
   if [[ $nested == true ]]; then
     env "${unset[@]}" WAYLAND_DISPLAY=host-wayland "${environment[@]}" \
       "$UMBRIEL" -c "$runtime/config.toml" > "$runtime/compositor.log" 2>&1 &
@@ -318,6 +353,16 @@ fi
 [[ ! -e $NO_SYSTEMD/trace/target-inherited ]]
 [[ $(< "$NO_SYSTEMD/trace/order") == dbus-graphical ]]
 stop_private "$NO_SYSTEMD"
+[[ -f $NO_SYSTEMD/trace/cleared ]]
+
+DESKTOP=$WORK_ROOT/desktop
+write_fixture "$DESKTOP" false
+start_private "$DESKTOP" false true false true
+wait_for_file "$DESKTOP" "$DESKTOP/trace/dbus-graphical"
+wait_for_file "$DESKTOP" "$DESKTOP/autostart-environment" true
+assert_autostart_environment "$DESKTOP"
+stop_private "$DESKTOP"
+[[ -f $DESKTOP/trace/cleared ]]
 
 NESTED=$WORK_ROOT/nested
 write_fixture "$NESTED" false

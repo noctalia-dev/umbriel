@@ -124,7 +124,8 @@ namespace umbriel {
   }
 
   void recordRuleEffect(
-      registry::ReadContext& context, Section& keys, std::string_view key, EffectKind kind, std::function<void()> clear
+      registry::ReadContext& context, Section& keys, std::string_view key, EffectKind kind, std::function<void()> clear,
+      EffectReferenceConstraint constraint
   ) {
     const toml::node* node = keys.node(key);
     if (node == nullptr || !node->is_string()) {
@@ -132,8 +133,7 @@ namespace umbriel {
     }
     addEffectReference(
         context.effectReferences, keys.qualified(key), {*node->value<std::string>(), node->source()}, kind, true,
-        std::move(clear),
-        kind == EffectKind::Backdrop ? EffectReferenceConstraint::PresetOnly : EffectReferenceConstraint::PresetOrPool
+        std::move(clear), constraint
     );
   }
 
