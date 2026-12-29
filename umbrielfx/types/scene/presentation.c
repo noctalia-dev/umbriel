@@ -1,6 +1,7 @@
 #include "types/scene/presentation.h"
 
 #include "types/scene/clip.h"
+#include "types/scene/dim.h"
 #include "types/wlr_scene.h"
 #include "umbrielfx/types/wlr_scene.h"
 
@@ -45,7 +46,9 @@ static struct scene_fractional_transform* scene_fractional_transform_get(struct 
 
 struct scene_presentation scene_presentation_transform(struct wlr_scene_node* node) {
   struct scene_presentation map = {.scale_x = 1, .scale_y = 1, .rigid = true};
-  if (fractional_transform_count == 0) {
+  // A dim_behind backdrop is sized to cover an output box in layout coordinates, so ancestor
+  // presentation transforms (e.g. a scrolling parent) must not shift it off the output.
+  if (fractional_transform_count == 0 || scene_node_is_dim_rect(node)) {
     return map;
   }
   int x, y;

@@ -1337,7 +1337,7 @@ namespace umbriel {
       return {layoutTargetX(), layoutTargetY(), area.width, area.height};
     }
     if (inLayout) {
-      return m_workspace->presentedTiledBox(this);
+      return m_workspace->scrolledTargetBox(this);
     }
     // A float's scheduled size is the one a maximize or resize is taking it to, and the client's own once it settled.
     const wlr_box& geometry = geometryBox();

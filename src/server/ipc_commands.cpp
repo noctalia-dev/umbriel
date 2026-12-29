@@ -1021,17 +1021,7 @@ namespace umbriel {
             layout = entry->second.get();
           }
         }
-        wlr_box box = view.layoutFullscreen() ? workspace->fullscreenTargetBox(&view, layout)
-                                              : workspace->presentedTiledBox(&view, layout);
-        if (!view.layoutFullscreen() && layout->mode() == LayoutMode::Scrolling) {
-          const int scrollOffset =
-              static_cast<int>(std::lround(static_cast<const ScrollingLayout*>(layout)->scrollPresentationOffset()));
-          if (workspace->scrollingVertical()) {
-            box.y += scrollOffset;
-          } else {
-            box.x += scrollOffset;
-          }
-        }
+        const wlr_box box = workspace->scrolledTargetBox(&view, layout);
         entry["x"] = box.x;
         entry["y"] = box.y;
       } else if (

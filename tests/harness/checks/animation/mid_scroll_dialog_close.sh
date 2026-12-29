@@ -40,6 +40,10 @@ curve = "linear"
 enabled = true
 duration_ms = 1000
 curve = "linear"
+
+[[window_rule]]
+match.title = "^mid-dialog$"
+dim_behind = 0.5
 EOF
 "$UMBRIEL" msg config-reload > /dev/null
 "$UMBRIEL" settle
@@ -101,6 +105,11 @@ if (( start_x - mid_x < 150 )); then
   echo "scenario never engaged: dialog did not scroll enough (start_x=$start_x mid_x=$mid_x)"
   exit 1
 fi
+
+# The dialog's dim_behind backdrop must stay pinned to the output during the
+# parent's scroll rather than shifting off the left edge (where red dialog-col-a
+# is still visible).
+assert_region_rgb "$SHOT" "10x10+20+20" 128 0 0 'dim_behind stays pinned to left edge mid-scroll'
 
 # Close the dialog mid-scroll; its close snapshot must stay at mid_x instead of
 # jumping to the resting post-scroll position.

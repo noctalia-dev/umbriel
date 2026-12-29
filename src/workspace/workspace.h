@@ -142,6 +142,8 @@ namespace umbriel {
     // Tiled view box used for presentation. Maximize-to-edges maps the
     // scrolling strip position back into the unstrutted usable area.
     wlr_box presentedTiledBox(const View* view, const Layout* layout = nullptr) const;
+    // Resting tiled or fullscreen slot shifted by the live scrolling presentation offset.
+    wlr_box scrolledTargetBox(const View* view, const Layout* layout = nullptr) const;
     // Output box a fullscreen view rests in. A member of the scrolling strip keeps its column's position, so scrolling
     // still carries it off-screen.
     wlr_box fullscreenTargetBox(const View* view, const Layout* layout = nullptr) const;

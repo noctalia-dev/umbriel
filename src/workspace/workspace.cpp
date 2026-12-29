@@ -1332,6 +1332,22 @@ namespace umbriel {
     return tiledTargetBox(view, usableArea(), layout);
   }
 
+  wlr_box Workspace::scrolledTargetBox(const View* view, const Layout* layout) const {
+    const Layout& source = layout != nullptr ? *layout : *m_layout;
+    wlr_box box = view != nullptr && view->layoutFullscreen() ? fullscreenTargetBox(view, &source)
+                                                              : presentedTiledBox(view, &source);
+    if (source.mode() == LayoutMode::Scrolling) {
+      const int scrollOffset =
+          static_cast<int>(std::lround(static_cast<const ScrollingLayout&>(source).scrollPresentationOffset()));
+      if (scrollingVertical()) {
+        box.y += scrollOffset;
+      } else {
+        box.x += scrollOffset;
+      }
+    }
+    return box;
+  }
+
   void Workspace::detachFromLayout(View* view) {
     // Release the column-wide effect while the window still owns its column.
     view->releaseColumnWideAloneEffect();
