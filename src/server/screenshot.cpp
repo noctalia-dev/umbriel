@@ -290,7 +290,8 @@ namespace umbriel {
         if (home == nullptr) {
           return false;
         }
-        path = std::filesystem::path(home) / (name.data() + 2);
+        // Joining an absolute path would discard home, and `~//name` leaves one after the first slash.
+        path = home / std::filesystem::path(name.data() + 1).relative_path();
       }
       std::error_code ec;
       if (!path.parent_path().empty()) {
@@ -784,8 +785,30 @@ namespace umbriel {
 
   bool Screenshots::take(Server& server, const Keybind& bind, std::string* error) {
     const auto* arg = payloadIf<ScreenshotArg>(bind);
-    if (arg != nullptr && arg->pipe.empty() && m_protocol.handlesActions()) {
+    if (arg == nullptr) {
+      return capture(server, bind, error);
+    }
+    if (arg->pick
+        && std::ranges::count_if(server.outputs(), [](const auto& output) { return output->wlr()->enabled; }) == 1) {
+      // Nothing to choose from.
+      Keybind direct = bind;
+      std::get<ScreenshotArg>(direct.payload).pick = false;
+      return take(server, direct, error);
+    }
+    if (const auto* directory = arg->value(ScreenshotOption::Directory);
+        directory != nullptr && !directory->starts_with('/') && !directory->starts_with("~/")) {
+      return ScreenshotProtocol::reject(error, "the screenshot directory must be absolute or start with ~/");
+    }
+    if (arg->pipe.empty() && m_protocol.handlesActions()) {
       return m_protocol.captureForHandler(bind, error);
+    }
+    for (const auto& given : arg->options) {
+      const auto& spec = screenshotOptionSpecs()[static_cast<size_t>(given.option)];
+      if (spec.scope == ScreenshotOptionSpec::Scope::Shell) {
+        return ScreenshotProtocol::reject(
+            error, std::format("--{} needs a running shell that handles screenshots", spec.name)
+        );
+      }
     }
     return capture(server, bind, error);
   }
@@ -832,14 +855,7 @@ namespace umbriel {
   bool Screenshots::capture(
       Server& server, const Keybind& bind, std::string* error, const ScreenshotProtocol::Request* request
   ) {
-    auto reject = [error](const char* reason) {
-      if (error != nullptr) {
-        *error = reason;
-      } else {
-        kLog.warn("{}", reason);
-      }
-      return false;
-    };
+    const auto reject = [error](const char* reason) { return ScreenshotProtocol::reject(error, reason); };
     if (!captureAvailable(server)) {
       return reject("cannot capture during a lock transition or inactive session");
     }
@@ -850,8 +866,20 @@ namespace umbriel {
     if (arg == nullptr) {
       return reject("missing screenshot arguments");
     }
-    const auto& settings = config().screenshot;
-    const Mode mode = request ? request->mode : Mode::Image;
+    auto settings = config().screenshot;
+    settings.freezeScreen = arg->enabled(ScreenshotOption::FreezeScreen, settings.freezeScreen);
+    settings.confirmRegion = arg->enabled(ScreenshotOption::ConfirmRegion, settings.confirmRegion);
+    settings.saveToFile = arg->enabled(ScreenshotOption::SaveToFile, settings.saveToFile);
+    settings.copyToClipboard = arg->enabled(ScreenshotOption::CopyToClipboard, settings.copyToClipboard);
+    if (const auto* directory = arg->value(ScreenshotOption::Directory)) {
+      // Only the configured file name is a strftime pattern.
+      std::string path;
+      for (const char character : *directory) {
+        path.append(character == '%' ? 2 : 1, character);
+      }
+      settings.path = path + "/" + settings.path.substr(settings.path.rfind('/') + 1);
+    }
+    const Mode mode = request ? request->mode : arg->pick ? Mode::PickOutput : Mode::Image;
     const bool region = bind.action == KeybindAction::ScreenshotRegion;
     const bool interactive = region || mode == Mode::PickOutput || mode == Mode::PickColor;
     const bool locked = server.sessionLocked();
@@ -887,7 +915,7 @@ namespace umbriel {
       root = &view->captureTree()->node;
       windowPosition = view->fractionalPresentedBox();
       targets.push_back(view->currentOutput());
-    } else if (bind.action == KeybindAction::ScreenshotOutput) {
+    } else if (bind.action == KeybindAction::ScreenshotOutput && mode != Mode::PickOutput) {
       targets.push_back(
           arg->output.empty() ? server.outputFromWlr(server.preferredOutput()) : server.outputFromName(arg->output)
       );
@@ -1115,6 +1143,13 @@ namespace umbriel {
       pending->copy = true;
       pending->job.path[0] = '\0';
     }
+    const bool delegated = pending->job.raw;
+    const auto fail = [&] {
+      if (delegated) {
+        m_protocol.failed();
+      }
+      kLog.error("could not submit selection");
+    };
     if (pending->mode == Mode::PickOutput) {
       auto& job = pending->job;
       auto& frame = job.frames.front();
@@ -1123,31 +1158,29 @@ namespace umbriel {
       if (pending->live) {
         auto* output = m_server->outputFromName(pending->outputs[pending->selected].output);
         if (!output || !output->sceneOutput() || !pending->snapshot(*output, nullptr, frame)) {
-          m_protocol.failed();
+          fail();
           return;
         }
-        pending->freezePointer(*m_server);
+        if (delegated) {
+          pending->freezePointer(*m_server);
+        }
       }
       job.width = frame.dma.width;
       job.height = frame.dma.height;
       pending->placePointer(frame.box.x, frame.box.y, frame.scale);
       frame.box = {0, 0, job.width, job.height};
       if (!submit(std::move(pending))) {
-        m_protocol.failed();
+        fail();
       }
       return;
     }
     // Restore the ordinary pointer before sampling the live scene.
     const bool ready = !pending->live || pending->captureLive(*m_server);
-    if (ready && pending->live && pending->job.raw) {
+    if (ready && pending->live && delegated) {
       pending->freezePointer(*m_server);
     }
-    const bool delegated = pending->job.raw;
     if (!ready || !pending->crop(pending->selection.box) || !submit(std::move(pending))) {
-      if (delegated) {
-        m_protocol.failed();
-      }
-      kLog.error("could not submit selected region");
+      fail();
     }
   }
 

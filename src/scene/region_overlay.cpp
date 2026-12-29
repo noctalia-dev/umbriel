@@ -93,7 +93,8 @@ namespace umbriel {
         if (row == 1 && col == 1) {
           continue;
         }
-        const bool visible = !pickOutput && selected && (row != 1 || h > minSpan) && (col != 1 || w > minSpan);
+        // A drag that captures on release leaves nothing to resize.
+        const bool visible = confirm && selected && (row != 1 || h > minSpan) && (col != 1 || w > minSpan);
         const int size = visible ? 2 * radius : 0;
         CaptureOverlay::place(m_handles[i++], xs[col] - radius, ys[row] - radius, size, size);
       }

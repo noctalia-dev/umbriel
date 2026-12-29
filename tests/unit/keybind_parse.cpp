@@ -814,6 +814,42 @@ UMBRIEL_TEST(screenshotPipeTakesOneCommandAndOnlyOutputTakesATarget) {
   CHECK(!parseAction("screenshot-window --pipe cat --pipe cat", bind));
 }
 
+UMBRIEL_TEST(screenshotOptionsKeepOnlyWhatWasGiven) {
+  using umbriel::ScreenshotOption;
+  Keybind bind;
+  CHECK(parseAction("screenshot-region --annotate --no-copy-to-clipboard --directory '~/My shots' --quality 80", bind));
+  const auto* arg = umbriel::payloadIf<umbriel::ScreenshotArg>(bind);
+  CHECK(arg != nullptr);
+  CHECK(arg->enabled(ScreenshotOption::Annotate, false));
+  CHECK(!arg->enabled(ScreenshotOption::CopyToClipboard, true));
+  // An option left out follows the setting, whichever way that is.
+  CHECK(arg->enabled(ScreenshotOption::SaveToFile, true));
+  CHECK(!arg->enabled(ScreenshotOption::SaveToFile, false));
+  CHECK_EQ(
+      umbriel::screenshotArgText(*arg),
+      std::string(" --annotate --no-copy-to-clipboard --directory '~/My shots' --quality 80")
+  );
+
+  CHECK(parseAction("screenshot-output --pick --no-freeze-screen", bind));
+  for (const std::string_view invalid :
+       {"screenshot-output DP-1 --pick", "screenshot-region --pick", "screenshot-output --pick --pick",
+        "screenshot-output --freeze-screen", "screenshot-all --confirm-region", "screenshot-all --unknown",
+        "screenshot-all --annotate --no-annotate", "screenshot-all --format", "screenshot-all --format bmp",
+        "screenshot-all --no-format", "screenshot-all --quality 0", "screenshot-all --quality 101",
+        "screenshot-all --quality 8x", "screenshot-all --directory ' '", "screenshot-all --pipe cat --annotate"}) {
+    CHECK(!parseAction(invalid, bind));
+  }
+  CHECK(parseAction("screenshot-region --pipe cat --no-confirm-region --freeze-screen", bind));
+}
+
+UMBRIEL_TEST(screenshotOptionTableFollowsItsEnum) {
+  // Options index the table by their enum value.
+  const auto specs = umbriel::screenshotOptionSpecs();
+  for (size_t i = 0; i < specs.size(); ++i) {
+    CHECK_EQ(static_cast<size_t>(specs[i].option), i);
+  }
+}
+
 UMBRIEL_TEST(payloadAlternativeMatchesTheDeclaredArgKind) {
   // The whole point of the variant: the spec's argKind and the payload the
   // parser produces cannot drift apart.
@@ -891,6 +927,12 @@ UMBRIEL_TEST(payloadAlternativeMatchesTheDeclaredArgKind) {
       break;
     case ActionArgKind::WindowMoveBy:
       input += " 1 1";
+      break;
+    case ActionArgKind::WindowOpacitySet:
+      input += " 0.5";
+      break;
+    case ActionArgKind::WindowOpacityModify:
+      input += " +0.1";
       break;
     }
     CHECK(parseAction(input, bind));
@@ -979,6 +1021,12 @@ UMBRIEL_TEST(payloadAlternativeMatchesTheDeclaredArgKind) {
       break;
     case ActionArgKind::WindowMoveBy:
       CHECK(umbriel::payloadIf<umbriel::WindowMoveByArg>(bind) != nullptr);
+      break;
+    case ActionArgKind::WindowOpacitySet:
+      CHECK(umbriel::payloadIf<umbriel::WindowOpacitySetArg>(bind) != nullptr);
+      break;
+    case ActionArgKind::WindowOpacityModify:
+      CHECK(umbriel::payloadIf<umbriel::WindowOpacityModifyArg>(bind) != nullptr);
       break;
     }
   }
@@ -1079,6 +1127,12 @@ UMBRIEL_TEST(everyActionSpecRoundTripsThroughParseAction) {
       break;
     case ActionArgKind::WindowMoveBy:
       input += " 1 1";
+      break;
+    case ActionArgKind::WindowOpacitySet:
+      input += " 0.5";
+      break;
+    case ActionArgKind::WindowOpacityModify:
+      input += " +0.1";
       break;
     }
     if (!parseAction(input, bind)) {
@@ -1263,6 +1317,10 @@ UMBRIEL_TEST(everyAdvertisedActionParsesWithItsDeclaredArgument) {
       return " center 1 1";
     case ActionArgKind::WindowMoveBy:
       return " 1 1";
+    case ActionArgKind::WindowOpacitySet:
+      return " 0.5";
+    case ActionArgKind::WindowOpacityModify:
+      return " +0.1";
     }
     return {};
   };
@@ -1272,9 +1330,9 @@ UMBRIEL_TEST(everyAdvertisedActionParsesWithItsDeclaredArgument) {
     case ActionArgKind::None:
       return "";
     case ActionArgKind::Screenshot:
-      return "[--pipe <command>]";
+      return "[<options>]";
     case ActionArgKind::ScreenshotOutput:
-      return "[<output>] [--pipe <command>]";
+      return "[<output>] [<options>]";
     case ActionArgKind::Command:
       return "<cmd...>";
     case ActionArgKind::Submap:
@@ -1337,6 +1395,10 @@ UMBRIEL_TEST(everyAdvertisedActionParsesWithItsDeclaredArgument) {
       return "<anchor> <x> <y> [--window <window-id>]";
     case ActionArgKind::WindowMoveBy:
       return "<delta-x> <delta-y> [--window <window-id>]";
+    case ActionArgKind::WindowOpacitySet:
+      return "<opacity|reset> [--window <window-id>]";
+    case ActionArgKind::WindowOpacityModify:
+      return "<delta> [--window <window-id>]";
     }
     return "";
   };
@@ -1575,12 +1637,15 @@ UMBRIEL_TEST(parsesRegionActionsAndRejectsRemovedNames) {
 }
 
 UMBRIEL_TEST(splitsActionStringsLikeAShell) {
-  const auto words = umbriel::splitActionString(R"(a 'b c' "d \"e\"" f\ g)");
-  CHECK(words.has_value());
+  std::vector<std::string> words;
+  CHECK(umbriel::splitActionString(R"(a 'b c' "d \"e\"" f\ g)", words));
   CHECK((words == std::vector<std::string>{"a", "b c", "d \"e\"", "f g"}));
-  CHECK((umbriel::splitActionString(R"(a"b c" '' "")") == std::vector<std::string>{"ab c", "", ""}));
-  CHECK(!umbriel::splitActionString(R"("x)").has_value());
-  CHECK(!umbriel::splitActionString(R"(x\)").has_value());
+  CHECK(umbriel::splitActionString(R"(a"b c" '' "")", words));
+  CHECK((words == std::vector<std::string>{"ab c", "", ""}));
+  CHECK(!umbriel::splitActionString(R"("x)", words));
+  CHECK(words.empty());
+  CHECK(!umbriel::splitActionString(R"('workspace-switch' x\)", words));
+  CHECK((words == std::vector<std::string>{"workspace-switch"}));
 }
 
 UMBRIEL_TEST(spawnKeepsTheRawRestOfAConfigString) {
@@ -1645,6 +1710,124 @@ UMBRIEL_TEST(workspaceOutputTargetsReuseWorkspaceSelectors) {
         "workspace-move-to-output current --index 65", "workspace-move-to-output:DP-2/WEB/DP-1",
         "workspace-move-to-output DP-2 --index 2 --output DP-1 --output DP-3"}) {
     Keybind bind;
+    CHECK(!parseAction(input, bind));
+  }
+}
+
+UMBRIEL_TEST(windowSetOpacityActionParseArgs) {
+  using umbriel::WindowOpacitySetArg;
+  Keybind bind;
+  CHECK(parseAction("window-set-opacity 0.0", bind));
+  CHECK(bind.action == KeybindAction::WindowSetOpacity);
+  const auto* arg = umbriel::payloadIf<WindowOpacitySetArg>(bind);
+  CHECK(arg != nullptr && arg->id.empty() && arg->opacity.has_value());
+  if (arg != nullptr && arg->opacity.has_value()) {
+    CHECK_NEAR(*arg->opacity, 0.0, 1e-9);
+  }
+
+  CHECK(parseAction("window-set-opacity 0.5", bind));
+  arg = umbriel::payloadIf<WindowOpacitySetArg>(bind);
+  CHECK(arg != nullptr && arg->id.empty() && arg->opacity.has_value());
+  if (arg != nullptr && arg->opacity.has_value()) {
+    CHECK_NEAR(*arg->opacity, 0.5, 1e-9);
+  }
+
+  CHECK(parseAction("window-set-opacity 1.0", bind));
+  arg = umbriel::payloadIf<WindowOpacitySetArg>(bind);
+  CHECK(arg != nullptr && arg->id.empty() && arg->opacity.has_value());
+  if (arg != nullptr && arg->opacity.has_value()) {
+    CHECK_NEAR(*arg->opacity, 1.0, 1e-9);
+  }
+
+  CHECK(parseAction("window-set-opacity reset", bind));
+  arg = umbriel::payloadIf<WindowOpacitySetArg>(bind);
+  CHECK(arg != nullptr && arg->id.empty() && !arg->opacity.has_value());
+
+  CHECK(parseAction("window-set-opacity 0.75 --window abc", bind));
+  arg = umbriel::payloadIf<WindowOpacitySetArg>(bind);
+  CHECK(arg != nullptr && arg->id == "abc" && arg->opacity.has_value());
+  if (arg != nullptr && arg->opacity.has_value()) {
+    CHECK_NEAR(*arg->opacity, 0.75, 1e-9);
+  }
+
+  CHECK(parseAction("window-set-opacity --window xyz reset", bind));
+  arg = umbriel::payloadIf<WindowOpacitySetArg>(bind);
+  CHECK(arg != nullptr && arg->id == "xyz" && !arg->opacity.has_value());
+}
+
+UMBRIEL_TEST(windowSetOpacityActionRejectMalformedArgs) {
+  Keybind bind;
+  for (const std::string_view input : {
+           "window-set-opacity",
+           "window-set-opacity ''",
+           "window-set-opacity -0.1",
+           "window-set-opacity 1.1",
+           "window-set-opacity nan",
+           "window-set-opacity inf",
+           "window-set-opacity -inf",
+           "window-set-opacity abc",
+           "window-set-opacity 0.5 0.6",
+           "window-set-opacity 0.5 --window",
+           "window-set-opacity 0.5 --output DP-1",
+           "window-set-opacity reset extra",
+       }) {
+    CHECK(!parseAction(input, bind));
+  }
+}
+
+UMBRIEL_TEST(windowModifyOpacityActionParseArgs) {
+  using umbriel::WindowOpacityModifyArg;
+  Keybind bind;
+  CHECK(parseAction("window-modify-opacity +0.1", bind));
+  CHECK(bind.action == KeybindAction::WindowModifyOpacity);
+  const auto* arg = umbriel::payloadIf<WindowOpacityModifyArg>(bind);
+  CHECK(arg != nullptr && arg->id.empty());
+  if (arg != nullptr) {
+    CHECK_NEAR(arg->delta, 0.1, 1e-9);
+  }
+
+  CHECK(parseAction("window-modify-opacity -0.2", bind));
+  arg = umbriel::payloadIf<WindowOpacityModifyArg>(bind);
+  CHECK(arg != nullptr && arg->id.empty());
+  if (arg != nullptr) {
+    CHECK_NEAR(arg->delta, -0.2, 1e-9);
+  }
+
+  CHECK(parseAction("window-modify-opacity 0.5 --window abc", bind));
+  arg = umbriel::payloadIf<WindowOpacityModifyArg>(bind);
+  CHECK(arg != nullptr && arg->id == "abc");
+  if (arg != nullptr) {
+    CHECK_NEAR(arg->delta, 0.5, 1e-9);
+  }
+
+  CHECK(parseAction("window-modify-opacity -1.0", bind));
+  arg = umbriel::payloadIf<WindowOpacityModifyArg>(bind);
+  CHECK(arg != nullptr && arg->id.empty());
+  if (arg != nullptr) {
+    CHECK_NEAR(arg->delta, -1.0, 1e-9);
+  }
+}
+
+UMBRIEL_TEST(windowModifyOpacityActionRejectMalformedArgs) {
+  Keybind bind;
+  for (const std::string_view input : {
+           "window-modify-opacity",
+           "window-modify-opacity ''",
+           "window-modify-opacity 0",
+           "window-modify-opacity 0.0",
+           "window-modify-opacity +0.0",
+           "window-modify-opacity -0.0",
+           "window-modify-opacity 1.5",
+           "window-modify-opacity -1.5",
+           "window-modify-opacity nan",
+           "window-modify-opacity inf",
+           "window-modify-opacity -inf",
+           "window-modify-opacity ++0.1",
+           "window-modify-opacity +-0.1",
+           "window-modify-opacity 0.1 0.2",
+           "window-modify-opacity 0.1 --window",
+           "window-modify-opacity 0.1 --output DP-1",
+       }) {
     CHECK(!parseAction(input, bind));
   }
 }

@@ -196,8 +196,12 @@ namespace umbriel {
 
   void Xwayland::forget(XwaylandWindow* window) {
     m_shapes->remove(window->xsurface());
+    std::erase(m_overrideRedirectFocus, window->xsurface());
+    // wlroots retires the focus record of a destroyed surface itself.
+    if (m_xwmFocus == window->xsurface()) {
+      setXwmFocus(nullptr);
+    }
     if (m_focusRecord == window->xsurface()) {
-      // wlroots retires the focus record of a destroyed surface itself.
       m_focusRecord = nullptr;
       scheduleFocusClear();
     }
@@ -275,18 +279,63 @@ namespace umbriel {
     m_primary->setOutput(m_outputs->primaryOutput(config().general.xwaylandPrimaryOutput));
   }
 
+  void Xwayland::setXwmFocus(wlr_xwayland_surface* xsurface) {
+    m_xwmFocus = xsurface;
+    m_overrideRedirectFocus.clear();
+    m_focusStale = false;
+  }
+
   void Xwayland::activateSurface(wlr_xwayland_surface* xsurface, bool activated) {
-    wlr_xwayland_surface_activate(xsurface, activated);
     if (activated) {
       // wlroots never records an override-redirect window.
       if (!xsurface->override_redirect) {
         m_focusRecord = xsurface;
+        if (m_xwmFocus != xsurface) {
+          setXwmFocus(xsurface);
+        } else if (m_focusStale && m_overrideRedirectFocus.empty()) {
+          // wlroots skips SetInputFocus and _NET_ACTIVE_WINDOW when its cached focus_surface already matches. Retire
+          // the stale record first so the activation below re-asserts X11 focus. An open popup keeps its focus.
+          wlr_xwayland_surface_activate(xsurface, false);
+          m_focusStale = false;
+        }
       }
-    } else if (m_focusRecord == xsurface) {
+      wlr_xwayland_surface_activate(xsurface, true);
+      return;
+    }
+    wlr_xwayland_surface_activate(xsurface, false);
+    if (m_xwmFocus == xsurface) {
+      setXwmFocus(nullptr);
+    }
+    if (m_focusRecord == xsurface) {
       m_focusRecord = nullptr;
       // Retiring the record moved X core focus to PointerRoot. No native enter follows when nothing takes the
       // keyboard, so this is the only point that sees X11 lose it.
       scheduleFocusClear();
+    }
+  }
+
+  void Xwayland::handleFocusIn(wlr_xwayland_surface* xsurface) {
+    if (!xsurface->override_redirect) {
+      // wlroots records a managed window that takes focus, so its cache is right again and no popup holds focus.
+      setXwmFocus(xsurface);
+    } else if (m_xwmFocus != nullptr) {
+      if (std::ranges::find(m_overrideRedirectFocus, xsurface) == m_overrideRedirectFocus.end()) {
+        m_overrideRedirectFocus.push_back(xsurface);
+      }
+      m_focusStale = true;
+    }
+  }
+
+  void Xwayland::releaseOverrideRedirectFocus(const wlr_xwayland_surface* xsurface) {
+    if (std::erase(m_overrideRedirectFocus, xsurface) == 0 || !m_overrideRedirectFocus.empty()) {
+      return;
+    }
+    if (m_focusRecord != nullptr
+        && m_focusRecord->surface != nullptr
+        && !m_server.sessionLocked()
+        && m_server.focus().exclusiveKeyboardLayer() == nullptr
+        && m_server.seat()->wlr()->keyboard_state.focused_surface == m_focusRecord->surface) {
+      activateSurface(m_focusRecord, true);
     }
   }
 
@@ -329,6 +378,8 @@ namespace umbriel {
     Xwayland* self = wl_container_of(listener, self, m_serverStart); // NOLINT(modernize-use-auto)
     self->m_xwmSyncConnection = nullptr;
     self->m_xwmSyncWindow = XCB_NONE;
+    self->m_focusRecord = nullptr;
+    self->setXwmFocus(nullptr);
     self->m_shapes->stop();
     self->m_primary->stop();
     if (self->m_clientDestroy.link.next != nullptr) {
@@ -353,6 +404,8 @@ namespace umbriel {
     self->m_clientDestroy.link = {};
     self->m_xwmSyncConnection = nullptr;
     self->m_xwmSyncWindow = XCB_NONE;
+    self->m_focusRecord = nullptr;
+    self->setXwmFocus(nullptr);
     self->m_shapes->stop();
     self->m_primary->stop();
   }
@@ -490,6 +543,12 @@ namespace umbriel {
     xcb_connection_t* connection = wlr_xwayland_get_xwm_connection(m_wlr);
     if (connection == nullptr) {
       return;
+    }
+    // Retire whatever wlroots still records, which can be a window the client focused itself, so the next activation
+    // is not skipped as redundant. This takes X focus from any popup as well.
+    if (m_xwmFocus != nullptr) {
+      wlr_xwayland_surface_activate(m_xwmFocus, false);
+      setXwmFocus(nullptr);
     }
     constexpr xcb_window_t kNoWindow = XCB_WINDOW_NONE;
     // Clearing _NET_ACTIVE_WINDOW alone is not enough: an X11 launcher keeps claiming controller input while X core

@@ -1212,6 +1212,39 @@ UMBRIEL_TEST(keybindTablePreservesWorkspaceReferenceKinds) {
   CHECK(foundNumericName);
 }
 
+UMBRIEL_TEST(keybindDiagnosticsDistinguishInvalidArgumentsFromUnknownActions) {
+  const TempConfig file;
+  ConfigStore& store = umbriel::configStore();
+  store.setRootPath(file.path(), true);
+  file.write(
+      "[keybinds]\n"
+      "\"Mod+1\" = \"workspace-switch 1 --output DP-1\"\n"
+      "\"Mod+Shift+1\" = { release = \"window-move-to-workspace 1 --output DP-1\" }\n"
+      "\"Mod+2\" = \"not-an-action\"\n"
+      "\"Mod+3\" = \"'workspace-switch' 'unfinished\"\n"
+  );
+  CHECK(store.reload().success);
+  CHECK(store.config().keybinds.empty());
+  const auto reportsUsage = [&](std::string_view chord, std::string_view action, std::string_view expectedName) {
+    const auto* spec = umbriel::findActionSpec(expectedName);
+    if (spec == nullptr) {
+      return false;
+    }
+    const auto usage = spec->usage();
+    return std::ranges::any_of(store.diagnostics(), [&](const ConfigDiagnostic& diagnostic) {
+      const auto& message = diagnostic.message;
+      return message.contains(chord)
+          && message.contains(action)
+          && message.contains("invalid arguments")
+          && message.contains(usage);
+    });
+  };
+  CHECK(reportsUsage("Mod+1", "workspace-switch 1 --output DP-1", "workspace-switch"));
+  CHECK(reportsUsage("Mod+Shift+1", "window-move-to-workspace 1 --output DP-1", "window-move-to-workspace"));
+  CHECK(reportsUsage("Mod+3", "'workspace-switch' 'unfinished", "workspace-switch"));
+  CHECK(containsDiagnostic(store, "unknown action 'not-an-action'"));
+}
+
 UMBRIEL_TEST(keybindTableLoadsCooldown) {
   const TempConfig file;
   ConfigStore& store = umbriel::configStore();
@@ -1384,11 +1417,15 @@ close_buttons = false
 all_workspaces = false
 all_outputs = false
 workspace_strip = false
+strip_size = 1.75
+show_app_icon = true
 )");
   CHECK(store.reload().success);
   const auto& spread = store.config().overview.spread;
   CHECK(!spread.allWorkspaces && !spread.allOutputs);
   CHECK(!spread.workspaceStrip);
+  CHECK_NEAR(spread.stripSize, 1.75, 1e-9);
+  CHECK(spread.showAppIcon);
   CHECK(!store.config().overview.titles);
   CHECK(!store.config().overview.closeButtons);
 
@@ -1530,7 +1567,7 @@ UMBRIEL_TEST(workspaceRevealRequiresAnAnimationShader) {
   const std::string preset = "[effects.preset.wipe]\nkind = \"animation\"\nshader = \"wipe.glsl\"\n";
   tree.write("config.toml", preset + "[animation.workspaces]\nstyle = \"reveal\"\neffect = \"wipe\"\n");
   CHECK(store.reload().success);
-  CHECK_EQ(store.config().animation.workspaces.style, "reveal");
+  CHECK(store.config().animation.workspaces.style == umbriel::WorkspaceAnimationStyle::Reveal);
   CHECK(!containsDiagnostic(store, "animation.workspaces"));
 
   for (const std::string& config : std::array<std::string, 4>{
@@ -1544,7 +1581,7 @@ UMBRIEL_TEST(workspaceRevealRequiresAnAnimationShader) {
     tree.write("config.toml", config);
     static_cast<void>(store.reload());
     CHECK(containsDiagnostic(store, "reveal requires an animation preset with a shader"));
-    CHECK_EQ(store.config().animation.workspaces.style, "slide");
+    CHECK(store.config().animation.workspaces.style == umbriel::WorkspaceAnimationStyle::Slide);
   }
   tree.write("config.toml", "[animation.workspaces]\nstyle = \"invalid\"\n");
   static_cast<void>(store.reload());
@@ -1552,7 +1589,7 @@ UMBRIEL_TEST(workspaceRevealRequiresAnAnimationShader) {
   CHECK(!containsDiagnostic(store, "unknown key"));
   tree.write("config.toml", "[animation.workspaces]\n");
   CHECK(store.reload().success);
-  CHECK_EQ(store.config().animation.workspaces.style, "slide");
+  CHECK(store.config().animation.workspaces.style == umbriel::WorkspaceAnimationStyle::Slide);
 }
 
 UMBRIEL_TEST(overviewWorkspaceWallpaperLoads) {
@@ -1653,6 +1690,15 @@ UMBRIEL_TEST(colorsSectionOwnsEveryColor) {
   CHECK_EQ(colors.overview.workspaceBackground[2], 27.0F / 255.0F);
   CHECK_EQ(colors.overview.badge[0], 18.0F / 255.0F);
   CHECK_EQ(colors.overview.badge[3], 120.0F / 255.0F);
+  CHECK(!colors.overview.shadow.has_value());
+
+  file.write("[colors.overview]\nshadow = \"#20406080\"\n");
+  CHECK(store.reload().success);
+  CHECK(store.config().colors.overview.shadow.has_value());
+  CHECK_EQ((*store.config().colors.overview.shadow)[0], 32.0F / 255.0F);
+  CHECK_EQ((*store.config().colors.overview.shadow)[1], 64.0F / 255.0F);
+  CHECK_EQ((*store.config().colors.overview.shadow)[2], 96.0F / 255.0F);
+  CHECK_EQ((*store.config().colors.overview.shadow)[3], 128.0F / 255.0F);
 }
 
 // Per-window border colors override the global [colors.border] defaults and are read from window rules.
@@ -4177,10 +4223,10 @@ blur_strength = 0.35
   CHECK(!animation.windowsIn.enabled);
   CHECK_EQ(animation.windowsIn.durationMs, 450);
   CHECK(animation.windowsIn.curve.easing == umbriel::Easing::CustomBezier);
-  CHECK_EQ(animation.windowsIn.style, std::string{"zoom"});
+  CHECK(animation.windowsIn.style == umbriel::WindowAnimationStyle::Zoom);
   CHECK_EQ(animation.windowsIn.scale, 0.7);
   CHECK(animation.windowsOut.curve.easing == umbriel::Easing::Spring);
-  CHECK_EQ(animation.windowsOut.style, std::string{"popin"});
+  CHECK(animation.windowsOut.style == umbriel::WindowAnimationStyle::Popin);
   CHECK_EQ(animation.windowsOut.scale, 0.6);
   CHECK(!animation.overview.enabled);
   CHECK_EQ(animation.overview.durationMs, 700);
@@ -6302,6 +6348,23 @@ UMBRIEL_TEST(rejectedOverrideLeavesStoreUntouched) {
   CHECK(store.applyOverrides(overrideOf("input.touchpad.enabled", "false"), true, errors).success);
   CHECK(!store.config().input.touchpad.enabled);
   CHECK(store.applyOverrides({}, false, errors).success);
+}
+
+UMBRIEL_TEST(keybindOverridesRejectDifferentInvalidArguments) {
+  const TempConfigTree tree;
+  tree.write("config.toml", "[keybinds]\n\"Mod+1\" = \"workspace-switch 1 --output DP-1\"\n");
+  const auto overridesPath = tree.path("overrides.toml");
+  ConfigStore& store = umbriel::configStore();
+  store.load(tree.path("config.toml").c_str(), overridesPath.c_str());
+  CHECK(containsDiagnostic(store, "workspace-switch 1 --output DP-1"));
+
+  const auto invalid = overrideOf(R"(keybinds."Mod+1")", R"("workspace-switch --index -7")");
+  std::string errors;
+  CHECK(!store.applyOverrides(invalid, true, errors).success);
+  CHECK(errors.contains("workspace-switch --index -7"));
+  CHECK(store.overrides().empty());
+  CHECK(!store.commitPersistedOverrides(invalid, true, errors).success);
+  CHECK(!std::filesystem::exists(overridesPath));
 }
 
 UMBRIEL_TEST(overrideAppliesWithoutConfigFile) {

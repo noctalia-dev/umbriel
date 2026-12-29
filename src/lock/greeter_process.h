@@ -13,6 +13,8 @@ namespace umbriel {
   public:
     enum class Mode : uint8_t { Lock, Login };
 
+    static bool hasLoginSocket();
+
     GreeterProcess() = default;
     ~GreeterProcess();
     GreeterProcess(const GreeterProcess&) = delete;
@@ -31,6 +33,7 @@ namespace umbriel {
     static int onTimer(void* data);
     bool launch();
     void detach();
+    bool retryUntilUnlock() const { return m_mode == Mode::Login || m_activated; }
     void scheduleRecovery();
     void handleTimer();
 

@@ -139,7 +139,7 @@
       <arg name="show_dimensions" type="uint"/>
     </request>
   </interface>
-  <interface name="umbriel_screenshot_handler_v1" version="1">
+  <interface name="umbriel_screenshot_handler_v1" version="2">
     <description summary="deliver the compositor's own screenshot actions">
       One shell may receive the captures started by compositor screenshot
       actions, whether from a shortcut, a hot corner or the control socket.
@@ -188,8 +188,27 @@
         fails, because one capture runs at a time.
       </description>
       <arg name="serial" type="uint"/>
-      <arg name="kind" type="uint" enum="umbriel_screen_capture_manager_v1.kind" summary="output, desktop, window or region"/>
+      <arg name="kind" type="uint" enum="umbriel_screen_capture_manager_v1.kind" summary="output, desktop, window or region, and pick_output since version 2"/>
       <arg name="locked" type="uint" summary="1 if the session was locked, otherwise 0"/>
+    </event>
+    <request name="set_remember_region" since="2">
+      <description summary="choose when the rectangle applies">
+        Whether region captures start from the rectangle in set_options when
+        the action does not say. They do by default.
+      </description>
+      <arg name="enabled" type="uint"/>
+    </request>
+    <event name="option" since="2">
+      <description summary="an option given with the action">
+        Sent before started, once for each option the shell has to apply to
+        that capture only. Options that were not given are not sent, so the
+        shell uses its own settings for them. The name is the command line
+        option without its dashes, such as copy-to-clipboard. A switch has
+        the value true or false. An action with such options fails when the
+        shell uses version 1.
+      </description>
+      <arg name="name" type="string"/>
+      <arg name="value" type="string"/>
     </event>
   </interface>
 </protocol>

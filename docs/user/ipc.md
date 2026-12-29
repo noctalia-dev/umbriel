@@ -63,7 +63,7 @@ Programs run an [action](actions.md) with a typed request instead of the words p
 | Argument form (see [Actions](actions.md#argument-forms)) | Fields                                                                                                                                                                                                                                                                                    |
 | -------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `<cmd...>`                                               | `command`: string, run through the shell                                                                                                                                                                                                                                                  |
-| screenshots                                              | optional `pipe` string containing a shell command. Only `screenshot-output` accepts an optional `output` string                                                                                                                                                                           |
+| screenshots                                              | optional `pipe` string containing a shell command, and the [options](actions.md#screenshots) with underscores: booleans for switches, an integer `quality`, strings otherwise. `screenshot-output` also accepts an optional `output` string or `pick` boolean                             |
 | submap `<name>`                                          | `submap`: string                                                                                                                                                                                                                                                                          |
 | `<fraction>`                                             | `fraction`: number                                                                                                                                                                                                                                                                        |
 | `<delta>`                                                | `delta`: number                                                                                                                                                                                                                                                                           |
@@ -247,7 +247,7 @@ Every command advances the serial, even when it selects the same source or mode 
 
 ### Theme payload
 
-The `theme` event mirrors `[colors]`, `[colors.border]`, `[colors.overview]`, and `appearance.corner_radius`:
+The `theme` event mirrors `[colors]`, `[colors.border]`, `[colors.overview]`, and `appearance.corner_radius`. `overview.shadow` carries `colors.shadow` when `colors.overview.shadow` is omitted:
 
 ```json
 {
@@ -271,7 +271,8 @@ The `theme` event mirrors `[colors]`, `[colors.border]`, `[colors.overview]`, an
     "overview": {
       "background_tint": "#10101430",
       "workspace_background": "#00000044",
-      "badge": "#7AA3FFFF"
+      "badge": "#7AA3FFFF",
+      "shadow": "#0000007F"
     },
     "corner_radius": 12
   }
@@ -385,7 +386,7 @@ Umbriel replies with `{"ok":{"id":1,"timeout_ms":15000}}` after applying the lay
 - `{"cmd":"output-confirm","id":1}` saves the previewed changes and ends the countdown.
 - `{"cmd":"output-revert","id":1}` restores the previous layout immediately.
 
-Both return `{"ok":null}` on success. A stale ID returns an error. Each request can use a fresh connection. Umbriel reverts after 15 seconds even if the client disconnects. A failed save, a successful configuration reload or a change to the set of connected displays also cancels the preview.
+Both return `{"ok":null}` on success. A stale ID returns an error. If Umbriel cannot send the preview ID, it restores the previous layout immediately. Once the reply is sent, each request can use a fresh connection. Umbriel reverts after 15 seconds without confirmation. If the restore fails, a follow-up request for that ID reports the failure. A failed save, a successful configuration reload or a change to the set of connected displays also cancels the preview.
 
 Use the same dotted `set` and `unset` keys as `config-overrides`. An unset previews the underlying value, including automatic placement. Only display settings on connected outputs are accepted. Screen effect selections take effect on confirmation and startup focus applies at the next login. Workspace and layout rules, whole tables and `unset_all` are excluded. At least one display must stay on. Only one preview can run at a time. Clear any temporary `output` overrides first. Output management changes are refused while the preview is active.
 

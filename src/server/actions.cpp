@@ -303,7 +303,7 @@ namespace umbriel {
       // that replacement; a source left empty clears the keyboard focus, the way an empty workspace does elsewhere.
       // The cursor deliberately stays put: nothing travelled with the window.
       if (workspaceChanged) {
-        server.refocus(sourceOutput);
+        server.focus().refocus(sourceOutput);
       }
       return;
     }
@@ -311,7 +311,7 @@ namespace umbriel {
     if (floating) {
       view.restoreFloatingPosition();
     }
-    server.focusView(&view, FocusReason::Directional);
+    server.focus().focusView(&view, FocusReason::Directional);
     if (workspaceChanged) {
       finishWorkspaceTransfer(server, view);
     }
@@ -428,7 +428,7 @@ namespace umbriel {
 
       target.markArrange();
       target.group()->activate(&target);
-      server.focusView(focused, FocusReason::Directional);
+      server.focus().focusView(focused, FocusReason::Directional);
       finishWorkspaceTransfer(server, *focused);
     }
 
@@ -578,7 +578,7 @@ namespace umbriel {
 
     // Session
     bool actionScreenshot(Server& server, const Keybind& bind, std::string* error) {
-      return server.takeScreenshot(bind, error);
+      return server.screenshots().take(server, bind, error);
     }
 
     bool actionSpawn(Server& server, const Keybind& bind, std::string* /*error*/) {
@@ -860,7 +860,7 @@ namespace umbriel {
       if (Workspace* workspace = view->workspace()) {
         workspace->endFullscreenOver(*view);
       }
-      server.focusView(view, FocusReason::Directional);
+      server.focus().focusView(view, FocusReason::Directional);
       maybeWarpCursorToWindow(server, view);
     }
 
@@ -916,6 +916,44 @@ namespace umbriel {
       return true;
     }
 
+    bool actionWindowSetOpacity(Server& server, const Keybind& bind, std::string* error) {
+      const auto* arg = payloadIf<WindowOpacitySetArg>(bind);
+      if (arg == nullptr) {
+        return reject(error, "action carries no opacity argument");
+      }
+      const auto target = clientTarget(server, arg->id);
+      if (!target.has_value()) {
+        return reject(error, target.error());
+      }
+      View* view = *target;
+      if (view == nullptr) {
+        return reject(error, "no focused window");
+      }
+      if (arg->opacity.has_value()) {
+        view->setOpacityOverride(*arg->opacity);
+      } else {
+        view->clearOpacityOverride();
+      }
+      return true;
+    }
+
+    bool actionWindowModifyOpacity(Server& server, const Keybind& bind, std::string* error) {
+      const auto* arg = payloadIf<WindowOpacityModifyArg>(bind);
+      if (arg == nullptr) {
+        return reject(error, "action carries no opacity delta");
+      }
+      const auto target = clientTarget(server, arg->id);
+      if (!target.has_value()) {
+        return reject(error, target.error());
+      }
+      View* view = *target;
+      if (view == nullptr) {
+        return reject(error, "no focused window");
+      }
+      view->modifyOpacityOverride(arg->delta);
+      return true;
+    }
+
     bool actionWindowKill(Server& server, const Keybind& bind, std::string* error) {
       const auto target = clientTarget(server, windowIdArg(bind));
       if (!target.has_value()) {
@@ -963,7 +1001,7 @@ namespace umbriel {
         }
       }
       if (latest != nullptr) {
-        server.focusView(latest, FocusReason::ForeignActivation);
+        server.focus().focusView(latest, FocusReason::ForeignActivation);
         maybeWarpCursorToWindow(server, latest);
       }
       return true;
@@ -1624,7 +1662,7 @@ namespace umbriel {
           scratchpad->summon(scratchpad->nameFor(view), output, view);
         }
       }
-      server.focusView(view, FocusReason::ForeignActivation);
+      server.focus().focusView(view, FocusReason::ForeignActivation);
       if constexpr (Warp) {
         warpCursorToWindow(server, *view);
       } else {
@@ -1640,7 +1678,7 @@ namespace umbriel {
         if (target == current || !target->mapped() || target->minimized() || target->workspace() == nullptr) {
           continue;
         }
-        server.focusView(target, FocusReason::ForeignActivation);
+        server.focus().focusView(target, FocusReason::ForeignActivation);
         maybeWarpCursorToWindow(server, target);
         break;
       }
@@ -1768,7 +1806,7 @@ namespace umbriel {
         }
         server.recordFocusedWorkspace(destinationWs);
         server.cursor()->clearConstraint();
-        server.refocus(preferred);
+        server.focus().refocus(preferred);
         server.cursor()->refocusAfterSceneChange();
         return true;
       }
@@ -1921,7 +1959,7 @@ namespace umbriel {
     // Outputs
     bool focusOutput(Server& server, Output& target) {
       warpToOutputCenter(server, target);
-      server.refocusExplicit(&target);
+      server.focus().refocusExplicit(&target);
       WorkspaceGroup* group = target.workspaceGroup();
       Workspace* workspace = group != nullptr ? group->active() : nullptr;
       maybeWarpCursorToWindow(server, workspace != nullptr ? workspace->focusedView() : nullptr);
@@ -2020,9 +2058,9 @@ namespace umbriel {
         return false;
       }
       if (View* focused = workspace->focusedView()) {
-        server.focusView(focused, FocusReason::Directional);
+        server.focus().focusView(focused, FocusReason::Directional);
       } else {
-        server.refocusExplicit(&target);
+        server.focus().refocusExplicit(&target);
       }
       warpToOutputCenter(server, target);
       return true;
@@ -2211,7 +2249,7 @@ namespace umbriel {
         seatTarget = seatFocus;
       }
       if (seatTarget != nullptr) {
-        server.focusView(seatTarget, FocusReason::Gesture);
+        server.focus().focusView(seatTarget, FocusReason::Gesture);
         if (followFocus) {
           finishWorkspaceTransfer(server, *seatTarget);
         }
@@ -2267,7 +2305,7 @@ namespace umbriel {
       WorkspaceGroup* group = destination->group();
       group->select(destination);
       if (View* focused = destination->focusedView(); focused != nullptr && focused->mapped()) {
-        server.focusView(focused, FocusReason::Gesture);
+        server.focus().focusView(focused, FocusReason::Gesture);
         finishWorkspaceTransfer(server, *focused);
       } else if (
           Output* output = group->output();
@@ -2731,6 +2769,8 @@ namespace umbriel {
         &actionScreenshot,
         &actionScreenshot,
         &actionScreenshot,
+        &actionWindowSetOpacity,
+        &actionWindowModifyOpacity,
     };
 
     consteval bool everyActionHasHandler() {
@@ -2761,7 +2801,7 @@ namespace umbriel {
       if (group->active() != workspace) {
         group->select(workspace);
       } else {
-        server.refocus(target);
+        server.focus().refocus(target);
       }
       if (target->wlr() != server.preferredOutput()) {
         warpToOutputCenter(server, *target);

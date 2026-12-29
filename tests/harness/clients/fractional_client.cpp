@@ -9,18 +9,22 @@
 //
 // Prints "mapped <window_w>x<window_h> buffer <buffer_w>x<buffer_h> surface <surface_w>x<surface_h> margin <m> scale
 // <n>/120" for every presentation, so the last line is the layout's size rather than the size the client picked to
-// answer an unsized initial configure. Then it keeps the connection alive until the harness kills it.
+// answer an unsized initial configure. Before the first of those it prints "first-configure scale <n>/120", with 0 when
+// the compositor had not sent a scale by then. Then it keeps the connection alive until the harness kills it.
 // Usage: fractional-client [title [default_width default_height [margin]]].
 // UNMAPPED_SUBSURFACE adds an unbuffered child at (-200, -200), as Firefox does.
 // HOLD_SIZE keeps the default dimensions while acknowledging configures, exposing compositor-only resize scaling.
 // TITLE_AFTER_CONFIGURE sets the opening title after the first configure and before committing the first buffer.
 // RESIZE_BEFORE_MAP uses the default dimensions for that first buffer, then follows later configures normally.
+// TRANSIENT_FOREIGN_HANDLE=<handle> parents this toplevel to another client's exported toplevel before its initial
+// commit, the way a portal dialog is parented.
 
 #include "fractional-scale-v1-client-protocol.h"
 #include "parse_ints.h"
 #include "server-decoration-client-protocol.h"
 #include "viewporter-client-protocol.h"
 #include "xdg-decoration-unstable-v1-client-protocol.h"
+#include "xdg-foreign-unstable-v2-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
 
 #include <cstdint>
@@ -48,6 +52,7 @@ namespace {
     xdg_wm_base* wmBase = nullptr;
     wp_viewporter* viewporter = nullptr;
     wp_fractional_scale_manager_v1* scaleManager = nullptr;
+    zxdg_importer_v2* importer = nullptr;
     wl_surface* surface = nullptr;
     wp_viewport* viewport = nullptr;
     xdg_surface* xdgSurface = nullptr;
@@ -178,6 +183,8 @@ namespace {
     auto& state = *static_cast<State*>(data);
     xdg_surface_ack_configure(xdgSurface, serial);
     if (!state.configured) {
+      std::println("first-configure scale {}/120", state.scale);
+      std::fflush(stdout);
       if (const char* title = std::getenv("TITLE_AFTER_CONFIGURE")) {
         xdg_toplevel_set_title(state.toplevel, title);
         std::println("title-after-configure {}", title);
@@ -343,6 +350,8 @@ namespace {
       state.scaleManager = static_cast<wp_fractional_scale_manager_v1*>(
           wl_registry_bind(registry, name, &wp_fractional_scale_manager_v1_interface, 1)
       );
+    } else if (strcmp(interface, zxdg_importer_v2_interface.name) == 0) {
+      state.importer = static_cast<zxdg_importer_v2*>(wl_registry_bind(registry, name, &zxdg_importer_v2_interface, 1));
     }
   }
 
@@ -444,6 +453,13 @@ int main(int argc, char** argv) {
                                       : ZXDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE
       );
     }
+  }
+  if (const char* handle = std::getenv("TRANSIENT_FOREIGN_HANDLE"); handle != nullptr) {
+    if (state.importer == nullptr) {
+      std::println(stderr, "fractional-client: compositor is missing zxdg_importer_v2");
+      return 1;
+    }
+    zxdg_imported_v2_set_parent_of(zxdg_importer_v2_import_toplevel(state.importer, handle), state.surface);
   }
   wl_surface_commit(state.surface);
 

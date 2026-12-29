@@ -5,6 +5,7 @@
 #include "config/config_watcher.h"
 #include "config/resolve.h"
 #include "core/application_scope.h"
+#include "core/color.h"
 #include "core/fdlimit.h"
 #include "core/log.h"
 #include "core/process.h"
@@ -23,7 +24,6 @@
 #include "lock/session_lock.h"
 #include "output/output.h"
 #include "overview/overview.h"
-#include "scene/color.h"
 #include "scene/effect_registry.h"
 #include "scene/hint_rect.h"
 #include "scene/update_batch.h"
@@ -64,6 +64,7 @@ extern "C" {
 #include <algorithm>
 #include <array>
 #include <cerrno>
+#include <chrono>
 #include <cmath>
 #include <csignal>
 #include <cstdlib>
@@ -362,7 +363,7 @@ namespace umbriel {
         m_keyboards->notifyClearFocus();
         m_seat->notifyPointerModifiers(true);
       } else if (!sessionLocked()) {
-        refocus();
+        m_focus.refocus();
         if (m_eisInput != nullptr) {
           if (wlr_keyboard* keyboard = wlr_seat_get_keyboard(m_seat->wlr()); keyboard != nullptr) {
             m_eisInput->updateModifiers(keyboard->modifiers);
@@ -373,6 +374,10 @@ namespace umbriel {
     if ((capabilities & 2U) != 0 && m_cursor != nullptr) {
       m_cursor->setInputCaptured(active);
     }
+  }
+
+  wlr_allocator* Server::displayGpuAllocator(wlr_backend* outputBackend) {
+    return m_displayGpuAllocators.get(outputBackend, m_allocator, m_renderer);
   }
 
   bool Server::physicalInputDevice(const wlr_input_device* device) const {
@@ -826,6 +831,9 @@ namespace umbriel {
     if (m_sessionActive.link.next != nullptr) {
       wl_list_remove(&m_sessionActive.link);
     }
+    if (m_greeterLayoutIdle != nullptr) {
+      wl_event_source_remove(m_greeterLayoutIdle);
+    }
     if (m_cursor != nullptr) {
       m_cursor->finishToplevelDrag(false);
     }
@@ -955,6 +963,7 @@ namespace umbriel {
     m_overlays.reset();
     m_scratchpadManager.reset();
     wlr_scene_node_destroy(&m_scene->tree.node);
+    m_displayGpuAllocators.destroyAll();
     wlr_allocator_destroy(m_allocator);
     effectRegistry().clear();
     wlr_renderer_destroy(m_renderer);
@@ -1029,6 +1038,9 @@ namespace umbriel {
   }
 
   bool Server::startGreeter(const char* executable) {
+    m_loginSession = true;
+    m_greeterLayout = readGreeterLayout(std::getenv("UMBRIEL_GREETER_OUTPUTS"));
+    unsetenv("UMBRIEL_GREETER_OUTPUTS");
     wl_display_set_global_filter(
         m_display,
         [](const wl_client*, const wl_global* global, void*) {
@@ -1047,12 +1059,25 @@ namespace umbriel {
   }
 
   bool Server::startBackend() {
+    if (!m_nested && m_session != nullptr && m_backendManager->native()) {
+      m_handoff.connectManager();
+    }
     m_keyboards->refreshSystemKeymap();
     if (!wlr_backend_start(m_backend)) {
       wlr_log(WLR_ERROR, "failed to start backend");
       return false;
     }
     m_backendManager->markStarted();
+    if (m_greeterLayout) {
+      finishGreeterLayout();
+    }
+    if (m_handoff.connected() && (!m_session->active || std::ranges::none_of(m_outputs, [](const auto& output) {
+          return output->wlr() && output->wlr()->enabled;
+        }))) {
+      kLog.error("no active output for login handoff");
+      return false;
+    }
+    m_handoff.ready();
     if (m_session != nullptr) {
       m_sessionActive.notify = onSessionActive;
       wl_signal_add(&m_session->events.active, &m_sessionActive);
@@ -1168,9 +1193,6 @@ namespace umbriel {
     // (see kBackgroundFrameIntervalMs and Server::onBackgroundFrameTimer).
     m_backgroundFrameTimer =
         wl_event_loop_add_timer(wl_display_get_event_loop(m_display), onBackgroundFrameTimer, this);
-    if (m_backgroundFrameTimer != nullptr) {
-      wl_event_source_timer_update(m_backgroundFrameTimer, kBackgroundFrameIntervalMs);
-    }
     // Armed only while a hidden window has a background_render rule.
     m_backgroundRenderTimer =
         wl_event_loop_add_timer(wl_display_get_event_loop(m_display), onBackgroundRenderTimer, this);
@@ -1344,7 +1366,41 @@ namespace umbriel {
     return 0;
   }
 
-  void Server::run() { wl_display_run(m_display); }
+  void Server::run() {
+    wl_display_run(m_display);
+    // Only a controlled stop can still use the backend. A revoked seat must never hold up logout.
+    if (!m_stopping) {
+      return;
+    }
+    if (m_handoff.connected()) {
+      // Ignore client input while dispatching device releases on the outgoing seat.
+      m_sessionLocked = true;
+      m_focus.clearNormalFocus();
+      if (!m_sessionExitRequested) {
+        m_handoff.prepareExit();
+      }
+    }
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(250);
+    while (m_session == nullptr || (m_backendManager->session() != nullptr && m_session->active)) {
+      bool complete = true;
+      for (const auto& output : m_outputs) {
+        if (!output->advanceHandoff()) {
+          complete = false;
+        }
+      }
+      const auto remaining =
+          std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now());
+      if (complete
+          || remaining.count() <= 0
+          || wl_event_loop_dispatch(wl_display_get_event_loop(m_display), static_cast<int>(remaining.count())) < 0) {
+        for (const auto& output : m_outputs) {
+          output->finishHandoff();
+        }
+        m_handoff.retire(wl_display_get_event_loop(m_display));
+        break;
+      }
+    }
+  }
 
   void Server::stop() {
     m_stopping = true;
@@ -1365,6 +1421,15 @@ namespace umbriel {
     if (!m_sessionShutdownAvailable) {
       stop();
       return;
+    }
+    // Managed shutdown can unmap the desktop before the compositor receives SIGTERM.
+    if (m_handoff.connected()) {
+      m_sessionLocked = true;
+      m_focus.clearNormalFocus();
+      m_handoff.prepareExit();
+      for (const auto& output : m_outputs) {
+        (void)output->advanceHandoff();
+      }
     }
     m_sessionExitRequested = true;
     int resultPipe[2]{-1, -1};
@@ -1601,7 +1666,7 @@ namespace umbriel {
   Server::CloseSnapshot::CloseSnapshot(
       Server& server, CloseSnapshotId id, Output* output, wlr_scene_tree* tree, wlr_scene_tree* content,
       std::vector<BorderSnapshot> borders, const wlr_box& box, int durationMs, const AnimationCurve& curve,
-      std::string_view style, double scale, AnimationEvent event, ShadowSnapshot shadow, const ChromeFrame& frame,
+      WindowAnimationStyle style, double scale, AnimationEvent event, ShadowSnapshot shadow, const ChromeFrame& frame,
       bool held
   )
       : m_server(&server), m_id(id), m_tree(tree), m_content(content != nullptr ? content : tree), m_output(output),
@@ -1709,12 +1774,12 @@ namespace umbriel {
     m_alpha.retarget(0.0, durationMs, curve);
 
     if (effectRegistry().animationEffect(event) == nullptr) {
-      if (style == "slide") {
+      if (style == WindowAnimationStyle::Slide) {
         m_slide.snap(0.0);
         m_slide.retarget(80.0, durationMs, curve);
-      } else if (style == "zoom") {
+      } else if (style == WindowAnimationStyle::Zoom) {
         m_shrinkTo = 0.5;
-      } else if (style == "popin") {
+      } else if (style == WindowAnimationStyle::Popin) {
         m_shrinkTo = std::clamp(scale, 0.1, 1.0);
       }
     }
@@ -2231,7 +2296,7 @@ namespace umbriel {
   ) {
     int durationMs = 0;
     AnimationCurve curve{.easing = Easing::Snappy};
-    std::string style = "fade";
+    WindowAnimationStyle style = WindowAnimationStyle::Fade;
     double scale = 0.8;
     if (overrides) {
       durationMs = overrides->held ? 1 : overrides->durationMs;

@@ -4,6 +4,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 
 struct wl_resource;
 struct wl_client;
@@ -52,6 +53,8 @@ namespace umbriel {
     // A shell delivers the compositor's own screenshot actions.
     bool handlesActions() const { return m_target != nullptr; }
     bool captureForHandler(const Keybind& bind, std::string* error);
+    // Report why a capture cannot start, to the caller or the log. Always false.
+    static bool reject(std::string* error, std::string_view reason);
     void region(const wlr_box& box) const;
     void image(int fd, std::span<const Frame> frames, const Pointer& cursor, Action action);
     void color(uint32_t rgb);
@@ -76,6 +79,7 @@ namespace umbriel {
     // The handler's capture manager, once it has set its options.
     wl_resource* m_target = nullptr;
     Request m_handlerOptions{};
+    bool m_handlerRemembers = true;
     uint32_t m_handlerSerial = 0;
     bool m_handlerRequest = false;
   };

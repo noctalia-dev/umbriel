@@ -97,6 +97,8 @@ files = []
 # Outputs
 # Outputs are machine-specific. Run `umbriel outputs` to find names and modes.
 # With `--overrides`, a settings client can preview display changes for 15 seconds before saving.
+# These settings apply to the desktop. For the login screen, pollen-login can provide
+# a separate layout through UMBRIEL_GREETER_OUTPUTS. See the security guide.
 # https://docs.noctalia.dev/umbriel/outputs/
 #
 # [output.DP-1]
@@ -131,6 +133,7 @@ radius = 3
 # include_title_bar = true
 
 # Applications using ext_background_effect_v1 ask for blur on their own surface.
+# Their regions control blur independently of surface alpha and blur_ignore_alpha.
 # Set to false to ignore their requests by default; window rules can override it.
 # client_requests = true
 
@@ -296,6 +299,8 @@ numlock_toggle = true
 "Ctrl+Print" = { action = "screenshot-window", repeat = false }
 # Capture the focused display, or name one: "screenshot-output DP-1"
 # "Ctrl+Shift+Print" = { action = "screenshot-output", repeat = false }
+# Override a setting for one binding: https://docs.noctalia.dev/umbriel/actions/#screenshots
+# "Ctrl+Alt+Print" = { action = "screenshot-output --pick --no-save-to-file", repeat = false }
 
 "Mod+Return" = { action = "spawn kitty", repeat = false }
 "Mod" = "spawn noctalia msg panel-toggle launcher"
@@ -677,7 +682,9 @@ blur_optimized = false
 # [overview.spread]
 # all_workspaces = true
 # all_outputs = true
+# show_app_icon = false # Show the application icon above the title when available.
 # workspace_strip = true # Live workspace miniatures: click to switch, drop a card to move it.
+# strip_size = 1.0 # Scale on the built-in miniature size (0.25-4.0).
 #
 # [overview.switcher]
 # style = "carousel" # carousel, grid, compact or icons
@@ -694,8 +701,9 @@ enabled = true
 delay_ms = 500
 action = "overview-open"
 
-# Window-rule opacity and blur fade on focus changes by default. Disable this
-# independently of border fades, or choose its own duration and curve.
+# Window-rule opacity and blur fade on focus changes by default, as does opacity
+# set by window-set-opacity and window-modify-opacity. Disable this independently
+# of border fades, or choose its own duration and curve.
 # [animation.windows_opacity]
 # enabled = true
 # curve = "spring:1,900"

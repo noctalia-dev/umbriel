@@ -13,6 +13,7 @@ namespace umbriel {
     ~OutputPreview();
 
     bool active() const { return m_pending != nullptr; }
+    uint64_t activeId() const;
     nlohmann::json start(const nlohmann::json& request);
     nlohmann::json finish(const nlohmann::json& request, bool confirm);
     bool cancel();
@@ -22,6 +23,7 @@ namespace umbriel {
     Server& m_server;
     std::unique_ptr<Pending> m_pending;
     uint64_t m_nextId = 0;
+    uint64_t m_failedRestoreId = 0;
     static int onTimeout(void* data);
     void clear();
   };

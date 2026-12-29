@@ -99,8 +99,10 @@ grep -qx 'relative-motion x=7 y=9' "$LOG"
 [[ $(events relative-motion) -eq $((before + 1)) && $(events pointer-button) -eq 0 ]]
 [[ $(events pointer-leave) -eq 0 && $(events pointer-unlocked) -eq 0 ]]
 
-# Confinement gets the same treatment.
+# Confinement gets the same treatment. Place the pointer inside the client's
+# left-half confinement region before requesting it.
 control u
+pointer move "$((gx + gw / 4))" "$cy"
 control c
 for _ in $(seq 200); do
   grep -q '^pointer-confined$' "$LOG" && break

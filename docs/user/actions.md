@@ -27,6 +27,8 @@ Arguments follow the action name as separate words. On the command line each wor
 | `[skip-confirmation]`                                              | `session-quit` only: quit without the on-screen confirmation                                                                                                                                                                                                         |
 | `<anchor> <x> <y> [--window <window-id>]`                          | `window-move-to` only: an anchor from [Float, size, and position](window-rules-placement.md#float-size-and-position) and signed offsets in logical pixels. Right and bottom anchors measure inward from those edges; the result is kept inside the usable area       |
 | `<delta-x> <delta-y> [--window <window-id>]`                       | `window-move-by` only: signed offsets in logical pixels from the current position, kept inside the usable area                                                                                                                                                       |
+| `<opacity\|reset> [--window <window-id>]`                          | `window-set-opacity` only: opacity in `0.0` to `1.0`, or `reset` to return to the window rules. The value overrides window rules until reset or the window closes                                                                                                    |
+| `<delta> [--window <window-id>]`                                   | `window-modify-opacity` only: signed non-zero opacity change in `-1.0` to `1.0`, clamped to `0.0`..`1.0`                                                                                                                                                             |
 
 Effect `set` and `cycle` take the preset or pool name as a word and the target as `--window <window-id>` (window, backdrop, and border effects) or `--output <output>` (screen effects). For example, `effect-screen-set cinema --output vendor/panel` selects `cinema` on output `vendor/panel`, and `effect-window-cycle --window <window-id>` cycles that window's current pool. Omit the target for the focused window or preferred output. Cursor actions take no target. `off` is accepted only by `set`.
 
@@ -58,14 +60,44 @@ Changing a window stream to an output, or an output stream to a window, is suppo
 
 ## Screenshots
 
-| Action                                            | Description                              |
-| ------------------------------------------------- | ---------------------------------------- |
-| `screenshot-all [--pipe <command>]`               | Capture all enabled outputs in one image |
-| `screenshot-output [<output>] [--pipe <command>]` | Capture the focused or named output      |
-| `screenshot-region [--pipe <command>]`            | Select a region of the desktop           |
-| `screenshot-window [--pipe <command>]`            | Capture the focused window               |
+| Action                                     | Description                              |
+| ------------------------------------------ | ---------------------------------------- |
+| `screenshot-all [<options>]`               | Capture all enabled outputs in one image |
+| `screenshot-output [<output>] [<options>]` | Capture the focused or named output      |
+| `screenshot-region [<options>]`            | Select a region of the desktop           |
+| `screenshot-window [<options>]`            | Capture the focused window               |
 
-Output, desktop and window actions capture immediately. Each output or window uses its native pixel size. A combined image follows the desktop layout at the highest output scale, with black gaps. Capture exclusions apply and a protected window cannot be captured directly. The combined image and the sum of the source images must each fit within 67,108,864 pixels.
+Options apply to that screenshot only. Anything you leave out follows your settings. Each switch also has a `--no-` form, such as `--no-copy-to-clipboard`.
+
+| Option                                                 | Effect                                                                                              | Without a shell |
+| ------------------------------------------------------ | --------------------------------------------------------------------------------------------------- | --------------- |
+| `--pick`                                               | Click the output to capture, if you have more than one. Only for `screenshot-output` without a name | Works           |
+| `--freeze-screen`                                      | Freeze the screen while you select. For regions and `--pick`                                        | Works           |
+| `--confirm-region`                                     | Wait for confirmation after you select a region                                                     | Works           |
+| `--save-to-file`, `--copy-to-clipboard`                | Choose where the screenshot goes                                                                    | Works           |
+| `--directory <dir>`                                    | Save in another directory. In a keybind, use an absolute path or start with `~/`                    | Works           |
+| `--pipe <command>`                                     | Send the PNG to a command and nowhere else                                                          | Works           |
+| `--annotate`                                           | Open the shell's editor                                                                             | Error           |
+| `--skip-annotate-on-copy-save`                         | Skip the editor after Ctrl+C or Ctrl+S in a region selection                                        | Error           |
+| `--remember-last-region`                               | Start from the last region you selected                                                             | Error           |
+| `--show-cursor`                                        | Include the pointer                                                                                 | Error           |
+| `--format <png\|jpeg\|webp\|jxl>`, `--quality <1-100>` | Choose the image format and quality                                                                 | Error           |
+| `--filename-pattern <pattern>`, `--append-mode-suffix` | Name the file                                                                                       | Error           |
+| `--pipe-to-command`, `--pipe-command <command>`        | Run the shell's screenshot command on the finished image                                            | Error           |
+
+The options marked Error need a running [shell that handles screenshots](#screenshot-delivery). `--pipe` bypasses the shell, so it only combines with `--pick`, `--freeze-screen` and `--confirm-region`.
+
+```toml
+[keybinds]
+"Mod+Print" = "screenshot-region --freeze-screen --annotate"
+"Mod+Shift+Print" = "screenshot-output --pick --no-save-to-file"
+```
+
+To capture an open menu, use an action that captures right away, or add `--freeze-screen` to a region. A live region or `--pick` captures only after you choose.
+
+### Screenshot delivery
+
+Output, desktop and window actions capture immediately unless you use `--pick`. Each output or window uses its native pixel size. A combined image follows the desktop layout at the highest output scale, with black gaps. Capture exclusions apply and a protected window cannot be captured directly. The combined image and the sum of the source images must each fit within 67,108,864 pixels.
 
 Once the session is fully locked, `screenshot-output` and `screenshot-all` capture only the lock screen, without the pointer. An output without a lock surface shows a solid color. Window capture and interactive selection stay unavailable until you unlock. Screenshots are unavailable during lock transitions, while the session is inactive or if the locker exits unexpectedly.
 
@@ -205,25 +237,27 @@ Sizing rules per layout live in [Window sizing and states](window-states.md#exte
 
 `window-toggle-floating` requires a tiling layout. Windows in a stacking layout already float and cannot be tiled individually.
 
-| Action                                 | Effect                                                     |
-| -------------------------------------- | ---------------------------------------------------------- |
-| `column-hide-tab-bar`                  | Hide the focused tab group's bar; its tabs take the space  |
-| `column-move-tab-next`                 | Move the focused tab one place later among its tabs        |
-| `column-move-tab-previous`             | Move the focused tab one place earlier among its tabs      |
-| `column-set-display <normal\|tabbed>`  | Show the rows around the focused window as tabs or stacked |
-| `column-show-tab-bar`                  | Show the focused tab group's bar                           |
-| `column-toggle-tab-bar`                | Show or hide the focused tab group's bar                   |
-| `column-toggle-tabbed`                 | Tab the rows around the focused window, or stack its tabs  |
-| `window-close [<window-id>]`           | Close the focused window, or the given window              |
-| `window-kill [<window-id>]`            | Forcefully close the focused or given window's client      |
-| `window-minimize [<window-id>]`        | Minimize the focused floating window, or the given window  |
-| `window-restore-minimized`             | Restore the latest minimized window on this workspace      |
-| `window-toggle-floating [<window-id>]` | Float or tile the focused window, or the given window      |
-| `window-toggle-fullscreen`             | Toggle fullscreen or exit a window covering the focus      |
-| `window-toggle-maximize`               | Toggle maximize for the focused window                     |
-| `window-toggle-maximize-to-edges`      | Toggle maximize without gaps, struts, or borders           |
-| `window-toggle-pinned`                 | Pin the focused window above other windows                 |
-| `window-toggle-windowed-fullscreen`    | Tell the window it is fullscreen while it keeps its size   |
+| Action                                                       | Effect                                                     |
+| ------------------------------------------------------------ | ---------------------------------------------------------- |
+| `column-hide-tab-bar`                                        | Hide the focused tab group's bar; its tabs take the space  |
+| `column-move-tab-next`                                       | Move the focused tab one place later among its tabs        |
+| `column-move-tab-previous`                                   | Move the focused tab one place earlier among its tabs      |
+| `column-set-display <normal\|tabbed>`                        | Show the rows around the focused window as tabs or stacked |
+| `column-show-tab-bar`                                        | Show the focused tab group's bar                           |
+| `column-toggle-tab-bar`                                      | Show or hide the focused tab group's bar                   |
+| `column-toggle-tabbed`                                       | Tab the rows around the focused window, or stack its tabs  |
+| `window-close [<window-id>]`                                 | Close the focused window, or the given window              |
+| `window-kill [<window-id>]`                                  | Forcefully close the focused or given window's client      |
+| `window-minimize [<window-id>]`                              | Minimize the focused floating window, or the given window  |
+| `window-modify-opacity <delta> [--window <window-id>]`       | Adjust the window's opacity by a signed delta              |
+| `window-restore-minimized`                                   | Restore the latest minimized window on this workspace      |
+| `window-set-opacity <opacity\|reset> [--window <window-id>]` | Set the window's opacity or reset it to default            |
+| `window-toggle-floating [<window-id>]`                       | Float or tile the focused window, or the given window      |
+| `window-toggle-fullscreen`                                   | Toggle fullscreen or exit a window covering the focus      |
+| `window-toggle-maximize`                                     | Toggle maximize for the focused window                     |
+| `window-toggle-maximize-to-edges`                            | Toggle maximize without gaps, struts, or borders           |
+| `window-toggle-pinned`                                       | Pin the focused window above other windows                 |
+| `window-toggle-windowed-fullscreen`                          | Tell the window it is fullscreen while it keeps its size   |
 
 Which windows minimize and how they come back is described in [Minimize](window-states.md#minimize).
 

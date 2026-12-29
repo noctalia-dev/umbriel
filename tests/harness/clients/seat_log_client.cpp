@@ -7,6 +7,9 @@
 // unanswered until a byte arrives on stdin, so the window keeps its size while
 // the resize stays pending. POINTER_CONSTRAINT_CONTROL accepts l/c/u to lock/confine/unconstrain
 // and p to report pointer position. Use h to lock with a centered hint and m to move that hint under the same lock.
+// c confines to the left half; o does the same with a oneshot lifetime, and L locks with that region. r moves the
+// region of the current constraint to the right half, t to a small box near the top-left corner, and T to a
+// larger box there.
 // SHORTCUTS_INHIBIT_CONTROL accepts i/u to create/destroy a shortcut inhibitor.
 // REDRAW_CONTROL accepts a byte on stdin to commit another frame at the current size.
 // TEXT_INPUT_LATE_STATE (with ENABLE_TEXT_INPUT) sets surrounding text and content type in a
@@ -236,7 +239,28 @@ namespace {
       std::println("constraint-command {}", command);
       return;
     }
-    if (command != 'l' && command != 'h' && command != 'c' && command != 'u') {
+    if ((command == 'r' || command == 't' || command == 'T')
+        && (state.confined != nullptr || state.locked != nullptr)) {
+      wl_region* region = wl_compositor_create_region(state.compositor);
+      if (command == 't') {
+        wl_region_add(region, 20, 20, 40, 40);
+      } else if (command == 'T') {
+        wl_region_add(region, 0, 0, 300, 300);
+      } else {
+        wl_region_add(region, state.width / 2, 0, state.width - (state.width / 2), state.height);
+      }
+      if (state.confined != nullptr) {
+        zwp_confined_pointer_v1_set_region(state.confined, region);
+      } else {
+        zwp_locked_pointer_v1_set_region(state.locked, region);
+      }
+      wl_region_destroy(region);
+      wl_surface_commit(state.surface);
+      wl_display_roundtrip(state.display);
+      std::println("constraint-command {}", command);
+      return;
+    }
+    if (command != 'l' && command != 'L' && command != 'h' && command != 'c' && command != 'o' && command != 'u') {
       return;
     }
     if (state.locked != nullptr) {
@@ -247,21 +271,30 @@ namespace {
       zwp_confined_pointer_v1_destroy(state.confined);
       state.confined = nullptr;
     }
-    if (command == 'l' || command == 'h') {
+    if (command == 'l' || command == 'L' || command == 'h') {
+      wl_region* region = nullptr;
+      if (command == 'L') {
+        region = wl_compositor_create_region(state.compositor);
+        wl_region_add(region, 0, 0, state.width / 2, state.height);
+      }
       state.locked = zwp_pointer_constraints_v1_lock_pointer(
-          state.constraints, state.surface, state.pointer, nullptr, ZWP_POINTER_CONSTRAINTS_V1_LIFETIME_PERSISTENT
+          state.constraints, state.surface, state.pointer, region, ZWP_POINTER_CONSTRAINTS_V1_LIFETIME_PERSISTENT
       );
+      if (region != nullptr) {
+        wl_region_destroy(region);
+      }
       zwp_locked_pointer_v1_add_listener(state.locked, &kLockedListener, nullptr);
       if (command == 'h') {
         zwp_locked_pointer_v1_set_cursor_position_hint(
             state.locked, wl_fixed_from_int(state.width / 2), wl_fixed_from_int(state.height / 2)
         );
       }
-    } else if (command == 'c') {
+    } else if (command == 'c' || command == 'o') {
       wl_region* region = wl_compositor_create_region(state.compositor);
       wl_region_add(region, 0, 0, state.width / 2, state.height);
       state.confined = zwp_pointer_constraints_v1_confine_pointer(
-          state.constraints, state.surface, state.pointer, region, ZWP_POINTER_CONSTRAINTS_V1_LIFETIME_PERSISTENT
+          state.constraints, state.surface, state.pointer, region,
+          command == 'o' ? ZWP_POINTER_CONSTRAINTS_V1_LIFETIME_ONESHOT : ZWP_POINTER_CONSTRAINTS_V1_LIFETIME_PERSISTENT
       );
       wl_region_destroy(region);
       zwp_confined_pointer_v1_add_listener(state.confined, &kConfinedListener, nullptr);

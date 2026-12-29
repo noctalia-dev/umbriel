@@ -1,8 +1,8 @@
 #include "view/decoration.h"
 
 #include "config/config.h"
+#include "core/color.h"
 #include "scene/border_rect.h"
-#include "scene/color.h"
 
 // clang-format off
 #include "wlr.h"
@@ -105,7 +105,6 @@ namespace umbriel {
         .enabled = rule.blur.value_or(false),
         .optimized = rule.blurOptimized,
         .clientRequests = rule.blurClientRequests,
-        .requestIgnoreAlpha = static_cast<float>(rule.blurIgnoreAlpha.value_or(0.0)),
         .backdropEffect = backdrop,
     };
     m_popupBlurOptions = SurfaceBlurOptions{
@@ -114,7 +113,6 @@ namespace umbriel {
         // A popup covers its own window, which the cached wallpaper blur never contains.
         .optimized = false,
         .clientRequests = rule.blurClientRequests,
-        .requestIgnoreAlpha = static_cast<float>(rule.blurIgnoreAlpha.value_or(0.0)),
         .backdropEffect = m_blurOptions.backdropEffect,
     };
     const auto& appearance = config().appearance;

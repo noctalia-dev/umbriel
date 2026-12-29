@@ -8,6 +8,7 @@
 #include "core/log.h"
 #include "core/process.h"
 #include "core/scheduling.h"
+#include "lock/greeter_process.h"
 #include "scene/cheatsheet_rows.h"
 #include "server/ipc.h"
 #include "server/ipc_commands.h"
@@ -136,7 +137,9 @@ namespace {
 
     std::println(stream, "umbriel {}: a wayland compositor\n", umbriel::build_info::version());
     std::println(stream, "Usage: umbriel [-s <command>] [-c <config>] [--overrides <file>]   run the compositor");
-    std::println(stream, "       umbriel --greeter <absolute-path>                          host a greetd login");
+    std::println(
+        stream, "       umbriel --greeter <absolute-path>                          host a private Pollen login"
+    );
     std::println(stream, "       umbriel <command> [args...]                                 run a command");
 
     heading("Compositor options");
@@ -190,6 +193,23 @@ namespace {
     );
   }
 
+  void printScreenshotOptions() {
+    using Spec = umbriel::ScreenshotOptionSpec;
+    const auto print = [](std::string_view name, std::string_view summary) {
+      std::println("    {:<36}  {}", name, summary);
+    };
+    std::println("  Options (* needs a shell that handles screenshots):");
+    print(umbriel::kScreenshotPickWord, "Click the output to capture (screenshot-output only)");
+    print(std::format("{} <command>", umbriel::kScreenshotPipeWord), "Send the PNG to a command instead");
+    for (const Spec& spec : umbriel::screenshotOptionSpecs()) {
+      print(
+          spec.kind == Spec::Kind::Switch ? std::format("--[no-]{}", spec.name)
+                                          : std::format("--{} {}", spec.name, spec.value),
+          std::format("{}{}", spec.summary, spec.scope == Spec::Scope::Shell ? " *" : "")
+      );
+    }
+  }
+
   // `umbriel msg --help`: every action with its arguments, grouped as the cheatsheet groups them.
   void printActionHelp() {
     std::println("Usage: umbriel msg <action> [args...]");
@@ -206,10 +226,7 @@ namespace {
         if (umbriel::groupForAction(actionSpec.action) != group) {
           continue;
         }
-        names.emplace_back(
-            actionSpec.param.empty() ? std::string(actionSpec.name)
-                                     : std::format("{} {}", actionSpec.name, actionSpec.param)
-        );
+        names.push_back(actionSpec.usage());
         summaries.push_back(actionSpec.summary);
       }
       if (names.empty()) {
@@ -225,6 +242,9 @@ namespace {
       std::println("{}", umbriel::groupTitle(group));
       for (size_t i = 0; i < names.size(); ++i) {
         std::println("  {:<{}}  {}", names[i], width, summaries[i]);
+      }
+      if (group == umbriel::groupForAction(umbriel::KeybindAction::ScreenshotAll)) {
+        printScreenshotOptions();
       }
     }
     std::println("");
@@ -674,12 +694,14 @@ int main(int argc, char** argv) {
 
   const char* greeter = nullptr;
   if (argc >= 2 && std::strcmp(argv[1], "--greeter") == 0) {
-    const char* socket = std::getenv("GREETD_SOCK");
-    if (argc != 3 || argv[2][0] != '/' || socket == nullptr || *socket == '\0') {
-      std::println(stderr, "error: --greeter requires an absolute executable path, GREETD_SOCK and no other options");
+    if (argc != 3 || argv[2][0] != '/' || !umbriel::GreeterProcess::hasLoginSocket()) {
+      std::println(
+          stderr, "error: --greeter requires absolute executable and POLLEN_LOGIN_SOCKET paths and no other options"
+      );
       return EXIT_FAILURE;
     }
     greeter = argv[2];
+    redirectGreeterTty();
   } else {
     initLogFile();
     umbriel::setConfigDiagnosticLogging(true);
