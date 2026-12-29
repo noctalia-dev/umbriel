@@ -1947,10 +1947,12 @@ namespace umbriel {
   namespace {
     constexpr std::array kRevokeChoices{std::string_view{kRevokeAllWord}};
     constexpr std::array kUnsetChoices{std::string_view{kUnsetAllWord}};
+#ifdef UMBRIEL_HARNESS
     constexpr std::array kOnOffChoices{std::string_view{"on"}, std::string_view{"off"}};
     constexpr std::array kSwipePhaseChoices{
         std::string_view{"begin"}, std::string_view{"update"}, std::string_view{"end"}
     };
+#endif
   } // namespace
 
   static constexpr IpcCommandSpec kIpcCommands[] = {
