@@ -899,7 +899,7 @@ namespace umbriel {
     uint32_t m_inputCaptureCapabilities = 0;
     wl_event_source* m_backgroundFrameTimer = nullptr;
     bool m_backgroundFrameTimerArmed = false;
-    // Paces hidden `background_render` windows at their output's refresh rate; disarmed while none is hidden.
+    // Paces `background_render` windows no output draws at their output's refresh rate; disarmed while there is none.
     wl_event_source* m_backgroundRenderTimer = nullptr;
     // One-shot refresh when dynamic startup rules expire.
     wl_event_source* m_startupRulesTimer = nullptr;
