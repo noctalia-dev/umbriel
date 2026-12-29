@@ -103,6 +103,15 @@ namespace umbriel {
       };
     }
 
+    void shiftByScrollPresentation(wlr_box& box, const Layout& layout, const View* view, bool vertical) {
+      if (layout.mode() != LayoutMode::Scrolling || view == nullptr || layout.columnOf(view) < 0) {
+        return;
+      }
+      const auto& scrolling = static_cast<const ScrollingLayout&>(layout);
+      const int offset = static_cast<int>(std::lround(scrolling.scrollPresentationOffset()));
+      (vertical ? box.y : box.x) += offset;
+    }
+
     struct NamedScrollingColumnPlacement {
       size_t column = 0;
       int row = 0;
@@ -1107,7 +1116,9 @@ namespace umbriel {
     ReleasedTile released;
     if (m_layout->columnOf(&view) >= 0) {
       flushArrange();
-      released.slot = m_layout->targetBox(&view);
+      wlr_box slot = m_layout->targetBox(&view);
+      shiftByScrollPresentation(slot, *m_layout, &view, scrollingVertical());
+      released.slot = slot;
     }
     const int column = m_layout->columnOf(&view);
     if (const ScrollingLayout* scrolling = scrollingLayout(); scrolling != nullptr && column >= 0) {
@@ -1336,15 +1347,13 @@ namespace umbriel {
     const Layout& source = layout != nullptr ? *layout : *m_layout;
     wlr_box box = view != nullptr && view->layoutFullscreen() ? fullscreenTargetBox(view, &source)
                                                               : presentedTiledBox(view, &source);
-    if (source.mode() == LayoutMode::Scrolling) {
-      const int scrollOffset =
-          static_cast<int>(std::lround(static_cast<const ScrollingLayout&>(source).scrollPresentationOffset()));
-      if (scrollingVertical()) {
-        box.y += scrollOffset;
-      } else {
-        box.x += scrollOffset;
-      }
-    }
+    shiftByScrollPresentation(box, source, view, scrollingVertical());
+    return box;
+  }
+
+  wlr_box Workspace::scrolledTileBox(const View* view) const {
+    wlr_box box = m_layout->tileBox(view);
+    shiftByScrollPresentation(box, *m_layout, view, scrollingVertical());
     return box;
   }
 
@@ -3296,7 +3305,7 @@ namespace umbriel {
     const auto span = [horizontal](const wlr_box& box) {
       return horizontal ? std::pair{box.x, box.x + box.width} : std::pair{box.y, box.y + box.height};
     };
-    const auto [start, end] = span(m_layout->tileBox(&view));
+    const auto [start, end] = span(scrolledTileBox(&view));
     const auto [areaStart, areaEnd] = span(tiledArea());
     const int pad = m_layoutConfig.edgePad;
     const int space = towardsEnd ? areaEnd - pad - end : start - areaStart - pad;

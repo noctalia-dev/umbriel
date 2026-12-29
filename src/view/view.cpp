@@ -1330,14 +1330,14 @@ namespace umbriel {
     const bool inLayout = m_workspace != nullptr && m_workspace->layout().columnOf(this) >= 0;
     if (inLayout) {
       m_workspace->flushArrange();
+      if (const wlr_box box = m_workspace->scrolledTargetBox(this); box.width > 0 && box.height > 0) {
+        return box;
+      }
     }
     if (scheduledFullscreen()) {
       // Fullscreen takes the output's size; the strip still places a tiled one at its column.
       const wlr_box area = fullscreenArea();
       return {layoutTargetX(), layoutTargetY(), area.width, area.height};
-    }
-    if (inLayout) {
-      return m_workspace->scrolledTargetBox(this);
     }
     // A float's scheduled size is the one a maximize or resize is taking it to, and the client's own once it settled.
     const wlr_box& geometry = geometryBox();

@@ -1991,10 +1991,12 @@ namespace umbriel {
   } // namespace
 
   uint32_t ScrollingLayout::resizeEdgesAt(const View* view, double cx, double cy) const {
-    const wlr_box box = targetBox(view);
+    wlr_box box = targetBox(view);
     if (box.width <= 0 || box.height <= 0) {
       return WLR_EDGE_RIGHT;
     }
+    const int offset = static_cast<int>(std::lround(scrollPresentationOffset()));
+    (vertical() ? box.y : box.x) += offset;
     return sanitizeResizeEdges(view, resizeEdgesForPoint(box, cx, cy));
   }
 

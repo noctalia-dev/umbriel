@@ -9,7 +9,6 @@
 #include "input/global_shortcuts_controller.h"
 #include "input/input_capture.h"
 #include "layer/layer_surface.h"
-#include "layout/scrolling.h"
 #include "output/identity.h"
 #include "output/output.h"
 #include "scene/cheatsheet_rows.h"

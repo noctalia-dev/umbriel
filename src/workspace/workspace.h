@@ -144,6 +144,8 @@ namespace umbriel {
     wlr_box presentedTiledBox(const View* view, const Layout* layout = nullptr) const;
     // Resting tiled or fullscreen slot shifted by the live scrolling presentation offset.
     wlr_box scrolledTargetBox(const View* view, const Layout* layout = nullptr) const;
+    // Tile box (including tab bar reserve) shifted by the live scrolling presentation offset.
+    wlr_box scrolledTileBox(const View* view) const;
     // Output box a fullscreen view rests in. A member of the scrolling strip keeps its column's position, so scrolling
     // still carries it off-screen.
     wlr_box fullscreenTargetBox(const View* view, const Layout* layout = nullptr) const;
