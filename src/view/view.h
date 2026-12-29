@@ -60,6 +60,7 @@ namespace umbriel {
   struct WorkspaceLaunchAnchor;
   struct DisplacedWorkspace;
   struct SizeHints;
+  struct XwaylandFrameExtents;
   struct XwaylandRegion;
 
   class View : public SceneNode, public Animatable {
@@ -644,6 +645,8 @@ namespace umbriel {
     void syncXwaylandConfigure();
     // How the X11 window's output maps into X coordinates.
     XwaylandRegion xwaylandRegion() const;
+    XwaylandFrameExtents xwaylandFrameExtents(bool fullscreen) const;
+    void placeAtXwaylandPosition();
     // Draws the X11 window's surface at `scale` X pixels per layout unit.
     void applyXwaylandScale(double scale);
     // Reproject the X11 bounding shape after a buffer crop, scale, commit, or ShapeNotify.

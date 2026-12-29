@@ -79,7 +79,7 @@ namespace umbriel {
       return;
     }
     m_outputs = std::make_unique<XwaylandOutputs>(server.display(), server.outputLayout(), m_nativeResolution);
-    m_frameExtents = std::make_unique<XwaylandFrameExtentsTracker>(server.display());
+    m_frameExtents = std::make_unique<XwaylandFrameExtentsTracker>();
     m_shapes = std::make_unique<XwaylandShapes>(server.display());
     m_primary = std::make_unique<XwaylandPrimary>(server.display());
     m_wlr->data = this;
@@ -447,9 +447,8 @@ namespace umbriel {
         }
       }
     }
-    return self->m_primary->handleEvent(event)
-        || self->m_shapes->handleEvent(event)
-        || self->m_frameExtents->handleEvent(event);
+    self->m_frameExtents->handleEvent(event);
+    return self->m_primary->handleEvent(event) || self->m_shapes->handleEvent(event);
   }
 
   void Xwayland::onReady(wl_listener* listener, void* /*data*/) {
