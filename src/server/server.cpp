@@ -1699,7 +1699,8 @@ namespace umbriel {
 
     m_frame = frame;
     m_event = event;
-    m_builtinFade = config().animation.enabled && style != WindowAnimationStyle::Slide;
+    m_builtinFade =
+        config().animation.enabled && event == AnimationEvent::WindowsOut && style != WindowAnimationStyle::Slide;
     m_blurBackground =
         output != nullptr && tree->node.parent == output->layerTree(ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND);
     // Retained until destruction so pruning the last runtime root on reload

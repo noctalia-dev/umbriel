@@ -784,7 +784,8 @@ namespace umbriel {
       AnimatedValue m_alpha;
       AnimationEvent m_event = AnimationEvent::WindowsOut;
       std::optional<std::string> m_effect;
-      // The built-in fade composites this snapshot's lifecycle; slide and a master-off animation fade per-buffer.
+      // The built-in fade composites this snapshot's lifecycle; slide, layer surfaces, and a master-off animation fade
+      // per-buffer.
       bool m_builtinFade = false;
       // Slide style: vertical offset of the whole snapshot, 0 to 80.
       AnimatedValue m_slide;

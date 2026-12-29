@@ -135,7 +135,7 @@ namespace umbriel {
   }
 
   void View::applyOpacityTarget(double target) {
-    const auto& opacityAnimation = config().animation.windowsOpacity;
+    const auto& opacityAnimation = windowsOpacityAnimation();
     const bool animate = m_mapped && config().animation.enabled && opacityAnimation.enabled;
     const auto now = static_cast<double>(m_server->animationClockMsec());
     if (animate && m_ruleOpacity.target() != target) {
@@ -1080,7 +1080,11 @@ namespace umbriel {
       m_effects.detach();
       return;
     }
-    const std::string* moveEffect = animationEffectOverride(AnimationEvent::WindowsMove);
+    // Resizes and reflow bind the windows_move slot too, so a window whose own windows_move is off clears its effect.
+    static const std::string kNoEffect;
+    const bool moveEnabled =
+        resolvedRules().animationWindowsMoveEnabled.value_or(config().animation.windowsMove.enabled);
+    const std::string* moveEffect = moveEnabled ? animationEffectOverride(AnimationEvent::WindowsMove) : &kNoEffect;
     const std::string* dimEffect = animationEffectOverride(AnimationEvent::DimUnfocused);
     const std::string* inEffect =
         fadeEvent() == AnimationEvent::Scratchpad ? nullptr : animationEffectOverride(AnimationEvent::WindowsIn);
@@ -1447,7 +1451,10 @@ namespace umbriel {
           && m_fade.target() > m_fade.from();
     }
     if (m_focusDim.tick(nowMsec)) {
-      if (effectRegistry().animationPreset(AnimationEvent::DimUnfocused) == nullptr) {
+      if (effectRegistry().animationPreset(
+              AnimationEvent::DimUnfocused, animationEffectOverride(AnimationEvent::DimUnfocused)
+          )
+          == nullptr) {
         m_focusDim.finishQuantizedSpringTail(AnimatedValue::kAlphaQuantizationSteps);
       }
       syncFocusShade();

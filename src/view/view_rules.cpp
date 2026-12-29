@@ -961,6 +961,8 @@ namespace umbriel {
     update(m_ruleOpacity, targetOpacity);
     update(m_ruleBlur, rule.blur.value_or(false) ? 1.0 : 0.0);
     updateBorderColor(focusChanged);
+    // A rule selected by state or title can change the dim amount without a focus change.
+    retargetFocusShade(false);
     setFadeAlpha(m_fadeAlpha);
     m_ruleCaptureBlocked = rule.blockCapture.value_or(false);
     refreshCaptureProtection();
