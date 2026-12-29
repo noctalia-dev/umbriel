@@ -3,7 +3,7 @@
 # at the anchored edge while the dragged edge lags behind growth inside the new box, then relaxes to fill the final
 # box after release. Programmatic size changes cancel an active resize grab without loading the jump, disabling
 # physics mid-resize clears the bound deformation slot on release, and with physics = false the resize draws immediately
-# and leaves no animation running, held or released.
+# and leaves no animation running, held or released. A window closed mid-resize hands its deformation to the snapshot.
 set -euo pipefail
 source "$UMBRIEL_HARNESS_LIB"
 readonly BTN_RIGHT=273
@@ -267,6 +267,37 @@ if ! "$UMBRIEL" settle > /dev/null 2>&1; then
   echo "physics = false left an animation running after release"
   exit 1
 fi
+"$UMBRIEL" msg window-close "$id" > /dev/null
+"$UMBRIEL" clock-resume
+await_window_closed resize-physics
+
+# Close during a resize: the snapshot inherits the frozen deformation.
+sed -i '/^\[animation\.windows_resize\]/,/^\[/ s/^physics = false$/physics = true/' "$UMBRIEL_CONFIG"
+cat >> "$UMBRIEL_CONFIG" <<'EOF'
+[animation.windows_out]
+enabled = true
+duration_ms = 3000
+EOF
+"$UMBRIEL" msg config-reload > /dev/null
+spawn close.log
+read -r x y w h id < <(jq -r '"\(.x) \(.y) \(.w) \(.h) \(.id)"' <<< "$window")
+"$UMBRIEL" clock-freeze
+resize_right $((x + w - 10)) $((y + h / 2))
+new_w=$((w + RESIZE_DW))
+await_width eq "$new_w"
+"$UMBRIEL" clock-advance 16 > /dev/null
+"$UMBRIEL" msg window-close "$id" > /dev/null
+await_window_closed resize-physics
+"$UMBRIEL" clock-advance 100 > /dev/null
+grim "$IMAGE"
+mid_y=$((y + h / 2 - 20))
+trail_gap=$(green_count "20x40+$((x + new_w - 25))+${mid_y}")
+inner_fill=$(green_count "20x40+$((x + w / 2))+${mid_y}")
+if ((trail_gap != 0 || inner_fill != 800)); then
+  echo "the close snapshot did not keep the resize deformation (edge=$trail_gap, body=$inner_fill)"
+  exit 1
+fi
+pointer_release
 "$UMBRIEL" clock-resume
 
 echo "resize physics trailed the growing right edge, kept the anchored edge pinned, cancelled cleanly on interruption, cleared on reload, relaxed on release, and stayed rigid with physics off"

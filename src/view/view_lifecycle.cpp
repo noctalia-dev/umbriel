@@ -759,7 +759,8 @@ namespace umbriel {
     m_remaximizeOnTile = false;
     m_maximizedToEdges = false;
     m_fullscreenRestoreBox.reset();
-    clearRegionState();
+    // The close snapshot below captures a resize sheet as drawn, so the grab ends after it.
+    clearRegionState(true);
     m_restorePinnedAfterFullscreen = false;
     m_xCompositorFullscreen = false;
     if (m_pinned) {
