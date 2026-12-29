@@ -335,7 +335,7 @@ UMBRIEL_TEST(effectPoolSchemaReportsMembersPoliciesAndRequiredKind) {
   for (const auto& key : descriptions) {
     if (key.path == "effects.pool.<name>.kind") {
       kind = true;
-      CHECK(key.values == std::vector<std::string_view>({"border", "window", "screen", "cursor"}));
+      CHECK(key.values == std::vector<std::string_view>({"border", "window", "backdrop", "screen", "cursor"}));
       CHECK(key.defaultValue.is_null());
     } else if (key.path == "effects.pool.<name>.choose") {
       choose = true;

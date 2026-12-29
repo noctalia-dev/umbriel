@@ -4743,12 +4743,21 @@ UMBRIEL_TEST(backdropRulesLoadDisableAndRejectOtherKinds) {
   tree.write(
       "config.toml",
       presets
-          + "[effects.pool.glasses]\nkind = 'backdrop'\nchoose = ['glass']\n"
+          + "[effects]\nbackdrop = 'glasses'\n"
+            "[effects.pool.glasses]\nkind = 'backdrop'\nchoose = ['glass', 'lines']\n"
             "[[window_rule]]\nbackdrop_effect = 'glasses'\n"
+            "[keybinds]\n'Alt+W' = 'effect-backdrop-cycle glasses'\n"
+            "'Alt+E' = 'effect-window-cycle glasses'\n"
   );
   CHECK(store.reload().success);
-  CHECK(umbriel::findEffectPool(store.config().effects, "glasses") == nullptr);
-  CHECK(!store.config().windowRules.at(0).backdropEffect);
+  const auto& cfg = store.config();
+  const auto* pool = umbriel::findEffectPool(cfg.effects, "glasses");
+  CHECK(pool != nullptr && pool->kind == umbriel::EffectKind::Backdrop);
+  CHECK(pool != nullptr && pool->members == std::vector<std::string>{"glass"});
+  CHECK(cfg.effects.backdrop == "glasses");
+  CHECK(cfg.windowRules.at(0).backdropEffect == "glasses");
+  CHECK(cfg.keybinds.size() == 1 && cfg.keybinds.front().action == umbriel::KeybindAction::EffectBackdropCycle);
+  CHECK(containsDiagnostic(store, "not a window pool"));
   tree.write("config.toml", presets + "[[window_rule]]\n");
   CHECK(store.reload().success);
   CHECK(!store.config().windowRules.at(0).backdropEffect);
@@ -6916,6 +6925,11 @@ match.namespace = "panel"
 backdrop_effect = "off"
 [[layer_rule]]
 backdrop_effect = "missing"
+[effects.pool.lenses]
+kind = "backdrop"
+choose = ["lens"]
+[[layer_rule]]
+backdrop_effect = "lenses"
 )";
   tree.write("config.toml", base);
   ConfigStore& store = umbriel::configStore();
@@ -6927,6 +6941,8 @@ backdrop_effect = "missing"
   const auto& cfg = store.config();
   CHECK(containsDiagnostic(store, "missing"));
   CHECK(!cfg.layerRules.at(2).backdropEffect);
+  CHECK(!cfg.layerRules.at(3).backdropEffect);
+  CHECK(containsDiagnostic(store, "a preset is required"));
   const auto bar = umbriel::resolveLayerRules(cfg, "bar", umbriel::LayerShellLayer::Top, 0);
   CHECK(bar.backdropEffect == "lens" && bar.cornerRadius == 8);
   CHECK(umbriel::resolveLayerRules(cfg, "panel", umbriel::LayerShellLayer::Top, 0).backdropEffect == "off");

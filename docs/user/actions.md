@@ -30,7 +30,7 @@ Arguments follow the action name as separate words. On the command line each wor
 | `<opacity\|reset> [--window <window-id>]`                          | `window-set-opacity` only: opacity in `0.0` to `1.0`, or `reset` to return to the window rules. The value overrides window rules until reset or the window closes                                                                                                    |
 | `<delta> [--window <window-id>]`                                   | `window-modify-opacity` only: signed non-zero opacity change in `-1.0` to `1.0`, clamped to `0.0`..`1.0`                                                                                                                                                             |
 
-Effect `set` and `cycle` take the preset or pool name as a word and the target as `--window <window-id>` (window and border effects) or `--output <output>` (screen effects). For example, `effect-screen-set cinema --output vendor/panel` selects `cinema` on output `vendor/panel`, and `effect-window-cycle --window <window-id>` cycles that window's current pool. Omit the target for the focused window or preferred output. Cursor actions take no target. `off` is accepted only by `set`.
+Effect `set` and `cycle` take the preset or pool name as a word and the target as `--window <window-id>` (window, backdrop, and border effects) or `--output <output>` (screen effects). For example, `effect-screen-set cinema --output vendor/panel` selects `cinema` on output `vendor/panel`, and `effect-window-cycle --window <window-id>` cycles that window's current pool. Omit the target for the focused window or preferred output. Cursor actions take no target. `off` is accepted only by `set`.
 
 Named `set` and successful `cycle` create a runtime override and clear suppression. `set off` and `toggle` suppress without forgetting the selected member; `reset` clears the override, suppression, and history, then resolves configuration. An unnamed cycle needs an underlying pool; an empty pool cannot cycle. See [Effects](effects.md) for selection and owner lifetimes.
 
@@ -345,45 +345,49 @@ Dragging windows between previews and creating workspaces by dropping into a gap
 
 ## System
 
-| Action                                                | Effect                                                 |
-| ----------------------------------------------------- | ------------------------------------------------------ |
-| `cheatsheet-close`                                    | Hide the keybind cheatsheet                            |
-| `cheatsheet-open`                                     | Show the keybind cheatsheet                            |
-| `cheatsheet-toggle`                                   | Show or hide the keybind cheatsheet                    |
-| `config-reload`                                       | Reload the configuration file                          |
-| `cursor-hide`                                         | Hide the cursor until pointer activity                 |
-| `cursor-show`                                         | Show the cursor and restart its inactivity timeout     |
-| `dpms-off [<output>]`                                 | Power off one output, or every output when bare        |
-| `dpms-on [<output>]`                                  | Power on one output, or every output when bare         |
-| `effect-border-cycle [<pool>] [--window <window-id>]` | Cycle the current or named border pool                 |
-| `effect-border-reset [<window-id>]`                   | Clear runtime state and resolve configuration          |
-| `effect-border-set <name> [--window <window-id>]`     | Select a border preset/pool, or suppress with off      |
-| `effect-border-toggle [<window-id>]`                  | Toggle border-slot suppression                         |
-| `effect-cursor-cycle [<pool>]`                        | Cycle the current or named cursor pool                 |
-| `effect-cursor-reset`                                 | Clear runtime state and resolve configuration          |
-| `effect-cursor-set <name>`                            | Select a cursor preset/pool, or suppress with off      |
-| `effect-cursor-toggle`                                | Toggle cursor-slot suppression                         |
-| `effect-screen-cycle [<pool>] [--output <output>]`    | Cycle the current or named screen pool                 |
-| `effect-screen-reset [<output>]`                      | Clear runtime state and resolve configuration          |
-| `effect-screen-set <name> [--output <output>]`        | Select a screen preset/pool, or suppress with off      |
-| `effect-screen-toggle [<output>]`                     | Toggle screen-slot suppression                         |
-| `effect-window-cycle [<pool>] [--window <window-id>]` | Cycle the current or named window pool                 |
-| `effect-window-reset [<window-id>]`                   | Clear runtime state and resolve configuration          |
-| `effect-window-set <name> [--window <window-id>]`     | Select a window preset/pool, or suppress with off      |
-| `effect-window-toggle [<window-id>]`                  | Toggle window-slot suppression                         |
-| `keyboard-layout-next`                                | Switch one keyboard to its next configured layout      |
-| `keyboard-layout-set <index>`                         | Select a keyboard layout by its position               |
-| `output-disable <output>`                             | Remove an output from the desktop                      |
-| `output-enable <output>`                              | Add an output to the desktop                           |
-| `output-sdr-white <nits> [--output <output>]`         | Set an output's live SDR reference white in cd/m2      |
-| `output-toggle <output>`                              | Add or remove an output from the desktop               |
-| `session-lock`                                        | Lock the session with pollen-greeter                   |
-| `session-quit [skip-confirmation]`                    | Quit the session, confirming first unless told to skip |
-| `shortcuts-inhibit-toggle`                            | Toggle shortcuts inhibition for the focused surface    |
-| `submap <name>`                                       | Enter a submap layer, or leave one with 'reset'        |
-| `zoom-in`                                             | Magnify the output under the pointer one step          |
-| `zoom-out`                                            | Zoom the output under the pointer out one step         |
-| `zoom-reset`                                          | Unzoom the output under the pointer                    |
+| Action                                                  | Effect                                                 |
+| ------------------------------------------------------- | ------------------------------------------------------ |
+| `cheatsheet-close`                                      | Hide the keybind cheatsheet                            |
+| `cheatsheet-open`                                       | Show the keybind cheatsheet                            |
+| `cheatsheet-toggle`                                     | Show or hide the keybind cheatsheet                    |
+| `config-reload`                                         | Reload the configuration file                          |
+| `cursor-hide`                                           | Hide the cursor until pointer activity                 |
+| `cursor-show`                                           | Show the cursor and restart its inactivity timeout     |
+| `dpms-off [<output>]`                                   | Power off one output, or every output when bare        |
+| `dpms-on [<output>]`                                    | Power on one output, or every output when bare         |
+| `effect-backdrop-cycle [<pool>] [--window <window-id>]` | Cycle the current or named backdrop pool               |
+| `effect-backdrop-reset [<window-id>]`                   | Clear runtime state and resolve configuration          |
+| `effect-backdrop-set <name> [--window <window-id>]`     | Select a backdrop preset/pool, or suppress with off    |
+| `effect-backdrop-toggle [<window-id>]`                  | Toggle backdrop-slot suppression                       |
+| `effect-border-cycle [<pool>] [--window <window-id>]`   | Cycle the current or named border pool                 |
+| `effect-border-reset [<window-id>]`                     | Clear runtime state and resolve configuration          |
+| `effect-border-set <name> [--window <window-id>]`       | Select a border preset/pool, or suppress with off      |
+| `effect-border-toggle [<window-id>]`                    | Toggle border-slot suppression                         |
+| `effect-cursor-cycle [<pool>]`                          | Cycle the current or named cursor pool                 |
+| `effect-cursor-reset`                                   | Clear runtime state and resolve configuration          |
+| `effect-cursor-set <name>`                              | Select a cursor preset/pool, or suppress with off      |
+| `effect-cursor-toggle`                                  | Toggle cursor-slot suppression                         |
+| `effect-screen-cycle [<pool>] [--output <output>]`      | Cycle the current or named screen pool                 |
+| `effect-screen-reset [<output>]`                        | Clear runtime state and resolve configuration          |
+| `effect-screen-set <name> [--output <output>]`          | Select a screen preset/pool, or suppress with off      |
+| `effect-screen-toggle [<output>]`                       | Toggle screen-slot suppression                         |
+| `effect-window-cycle [<pool>] [--window <window-id>]`   | Cycle the current or named window pool                 |
+| `effect-window-reset [<window-id>]`                     | Clear runtime state and resolve configuration          |
+| `effect-window-set <name> [--window <window-id>]`       | Select a window preset/pool, or suppress with off      |
+| `effect-window-toggle [<window-id>]`                    | Toggle window-slot suppression                         |
+| `keyboard-layout-next`                                  | Switch one keyboard to its next configured layout      |
+| `keyboard-layout-set <index>`                           | Select a keyboard layout by its position               |
+| `output-disable <output>`                               | Remove an output from the desktop                      |
+| `output-enable <output>`                                | Add an output to the desktop                           |
+| `output-sdr-white <nits> [--output <output>]`           | Set an output's live SDR reference white in cd/m2      |
+| `output-toggle <output>`                                | Add or remove an output from the desktop               |
+| `session-lock`                                          | Lock the session with pollen-greeter                   |
+| `session-quit [skip-confirmation]`                      | Quit the session, confirming first unless told to skip |
+| `shortcuts-inhibit-toggle`                              | Toggle shortcuts inhibition for the focused surface    |
+| `submap <name>`                                         | Enter a submap layer, or leave one with 'reset'        |
+| `zoom-in`                                               | Magnify the output under the pointer one step          |
+| `zoom-out`                                              | Zoom the output under the pointer out one step         |
+| `zoom-reset`                                            | Unzoom the output under the pointer                    |
 
 ## Layout differences
 

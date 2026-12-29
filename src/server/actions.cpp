@@ -2476,7 +2476,7 @@ namespace umbriel {
       std::string_view name;
       std::string_view target;
       if constexpr (Action == EffectSlotAction::Set || Action == EffectSlotAction::Cycle) {
-        if constexpr (Kind == EffectKind::Window || Kind == EffectKind::Border) {
+        if constexpr (isViewEffect(Kind)) {
           const auto* arg = payloadIf<EffectWindowArg>(bind);
           if (arg == nullptr) {
             return reject(error, "action carries no window effect selector");
@@ -2497,7 +2497,7 @@ namespace umbriel {
           }
           name = arg->name;
         }
-      } else if constexpr (Kind == EffectKind::Window || Kind == EffectKind::Border) {
+      } else if constexpr (isViewEffect(Kind)) {
         const auto* arg = payloadIf<WindowIdArg>(bind);
         if (arg == nullptr) {
           return reject(error, "action carries no window target");
@@ -2515,7 +2515,7 @@ namespace umbriel {
       EffectSlot* slot = nullptr;
       View* view = nullptr;
       Output* output = nullptr;
-      if constexpr (Kind == EffectKind::Window || Kind == EffectKind::Border) {
+      if constexpr (isViewEffect(Kind)) {
         const auto resolved = clientTarget(server, target);
         if (!resolved.has_value()) {
           return reject(error, resolved.error());
@@ -2724,6 +2724,10 @@ namespace umbriel {
         &actionCycleHeight<-1>,
         &actionWindowFocusLast,
         &actionWorkspaceFocusLast,
+        &actionEffect<EffectKind::Backdrop, EffectSlotAction::Set>,
+        &actionEffect<EffectKind::Backdrop, EffectSlotAction::Cycle>,
+        &actionEffect<EffectKind::Backdrop, EffectSlotAction::Toggle>,
+        &actionEffect<EffectKind::Backdrop, EffectSlotAction::Reset>,
         &actionEffect<EffectKind::Window, EffectSlotAction::Set>,
         &actionEffect<EffectKind::Window, EffectSlotAction::Cycle>,
         &actionEffect<EffectKind::Window, EffectSlotAction::Toggle>,

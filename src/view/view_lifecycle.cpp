@@ -866,8 +866,9 @@ namespace umbriel {
       // Move out of the fullscreen layer back to the normal workspace/xdg tree.
       setSceneParent(m_workspace ? m_workspace->viewLayer(m_tiled) : m_server->sceneRoots().tree(SceneRoot::Windows));
     }
-    const bool hadRuntimeEffects = m_effects.slot(EffectKind::Border).runtimeSelector.has_value()
-        || m_effects.slot(EffectKind::Window).runtimeSelector.has_value();
+    const bool hadRuntimeEffects = std::ranges::any_of(kViewEffectKinds, [this](EffectKind kind) {
+      return m_effects.slot(kind).runtimeSelector.has_value();
+    });
     m_mapped = false;
     // The close snapshot already carries the shade. Unfocusing on the way out may have started a fade.
     m_focusDim.snap(1.0);

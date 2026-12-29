@@ -281,6 +281,7 @@ UMBRIEL_TEST(effectPositionsReadTheSlotKind) {
     return names.empty() ? std::string{} : names.front();
   };
   CHECK_EQ(first("effect-window-set"), std::string{"window"});
+  CHECK_EQ(first("effect-backdrop-cycle"), std::string{"backdrop"});
   CHECK_EQ(first("effect-border-set"), std::string{"border"});
   CHECK_EQ(first("effect-screen-set"), std::string{"screen"});
   CHECK_EQ(first("effect-cursor-set"), std::string{"cursor"});

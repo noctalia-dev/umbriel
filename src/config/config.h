@@ -669,7 +669,7 @@ namespace umbriel {
     std::optional<int> outerBorderWidth;
     std::optional<int> cornerRadius;
     std::optional<bool> shadow;
-    // Override [effects] border and window for windows this rule matches; "off" disables the default.
+    // Override [effects] defaults for matching windows. "off" disables the selected effect.
     std::optional<std::string> borderEffect;
     std::optional<bool> borderUnfocused;
     std::optional<std::string> windowEffect;
