@@ -1,6 +1,7 @@
 # Unit tests. Each entry is [name, test sources, extra dependencies]. Every test gets umbriel_pure_dep; add umbriel_core_dep to the third field for a test that
 # needs compositor code. Either way a test never lists or recompiles a source.
 unit_tests = [
+  ['handoff-image', ['unit/handoff_image.cpp'], []],
   ['overview-navigation', ['unit/overview_navigation.cpp'], []],
   ['overview-spread-geometry', ['unit/overview_spread_geometry.cpp'], []],
   ['gesture-physics', ['unit/gesture_physics.cpp'], []],
@@ -101,6 +102,7 @@ unit_tests = [
   ['tabbed-layout', ['unit/tabbed_layout.cpp'], []],
   ['tile-edge', ['unit/tile_edge.cpp'], []],
   ['cheatsheet-rows', ['unit/cheatsheet_rows.cpp'], []],
+  ['text-buffer', ['unit/text_buffer.cpp'], [umbriel_core_dep]],
   ['shortcut-labels', ['unit/shortcut_labels.cpp'], []],
   ['border-ring', ['unit/border_ring.cpp'], []],
   ['ssd-frame-geometry', ['unit/ssd_frame_geometry.cpp'], []],
@@ -125,6 +127,7 @@ unit_tests = [
     ],
   ],
   ['allocator-policy', ['unit/allocator_policy.cpp'], []],
+  ['display-gpu-allocators', ['unit/display_gpu_allocators.cpp'], [umbriel_core_dep]],
   ['drm-policy', ['unit/drm_policy.cpp'], []],
   ['config-watcher', ['unit/config_watcher.cpp'], [umbriel_core_dep]],
   ['action-registry', ['unit/action_registry.cpp'], [umbriel_core_dep]],

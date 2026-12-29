@@ -145,6 +145,8 @@ namespace umbriel {
       uint32_t format = 0;
     };
     const std::optional<std::string>& xdgTag() const { return m_xdgTag; }
+    // The title the window mapped with, or the current one before it maps.
+    std::optional<std::string_view> initialTitle() const;
     const std::string& iconName() const { return m_iconName; }
     uint64_t iconSerial() const { return m_iconSerial; }
     std::optional<IconBufferInfo> iconBufferInfo() const;
@@ -268,6 +270,10 @@ namespace umbriel {
     bool borderUnfocused();
     // Opacity multiplier the overview applies to windows it leaves on screen (pinned ones) while it opens and closes.
     void setOverviewOpacity(float opacity);
+    // Runtime opacity override actions (window-set-opacity / window-modify-opacity).
+    void setOpacityOverride(double opacity);
+    void modifyOpacityOverride(double delta);
+    void clearOpacityOverride();
     wlr_scene_tree* homeTree() const;
     // The toplevel view owning `surface` after walking xdg popup parents, or
     // nullptr when the surface is not under a view (layer surfaces, cursors).
@@ -431,7 +437,7 @@ namespace umbriel {
     // position into the grabbable margin, animate there, remember it. Returns
     // where the window landed.
     FloatingPoint settleFloatingDrop(int x, int y);
-    // clampFloatingPosition for a requested but uncommitted size, snapping an axis the size fills to the usable edge.
+    // clampFloatingPosition for a requested but uncommitted size, snapping an axis the size fills to the full-size box.
     // Animates, settling with the presented size.
     void clampFloatingPositionForSize(int width, int height);
     // Send a floating size configure; the pending request is the resize-action basis until committed.
@@ -443,6 +449,8 @@ namespace umbriel {
     std::optional<std::array<int, 2>> floatingAxisBasis(bool width) const;
     // The current floating size as a fraction of its usable output axis.
     std::optional<double> floatingFraction(bool width) const;
+    // The fraction of its usable output axis a float fills at full size. The caller guarantees a usable area.
+    double fullFloatingFraction(bool width) const;
     // Resize a floating view by usable-area fractions. An omitted axis keeps
     // its current pending or committed size.
     bool resizeFloatingFractions(
@@ -467,6 +475,11 @@ namespace umbriel {
     ) const;
     // The usable area inside the layout struts and the gap plus border margin; `usable` when that leaves nothing.
     wlr_box floatingMarginArea(const wlr_box& usable, const ResolvedLayoutConfig* layout = nullptr) const;
+    // The content box of a float at full size: `usable` less that margin and the title bar.
+    wlr_box floatingFullBox(const wlr_box& usable) const;
+    // The box a resize action starts from: the float's target box, or the maximized one when leaving maximize-to-edges,
+    // whose own box has no room for the border.
+    wlr_box floatingResizeBox(const wlr_box& usable) const;
     // Put a maximized float back in the box its settings give it now, after a layout, border, strut, or usable area
     // change. Does nothing unless that box moved, so every arrange can ask.
     void refitFloatingMaximized();
@@ -635,6 +648,8 @@ namespace umbriel {
     void applyXwaylandScale(double scale);
     // Reproject the X11 bounding shape after a buffer crop, scale, commit, or ShapeNotify.
     void syncXwaylandShape();
+    // Apply the client's _NET_WM_WINDOW_OPACITY to the surface and window-capture trees.
+    void syncXwaylandOpacity();
     // Re-read the size of the X11 window's _NET_WM_ICON and announce a set or cleared icon to observers.
     void syncXwaylandIcon();
     // An X11 length in layout units, rounded as the scene rounds the drawn surface.
@@ -652,6 +667,7 @@ namespace umbriel {
     static void onXwaylandShapeChanged(wl_listener* listener, void* data);
     static void onXwaylandFrameExtentsChanged(wl_listener* listener, void* data);
     void handleXwaylandFrameExtentsChanged();
+    static void onXwaylandSetOpacity(wl_listener* listener, void* data);
     static void onXwaylandSetIcon(wl_listener* listener, void* data);
     // Lend the shadow to the workspace's tile shadow layer while the frame is in the tiled layer, or take it back.
     void syncShadowPool();
@@ -767,6 +783,8 @@ namespace umbriel {
     // Re-apply compositor-owned opacity to surface buffers. With opaque_fullscreen, fullscreen bypasses window-rule
     // opacity, while fades, drag opacity, and client-provided alpha remain active.
     float effectiveOpacity() const;
+    float xwaylandOpacity() const;
+    float surfaceOpacity() const;
     // A fullscreen window in this state hides everything behind it: it draws over the backdrop and skips blur. Without
     // opaque_fullscreen, rule opacity below 1, client alpha below 1, or an opaque region short of the window geometry
     // lets the desktop show through instead.
@@ -774,6 +792,7 @@ namespace umbriel {
     // The lifecycle fade runs through a whole-window shader, so buffers and borders stay opaque under it.
     bool fadeComposited() const;
     void applyEffectiveOpacity();
+    void applyOpacityTarget(double target);
     void watchViewSurfaceTree(wlr_surface* root, wlr_subsurface* attachment = nullptr);
     void watchViewSurface(wlr_surface* surface, wlr_subsurface* attachment);
     void clearViewSurfaceWatches();
@@ -1043,7 +1062,7 @@ namespace umbriel {
     void refreshStateRuleEffects();
     // The live window state the `match.is_*` selectors test.
     WindowRuleState ruleState() const;
-    // Window rules, resolved at most once per (config, app-id, title, XDG tag, content type, window state).
+    // Window rules, resolved at most once per (config, app-id, titles, XDG tag, content type, window state).
     // Resolution runs every rule's regexes, and it is reached on focus changes and on every identity change; a
     // terminal that retitles per command would otherwise pay the whole rule set on each one. Window state is part of
     // the key because `match.is_focused` and its siblings make it a matching criterion, not just a consumer of the
@@ -1055,6 +1074,7 @@ namespace umbriel {
     uint64_t m_rulesGeneration = 0;
     std::optional<std::string> m_rulesAppId;
     std::optional<std::string> m_rulesTitle;
+    std::optional<std::string> m_rulesInitialTitle;
     std::optional<std::string> m_rulesXdgTag;
     ContentType m_rulesContentType = ContentType::None;
     WindowRuleState m_rulesState;
@@ -1141,6 +1161,7 @@ namespace umbriel {
     // applyPresentedCrop programmed the buffer; the surface clip alone no longer describes it.
     bool m_presentedCropActive = false;
     std::optional<std::string> m_xdgTag;
+    std::optional<std::string> m_initialTitle;
     wlr_xdg_toplevel_icon_v1* m_xdgIcon = nullptr;
     wlr_xdg_toplevel_icon_v1* m_pendingXdgIcon = nullptr;
     bool m_hasPendingXdgIcon = false;
@@ -1348,6 +1369,7 @@ namespace umbriel {
     bool m_initialTitleRulesSettled = false;
     bool m_initialContentTypeRulesSettled = false;
     AnimatedValue m_ruleOpacity{1.0};
+    std::optional<double> m_opacityOverride;
     AnimatedValue m_ruleBlur{0.0};
     bool m_backgroundRender = false;
     std::optional<int64_t> m_lastBackgroundTickMsec;
@@ -1397,6 +1419,7 @@ namespace umbriel {
     wl_listener m_xRequestDemandsAttention{};
     wl_listener m_xShapeChanged{};
     wl_listener m_xFrameExtentsChanged{};
+    wl_listener m_xSetOpacity{};
     wl_listener m_xSetIcon{};
     wl_listener m_setDecorations{};
     static void onSetDecorations(wl_listener* listener, void* data);

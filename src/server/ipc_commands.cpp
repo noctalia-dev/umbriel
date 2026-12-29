@@ -951,6 +951,7 @@ namespace umbriel {
       entry["active"] = view.activated();
       entry["app_id"] = view.appId() != nullptr ? view.appId() : "";
       entry["title"] = view.title() != nullptr ? view.title() : "";
+      entry["initial_title"] = view.initialTitle().value_or("");
       entry["xdg_tag"] = view.xdgTag().value_or("");
       entry["content_type"] = contentTypeName(view.contentType());
       entry["floating"] = view.floating();
@@ -997,6 +998,7 @@ namespace umbriel {
       entry["region"] = view.region() ? nlohmann::json(windowRegionName(*view.region())) : nlohmann::json(nullptr);
       entry["border_effect"] = effectSlotJson(view.effectSlot(EffectKind::Border), true);
       entry["window_effect"] = effectSlotJson(view.effectSlot(EffectKind::Window));
+      entry["backdrop_effect"] = effectSlotJson(view.effectSlot(EffectKind::Backdrop));
       // Workspace-local remembered focus. Seat-global activation is reported
       // separately by `active`; scratchpad windows have no workspace focus.
       entry["focused"] = listed != nullptr && listed->focusedView() == &view;
@@ -1120,6 +1122,7 @@ namespace umbriel {
           {"app_id", view->appId() != nullptr ? view->appId() : ""},
           {"slots",
            {{"border", effectSlotJson(view->effectSlot(EffectKind::Border), true)},
+            {"backdrop", effectSlotJson(view->effectSlot(EffectKind::Backdrop))},
             {"window", effectSlotJson(view->effectSlot(EffectKind::Window))}}},
       });
     }

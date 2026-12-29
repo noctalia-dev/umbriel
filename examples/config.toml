@@ -97,7 +97,7 @@ files = []
 # Outputs
 # Outputs are machine-specific. Run `umbriel outputs` to find names and modes.
 # With `--overrides`, a settings client can preview display changes for 15 seconds before saving.
-# These settings apply to the desktop. For the login screen, the login manager can provide
+# These settings apply to the desktop. For the login screen, pollen-login can provide
 # a separate layout through UMBRIEL_GREETER_OUTPUTS. See the security guide.
 # https://docs.noctalia.dev/umbriel/outputs/
 #
@@ -133,6 +133,7 @@ radius = 3
 # include_title_bar = true
 
 # Applications using ext_background_effect_v1 ask for blur on their own surface.
+# Their regions control blur independently of surface alpha and blur_ignore_alpha.
 # Set to false to ignore their requests by default; window rules can override it.
 # client_requests = true
 
@@ -199,8 +200,20 @@ radius = 3
 # "Mod+Ctrl+E" = "effect-border-toggle"
 # "Mod+Alt+E" = "effect-border-reset"
 #
+# To cycle backdrops behind the focused window, add both of these paths to [include].files:
+# /usr/share/umbriel/effects/backdrop/glass/effect.toml
+# /usr/share/umbriel/effects/backdrop/liquid-glass/effect.toml
+# Add this binding to your existing [keybinds] table:
+# "Alt+W" = { action = "effect-backdrop-cycle materials", repeat = false }
+#
+# [effects.pool.materials]
+# kind = "backdrop"
+# choose = ["glass", "liquid-glass"]
+# selection = "round_robin"
+#
 # [effects]
 # border = "pulse"
+# backdrop = "materials" # Window rules can override this with backdrop_effect.
 # Draw the border on every decorated, non-urgent, non-fullscreen window, not
 # just the focused one (overview cards included).
 # border_unfocused = true
@@ -669,7 +682,9 @@ blur_optimized = false
 # [overview.spread]
 # all_workspaces = true
 # all_outputs = true
+# show_app_icon = false # Show the application icon above the title when available.
 # workspace_strip = true # Live workspace miniatures: click to switch, drop a card to move it.
+# strip_size = 1.0 # Scale on the built-in miniature size (0.25-4.0).
 #
 # [overview.switcher]
 # style = "carousel" # carousel, grid, compact or icons
@@ -686,8 +701,9 @@ enabled = true
 delay_ms = 500
 action = "overview-open"
 
-# Window-rule opacity and blur fade on focus changes by default. Disable this
-# independently of border fades, or choose its own duration and curve.
+# Window-rule opacity and blur fade on focus changes by default, as does opacity
+# set by window-set-opacity and window-modify-opacity. Disable this independently
+# of border fades, or choose its own duration and curve.
 # [animation.windows_opacity]
 # enabled = true
 # curve = "spring:1,900"

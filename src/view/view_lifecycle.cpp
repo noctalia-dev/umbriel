@@ -261,7 +261,7 @@ namespace umbriel {
       }
       return resolveWindowRules(
           config(), ruleText(appId()), ruleText(title()), m_xdgTag, m_contentType, state, m_server->uptimeMs(),
-          identity ? &*identity : nullptr
+          identity ? &*identity : nullptr, initialTitle()
       );
     };
 
@@ -320,6 +320,7 @@ namespace umbriel {
       handleCommit(!utility);
     }
     const auto openingFloatingRuleSize = std::exchange(m_openingFloatingRuleSize, std::array<int, 2>{});
+    m_initialTitle = ruleText(title());
     m_mapped = true;
     // A remap can keep its hidden place, so no visibility change would schedule this.
     m_server->scheduleSuspensionSync();
@@ -866,8 +867,9 @@ namespace umbriel {
       // Move out of the fullscreen layer back to the normal workspace/xdg tree.
       setSceneParent(m_workspace ? m_workspace->viewLayer(m_tiled) : m_server->sceneRoots().tree(SceneRoot::Windows));
     }
-    const bool hadRuntimeEffects = m_effects.slot(EffectKind::Border).runtimeSelector.has_value()
-        || m_effects.slot(EffectKind::Window).runtimeSelector.has_value();
+    const bool hadRuntimeEffects = std::ranges::any_of(kViewEffectKinds, [this](EffectKind kind) {
+      return m_effects.slot(kind).runtimeSelector.has_value();
+    });
     m_mapped = false;
     // The close snapshot already carries the shade. Unfocusing on the way out may have started a fade.
     m_focusDim.snap(1.0);
@@ -942,6 +944,7 @@ namespace umbriel {
     m_namedScrollingColumnOrder.reset();
     m_ownsNamedScrollingColumnExtent = false;
     m_ruleOpacity.snap(1.0);
+    m_opacityOverride.reset();
     m_ruleBlur.snap(0.0);
     m_outerBorderColorAnim.snap(m_outerBorderColorAnim.target());
     m_appliedRuleState = {};
@@ -1404,6 +1407,7 @@ namespace umbriel {
           &m_xRequestDemandsAttention,
           &m_xShapeChanged,
           &m_xFrameExtentsChanged,
+          &m_xSetOpacity,
           &m_xSetIcon,
           &m_setDecorations}) {
       removeListener(*listener);

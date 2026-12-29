@@ -39,6 +39,7 @@ namespace umbriel {
     static void onUnmap(wl_listener* listener, void* data);
     static void onSetParent(wl_listener* listener, void* data);
     static void onSetGeometry(wl_listener* listener, void* data);
+    static void onSetOpacity(wl_listener* listener, void* data);
     static void onRequestConfigure(wl_listener* listener, void* data);
     static void onCommit(wl_listener* listener, void* data);
     static void onShapeChanged(wl_listener* listener, void* data);
@@ -46,6 +47,7 @@ namespace umbriel {
     void handleUnmap();
     void handleSetGeometry();
     void handleRequestConfigure(const wlr_xwayland_surface_configure_event* event);
+    void syncOpacity();
     void updateShape();
     // Hand the keyboard back to the activated view when this window holds it.
     void releaseKeyboard();
@@ -59,6 +61,7 @@ namespace umbriel {
     wl_listener m_map{};
     wl_listener m_unmap{};
     wl_listener m_setGeometry{};
+    wl_listener m_setOpacity{};
     wl_listener m_setParent{};
     wl_listener m_requestConfigure{};
     wl_listener m_commit{};

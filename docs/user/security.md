@@ -12,13 +12,21 @@ Umbriel reserves a private connection for the managed locker. If the process exi
 
 You can still run an independent `ext-session-lock-v1` locker when there is no managed request. Umbriel does not restart it. If it crashes after the handoff, another independent locker can take over and unlock the session.
 
-## Login with greetd
+## Login with Pollen
 
-`umbriel --greeter /absolute/path/to/pollen-greeter` is a separate login compositor for [greetd](getting-started.md#login-with-greetd), not a lock for an existing desktop. It requires `GREETD_SOCK`, reads no desktop configuration and accepts no startup commands or overrides. It exposes no public Wayland or Umbriel socket and starts no desktop services, Xwayland or global shortcuts. When the private client disconnects, the login compositor exits instead of restarting it. Only greetd starts the authenticated session.
+[`pollen-login`](getting-started.md#login-with-pollen) starts `umbriel --greeter /absolute/path/to/pollen-greeter` with the absolute path to its private socket in `POLLEN_LOGIN_SOCKET`. Umbriel passes this path to the login prompt. The prompt talks directly to the manager, which authenticates the user and starts the chosen session.
+
+The login compositor reads no desktop configuration and accepts no startup commands or overrides. It exposes no public Wayland or Umbriel socket and starts no desktop services, Xwayland or global shortcuts. If the prompt crashes, Umbriel keeps the public background visible and starts a fresh prompt. The greeter explicitly ends the private lock after a successful sign-in.
 
 The login compositor keeps an active display mode when the monitor still advertises it, with the preferred mode as a fallback. It keeps diagnostics off the login terminal. Redirect standard error to a log or the journal to inspect startup. On a normal shutdown, Umbriel presents a black frame on each active display before handing it back. The login manager or session controller can still bring up the text console between sessions.
 
-For a saved display layout, the login manager can set `UMBRIEL_GREETER_OUTPUTS` to an absolute path to a root-owned TOML snapshot before starting the login compositor. The file must be a regular file, at most 64 KiB, with no group or other write access. Use one `[[display]]` table per connected monitor. Each table contains the connector `name`, `monitor` (the `config_name` from `umbriel outputs --json`, or an empty string), `enabled`, pixel `width` and `height`, `refresh_mhz`, logical `x` and `y`, `scale` and the Wayland `transform` number (0 to 7). The login compositor ignores the snapshot if monitors or advertised timings no longer match, the data is invalid or all displays would be disabled. It reads the layout once before starting the private client.
+`pollen-login` sets `UMBRIEL_HANDOFF_SOCKET` for each native compositor it starts. Umbriel accepts a public background over a local connection to the root manager. It keeps the sealed image (up to 128 MiB) for displays that connect or return after a VT switch.
+
+On the desktop, Umbriel removes the startup image as soon as an opaque background layer covers the display and finishes fading in. After five seconds it removes the image even if no wallpaper client starts, revealing `[colors].backdrop` wherever the desktop is transparent. The timeout applies separately to each display.
+
+On logout Umbriel requests a fresh background, renders it with the display's color transform and continues handling seat changes until the manager releases it or disconnects. If the manager stops responding, Umbriel exits after 40 seconds. No client surfaces pass to the next session. A missing image falls back to a solid color. A crash or a failed switch can still expose the console.
+
+For a saved display layout, the login manager can set `UMBRIEL_GREETER_OUTPUTS` to an absolute path to a root-owned TOML snapshot before starting the login compositor. The file must be a regular file, at most 64 KiB, with no group or other write access. Use one `[[display]]` table per connected monitor. Each table contains the connector `name`, `monitor` (the `config_name` from `umbriel outputs --json`, or an empty string), `enabled`, pixel `width` and `height`, `refresh_mhz`, logical `x` and `y`, `scale` and the Wayland `transform` number (0 to 7). The login compositor ignores the snapshot if monitors or advertised timings no longer match, the data is invalid or all displays would be disabled. It reads the layout once before starting the private client and checks the connected displays again when they return.
 
 ## X11 desktop input
 

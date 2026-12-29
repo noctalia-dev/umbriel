@@ -11,10 +11,10 @@ mkfifo "$run/control" "$login/control"
 exec {control}<> "$run/control"
 exec {login_control}<> "$login/control"
 export XDG_RUNTIME_DIR=$run XDG_STATE_HOME=$run/state WAYLAND_DISPLAY=wayland-0 UMBRIEL_SOCKET=$run/umbriel-wayland-0.sock
-unset WAYLAND_SOCKET DISPLAY SYSTEMD_EXEC_PID UMBRIEL_DINIT_READY_FD GREETD_SOCK
+unset WAYLAND_SOCKET DISPLAY SYSTEMD_EXEC_PID UMBRIEL_DINIT_READY_FD POLLEN_LOGIN_SOCKET GREETD_SOCK
 readonly -a headless=(env -u WAYLAND_DISPLAY WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=1 WLR_LIBINPUT_NO_DEVICES=1)
 printf '\n[keybinds]\n"Mod+Ctrl+L" = "session-lock"\n' >> "$UMBRIEL_CONFIG"
-"${headless[@]}" PATH="$run/bin" GREETD_SOCK="$run/greetd" XDG_ACTIVATION_TOKEN=parent LIBEI_SOCKET=parent \
+"${headless[@]}" PATH="$run/bin" POLLEN_LOGIN_SOCKET="$run/socket" XDG_ACTIVATION_TOKEN=parent LIBEI_SOCKET=parent \
   "$UMBRIEL" -c "$UMBRIEL_CONFIG" > "$run/server.log" 2>&1 &
 server=$!
 trap 'kill -TERM "$server" 2>/dev/null || true' EXIT
@@ -38,9 +38,9 @@ set -eu
 dir=$XDG_RUNTIME_DIR
 [[ $WAYLAND_SOCKET == 0 && -S /proc/self/fd/0 && ! -v DISPLAY && ! -v LIBEI_SOCKET && ! -v XDG_ACTIVATION_TOKEN ]]
 if [[ $1 == --login ]]; then
-  [[ $GREETD_SOCK == "$dir/greetd" && ! -v WAYLAND_DISPLAY && ! -v UMBRIEL_SOCKET && ! -v FROM_CONFIG ]]
+  [[ $POLLEN_LOGIN_SOCKET == "$dir/socket" && ! -v WAYLAND_DISPLAY && ! -v UMBRIEL_SOCKET && ! -v FROM_CONFIG ]]
 else
-  [[ $1 == --lock && $WAYLAND_DISPLAY == wayland-0 && ! -v GREETD_SOCK ]]
+  [[ $1 == --lock && $WAYLAND_DISPLAY == wayland-0 && ! -v POLLEN_LOGIN_SOCKET ]]
 fi
 if [[ -f $dir/stall ]]; then
   echo waiting >> "$dir/greeter.log"
@@ -95,9 +95,8 @@ grep -qx finished "$run/competitor"
 [[ $(pixel) == '0 0 0' ]]
 "$UMBRIEL" lock --json | jq -e '. == {id:2,state:"locked",logind:"none"}' > /dev/null
 rm "$run/stall"
-await_lines "$log" 'configured$' 3
+# Let the desktop locker recover while the independent login host runs.
 echo commit >&"$control"
-await_lines "$log" 'locked$' 2
 
 cat > "$login/umbriel/config.toml" <<EOF
 [general]
@@ -105,7 +104,7 @@ autostart = ["touch $login/autostart"]
 [environment]
 FROM_CONFIG = "yes"
 EOF
-readonly -a host=("${headless[@]}" XDG_RUNTIME_DIR="$login" XDG_CONFIG_HOME="$login" GREETD_SOCK="$login/greetd"
+readonly -a host=("${headless[@]}" XDG_RUNTIME_DIR="$login" XDG_CONFIG_HOME="$login" POLLEN_LOGIN_SOCKET="$login/socket"
   XDG_ACTIVATION_TOKEN=parent LIBEI_SOCKET=parent "$UMBRIEL")
 for option in -s -c --overrides; do
   if "${host[@]}" --greeter "$locker" "$option" ignored; then
@@ -113,11 +112,14 @@ for option in -s -c --overrides; do
     exit 1
   fi
 done
-if "${host[@]}" --greeter pollen-greeter || "${headless[@]}" "$UMBRIEL" --greeter "$locker"; then
-  echo 'accepted a relative login program or missing GREETD_SOCK'
+if "${host[@]}" --greeter pollen-greeter ||
+    "${headless[@]}" "$UMBRIEL" --greeter "$locker" ||
+    "${headless[@]}" GREETD_SOCK="$login/socket" "$UMBRIEL" --greeter "$locker" ||
+    "${headless[@]}" POLLEN_LOGIN_SOCKET=relative "$UMBRIEL" --greeter "$locker"; then
+  echo 'accepted a relative login program or missing or invalid POLLEN_LOGIN_SOCKET'
   exit 1
 fi
-# greetd connects both standard streams to its VT. Exercise the private host with a real terminal.
+# Exercise the private host with both standard streams connected to a terminal.
 python3 - "${host[@]}" --greeter "$locker" > "$login/tty.log" <<'PYTHON' &
 import os
 import pty
@@ -126,17 +128,33 @@ import sys
 sys.exit(os.waitstatus_to_exitcode(pty.spawn(sys.argv[1:])))
 PYTHON
 login_server=$!
-await_lines "$login/greeter.log" 'configured$' 1
+trap 'kill -TERM "$login_server" "$server" 2>/dev/null || true' EXIT
+# Losing the prompt before or after its first frame must keep the same host alive until explicit unlock.
+for attempt in 1 2; do
+  await_lines "$login/greeter.log" 'configured$' "$attempt"
+  kill -KILL "$(< "$login/pid")"
+done
+await_lines "$login/greeter.log" 'configured$' 3
 echo commit >&"$login_control"
 await_lines "$login/greeter.log" 'locked$' 1
 [[ ! -e $login/autostart && ! -e $login/wayland-0 && ! -e $login/umbriel-wayland-0.sock ]]
-kill -TERM "$(< "$login/pid")"
+old_login=$(< "$login/pid")
+kill -KILL "$old_login"
+await_lines "$login/greeter.log" 'configured$' 4
+[[ $(< "$login/pid") != "$old_login" ]]
+echo commit >&"$login_control"
+await_lines "$login/greeter.log" 'locked$' 2
+echo unlock >&"$login_control"
 wait "$login_server"
+trap 'kill -TERM "$server" 2>/dev/null || true' EXIT
 if [[ -s $login/tty.log ]]; then
   echo 'login compositor wrote to the terminal'
   cat "$login/tty.log"
   exit 1
 fi
+
+await_lines "$log" 'configured$' 3
+await_lines "$log" 'locked$' 2
 "$UMBRIEL" lock --json | jq -e '. == {id:2,state:"locked",logind:"none"}' > /dev/null
 
 echo unlock >&"$control"

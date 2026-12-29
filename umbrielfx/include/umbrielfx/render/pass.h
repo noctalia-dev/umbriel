@@ -144,6 +144,10 @@ struct fx_render_texture_options {
   struct wlr_render_texture_options base;
   const struct wlr_box* clip_box; // Used to clip csd. Ignored if NULL
   struct fx_corner_fradii corners;
+  // Multiplies the draw by this texture's alpha, placed at region_mask_box in render-buffer pixels. Ignored if NULL
+  struct wlr_texture* region_mask;
+  struct wlr_fbox region_mask_box;
+  enum wl_output_transform region_mask_transform;
   float discard_transparent; // discard pixels with alpha < this; 0.0 discards nothing
   struct clipped_fregion clipped_region;
   // Texels the draw may sample, in buffer coordinates. Duplicates edge texels
@@ -227,6 +231,9 @@ struct fx_render_blur_pass_options {
   const struct fx_render_texture_options* mask_textures;
   size_t mask_texture_count;
   struct wlr_box unmasked_box;
+  // Pixels the mask is known to pass, in output buffer coordinates. The composite draws them without the stencil
+  // test; the stencil is cleared and the mask drawn only over the rest of the blur. NULL when no pixel is known.
+  const pixman_region32_t* mask_pass_region;
   struct fx_framebuffer* current_buffer;
   struct blur_data* blur_data;
   bool use_optimized_blur;

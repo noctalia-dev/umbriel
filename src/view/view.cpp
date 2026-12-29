@@ -323,6 +323,9 @@ namespace umbriel {
       m_xFrameExtentsChanged.notify = onXwaylandFrameExtentsChanged;
       wl_signal_add(m_server->xwayland()->frameExtentsChanged(), &m_xFrameExtentsChanged);
       syncXwaylandShape();
+      m_xSetOpacity.notify = onXwaylandSetOpacity;
+      wl_signal_add(&m_xsurface->events.set_opacity, &m_xSetOpacity);
+      syncXwaylandOpacity();
       m_xSetIcon.notify = onXwaylandSetIcon;
       wl_signal_add(&m_xsurface->events.set_icon, &m_xSetIcon);
       syncXwaylandIcon();
@@ -428,6 +431,7 @@ namespace umbriel {
           &m_xRequestDemandsAttention,
           &m_xShapeChanged,
           &m_xFrameExtentsChanged,
+          &m_xSetOpacity,
           &m_xSetIcon,
           &m_setDecorations}) {
       removeListener(*listener);
@@ -1620,7 +1624,7 @@ namespace umbriel {
     static uint64_t nextSerial = 0;
     m_iconSerial = ++nextSerial;
     if (Overview* overview = m_server->overview()) {
-      overview->refreshSwitcherIcons();
+      overview->refreshAppIcons(this);
     }
     if (ToplevelIconProtocol* protocol = m_server->toplevelIconProtocol(); protocol != nullptr) {
       protocol->notifyViewIconChanged(*this);

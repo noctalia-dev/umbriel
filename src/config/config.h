@@ -566,6 +566,8 @@ namespace umbriel {
   struct WindowRule {
     RegexPatterns appIdPatterns;
     RegexPatterns titlePatterns;
+    // The title the window mapped with.
+    RegexPatterns initialTitlePatterns;
     RegexPatterns xdgTagPatterns;
     // The output the window is on or about to open on: connector name or "<make> <model> <serial>" descriptor.
     RegexPatterns outputPatterns;
@@ -669,7 +671,7 @@ namespace umbriel {
     std::optional<int> outerBorderWidth;
     std::optional<int> cornerRadius;
     std::optional<bool> shadow;
-    // Override [effects] border and window for windows this rule matches; "off" disables the default.
+    // Override [effects] defaults for matching windows. "off" disables the selected effect.
     std::optional<std::string> borderEffect;
     std::optional<bool> borderUnfocused;
     std::optional<std::string> windowEffect;
@@ -679,6 +681,7 @@ namespace umbriel {
     bool operator==(const WindowRule& other) const {
       return appIdPatterns == other.appIdPatterns
           && titlePatterns == other.titlePatterns
+          && initialTitlePatterns == other.initialTitlePatterns
           && xdgTagPatterns == other.xdgTagPatterns
           && outputPatterns == other.outputPatterns
           && matchWorkspace == other.matchWorkspace
@@ -967,6 +970,8 @@ namespace umbriel {
         // Rounded background behind each workspace; alpha controls opacity.
         std::array<float, 4> workspaceBackground{0.0F, 0.0F, 0.0F, 0.2666667F};
         std::array<float, 4> badge{0.4784314F, 0.6392157F, 1.0F, 1.0F};
+        // Shadow color for workspace previews and spread thumbnails; when omitted, follows colors.shadow.
+        std::optional<std::array<float, 4>> shadow;
         bool operator==(const Overview&) const = default;
       } overview;
 
@@ -1297,6 +1302,9 @@ namespace umbriel {
         // Live miniatures of the output's workspaces along its workspace-axis edge: click to switch, drop a card to
         // move its window.
         bool workspaceStrip = true;
+        // Scale on the built-in miniature size.
+        double stripSize = 1.0;
+        bool showAppIcon = false;
         bool operator==(const Spread&) const = default;
       } spread;
       struct Switcher {

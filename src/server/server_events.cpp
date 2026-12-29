@@ -369,10 +369,10 @@ namespace umbriel {
 
     // Re-init every output's render pipeline with the new renderer/allocator, and force
     // a fresh frame so damage tracking rebuilds from scratch.
+    const std::vector<wlr_allocator*> oldDisplayGpuAllocators = m_displayGpuAllocators.release();
     for (const auto& output : m_outputs) {
-      wlr_output* wlrOutput = output->wlr();
-      wlr_output_init_render(wlrOutput, newAllocator, newRenderer);
-      wlr_output_schedule_frame(wlrOutput);
+      output->initRender();
+      wlr_output_schedule_frame(output->wlr());
     }
 
     // Toplevel capture sources own private outputs bound to the old renderer; rebind them before it is destroyed.
@@ -382,6 +382,9 @@ namespace umbriel {
       }
     }
 
+    for (wlr_allocator* allocator : oldDisplayGpuAllocators) {
+      wlr_allocator_destroy(allocator);
+    }
     wlr_allocator_destroy(oldAllocator);
     wlr_renderer_destroy(oldRenderer);
 
@@ -887,6 +890,23 @@ namespace umbriel {
       m_ipc->cancelOutputPreview();
     }
     m_outputs.push_back(std::make_unique<Output>(*this, output));
+    // DRM reports resumed connectors one at a time. Validate the whole batch before the first frame.
+    if (m_greeterLayout && m_greeter.login() && !m_greeterLayoutIdle) {
+      m_greeterLayoutIdle = wl_event_loop_add_idle(
+          wl_display_get_event_loop(m_display),
+          [](void* data) {
+            auto* server = static_cast<Server*>(data);
+            server->m_greeterLayoutIdle = nullptr;
+            if (!server->stopping()) {
+              server->finishGreeterLayout();
+            }
+          },
+          this
+      );
+      if (!m_greeterLayoutIdle) {
+        finishGreeterLayout();
+      }
+    }
     reconcileDeclaredWorkspaces();
     scheduleDisplacedViewRestore();
     markDirty(Dirty::Backdrop | Dirty::Banner | Dirty::Cheatsheet | Dirty::QuitConfirm);

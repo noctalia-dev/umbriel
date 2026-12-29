@@ -961,6 +961,14 @@ void wlr_scene_blur_set_shell_material(struct wlr_scene_blur* blur, const struct
  */
 void wlr_scene_blur_set_size(struct wlr_scene_blur* blur, int width, int height);
 
+/** Set a client-declared surface-local blur region; NULL restores rule-based masking. */
+bool wlr_scene_blur_set_region(
+    struct wlr_scene_blur* blur, const pixman_region32_t* requested, const struct wlr_box* source
+);
+
+/** The stored surface-local request clipped to its source, or NULL for rule-based blur. */
+const pixman_region32_t* wlr_scene_blur_get_region(const struct wlr_scene_blur* blur);
+
 /**
  * Change the corner radius of all corners of an existing blur node.
  */
@@ -1348,6 +1356,14 @@ bool wlr_scene_output_build_state(
     struct wlr_scene_output* scene_output, struct wlr_output_state* state,
     const struct wlr_scene_output_state_options* options
 );
+
+/**
+ * Begin a final full-output redraw without scene content, using the last
+ * composition's color transform and the output's SDR decoding curve. The
+ * caller must cover the entire buffer, submit the pass and commit the state.
+ */
+struct wlr_render_pass*
+wlr_scene_output_begin_final_pass(struct wlr_scene_output* scene_output, struct wlr_output_state* state);
 
 /**
  * Retrieve the duration in nanoseconds between the last wlr_scene_output_commit() call and the end
