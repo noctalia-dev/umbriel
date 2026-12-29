@@ -2695,6 +2695,8 @@ namespace umbriel {
       if (Cursor* cursor = m_server->cursor()) {
         cursor->refreshPointerContents(this);
       }
+      // Scrolling or covering a window, unlocking, and powering on can each leave a window that no output draws.
+      m_server->armBackgroundFrameTimer();
     }
     // HDR transitions and page-flip-deferred applies both run at the frame boundary
     // after the previous flip has completed.

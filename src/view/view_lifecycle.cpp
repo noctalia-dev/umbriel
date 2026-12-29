@@ -13,6 +13,7 @@
 #include "scene/effect_registry.h"
 #include "scene/ssd_frame.h"
 #include "scene/surface_blur.h"
+#include "server/activation.h"
 #include "server/ipc.h"
 #include "server/server.h"
 #include "view/view.h"
@@ -261,7 +262,7 @@ namespace umbriel {
       }
       return resolveWindowRules(
           config(), ruleText(appId()), ruleText(title()), m_xdgTag, m_contentType, state, m_server->uptimeMs(),
-          identity ? &*identity : nullptr
+          identity ? &*identity : nullptr, initialTitle(), m_sandboxEngine
       );
     };
 
@@ -302,6 +303,8 @@ namespace umbriel {
   }
 
   void View::handleMap() {
+    // An X11 window has no opening configure to claim at.
+    m_server->activation().claimInheritedLauncherOrigin(*this);
     m_hasEverMapped = true;
     // The XDG map signal is emitted before the root surface commit signal.
     // Refresh only the root cache here, then let each descendant's own commit
@@ -312,14 +315,14 @@ namespace umbriel {
     if (m_xsurface != nullptr) {
       updateUtilityOffset();
       if (utility && shellParent() == nullptr) {
-        const XwaylandRegion region = m_server->xwayland()->outputs().regionAtX(m_xsurface->x, m_xsurface->y);
-        setPosition(region.toLayoutX(m_xsurface->x), region.toLayoutY(m_xsurface->y));
+        placeAtXwaylandPosition();
       }
       // X11 has no initial-commit handshake: send the opening configure now. The first buffer is presented through
       // committedContentBox() until the client redraws at the configured size. A tool already has its client size.
       handleCommit(!utility);
     }
     const auto openingFloatingRuleSize = std::exchange(m_openingFloatingRuleSize, std::array<int, 2>{});
+    m_initialTitle = ruleText(title());
     m_mapped = true;
     // A remap can keep its hidden place, so no visibility change would schedule this.
     m_server->scheduleSuspensionSync();
@@ -487,7 +490,19 @@ namespace umbriel {
       }
     }
     if (!m_tiled && !utility) {
-      placeInUsableArea(rule.defaultPosition, mapFloatingSize);
+      const bool ordinary = m_workspace != nullptr
+          && !assignedScratchpad
+          && !draggedToplevel
+          && !pinned()
+          && !rule.defaultFullscreen.value_or(false)
+          && !rule.defaultMaximize.value_or(false)
+          && !rule.defaultMaximizeToEdges.value_or(false)
+          && !requestedFullscreen()
+          && !(config().general.honorRestoredMaximize && requestedMaximized());
+      placeInUsableArea(
+          rule.defaultPosition, mapFloatingSize,
+          ordinary ? std::optional{m_workspace->layoutConfig().newFloatingPlacement} : std::nullopt
+      );
       // Enable + clip the float against its home output now that per-output
       // visibility is resolved data-side (no per-render-pass pass to do it).
       if (m_workspace != nullptr) {
@@ -597,9 +612,12 @@ namespace umbriel {
       m_fade.snap(1.0);
     } else if (m_onActiveWorkspace) {
       const auto& animation = config().animation;
-      const auto& open = animation.windowsIn;
-      const bool customShader = effectRegistry().animationEffect(AnimationEvent::WindowsIn) != nullptr;
+      const auto& open = windowsInAnimation();
+      const std::string* inEffect = animationEffectOverride(AnimationEvent::WindowsIn);
+      const bool customShader = effectRegistry().animationEffect(AnimationEvent::WindowsIn, inEffect) != nullptr;
       m_customFade = animation.enabled && open.enabled && customShader;
+      m_windowsInBuiltinFade = animation.enabled && open.enabled && !customShader && !open.isSlide();
+      m_windowsInSlide = open.isSlide();
       const bool animates =
           animation.enabled && open.enabled && (open.style != WindowAnimationStyle::None || customShader);
       const bool tiledMember =
@@ -761,7 +779,8 @@ namespace umbriel {
     m_remaximizeOnTile = false;
     m_maximizedToEdges = false;
     m_fullscreenRestoreBox.reset();
-    clearRegionState();
+    // The close snapshot below captures a resize sheet as drawn, so the sheet resets after it.
+    clearRegionState(true);
     m_restorePinnedAfterFullscreen = false;
     m_xCompositorFullscreen = false;
     if (m_pinned) {
@@ -833,7 +852,7 @@ namespace umbriel {
     m_heldSnapshotMasked = false;
     m_dragSlotBound = false;
     // The snapshot holds the frozen deformation; the live sheet ends here.
-    m_dragPhysics = DragPhysics{};
+    resetDragPhysics();
     // Land the resting tree so a later remap cannot reappear unclipped under the
     // drag tree. homeTree() is authoritative: the states above are already stripped.
     const bool needsRehome =
@@ -872,8 +891,9 @@ namespace umbriel {
       // Move out of the fullscreen layer back to the normal workspace/xdg tree.
       setSceneParent(m_workspace ? m_workspace->viewLayer(m_tiled) : m_server->sceneRoots().tree(SceneRoot::Windows));
     }
-    const bool hadRuntimeEffects = m_effects.slot(EffectKind::Border).runtimeSelector.has_value()
-        || m_effects.slot(EffectKind::Window).runtimeSelector.has_value();
+    const bool hadRuntimeEffects = std::ranges::any_of(kViewEffectKinds, [this](EffectKind kind) {
+      return m_effects.slot(kind).runtimeSelector.has_value();
+    });
     m_mapped = false;
     // The close snapshot already carries the shade. Unfocusing on the way out may have started a fade.
     m_focusDim.snap(1.0);
@@ -1057,6 +1077,8 @@ namespace umbriel {
     syncCaptureClip();
     syncXwaylandShape();
     if (openingConfigurePending() || reconfigureOpeningState) {
+      // The scratchpad must be known before the opening size is chosen (scratchpad/launcher_environment).
+      m_server->activation().claimInheritedLauncherOrigin(*this);
       m_openingFloatingRuleSize = {};
       // Resolve window rules early to influence initial tiled/float decision and size.
       WindowRuleState openingState = ruleState();
@@ -1093,8 +1115,7 @@ namespace umbriel {
           && (rule.defaultFloating ? !*rule.defaultFloating : looksTiled());
       if (passiveUtility) {
         // The opening configure carries the frame's position, so start it where the client put the window.
-        const XwaylandRegion region = m_server->xwayland()->outputs().regionAtX(m_xsurface->x, m_xsurface->y);
-        setPosition(region.toLayoutX(m_xsurface->x), region.toLayoutY(m_xsurface->y));
+        placeAtXwaylandPosition();
       }
 
       // Resolve the workspace this view will attach to, so the output and layout that will actually arrange it are the
@@ -1374,10 +1395,12 @@ namespace umbriel {
     cancelFadeAnimation();
     cancelPositionAnimation();
     leaveForeignOutput();
+    clearMinimizeRectangle();
     if (m_foreign != nullptr) {
       wl_list_remove(&m_foreignActivate.link);
       wl_list_remove(&m_foreignClose.link);
       wl_list_remove(&m_foreignMinimize.link);
+      wl_list_remove(&m_foreignSetRectangle.link);
       wl_list_remove(&m_foreignDestroy.link);
       wlr_foreign_toplevel_handle_v1_destroy(m_foreign);
       m_foreign = nullptr;
@@ -1410,6 +1433,7 @@ namespace umbriel {
           &m_xSetHints,
           &m_xRequestDemandsAttention,
           &m_xShapeChanged,
+          &m_xFrameExtentsChanged,
           &m_xSetOpacity,
           &m_xSetIcon,
           &m_setDecorations}) {

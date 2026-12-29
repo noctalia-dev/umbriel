@@ -357,6 +357,8 @@ UMBRIEL_TEST(scrollAndPinActionsGroupWithTheirPeers) {
   CHECK(umbriel::groupForAction(KeybindAction::LayoutScrollUp) == umbriel::Group::MoveSize);
   CHECK(umbriel::groupForAction(KeybindAction::LayoutScrollDown) == umbriel::Group::MoveSize);
   CHECK(umbriel::groupForAction(KeybindAction::LayoutScrollDrag) == umbriel::Group::MoveSize);
+  CHECK(umbriel::groupForAction(KeybindAction::WindowMoveDrag) == umbriel::Group::MoveSize);
+  CHECK(umbriel::groupForAction(KeybindAction::WindowResizeDrag) == umbriel::Group::MoveSize);
   CHECK(umbriel::groupForAction(KeybindAction::TogglePinned) == umbriel::Group::Windows);
 }
 

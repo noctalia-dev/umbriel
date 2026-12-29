@@ -465,6 +465,14 @@ namespace umbriel {
          ActionArgKind::OptionalOutput},
         {"dpms-on", "[<output>]", "Power on one output, or every output when bare", KeybindAction::DpmsOn,
          ActionArgKind::OptionalOutput},
+        {"effect-backdrop-cycle", "[<pool>] [--window <window-id>]", "Cycle the current or named backdrop pool",
+         KeybindAction::EffectBackdropCycle, ActionArgKind::WindowEffectCycle},
+        {"effect-backdrop-reset", "[<window-id>]", "Clear runtime state and resolve configuration",
+         KeybindAction::EffectBackdropReset, ActionArgKind::OptionalWindowId},
+        {"effect-backdrop-set", "<name> [--window <window-id>]", "Select a backdrop preset/pool, or suppress with off",
+         KeybindAction::EffectBackdropSet, ActionArgKind::WindowEffectSet},
+        {"effect-backdrop-toggle", "[<window-id>]", "Toggle backdrop-slot suppression",
+         KeybindAction::EffectBackdropToggle, ActionArgKind::OptionalWindowId},
         {"effect-border-cycle", "[<pool>] [--window <window-id>]", "Cycle the current or named border pool",
          KeybindAction::EffectBorderCycle, ActionArgKind::WindowEffectCycle},
         {"effect-border-reset", "[<window-id>]", "Clear runtime state and resolve configuration",
@@ -597,7 +605,7 @@ namespace umbriel {
          KeybindAction::WindowCycleSecondaryExtentBack},
         {"window-focus", "<window-id>", "Focus a window, revealing it from a hidden scratchpad",
          KeybindAction::WindowFocusId, ActionArgKind::WindowId},
-        {"window-focus-down", "", "Focus the next window down in the column", KeybindAction::WindowFocusDown},
+        {"window-focus-down", "", "Focus the window below", KeybindAction::WindowFocusDown},
         {"window-focus-last", "", "Focus the previously focused window", KeybindAction::WindowFocusLast},
         {"window-focus-left", "", "Focus the window to the left", KeybindAction::WindowFocusLeft},
         {"window-focus-next", "", "Focus the next window in layout order", KeybindAction::WindowFocusNext},
@@ -617,7 +625,7 @@ namespace umbriel {
         {"window-focus-right", "", "Focus the window to the right", KeybindAction::WindowFocusRight},
         {"window-focus-switch-floating", "", "Focus the last window of the opposite floating state",
          KeybindAction::WindowFocusSwitchFloating},
-        {"window-focus-up", "", "Focus the next window up in the column", KeybindAction::WindowFocusUp},
+        {"window-focus-up", "", "Focus the window above", KeybindAction::WindowFocusUp},
         {"window-focus-warp", "<window-id>", "Focus or reveal a window and warp the cursor to it",
          KeybindAction::WindowFocusWarpId, ActionArgKind::WindowId},
         {"window-kill", "[<window-id>]", "Forcefully close the focused or given window's client",
@@ -642,6 +650,8 @@ namespace umbriel {
          KeybindAction::WindowMoveBy, ActionArgKind::WindowMoveBy},
         {"window-move-down", "", "Move down in its column, or a float to the bottom edge",
          KeybindAction::WindowMoveDown},
+        {"window-move-drag", "", "Move the window under the pointer with the held button",
+         KeybindAction::WindowMoveDrag},
         {"window-move-left", "", "Move the focused window left, or a float to the left edge",
          KeybindAction::WindowMoveLeft},
         {"window-move-or-output-down", "", "Move down, or the column to the output below",
@@ -689,6 +699,8 @@ namespace umbriel {
         {"window-move-to-workspace-silent-previous", "", "Move the focused window to the previous workspace silently",
          KeybindAction::WindowMoveToWorkspaceSilentPrevious},
         {"window-move-up", "", "Move up in its column, or a float to the top edge", KeybindAction::WindowMoveUp},
+        {"window-resize-drag", "", "Resize the window under the pointer with the held button",
+         KeybindAction::WindowResizeDrag},
         {"window-restore-from-scratchpad", "[<scratchpad>]", "Return a scratchpad window to its saved workspace",
          KeybindAction::WindowRestoreFromScratchpad, ActionArgKind::OptionalScratchpad},
         {"window-restore-minimized", "", "Restore the latest minimized window on this workspace",
@@ -1470,6 +1482,9 @@ namespace umbriel {
 
   std::optional<EffectKind> effectSlotKind(KeybindAction action) {
     switch (action) {
+    case KeybindAction::EffectBackdropSet:
+    case KeybindAction::EffectBackdropCycle:
+      return EffectKind::Backdrop;
     case KeybindAction::EffectWindowSet:
     case KeybindAction::EffectWindowCycle:
       return EffectKind::Window;
@@ -1496,6 +1511,8 @@ namespace umbriel {
     switch (bind.action) {
     case KeybindAction::EffectWindowSet:
     case KeybindAction::EffectWindowCycle:
+    case KeybindAction::EffectBackdropSet:
+    case KeybindAction::EffectBackdropCycle:
     case KeybindAction::EffectBorderSet:
     case KeybindAction::EffectBorderCycle:
       if (const auto* arg = payloadIf<EffectWindowArg>(bind)) {
@@ -1521,6 +1538,7 @@ namespace umbriel {
       return std::nullopt;
     }
     const bool cycle = bind.action == KeybindAction::EffectWindowCycle
+        || bind.action == KeybindAction::EffectBackdropCycle
         || bind.action == KeybindAction::EffectBorderCycle
         || bind.action == KeybindAction::EffectScreenCycle
         || bind.action == KeybindAction::EffectCursorCycle;

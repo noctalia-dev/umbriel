@@ -1,4 +1,5 @@
 #pragma once
+#include "input/hot_edge.h"
 #include "scene/ssd_frame_geometry.h"
 #include "view/window_region.h"
 #include "workspace/drop_target.h"
@@ -41,6 +42,9 @@ namespace umbriel {
   struct SceneHit;
   struct SsdFrameHit;
 
+  // Logical pixels of pointer travel that turn a press into a window drag, on the desktop and on overview cards.
+  inline constexpr double kDragThreshold = 20.0;
+
   class Cursor {
     struct PassthroughGrab {};
     // What the drop does with the dragged window. A press of the free mouse
@@ -48,6 +52,7 @@ namespace umbriel {
     // only changed at the drop, so a transition the window refuses (a
     // fullscreen window cannot be pinned) cannot strand it outside the layout.
     enum class DragTarget : uint8_t { Tiled, Floating, Pinned };
+    enum class WindowDrag : uint8_t { Move, Resize };
     struct MoveGrab {
       View* view = nullptr;
       double offsetX = 0;
@@ -87,6 +92,10 @@ namespace umbriel {
       // A Mod-drag on a tab carries its whole group.
       bool carryTabGroup = false;
       LiftedTabGroup tabGroup;
+      // Started on a title bar (Umbriel's or the client's), which `title_bar_pan` lets pan the strip.
+      bool titleBar = false;
+      // The window's `block_move` rule refuses the move, so the grab never leaves pending.
+      bool moveBlocked = false;
     };
     struct FloatingResizeGrab {
       View* view = nullptr;
@@ -223,6 +232,7 @@ namespace umbriel {
     void setXcursor(const char* name);
     void noteActivity();
     void hideCursor();
+    // A `block_move` window refuses the move here, or at the drag threshold with `deferUntilThreshold`.
     bool beginMove(View* view, uint32_t button, bool deferUntilThreshold = false);
     // An edge drag takes `edges` as tiledEdgeAtPointer resolved them.
     bool beginResize(View* view, uint32_t edges, uint32_t button, bool edgeDrag = false);
@@ -253,6 +263,8 @@ namespace umbriel {
     // A pointer constraint belongs to the keyboard-focused window; re-evaluate it
     // when that focus changes so a background game cannot trap the pointer.
     void syncConstraintWithKeyboardFocus();
+    // Honor a wp_pointer_warp_v1 request from the client that has pointer focus on `surface`.
+    void warpPointerForClient(wlr_surface* surface, wlr_seat_client* seatClient, double sx, double sy, uint32_t serial);
     // Recompute compositor cursor (mod-held resize/move affordance, or active grab).
     void refreshInteractiveCursor();
     // Re-resolve what lies under a stationary cursor on `output` once its content has settled, so the client under it
@@ -333,6 +345,12 @@ namespace umbriel {
     // Step through the tabs of the bar under the pointer by the wheel's notches. False when no bar that takes the
     // wheel is there.
     bool scrollTabBar(const wlr_pointer_axis_event* event, int orientation);
+    // Run the title bar action for the wheel's notches. False when no title bar that takes the wheel is there.
+    bool scrollTitleBar(const wlr_pointer_axis_event* event, bool up);
+    // The window whose empty title bar space takes the wheel at the pointer, or null.
+    View* titleBarWheelTarget() const;
+    // Focus `target` and run a title bar gesture's action on it.
+    void runTitleBarAction(View* target, const Keybind& bind);
     void handleFrame();
     void handleConstraintDestroy();
     void handleTouchDown(void* data);
@@ -348,7 +366,9 @@ namespace umbriel {
 
     void warpTo(double lx, double ly, bool allowFocusChange);
     void sendRelativeMotion(uint32_t timeMsec, double dx, double dy, double unaccelDx, double unaccelDy);
-    void processMotion(uint32_t timeMsec, double oldX, double oldY, bool allowFocusChange = true);
+    void processMotion(
+        uint32_t timeMsec, double oldX, double oldY, bool allowFocusChange = true, bool allowHotCorner = true
+    );
     void processButton(const void* source, uint32_t timeMsec, uint32_t button, wl_pointer_button_state state);
     void dispatchButton(const void* source, uint32_t timeMsec, uint32_t button, wl_pointer_button_state state);
     // Button stages of dispatchButton, in order. A bool stage returns true when it handled the event and dispatch
@@ -359,9 +379,10 @@ namespace umbriel {
     bool buttonInOverview(const void* source, uint32_t timeMsec, uint32_t button, wl_pointer_button_state state);
     void forgetSwitcherPresses(const void* source);
     void releaseButton(uint32_t timeMsec, uint32_t button);
-    bool pressSsdFrame(uint32_t timeMsec, uint32_t button, bool modHeld, View** view);
-    bool pressTabBar(uint32_t button, wlr_surface* surface, View* view, LayerSurface* layer);
-    bool pressModGrab(uint32_t timeMsec, uint32_t button, View* view);
+    bool pressSsdFrame(uint32_t timeMsec, uint32_t button, std::optional<WindowDrag> drag, View** view);
+    bool
+    pressTabBar(uint32_t button, std::optional<WindowDrag> drag, wlr_surface* surface, View* view, LayerSurface* layer);
+    bool pressWindowDrag(uint32_t timeMsec, uint32_t button, WindowDrag drag, View* view);
     void deliverPress(
         uint32_t timeMsec, uint32_t button, wlr_surface* surface, double sx, double sy, View* view, LayerSurface* layer
     );
@@ -402,6 +423,10 @@ namespace umbriel {
     // Take the window out of the layout and into the drag presentation, once
     // the pointer has committed to the drag.
     void beginDrag(MoveGrab& grab);
+    // Pan a scrolling strip while `button` stays held: `workspace`'s, or the one under the pointer when it is null.
+    bool beginScrollDrag(uint32_t button, Workspace* workspace = nullptr);
+    // Turn a pending title bar move that crossed the drag threshold along the scrolling axis into a strip pan.
+    bool beginTitleBarScroll(const MoveGrab& grab, uint32_t timeMsec);
     void showMoveHint(Output* output, const wlr_box& box);
     void hideMoveHint();
     void updateDropTarget();
@@ -426,6 +451,10 @@ namespace umbriel {
     clientPointerGrabButton(const View* view, wlr_seat_client* seatClient, uint32_t serial) const;
     uint32_t floatResizeEdges(View* view) const;
     uint32_t hoverResizeEdges(View* view) const;
+    // The window drag a press of `button` would start with the modifiers held now: a bound one, or the built-in
+    // Mod+left and Mod+right.
+    std::optional<WindowDrag> windowDragFor(uint32_t button) const;
+    bool resizeDragReady() const;
     // True when this press completes a Mod+double-right-click with the
     // recorded one (same window, within the time window and pointer slop).
     bool isModRightDoubleClick(uint32_t timeMsec, const View* view) const;
@@ -485,6 +514,9 @@ namespace umbriel {
     void cancelHotCorner();
     const Keybind* hotCornerAction(size_t* index = nullptr) const;
     static int onHotCornerTimer(void* data);
+    bool inputBlocksHotZones() const;
+    bool fullscreenBlocksHotZone(const Output* output) const;
+    void updateHotEdge(double dx, double dy, double oldX, double oldY);
     bool tiledMoveDragActive() const;
     // Card drags can scroll the hovered strip and workspace rows independently.
     // File drags and tiled moves scroll only the active strip.
@@ -532,6 +564,8 @@ namespace umbriel {
     double surfaceScale(wlr_surface* surface) const;
     bool ruleConstraintApplies(View& view) const;
     bool ruleConstraintEligible(View& view) const;
+    // Layout box the focused window's confine_pointer rule holds the pointer in, while the pointer is in it.
+    std::optional<wlr_box> ruleConfinementBounds() const;
     void confineRuleDelta(double* dx, double* dy);
     TabletToolState* toolState(wlr_tablet_tool* tool);
     void setToolEmulating(TabletToolState* state, bool emulating);
@@ -569,6 +603,9 @@ namespace umbriel {
     // Last layout output under the pointer; crossing heads updates seat focus like workspace switch.
     wlr_output* m_pointerOutput = nullptr;
     double m_wheelAccum[2]{};
+    // The partial notch over m_titleBarWheelView's title bar; it counts only while that view is set.
+    double m_titleBarWheelAccum = 0.0;
+    View* m_titleBarWheelView = nullptr;
     // Presses consumed by config binds or ignored during an interactive move;
     // their release is swallowed too, even if the grab ended first.
     std::vector<uint32_t> m_swallowedButtons;
@@ -645,6 +682,7 @@ namespace umbriel {
     bool m_hotCornerPending = false;
     bool m_hotCornerTriggered = false;
     size_t m_hotCornerIndex = 4;
+    HotEdgeAccumulator m_hotEdge;
 
     wl_listener m_motion{};
     wl_listener m_motionAbsolute{};

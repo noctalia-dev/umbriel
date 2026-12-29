@@ -64,7 +64,7 @@ When the desktop shell offers no way to restore it, `window-restore-minimized` r
 
 `workspace-toggle-show-desktop` minimizes every floating window of the active workspace. Once none is left to hide, the next toggle restores every minimized window of that workspace, including ones minimized another way, and returns focus to the window that had it.
 
-Minimizing and restoring animate under [`animation.windows_minimize`](animation.md#event-tables): the window shrinks toward the bottom center of its output while it fades out, and grows back from there.
+[Minimizing and restoring](animation.md#event-tables) use `animation.windows_minimize`. A floating window tapers toward the minimize target supplied by the shell, such as a taskbar button. Otherwise it shrinks toward the bottom center of the usable area. Restoring plays the motion in reverse.
 
 ## Maximize and fullscreen
 

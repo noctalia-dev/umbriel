@@ -23,6 +23,7 @@
 #include "workspace/workspace.h"
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <limits>
@@ -150,12 +151,16 @@ namespace umbriel {
     }
     // An attached dialog's place is its parent's, so dragging it drags the window it lives in.
     view = view->placementRoot();
+    const bool blocked = view->resolvedRules().blockMove.value_or(false);
+    if (blocked && !deferUntilThreshold) {
+      return false;
+    }
     if (!isPassthrough()) {
       resetMode();
     }
     bool tiled = view->tiled();
     if (ScratchpadManager* scratchpad = m_server->scratchpadManager();
-        scratchpad != nullptr && !tiled && scratchpad->contains(view)) {
+        scratchpad != nullptr && !tiled && !blocked && scratchpad->contains(view)) {
       view->restoreMaximizedForMove();
     }
 
@@ -194,6 +199,7 @@ namespace umbriel {
         .lastX = m_cursor->x,
         .lastY = m_cursor->y,
         .tabGroup = {},
+        .moveBlocked = blocked,
     };
     if (grab.sourceWorkspace != nullptr) {
       grab.sourceColumn = grab.sourceWorkspace->layout().columnOf(view);
@@ -328,6 +334,7 @@ namespace umbriel {
     };
     m_grabButton = button;
     view->beginFloatingResize(edges);
+    view->beginResizePhysics(edges);
     updateInteractiveCursor(view);
     return true;
   }
@@ -369,6 +376,8 @@ namespace umbriel {
     auto& grab = std::get<MoveGrab>(m_grab);
     grab.startX = m_clientPointerPress->x;
     grab.startY = m_clientPointerPress->y;
+    // Clients request moves from their own title bars (GTK header bars, a browser's tab strip).
+    grab.titleBar = true;
     // xdg-shell transfers this device away from the client for an accepted
     // interactive operation. The notify variant also retires wlroots' implicit
     // button grab; m_grabButton keeps the raw release needed to finish ours.
@@ -482,6 +491,57 @@ namespace umbriel {
     grab.lastX = m_cursor->x;
     grab.lastY = m_cursor->y;
     updateInteractiveCursor(grab.view);
+  }
+
+  bool Cursor::beginScrollDrag(uint32_t button, Workspace* workspace) {
+    Gestures* gestures = m_server->gestures();
+    const bool started = workspace != nullptr ? gestures->beginPointerScroll(workspace)
+                                              : gestures->beginPointerScroll(m_cursor->x, m_cursor->y);
+    if (!started) {
+      return false;
+    }
+    // A pending title bar move hands its press over to the pan and ends as a click would.
+    if (!isPassthrough()) {
+      resetMode();
+    }
+    setActiveConstraint(nullptr);
+    m_grab = ScrollDragGrab{
+        .button = button,
+        .lastX = m_cursor->x,
+        .lastY = m_cursor->y,
+    };
+    m_grabButton = button;
+    setCompositorCursor("grabbing");
+    clearPointerFocus();
+    return true;
+  }
+
+  bool Cursor::beginTitleBarScroll(const MoveGrab& grab, uint32_t timeMsec) {
+    Workspace* workspace = grab.view->workspace();
+    if (!config().layout.scrolling.titleBarPan
+        || !grab.titleBar
+        || grab.target != DragTarget::Tiled
+        || workspace == nullptr
+        || workspace->scrollingLayout() == nullptr) {
+      return false;
+    }
+    // The first motion past the threshold decides once: mostly along the strip pans it, anything else moves the window.
+    const double dx = m_cursor->x - grab.startX;
+    const double dy = m_cursor->y - grab.startY;
+    const bool vertical = workspace->scrollingVertical();
+    if (std::abs(vertical ? dy : dx) <= std::abs(vertical ? dx : dy)) {
+      return false;
+    }
+    // `grab` lives in m_grab, which the pan replaces, so only copies are used from here on. The tile's own strip pans
+    // even when the pointer has already crossed onto another output.
+    if (!beginScrollDrag(m_grabButton, workspace)) {
+      return false;
+    }
+    // A pan is no click, so it must not arm a title bar double-click; beginDrag() clears this for a move.
+    m_lastTitleBarClick = {};
+    // Apply the travel spent below the threshold so the strip catches up with the pointer.
+    m_server->gestures()->updatePointerScroll(dx, dy, timeMsec);
+    return true;
   }
 
   void Cursor::showMoveHint(Output* output, const wlr_box& box) {
@@ -638,13 +698,14 @@ namespace umbriel {
       return;
     }
     std::optional<wlr_box> content;
-    if (action == DropZoneAction::Maximize) {
+    if (action == DropZoneAction::Region) {
+      content = grab->view->floatingRegionBox(*hit, output->usableArea(), &workspace->layoutConfig());
+    } else {
       // The zone maximizes: the preview shows the box the window will take, not the region.
       content = grab->view->floatingMaximizedBox(
-          output->usableArea(), false, grab->view->titleBarHeight(), &workspace->layoutConfig()
+          output->usableArea(), action == DropZoneAction::Edges, grab->view->titleBarHeight(),
+          &workspace->layoutConfig()
       );
-    } else {
-      content = grab->view->floatingRegionBox(*hit, output->usableArea(), &workspace->layoutConfig());
     }
     if (!content || content->width <= 0 || content->height <= 0) {
       grab->region.reset();
@@ -787,19 +848,21 @@ namespace umbriel {
         && workspace != nullptr
         && workspace->layoutConfig().stacking.dropZones
         && view->canSetRegion(workspace)) {
-      // A maximizing zone maximizes instead of taking a region.
-      const bool maximize =
-          workspace->layoutConfig().stacking.dropZoneActions.forRegion(*region) == DropZoneAction::Maximize;
-      FloatingGeometry normalPosition;
-      normalPosition.rememberPositionFraction({preDragX, preDragY}, preDragArea);
-      // The restore is a placement too: the remembered fraction can resolve outside the margin on a smaller output.
-      const FloatingPoint restore = view->grabbableOrigin(
-          normalPosition.restoredOrigin(usable).value_or(FloatingPoint{preDragX, preDragY}), usable
-      );
-      const bool placed = maximize ? view->setMaximizedForDrop(restore) : view->setRegion(*region, restore);
-      if (!placed) {
-        // Client constraints can change after the preview was drawn. Keep the free drop when it no longer fits.
-        view->setPosition(settled.x, settled.y);
+      const DropZoneAction action = workspace->layoutConfig().stacking.dropZoneActions.forRegion(*region);
+      if (action != DropZoneAction::None) {
+        FloatingGeometry normalPosition;
+        normalPosition.rememberPositionFraction({preDragX, preDragY}, preDragArea);
+        // The restore is a placement too: the remembered fraction can resolve outside the margin on a smaller output.
+        const FloatingPoint restore = view->grabbableOrigin(
+            normalPosition.restoredOrigin(usable).value_or(FloatingPoint{preDragX, preDragY}), usable
+        );
+        const bool placed = action == DropZoneAction::Region
+            ? view->setRegion(*region, restore)
+            : view->setMaximizedForDrop(restore, action == DropZoneAction::Edges);
+        if (!placed) {
+          // Client constraints can change after the preview was drawn. Keep the free drop when it no longer fits.
+          view->setPosition(settled.x, settled.y);
+        }
       }
     }
     m_server->focus().focusView(view, FocusReason::DragDrop);
@@ -818,6 +881,10 @@ namespace umbriel {
     }
     auto* grab = std::get_if<MoveGrab>(&m_grab);
     if (grab == nullptr || grab->view == nullptr || !grab->view->mapped()) {
+      return;
+    }
+    // A `block_move` drag is never retargeted.
+    if (grab->moveBlocked) {
       return;
     }
     // A scratchpad window has no layout to be dropped into.
@@ -1053,6 +1120,9 @@ namespace umbriel {
     if (m_lastTitleBarClick.view == view) {
       m_lastTitleBarClick = {};
     }
+    if (m_titleBarWheelView == view) {
+      m_titleBarWheelView = nullptr;
+    }
     if (m_lastTiledEdgeClick.view == view) {
       m_lastTiledEdgeClick = {};
     }
@@ -1087,6 +1157,36 @@ namespace umbriel {
     const int y = static_cast<int>(std::lround(presented.y)) + geo.y;
     const wlr_box box{.x = x, .y = y, .width = geo.width, .height = geo.height};
     return resizeEdgesForPoint(box, m_cursor->x, m_cursor->y);
+  }
+
+  std::optional<Cursor::WindowDrag> Cursor::windowDragFor(uint32_t button) const {
+    const uint32_t modifiers = m_server->keyboardModifiers() & ~(WLR_MODIFIER_CAPS | WLR_MODIFIER_MOD2);
+    // Mouse binds need a modifier, so plain motion skips the search.
+    if (modifiers == 0) {
+      return std::nullopt;
+    }
+    if (const Keybind* bind = m_server->matchMouseBind(button, modifiers)) {
+      if (bind->action == KeybindAction::WindowMoveDrag) {
+        return WindowDrag::Move;
+      }
+      if (bind->action == KeybindAction::WindowResizeDrag) {
+        return WindowDrag::Resize;
+      }
+    }
+    if ((modifiers & m_server->modKey()) == 0) {
+      return std::nullopt;
+    }
+    if (button == BTN_LEFT) {
+      return WindowDrag::Move;
+    }
+    return button == BTN_RIGHT ? std::optional{WindowDrag::Resize} : std::nullopt;
+  }
+
+  bool Cursor::resizeDragReady() const {
+    constexpr std::array kBindableButtons{BTN_LEFT, BTN_RIGHT, BTN_MIDDLE, BTN_SIDE, BTN_EXTRA};
+    return std::ranges::any_of(kBindableButtons, [this](uint32_t button) {
+      return windowDragFor(button) == WindowDrag::Resize;
+    });
   }
 
   uint32_t Cursor::hoverResizeEdges(View* view) const {

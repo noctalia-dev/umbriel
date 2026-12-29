@@ -41,6 +41,7 @@
 #include "server/overlays.h"
 #include "server/permissions.h"
 #include "server/pointer_devices.h"
+#include "server/pointer_warp_protocol.h"
 #include "server/shell_material.h"
 #include "server/switches.h"
 #include "server/syncobj_acquire_barrier.h"
@@ -89,7 +90,7 @@ namespace umbriel {
     // Security-context clients only receive reviewed, ordinary application
     // protocols. New globals stay unavailable until they are classified here.
     // [[security_context_rule]] widens the set for matching clients.
-    constexpr std::array<std::string_view, 34> kAllowedSecurityContextGlobals{
+    constexpr std::array<std::string_view, 35> kAllowedSecurityContextGlobals{
         "wl_shm",
         "wl_drm",
         "zwp_linux_dmabuf_v1",
@@ -115,6 +116,7 @@ namespace umbriel {
         "org_kde_kwin_server_decoration_manager",
         "zwp_relative_pointer_manager_v1",
         "zwp_pointer_constraints_v1",
+        "wp_pointer_warp_v1",
         "zwp_pointer_gestures_v1",
         "zwp_tablet_manager_v2",
         "zwp_idle_inhibit_manager_v1",
@@ -683,6 +685,7 @@ namespace umbriel {
     m_pointerConstraints = wlr_pointer_constraints_v1_create(m_display);
     m_newPointerConstraint.notify = onNewPointerConstraint;
     wl_signal_add(&m_pointerConstraints->events.new_constraint, &m_newPointerConstraint);
+    m_pointerWarpProtocol = std::make_unique<PointerWarpProtocol>(*this);
     m_pointerGestures = wlr_pointer_gestures_v1_create(m_display);
     m_virtualKeyboardManager = wlr_virtual_keyboard_manager_v1_create(m_display);
     m_newVirtualKeyboard.notify = onNewVirtualKeyboard;
@@ -828,6 +831,7 @@ namespace umbriel {
     m_inputCapture.reset();
     m_captureScaleProtocol.reset();
     m_outputRegionCaptureProtocol.reset();
+    m_pointerWarpProtocol.reset();
     if (m_sessionActive.link.next != nullptr) {
       wl_list_remove(&m_sessionActive.link);
     }
@@ -1193,7 +1197,7 @@ namespace umbriel {
     // (see kBackgroundFrameIntervalMs and Server::onBackgroundFrameTimer).
     m_backgroundFrameTimer =
         wl_event_loop_add_timer(wl_display_get_event_loop(m_display), onBackgroundFrameTimer, this);
-    // Armed only while a hidden window has a background_render rule.
+    // Armed only while a window no output draws has a background_render rule.
     m_backgroundRenderTimer =
         wl_event_loop_add_timer(wl_display_get_event_loop(m_display), onBackgroundRenderTimer, this);
     setenv(
@@ -1665,11 +1669,11 @@ namespace umbriel {
 
   Server::CloseSnapshot::CloseSnapshot(
       Server& server, CloseSnapshotId id, Output* output, wlr_scene_tree* tree, wlr_scene_tree* content,
-      std::vector<BorderSnapshot> borders, const wlr_box& box, int durationMs, const AnimationCurve& curve,
-      WindowAnimationStyle style, double scale, AnimationEvent event, ShadowSnapshot shadow, const ChromeFrame& frame,
-      bool held
+      std::vector<BorderSnapshot> borders, const wlr_box& box, CloseSnapshotOverrides overrides, ShadowSnapshot shadow,
+      const ChromeFrame& frame
   )
       : m_server(&server), m_id(id), m_tree(tree), m_content(content != nullptr ? content : tree), m_output(output),
+        m_event(overrides.event), m_effect(std::move(overrides.effect)), m_overviewCard(overrides.overviewCard),
         m_captured(box), m_canvasX(tree->node.x), m_canvasY(tree->node.y), m_borders(std::move(borders)),
         m_shadow(shadow) {
     // Undo the parent's map to retain the node-local correction when its canvas
@@ -1692,13 +1696,15 @@ namespace umbriel {
           presented.height / parentPresentation.height,
       };
     };
-    m_capturedPresentation = localPresentation(&m_tree->node);
+    m_capturedPresentation = localPresentation(m_overviewCard ? &m_content->node : &m_tree->node);
     if (m_shadow.tree != nullptr) {
       m_capturedShadowPresentation = localPresentation(&m_shadow.tree->node);
     }
 
     m_frame = frame;
-    m_event = event;
+    m_builtinFade = config().animation.enabled
+        && m_event == AnimationEvent::WindowsOut
+        && overrides.style != WindowAnimationStyle::Slide;
     m_blurBackground =
         output != nullptr && tree->node.parent == output->layerTree(ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND);
     // Retained until destruction so pruning the last runtime root on reload
@@ -1713,7 +1719,7 @@ namespace umbriel {
       m_shadowHeight = m_shadow.node->height;
       m_shadowHole = m_shadow.node->clipped_region.area;
     }
-    if (m_content != nullptr && box.width > 0 && box.height > 0) {
+    if (!m_overviewCard && box.width > 0 && box.height > 0) {
       const wlr_box clip{.x = 0, .y = 0, .width = box.width, .height = box.height};
       wlr_scene_tree_set_clip(m_content, &clip);
     }
@@ -1767,20 +1773,20 @@ namespace umbriel {
     };
     captureNodes(captureNodes, m_tree);
     m_alpha.snap(1.0);
-    if (held) {
+    if (overrides.held) {
       m_held = true;
       return;
     }
-    m_alpha.retarget(0.0, durationMs, curve);
+    m_alpha.retarget(0.0, overrides.durationMs, overrides.curve);
 
-    if (effectRegistry().animationEffect(event) == nullptr) {
-      if (style == WindowAnimationStyle::Slide) {
+    if (effectRegistry().animationEffect(m_event, m_effect ? &*m_effect : nullptr) == nullptr) {
+      if (overrides.style == WindowAnimationStyle::Slide) {
         m_slide.snap(0.0);
-        m_slide.retarget(80.0, durationMs, curve);
-      } else if (style == WindowAnimationStyle::Zoom) {
+        m_slide.retarget(80.0, overrides.durationMs, overrides.curve);
+      } else if (overrides.style == WindowAnimationStyle::Zoom) {
         m_shrinkTo = 0.5;
-      } else if (style == WindowAnimationStyle::Popin) {
-        m_shrinkTo = std::clamp(scale, 0.1, 1.0);
+      } else if (overrides.style == WindowAnimationStyle::Popin) {
+        m_shrinkTo = std::clamp(overrides.scale, 0.1, 1.0);
       }
     }
   }
@@ -1922,6 +1928,17 @@ namespace umbriel {
     const bool shrinks = m_shrinkTo < 1.0 && m_captured.width > 0 && m_captured.height > 0;
     const double closeProgress = 1.0 - std::clamp(m_alpha.current(), 0.0, 1.0);
     const double scale = shrinks ? std::lerp(1.0, m_shrinkTo, closeProgress) : 1.0;
+    if (m_overviewCard) {
+      // Transform the complete card about its centre, leaving the parent output clip fixed. Keep the fractional
+      // correction that mapped the card's rounded layout onto the output pixels at capture time.
+      const auto& base = m_capturedPresentation;
+      const double dx = base.x + m_captured.width * base.width * (1.0 - scale) * 0.5;
+      const double dy = base.y + m_captured.height * base.height * (1.0 - scale) * 0.5 + m_slide.current();
+      if (!wlr_scene_node_set_fractional_transform(&m_content->node, dx, dy, base.width * scale, base.height * scale)) {
+        kLog.error("failed to transform overview close snapshot");
+      }
+      return;
+    }
     const int width = std::max(1, static_cast<int>(std::lround(m_captured.width * scale)));
     const int height = std::max(1, static_cast<int>(std::lround(m_captured.height * scale)));
     const int x = m_canvasX + (shrinks ? (m_captured.width - width) / 2 : 0);
@@ -2020,7 +2037,8 @@ namespace umbriel {
     // Overshooting curves can push this out of range; wlr_scene_buffer_set_opacity asserts opacity is in [0, 1].
     const float rawAlpha = std::clamp(static_cast<float>(m_alpha.current()), 0.0F, 1.0F);
     // A lifecycle shader fades the whole snapshot at once, so its buffers and borders stay opaque under it.
-    const bool composited = effectRegistry().lifecycleEffect(m_event) != nullptr;
+    const bool composited =
+        effectRegistry().lifecycleEffect(m_event, m_effect ? &*m_effect : nullptr, m_builtinFade) != nullptr;
     const bool builtInSlide = !composited && m_slide.target() != m_slide.from();
     // Keep the moving snapshot visible long enough for slide to read as motion. Fade keeps the configured timeline.
     const float lifecycle = composited ? 1.0F : (builtInSlide ? std::sqrt(rawAlpha) : rawAlpha);
@@ -2065,7 +2083,7 @@ namespace umbriel {
     }
     const bool movedAlpha = m_alpha.tick(nowMsec);
     const bool movedSlide = m_slide.tick(nowMsec);
-    bindAnimationEffect(&m_tree->node, m_event, m_alpha, -1.0F);
+    bindAnimationEffect(&m_tree->node, m_event, m_alpha, -1.0F, m_effect ? &*m_effect : nullptr, m_builtinFade);
 
     if (!movedAlpha && !movedSlide) {
       return false;
@@ -2291,34 +2309,9 @@ namespace umbriel {
 
   CloseSnapshotId Server::animateCloseSnapshot(
       Output* output, wlr_scene_tree* tree, wlr_scene_tree* content, std::vector<BorderSnapshot> borders,
-      const wlr_box& box, std::optional<CloseSnapshotOverrides> overrides, ShadowSnapshot shadow,
-      const ChromeFrame& frame
+      const wlr_box& box, CloseSnapshotOverrides overrides, ShadowSnapshot shadow, const ChromeFrame& frame
   ) {
-    int durationMs = 0;
-    AnimationCurve curve{.easing = Easing::Snappy};
-    WindowAnimationStyle style = WindowAnimationStyle::Fade;
-    double scale = 0.8;
-    if (overrides) {
-      durationMs = overrides->held ? 1 : overrides->durationMs;
-      curve = overrides->curve;
-      style = overrides->style;
-      scale = overrides->scale;
-    } else {
-      const auto& animation = config().animation;
-      const auto& close = animation.windowsOut;
-      if (!animation.enabled || !close.enabled) {
-        if (shadow.tree != nullptr) {
-          wlr_scene_node_destroy(&shadow.tree->node);
-        }
-        wlr_scene_node_destroy(&tree->node);
-        return kInvalidCloseSnapshot;
-      }
-      durationMs = close.durationMs;
-      curve = close.curve;
-      style = close.style;
-      scale = close.scale;
-    }
-    if (durationMs <= 0) {
+    if (!overrides.held && overrides.durationMs <= 0) {
       if (shadow.tree != nullptr) {
         wlr_scene_node_destroy(&shadow.tree->node);
       }
@@ -2328,8 +2321,7 @@ namespace umbriel {
 
     const CloseSnapshotId id = m_nextCloseSnapshotId++;
     auto snapshot = std::make_unique<CloseSnapshot>(
-        *this, id, output, tree, content, std::move(borders), box, durationMs, curve, style, scale,
-        overrides ? overrides->event : AnimationEvent::WindowsOut, shadow, frame, overrides && overrides->held
+        *this, id, output, tree, content, std::move(borders), box, std::move(overrides), shadow, frame
     );
     registerAnimatable(snapshot.get());
     m_closeSnapshots.push_back(std::move(snapshot));
@@ -2389,6 +2381,12 @@ namespace umbriel {
   bool Server::closeSnapshotAlive(CloseSnapshotId id) const {
     return std::ranges::any_of(m_closeSnapshots, [id](const std::unique_ptr<CloseSnapshot>& snapshot) {
       return snapshot->id() == id;
+    });
+  }
+
+  bool Server::closeSnapshotHeld(CloseSnapshotId id) const {
+    return std::ranges::any_of(m_closeSnapshots, [id](const std::unique_ptr<CloseSnapshot>& snapshot) {
+      return snapshot->id() == id && snapshot->held();
     });
   }
 

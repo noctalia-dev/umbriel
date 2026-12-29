@@ -20,6 +20,10 @@ namespace umbriel {
     int y = 0;
   };
 
+  // Place a frame that fits inside the usable area. All boxes use layout coordinates.
+  FloatingPoint
+  remainingOrigin(const wlr_box& area, int width, int height, std::span<const wlr_box> taken, const wlr_box& output);
+
   constexpr FloatingPoint keepTitleBarReachable(FloatingPoint origin, int titleBarHeight, const wlr_box& usable) {
     if (titleBarHeight > 0 && origin.y < usable.y + titleBarHeight) {
       origin.y = usable.y + titleBarHeight;

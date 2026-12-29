@@ -1,6 +1,7 @@
 #include "config/store.h"
 #include "input/cursor.h"
 #include "input/event_time.h"
+#include "input/input_capture.h"
 #include "input/seat.h"
 #include "layer/layer_surface.h"
 #include "output/output.h"
@@ -299,21 +300,21 @@ namespace umbriel {
         && View::fromSurface(m_server->seat()->wlr()->keyboard_state.focused_surface) == &view;
   }
 
-  void Cursor::confineRuleDelta(double* dx, double* dy) {
+  std::optional<wlr_box> Cursor::ruleConfinementBounds() const {
     View* view = View::fromSurface(m_server->seat()->wlr()->keyboard_state.focused_surface);
     if (view == nullptr || !view->confinePointer() || !ruleConstraintEligible(*view)) {
-      return;
+      return std::nullopt;
     }
     Output* output = view->currentOutput();
     if (output == nullptr) {
-      return;
+      return std::nullopt;
     }
     // Scene coordinates include workspace movement; presented size excludes decorations and shadows.
     // Match the output's scene-root clipping at shared monitor edges.
     double presentedX = 0;
     double presentedY = 0;
     if (!sceneNodePresentationCoords(&view->sceneTree()->node, &presentedX, &presentedY)) {
-      return;
+      return std::nullopt;
     }
     wlr_box bounds = view->presentedBox();
     bounds.x = static_cast<int>(std::lround(presentedX));
@@ -321,17 +322,25 @@ namespace umbriel {
     const wlr_box outputBox = output->layoutBox();
     if (!wlr_box_intersection(&bounds, &bounds, &outputBox)
         || !wlr_box_contains_point(&bounds, m_cursor->x, m_cursor->y)) {
-      return;
+      return std::nullopt;
     }
     // An obscured window must not capture input belonging to a layer surface or another window.
     wlr_surface* surface = nullptr;
     double sx = 0;
     double sy = 0;
     if (m_server->focus().viewAt(m_cursor->x, m_cursor->y, &surface, &sx, &sy) != view) {
+      return std::nullopt;
+    }
+    return bounds;
+  }
+
+  void Cursor::confineRuleDelta(double* dx, double* dy) {
+    const auto bounds = ruleConfinementBounds();
+    if (!bounds) {
       return;
     }
     pixman_region32_t region{};
-    pixman_region32_init_rect(&region, bounds.x, bounds.y, bounds.width, bounds.height);
+    pixman_region32_init_rect(&region, bounds->x, bounds->y, bounds->width, bounds->height);
     double x = 0;
     double y = 0;
     if (wlr_region_confine(&region, m_cursor->x, m_cursor->y, m_cursor->x + *dx, m_cursor->y + *dy, &x, &y)) {
@@ -462,6 +471,85 @@ namespace umbriel {
   double Cursor::surfaceScale(wlr_surface* surface) const {
     const Xwayland* xwayland = m_server->xwayland();
     return xwayland != nullptr ? xwayland->surfaceScale(surface) : 1.0;
+  }
+
+  void Cursor::warpPointerForClient(
+      wlr_surface* surface, wlr_seat_client* seatClient, double sx, double sy, uint32_t serial
+  ) {
+    wlr_seat* seat = m_server->seat()->wlr();
+    // wlroots does not keep the enter serial, so this accepts any recent serial the client received from the seat.
+    if (seat->pointer_state.focused_surface != surface
+        || seat->pointer_state.focused_client != seatClient
+        || !wlr_seat_client_validate_event_serial(seatClient, serial)) {
+      return;
+    }
+    if (m_server->sessionLocked()
+        || m_server->screenshots().selecting()
+        || !isPassthrough()
+        || m_server->overview()->active()
+        || seat->drag != nullptr) {
+      return;
+    }
+    if (const InputCapture* capture = m_server->inputCapture();
+        capture != nullptr && (capture->capabilities() & 2U) != 0) {
+      return;
+    }
+    // Hovering a background window must not let it pull the pointer away from the focused one. A button held on the
+    // surface is the user's own interaction with it.
+    const bool pinned = pointerFocusPinned();
+    if (!pinned && !sameConstraintWindow(seat->keyboard_state.focused_surface, surface)) {
+      return;
+    }
+    if (sx < 0.0 || sy < 0.0 || sx >= surface->current.width || sy >= surface->current.height) {
+      return;
+    }
+    if (refreshPointerLock()
+        || (m_activeConstraint != nullptr
+            && m_activeConstraint->surface == surface
+            && !constraintContainsPoint(m_activeConstraint, sx, sy))) {
+      return;
+    }
+
+    // An implicit grab keeps the coordinate space of its press. Otherwise the surface may have moved under a still
+    // pointer since the client last saw a position, so measure from where the pointer is on it now.
+    double fromSx = seat->pointer_state.sx;
+    double fromSy = seat->pointer_state.sy;
+    wlr_surface* hit = nullptr;
+    if (!pinned) {
+      m_server->focus().viewAt(m_cursor->x, m_cursor->y, &hit, &fromSx, &fromSy);
+      if (hit != surface) {
+        return;
+      }
+    }
+    const double scale = surfaceScale(surface);
+    // Rounding under a fractional Xwayland scale must not put a whole coordinate just outside the surface's edge.
+    const auto snap = [](double value) {
+      const double whole = std::round(value);
+      return std::abs(value - whole) < 1e-6 ? whole : value;
+    };
+    const double lx = snap(m_cursor->x + ((sx - fromSx) / scale));
+    const double ly = snap(m_cursor->y + ((sy - fromSy) / scale));
+    if (!wlr_output_layout_contains_point(m_server->outputLayout(), nullptr, lx, ly)) {
+      return;
+    }
+    if (const auto bounds = ruleConfinementBounds(); bounds && !wlr_box_contains_point(&*bounds, lx, ly)) {
+      return;
+    }
+    if (!pinned) {
+      double hitSx = 0;
+      double hitSy = 0;
+      m_server->focus().viewAt(lx, ly, &hit, &hitSx, &hitSy);
+      if (hit != surface) {
+        return;
+      }
+    }
+
+    const double oldX = m_cursor->x;
+    const double oldY = m_cursor->y;
+    wlr_cursor_warp(m_cursor, nullptr, lx, ly);
+    // A client must not run the user's hot corner actions, nor change which window has focus.
+    processMotion(monotonicMsec(), oldX, oldY, false, false);
+    wlr_seat_pointer_notify_frame(seat);
   }
 
 } // namespace umbriel

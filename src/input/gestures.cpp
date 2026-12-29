@@ -292,10 +292,21 @@ namespace umbriel {
       return true;
     }
     Output* output = m_server->outputFromWlr(m_server->preferredOutput());
-    Workspace* workspace =
-        output != nullptr && output->workspaceGroup() != nullptr ? output->workspaceGroup()->active() : nullptr;
-    m_output = output;
-    if (!beginScroll(workspace, 1.0, ScrollSource::Pointer)) {
+    WorkspaceGroup* group = output != nullptr ? output->workspaceGroup() : nullptr;
+    return beginPointerScroll(group != nullptr ? group->active() : nullptr);
+  }
+
+  bool Gestures::beginPointerScroll(Workspace* workspace) {
+    if (m_server->sessionLocked()) {
+      return false;
+    }
+    if (m_state != State::Idle) {
+      cancelActive();
+    }
+    // updateScroll() cancels once the strip is no longer its output's active workspace, so require that up front.
+    WorkspaceGroup* group = workspace != nullptr ? workspace->group() : nullptr;
+    m_output = group != nullptr && group->active() == workspace ? group->output() : nullptr;
+    if (m_output == nullptr || !beginScroll(workspace, 1.0, ScrollSource::Pointer)) {
       m_output = nullptr;
       return false;
     }

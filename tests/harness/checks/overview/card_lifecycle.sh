@@ -3,7 +3,8 @@
 # while the neighbour reflows on windows_move once it has redrawn at its new size. Closing a card during tiled reflow
 # must discard the copied windows_move effect before windows_out runs. The move shader paints the live blue card red.
 # The close shader then paints its snapshot green only when it samples the original blue client, or magenta when the
-# stale move shader is still composed into the snapshot.
+# stale move shader is still composed into the snapshot. Only rules enable closing, with a shader for the first
+# card and a centred popin for the second.
 set -euo pipefail
 source "$UMBRIEL_HARNESS_LIB"
 
@@ -41,9 +42,21 @@ style = "fade"
 kind = "animation"
 shader = "overview-close.glsl"
 [animation.windows_out]
-enabled = true
-duration_ms = 1000
-effect = "windows_out_overview_close"
+enabled = false
+
+[[window_rule]]
+match.title = "^overview-close-first$"
+animation.windows_out.enabled = true
+animation.windows_out.duration_ms = 1000
+animation.windows_out.effect = "windows_out_overview_close"
+
+[[window_rule]]
+match.title = "^overview-close-second$"
+animation.windows_out.enabled = true
+animation.windows_out.duration_ms = 1000
+animation.windows_out.curve = "linear"
+animation.windows_out.style = "popin"
+animation.windows_out.scale = 0.2
 
 [effects.preset.windows_move_overview_move]
 kind = "animation"
@@ -141,14 +154,7 @@ fi
 "$UMBRIEL" settle
 
 "$UMBRIEL" msg window-close "$first_id" > /dev/null
-for _ in $(seq 80); do
-  grep -q '^unmapped$' "$FIRST_LOG" && break
-  sleep 0.01
-done
-if ! grep -q '^unmapped$' "$FIRST_LOG"; then
-  echo "overview close client never unmapped: $(cat "$FIRST_LOG")"
-  exit 1
-fi
+await_window_closed overview-close-first
 "$UMBRIEL" clock-advance 120
 grim "$DURING"
 during_green=$(color_pixels "$DURING" 'g > 0.8 && r < 0.1 && b < 0.1')
@@ -172,4 +178,18 @@ if ((after_green > 40 || after_magenta > 40)); then
   exit 1
 fi
 
-echo "an overview opener faded in alongside its reflow, and the close discarded windows_move and cleaned up"
+# Halfway to a scale of 0.2 the second card should cover 60% of its original width, around the same centre.
+read -r x _ width _ < <("$UMBRIEL_PIXEL_PROBE" "$AFTER" bbox 'g > 0.8 && b > 0.8 && r < 0.1')
+second_id=$(window_by_title overview-close-second | jq -r .id)
+"$UMBRIEL" msg window-close "$second_id" > /dev/null
+await_window_closed overview-close-second
+"$UMBRIEL" clock-advance 500
+grim "$DURING"
+read -r mid_x _ mid_width _ < <("$UMBRIEL_PIXEL_PROBE" "$DURING" bbox 'g > 0.2 && b > 0.2 && r < 0.1')
+if ((width < 100 || mid_width < width * 58 / 100 || mid_width > width * 62 / 100 ||
+     mid_x < x + width * 18 / 100 || mid_x > x + width * 22 / 100)); then
+  echo "overview close ignored the popin rule: x=$x width=$width mid_x=$mid_x mid_width=$mid_width"
+  exit 1
+fi
+
+echo "overview admission followed reflow, then closing cards used their own shader and popin rules"
