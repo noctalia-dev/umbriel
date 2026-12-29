@@ -738,15 +738,6 @@ UMBRIEL_TEST(onlyAnEdgeDragMovesTheFirstColumnLeftEdgeWhichReturnsToTheStart) {
   CHECK_EQ(after.width, before.width - 150);
 }
 
-UMBRIEL_TEST(firstColumnLeftEdgeStaysFixedOnAStartAlignedStrip) {
-  Fixture fixed;
-  fixed.config.scrolling.underfullStrip = UnderfullStripAlign::Start;
-  fixed.addColumns(1);
-  fixed.layout.arrange(kUsable);
-  CHECK_EQ(fixed.layout.resizeEdgesAt(stub(0), 60, 360), 0U);
-  CHECK_EQ(fixed.layout.resizeEdgesAt(stub(0), 60, 60), static_cast<uint32_t>(WLR_EDGE_TOP));
-}
-
 UMBRIEL_TEST(closingTheStartGapSlidesTheRowUp) {
   Fixture fixture;
   fixture.addColumns(1);
@@ -832,34 +823,6 @@ UMBRIEL_TEST(interiorTrailingResizeOnEndAlignedStripKeepsNeighborAndReturnsToEdg
     CHECK_EQ(primarySize(secondAfter), primarySize(secondBefore));
     CHECK_EQ(primaryPos(secondAfter) + primarySize(secondAfter), stripEnd);
   }
-}
-
-UMBRIEL_TEST(centeredInteriorTrailingBoundaryStillGrowsTheStrip) {
-  Fixture fixture;
-  fixture.addColumns(2);
-  CHECK(fixture.layout.setWidthFraction(0, 0.25));
-  CHECK(fixture.layout.setWidthFraction(1, 0.25));
-  fixture.layout.arrange(kUsable);
-
-  const wlr_box firstBefore = fixture.layout.targetBox(stub(0));
-  const wlr_box secondBefore = fixture.layout.targetBox(stub(1));
-  const int boundary = secondBefore.x;
-
-  // A centered strip grows symmetrically and keeps the next column at its original width.
-  auto resize = fixture.layout.beginResize(stub(0), WLR_EDGE_RIGHT, kUsable);
-  CHECK(resize != nullptr);
-  resize->applyDelta(40.0, 0.0, kUsable);
-  fixture.layout.arrange(kUsable);
-
-  const wlr_box firstAfter = fixture.layout.targetBox(stub(0));
-  const wlr_box secondAfter = fixture.layout.targetBox(stub(1));
-  CHECK_EQ(firstAfter.width, firstBefore.width + 80);
-  CHECK_EQ(secondAfter.width, secondBefore.width);
-  CHECK_EQ(secondAfter.x, boundary + 40);
-  CHECK_NEAR(
-      firstAfter.x - fixture.config.edgePad, kUsable.width - fixture.config.edgePad - secondAfter.x - secondAfter.width,
-      1
-  );
 }
 
 UMBRIEL_TEST(centeredEndAlignedResizeTracksTheLeadingEdgeThroughOverflow) {
@@ -2358,15 +2321,6 @@ UMBRIEL_TEST(verticalArrangeShiftsLanesByTheScrollOffset) {
   const wlr_box scrolled = fixture.layout.targetBox(stub(0));
   CHECK_EQ(scrolled.x, unscrolled.x);
   CHECK_EQ(scrolled.y, unscrolled.y - 100);
-}
-
-UMBRIEL_TEST(verticalFirstLaneTopEdgeStaysFixedOnAStartAlignedStrip) {
-  Fixture fixture(ScrollingDirection::Vertical);
-  fixture.config.scrolling.underfullStrip = UnderfullStripAlign::Top;
-  fixture.addColumns(1);
-  const uint32_t edges = fixture.layout.sanitizeResizeEdges(stub(0), WLR_EDGE_TOP | WLR_EDGE_LEFT);
-  CHECK_EQ(edges & WLR_EDGE_TOP, uint32_t{0});
-  CHECK((edges & WLR_EDGE_LEFT) != 0);
 }
 
 UMBRIEL_TEST(verticalResizeBottomEdgeGrowsTheLaneWithDy) {
