@@ -109,6 +109,7 @@ fi
 "$POINTER" 1280 720 move "$left_x" "$cy" > /dev/null
 await_events "$LOG" 'pointer-locked$' 1 'locked after entry'
 control r
+position # The region change is applied after the commit; a second round trip waits for it.
 if (( $(events "$LOG" 'pointer-unlocked$') != 0 )); then
   echo "set_region unlocked an already-active locked pointer"
   exit 1
@@ -131,5 +132,29 @@ assert_x_in $((ww / 2)) $((ww / 2 + 2))
 "$POINTER" 1280 720 relative 40 0 > /dev/null
 assert_x_in $((ww / 2 + 38)) $((ww / 2 + 42))
 control u
+
+# 6. A region with no reachable point releases the confinement. For a oneshot
+#    constraint that also destroys it, which must not happen while the commit
+#    that changed the region is still being handled.
+readonly LAYER="${UMBRIEL_LAYER_CLIENT:-./build-debug/tests/layer-client}"
+output=$("$UMBRIEL" outputs --json | jq -r '.[0].name')
+"$LAYER" "$output" 0 overlay-layer keyboard=none > "$UMBRIEL_RUNTIME_DIR/constraint-region-layer.log" 2>&1 &
+for _ in $(seq 100); do
+  [[ $("$UMBRIEL" layers --json | jq '[.. | objects | select(.namespace? == "umbriel-output-restore-regression")] | length') -ge 1 ]] && break
+  sleep 0.025
+done
+"$UMBRIEL" settle > /dev/null
+for lifetime in c o; do
+  "$POINTER" 1280 720 move "$left_x" "$cy" > /dev/null
+  confined_before=$(events "$LOG" 'pointer-confined$')
+  unconfined_before=$(events "$LOG" 'pointer-unconfined$')
+  control "$lifetime"
+  await_events "$LOG" 'pointer-confined$' "$((confined_before + 1))" "confined before the unreachable region ($lifetime)"
+  control t
+  await_events "$LOG" 'pointer-unconfined$' "$((unconfined_before + 1))" "released by the unreachable region ($lifetime)"
+  "$POINTER" 1280 720 relative 20 0 > /dev/null
+  assert_x_in $((ww / 4 + 18)) $((ww / 4 + 22))
+  control u
+done
 
 echo "pointer constraint region activation and dynamic set_region verified"

@@ -87,7 +87,9 @@ namespace umbriel {
   void Cursor::onConstraintSetRegion(wl_listener* listener, void* /*data*/) {
     ConstraintWatch* watch;
     watch = wl_container_of(listener, watch, setRegion);
-    watch->cursor->handleConstraintSetRegion(watch->constraint);
+    // wlroots emits this from inside the surface commit. Deactivating a oneshot constraint destroys it, which must not
+    // happen during its own signal, and the scene has not seen the commit yet.
+    watch->cursor->scheduleConstraintUpdate();
   }
 
   void Cursor::onConstraintDestroy(wl_listener* listener, void* /*data*/) {
@@ -106,28 +108,17 @@ namespace umbriel {
     m_constraintWatches.erase(constraint);
   }
 
-  void Cursor::handleConstraintSetRegion(wlr_pointer_constraint_v1* constraint) {
-    wlr_seat* seat = m_server->seat()->wlr();
-    if (constraint == m_activeConstraint) {
-      // Per pointer-constraints-unstable-v1, updating the region of an active
-      // lock has no effect while locked; an active confinement warps the
-      // pointer inside the new region if it now lies outside, or deactivates if
-      // no visible point inside the region is reachable.
-      if (constraint->type == WLR_POINTER_CONSTRAINT_V1_CONFINED) {
-        if (seat->pointer_state.focused_surface != constraint->surface) {
-          setActiveConstraint(nullptr);
-        } else if (
-            !constraintContainsPoint(constraint, seat->pointer_state.sx, seat->pointer_state.sy)
-            && !warpIntoConstraintRegion(constraint)
-        ) {
-          setActiveConstraint(nullptr);
-        }
-      }
-      return;
+  void Cursor::scheduleConstraintUpdate() {
+    if (m_constraintUpdateIdle == nullptr) {
+      m_constraintUpdateIdle =
+          wl_event_loop_add_idle(wl_display_get_event_loop(m_server->display()), onConstraintUpdateIdle, this);
     }
-    if (seat->pointer_state.focused_surface == constraint->surface) {
-      updateConstraintForSurface(constraint->surface);
-    }
+  }
+
+  void Cursor::onConstraintUpdateIdle(void* data) {
+    auto* self = static_cast<Cursor*>(data);
+    self->m_constraintUpdateIdle = nullptr;
+    self->updateConstraintForSurface(self->m_server->seat()->wlr()->pointer_state.focused_surface);
   }
 
   void Cursor::handleConstraintDestroy() {

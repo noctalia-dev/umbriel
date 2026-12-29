@@ -331,7 +331,6 @@ namespace umbriel {
     // wheel is there.
     bool scrollTabBar(const wlr_pointer_axis_event* event, int orientation);
     void handleFrame();
-    void handleConstraintSetRegion(wlr_pointer_constraint_v1* constraint);
     void handleConstraintDestroy();
     void handleTouchDown(void* data);
     void handleTouchUp(void* data);
@@ -519,6 +518,8 @@ namespace umbriel {
       wl_listener destroy{};
     };
     void handleConstraintWatchDestroy(ConstraintWatch* watch);
+    void scheduleConstraintUpdate();
+    static void onConstraintUpdateIdle(void* data);
     void setActiveConstraint(wlr_pointer_constraint_v1* constraint);
     void updateConstraintForSurface(wlr_surface* surface);
     bool constraintSurfaceActive() const;
@@ -607,6 +608,7 @@ namespace umbriel {
     View* m_hoverView = nullptr;
     bool m_sceneRefocusPending = false;
     wl_event_source* m_sceneRefocusIdle = nullptr;
+    wl_event_source* m_constraintUpdateIdle = nullptr;
     bool m_compositorOwnsCursor = false;
     bool m_cursorHidden = false;
     bool m_placedOnOutput = false;

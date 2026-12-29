@@ -211,6 +211,9 @@ namespace umbriel {
     if (m_sceneRefocusIdle != nullptr) {
       wl_event_source_remove(m_sceneRefocusIdle);
     }
+    if (m_constraintUpdateIdle != nullptr) {
+      wl_event_source_remove(m_constraintUpdateIdle);
+    }
     for (const auto& [_, watch] : m_constraintWatches) {
       wl_list_remove(&watch->setRegion.link);
       wl_list_remove(&watch->destroy.link);
