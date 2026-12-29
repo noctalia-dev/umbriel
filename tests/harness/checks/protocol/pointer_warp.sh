@@ -32,20 +32,12 @@ mkfifo "$UMBRIEL_RUNTIME_DIR/warp-a-control"
 mkfifo "$UMBRIEL_RUNTIME_DIR/warp-b-control"
 exec 8<> "$UMBRIEL_RUNTIME_DIR/warp-a-control"
 exec 9<> "$UMBRIEL_RUNTIME_DIR/warp-b-control"
-await_windows() {
-  for _ in $(seq 100); do
-    [[ $("$UMBRIEL" windows --json | jq length) == "$1" ]] && return 0
-    sleep 0.025
-  done
-  echo "expected $1 windows"
-  return 1
-}
 
 # One at a time, so warp-a is the left tile and touches the top-left corner.
 POINTER_CONSTRAINT_CONTROL=1 "$CLIENT" warp-a <&8 > "$LOG_A" 2>&1 &
-await_windows 1
+await_window warp-a
 POINTER_CONSTRAINT_CONTROL=1 "$CLIENT" warp-b <&9 > "$LOG_B" 2>&1 &
-await_windows 2
+await_window warp-b
 "$UMBRIEL" settle > /dev/null
 
 windows=$("$UMBRIEL" windows --json)
@@ -185,7 +177,7 @@ default_position = { x = $((ax + aw / 4 - 100)), y = $((ay + ah / 4 - 100)), anc
 CONFIG
 "$UMBRIEL" msg config-reload > /dev/null
 "$CLIENT" warp-cover > "$UMBRIEL_RUNTIME_DIR/warp-cover.log" 2>&1 &
-await_windows 3
+await_window warp-cover
 "$UMBRIEL" msg window-focus "$id_a" > /dev/null
 "$UMBRIEL" settle > /dev/null
 "$POINTER" 1280 720 move $((ax + aw * 3 / 4)) $((ay + ah * 3 / 4)) > /dev/null
