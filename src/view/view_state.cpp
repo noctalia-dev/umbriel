@@ -413,16 +413,17 @@ namespace umbriel {
       const int column = m_workspace->layout().columnOf(this);
       columnFullWidth = column >= 0 && m_workspace->layout().isFullWidth(column);
     }
+    // A deferred fullscreen exit needs its final size in the pending configure.
+    const bool arrangeNow = !arrangeOnEntry && ((animate && m_tiled) || leavingFullscreen);
     if (m_tiled) {
-      setMaximizedState(maximized || columnFullWidth);
+      // The arrange below starts its motion from the box on screen (see animation/maximize_to_edges).
+      setMaximizedState(maximized || columnFullWidth, /*present=*/!arrangeNow);
     } else {
       setMaximized(maximized, animate);
     }
     showDecorations(!maximized && !scheduledFullscreen());
     if (m_workspace != nullptr && !arrangeOnEntry) {
       // Restore after the title bar rules apply (see layout/maximize_vertical_title_bar).
-      // A deferred fullscreen exit also needs its final size in the pending configure.
-      const bool arrangeNow = (animate && m_tiled) || leavingFullscreen;
       const auto timing = arrangeNow ? Workspace::ArrangeTiming::Now : Workspace::ArrangeTiming::NextFrame;
       m_workspace->presentTileChange(*this, timing, animate, reveal);
     }
@@ -1168,7 +1169,8 @@ namespace umbriel {
       applyPinnedState();
     }
     // The returning title bar changes the extent of a vertical tile (see layout/maximize_vertical_title_bar).
-    refreshStateRuleEffects();
+    // The arrange below starts its motion from the box on screen (see animation/maximize_to_edges).
+    refreshStateRuleEffects(/*present=*/!restoreTile);
     if (restoreTile) {
       if (exitLayout == FullscreenExitLayout::DeferToCaller) {
         // A compound transition, such as floating or maximize-to-edges, sets its final geometry after this returns.
