@@ -624,6 +624,14 @@ namespace umbriel {
     return hit;
   }
 
+  bool FocusManager::behindModalScratchpad(const View* view, const SceneHit& hit) const {
+    const ScratchpadManager* pad = m_server.scratchpadManager();
+    return pad != nullptr
+        && !view->pinned()
+        && !pad->contains(view)
+        && pad->modalOn(m_server.outputFromWlr(wlr_output_layout_output_at(m_server.outputLayout(), hit.lx, hit.ly)));
+  }
+
   std::optional<SsdFrameHit> FocusManager::ssdFrameAt(const SceneHit& hit) const {
     if (m_server.sessionLocked()) {
       return std::nullopt;
@@ -648,13 +656,7 @@ namespace umbriel {
           || !view->ssdFrame()->contains(node)) {
         return std::nullopt;
       }
-      // A modal scratchpad owns its output's pointer: the windows behind it are reached by dismissing it.
-      if (ScratchpadManager* pad = m_server.scratchpadManager(); pad != nullptr
-          && !view->pinned()
-          && !pad->contains(view)
-          && pad->modalOn(
-              m_server.outputFromWlr(wlr_output_layout_output_at(m_server.outputLayout(), hit.lx, hit.ly))
-          )) {
+      if (behindModalScratchpad(view, hit)) {
         return std::nullopt;
       }
       const auto point = view->ssdFramePointAt(hit.lx, hit.ly);
@@ -717,11 +719,7 @@ namespace umbriel {
       *surface = nullptr;
       return nullptr;
     }
-    // A modal scratchpad owns its output's pointer: the windows behind it are reached by dismissing it.
-    if (ScratchpadManager* pad = m_server.scratchpadManager(); pad != nullptr
-        && !view->pinned()
-        && !pad->contains(view)
-        && pad->modalOn(m_server.outputFromWlr(wlr_output_layout_output_at(m_server.outputLayout(), hit.lx, hit.ly)))) {
+    if (behindModalScratchpad(view, hit)) {
       *surface = nullptr;
       return nullptr;
     }
