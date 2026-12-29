@@ -1,8 +1,8 @@
 #include "scene/hint_rect.h"
 
 #include "config/config.h"
+#include "core/color.h"
 #include "output/output.h"
-#include "scene/color.h"
 #include "server/server.h"
 
 // clang-format off

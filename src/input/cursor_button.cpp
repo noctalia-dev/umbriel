@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <bit>
 #include <linux/input-event-codes.h>
+#include <span>
 
 namespace umbriel {
 
@@ -34,6 +35,7 @@ namespace umbriel {
     dispatchButton(source, timeMsec, button, state);
     if (state == WL_POINTER_BUTTON_STATE_RELEASED) {
       m_server->executeReleaseBind(source, button);
+      m_server->screenshots().resumeSelection();
     }
   }
 
@@ -43,28 +45,34 @@ namespace umbriel {
       m_clientPointerPress.reset();
     }
     noteActivity();
-    if (m_server->selectingRegion()) {
+    if (m_server->screenshots().selecting()) {
       m_server->notifyInputActivity();
       if (pressed) {
         m_swallowedButtons.push_back(button);
       } else {
         std::erase(m_swallowedButtons, button);
       }
-      m_server->regionButton(button, pressed);
+      m_server->screenshots().button(button, pressed);
       return;
     }
     if (pressed) {
-      m_server->notePointerHover(nullptr);
+      m_server->focus().notePointerHover(nullptr);
       m_server->notifyInputActivity();
       cancelHotCorner();
       m_server->cancelModifierTap();
-      // Any press cancels the quit confirmation (not consumed); a press on the config banner hides it and is consumed.
-      if (m_server->overlays().dismissForPress(m_cursor->x, m_cursor->y)) {
+      if (m_server->overlays().dismissForPress(m_cursor->x, m_cursor->y, button)) {
         m_swallowedButtons.push_back(button);
         return;
       }
     } else {
       m_server->notifyIdleActivity();
+      if (std::erase(m_switcherPresses, std::pair{source, button}) != 0) {
+        if (auto* overview = m_server->overview();
+            overview != nullptr && overview->switching() && !m_server->sessionLocked()) {
+          overview->handleButton(button, false, m_cursor->x, m_cursor->y, timeMsec);
+        }
+        return;
+      }
     }
 
     // Read before a bind can change the submap that it matched in.
@@ -106,7 +114,7 @@ namespace umbriel {
       }
     }
 
-    if (buttonInOverview(timeMsec, button, state)) {
+    if (buttonInOverview(source, timeMsec, button, state)) {
       return;
     }
     if (!pressed) {
@@ -128,7 +136,7 @@ namespace umbriel {
     double sy = 0;
     wlr_surface* surface = nullptr;
     LayerSurface* layer = nullptr;
-    View* view = m_server->viewAt(m_cursor->x, m_cursor->y, &surface, &sx, &sy, &layer);
+    View* view = m_server->focus().viewAt(m_cursor->x, m_cursor->y, &surface, &sx, &sy, &layer);
 
     if (m_server->sessionLocked()) {
       m_server->seat()->notifyPointerModifiers();
@@ -168,7 +176,22 @@ namespace umbriel {
       return false;
     }
     clearPointerFocus();
-    m_server->focusView(hit->view, FocusReason::Grab);
+    m_server->focus().focusView(hit->view, FocusReason::Grab);
+    if (hit->view->scheduledMaximized()) {
+      // Only a drag ends the maximize, not a click or double-click.
+      m_grab = PendingResizeGrab{
+          .view = hit->view,
+          .button = button,
+          .startX = m_cursor->x,
+          .startY = m_cursor->y,
+          .edges = hit->edges,
+          .workspace = hit->view->workspace(),
+          .layout = &hit->view->workspace()->layout(),
+          .edgeDrag = true,
+      };
+      m_grabButton = button;
+      return true;
+    }
     const double dx = m_cursor->x - m_lastTiledEdgeClick.x;
     const double dy = m_cursor->y - m_lastTiledEdgeClick.y;
     if (m_lastTiledEdgeClick.view == hit->view
@@ -191,18 +214,15 @@ namespace umbriel {
     const uint32_t modifiers = m_server->keyboardModifiers();
     const Keybind* release = m_server->matchMouseBind(button, modifiers, true);
     const bool releaseBound = release != nullptr;
-    const bool releaseCheatsheetBind = releaseBound && isCheatsheetAction(release->action);
+    const bool keepOnRelease = releaseBound && keepsCheatsheet(*release);
     // Arm before the press action can replace configuration or change the submap.
     if (releaseBound) {
       m_server->pendingReleases().armRelease(source, button, *release);
     }
     bool mouseBindExecuted = false;
     const std::optional<Keybind> bound = m_server->handleMouseBind(button, modifiers, &mouseBindExecuted);
-    // Keep the cheatsheet for an executed press action or an armed release action that controls it. An unbound
-    // dismissing click is consumed: the overlay hides whatever sits under the cursor, so the click must not also
-    // reach that surface.
-    const bool keepCheatsheet =
-        (bound.has_value() && mouseBindExecuted && isCheatsheetAction(bound->action)) || releaseCheatsheetBind;
+    // A click that dismisses the cheatsheet must not also reach the surface behind it.
+    const bool keepCheatsheet = keepOnRelease || (bound && keepsCheatsheet(*bound, mouseBindExecuted));
     if (!keepCheatsheet && m_server->overlays().hideCheatsheet() && !bound.has_value() && !releaseBound) {
       m_swallowedButtons.push_back(button);
       return true;
@@ -243,11 +263,11 @@ namespace umbriel {
     if (press.view->ssdFrame() != nullptr) {
       press.view->ssdFrame()->setPressed(SsdFramePart::None);
     }
-    const auto hit = m_server->ssdFrameAt(m_cursor->x, m_cursor->y);
+    const auto hit = m_server->focus().ssdFrameAt(m_cursor->x, m_cursor->y);
     if (hit
         && hit->view == press.view
         && hit->part == press.part
-        && m_server->exclusiveKeyboardLayer() == nullptr
+        && m_server->focus().exclusiveKeyboardLayer() == nullptr
         && !press.view->blocked()) {
       if (press.part == SsdFramePart::Close) {
         press.view->requestClose();
@@ -281,25 +301,35 @@ namespace umbriel {
     return true;
   }
 
-  bool Cursor::buttonInOverview(uint32_t timeMsec, uint32_t button, wl_pointer_button_state state) {
-    // A client that received the press owns the implicit grab, so its release
-    // reaches it even though the overview now owns the pointer. Otherwise the
-    // button stays down in that client for good.
-    const bool releasesClientGrab = state == WL_POINTER_BUTTON_STATE_RELEASED && pointerFocusPinned();
+  void Cursor::forgetSwitcherPresses(const void* source) {
+    if (std::erase_if(m_switcherPresses, [source](const auto& press) { return press.first == source; }) != 0) {
+      m_server->screenshots().resumeSelection();
+    }
+  }
 
+  bool Cursor::buttonInOverview(const void* source, uint32_t timeMsec, uint32_t button, wl_pointer_button_state state) {
     // Overview owns the pointer while it is up: cards are its own hit-test surface and the desktop underneath is inert.
     // Top/overlay layer surfaces stay interactive except in the modal switcher.
     Overview* overview = m_server->overview();
-    if (overview == nullptr || !overview->active() || m_server->sessionLocked() || releasesClientGrab) {
+    if (overview == nullptr || !overview->active() || m_server->sessionLocked()) {
       return false;
     }
     const bool pressed = state == WL_POINTER_BUTTON_STATE_PRESSED;
+    wlr_seat* seat = m_server->seat()->wlr();
+    // Return a client press to the seat even if Escape already ended the drag and cleared pointer focus
+    // (drag/external_drag). Otherwise the seat still considers the button down.
+    const auto& pointer = seat->pointer_state;
+    if (!pressed
+        && std::ranges::contains(
+            std::span(pointer.buttons, pointer.button_count), button, &wlr_seat_pointer_button::button
+        )) {
+      return false;
+    }
     double sx = 0;
     double sy = 0;
     wlr_surface* surface = nullptr;
     LayerSurface* layer = nullptr;
-    m_server->viewAt(m_cursor->x, m_cursor->y, &surface, &sx, &sy, &layer);
-    wlr_seat* seat = m_server->seat()->wlr();
+    m_server->focus().viewAt(m_cursor->x, m_cursor->y, &surface, &sx, &sy, &layer);
     if (!overview->hasPointerGrab() && overviewPassthroughLayer(layer)) {
       if (surface != nullptr) {
         setPointerFocus(surface, sx, sy, timeMsec);
@@ -312,6 +342,9 @@ namespace umbriel {
         layer->focus();
       }
       return true;
+    }
+    if (pressed && overview->switching()) {
+      m_switcherPresses.emplace_back(source, button);
     }
     overview->handleButton(button, pressed, m_cursor->x, m_cursor->y, timeMsec);
     return true;
@@ -346,10 +379,10 @@ namespace umbriel {
     }
     if (const auto* pending = std::get_if<PendingResizeGrab>(&m_grab)) {
       revealClickedTile(pending->view);
-      // A deferred Mod+right resize that never left the click's slop ends as
-      // a plain click. Its press reached no client, so swallow the release
-      // too rather than deliver an unmatched one; the click pair stays
-      // recorded for the double-click.
+      // A deferred resize that never left the click's slop ends as a plain
+      // click. Its press reached no client, so swallow the release too rather
+      // than deliver an unmatched one; a Mod+right-click pair stays recorded
+      // for the double-click.
       resetMode();
       return;
     }
@@ -368,12 +401,12 @@ namespace umbriel {
   bool Cursor::pressSsdFrame(uint32_t timeMsec, uint32_t button, std::optional<WindowDrag> drag, View** view) {
     // Scene hit testing lets covered chrome stay covered by windows and panels. A window drag on the frame grabs the
     // window as it does on its content.
-    if (m_server->exclusiveKeyboardLayer() != nullptr
+    if (m_server->focus().exclusiveKeyboardLayer() != nullptr
         || !isPassthrough()
         || wlr_seat_pointer_has_grab(m_server->seat()->wlr())) {
       return false;
     }
-    const auto hit = m_server->ssdFrameAt(m_cursor->x, m_cursor->y);
+    const auto hit = m_server->focus().ssdFrameAt(m_cursor->x, m_cursor->y);
     if (!hit) {
       return false;
     }
@@ -384,12 +417,12 @@ namespace umbriel {
     View* target = hit->view;
     clearPointerFocus();
     if (button == BTN_LEFT && hit->part == SsdFramePart::Resize) {
-      m_server->focusView(target, FocusReason::Grab);
+      m_server->focus().focusView(target, FocusReason::Grab);
       if (beginResize(target, hit->edges, button)) {
         return true;
       }
     } else if (button == BTN_LEFT && hit->part == SsdFramePart::TitleBar) {
-      m_server->focusView(target, FocusReason::PointerPress);
+      m_server->focus().focusView(target, FocusReason::PointerPress);
       const double dx = m_cursor->x - m_lastTitleBarClick.x;
       const double dy = m_cursor->y - m_lastTitleBarClick.y;
       if (m_lastTitleBarClick.view == target
@@ -412,7 +445,7 @@ namespace umbriel {
             || hit->part == SsdFramePart::Minimize
             || (hit->part == SsdFramePart::Maximize && target->ssdFrame()->maximizeEnabled()))
     ) {
-      m_server->focusView(target, FocusReason::PointerPress);
+      m_server->focus().focusView(target, FocusReason::PointerPress);
       m_ssdButtonPress = {target, hit->part};
       target->ssdFrame()->setPressed(hit->part);
     }
@@ -430,17 +463,17 @@ namespace umbriel {
       return false;
     }
     const bool holdsTab = drag ? *drag == WindowDrag::Move : button == BTN_LEFT;
-    const bool keyboardFree = m_server->exclusiveKeyboardLayer() == nullptr;
+    const bool keyboardFree = m_server->focus().exclusiveKeyboardLayer() == nullptr;
     Workspace* home = hit->tab->workspace();
     if (hit->part != TabBarPart::Tab) {
       // A cycle button selects the tab before or after the one on show, wrapping at the ends.
       if (button == BTN_LEFT && keyboardFree && home != nullptr) {
         if (View* target = home->tabs().cycleFrom(hit->tab, hit->part == TabBarPart::PreviousTab ? -1 : 1)) {
-          m_server->focusView(target, FocusReason::PointerPress);
+          m_server->focus().focusView(target, FocusReason::PointerPress);
         }
       }
     } else if (holdsTab && keyboardFree) {
-      m_server->focusView(hit->tab, FocusReason::PointerPress);
+      m_server->focus().focusView(hit->tab, FocusReason::PointerPress);
       if (beginMove(hit->tab, button)) {
         return true;
       }
@@ -455,7 +488,7 @@ namespace umbriel {
 
   void Cursor::pressWindowDrag(uint32_t timeMsec, uint32_t button, WindowDrag drag, View* view) {
     if (drag == WindowDrag::Move) {
-      m_server->focusView(view, FocusReason::Grab);
+      m_server->focus().focusView(view, FocusReason::Grab);
       if (beginMove(view, button)) {
         std::get<MoveGrab>(m_grab).carryTabGroup = true;
       }
@@ -464,7 +497,7 @@ namespace umbriel {
     if (view->attachedUtility()) {
       view = view->placementRoot();
     }
-    m_server->focusView(view, FocusReason::Grab);
+    m_server->focus().focusView(view, FocusReason::Grab);
     if (config().input.modRightDoubleClick == ModRightDoubleClick::None) {
       beginResize(view, view->tiled() ? 0 : floatResizeEdges(view), button);
       return;
@@ -528,10 +561,10 @@ namespace umbriel {
       if (!isXdgPopupSurface(surface)) {
         layer->focus();
       }
-    } else if (m_server->exclusiveKeyboardLayer() == nullptr) {
+    } else if (m_server->focus().exclusiveKeyboardLayer() == nullptr) {
       if (view != nullptr) {
         if (!isXdgPopupSurface(surface)) {
-          m_server->focusView(view, FocusReason::PointerPress);
+          m_server->focus().focusView(view, FocusReason::PointerPress);
         }
       } else if (surface == nullptr || wlr_xwayland_surface_try_from_wlr_surface(surface) == nullptr) {
         // A press on an override-redirect X11 menu leaves the keyboard with the menu.
@@ -541,7 +574,7 @@ namespace umbriel {
         if (ScratchpadManager* pad = m_server->scratchpadManager(); pad != nullptr && pad->modalOn(output)) {
           pad->dismissOn(output);
         }
-        m_server->refocusExplicit(output);
+        m_server->focus().refocusExplicit(output);
       }
     }
   }
