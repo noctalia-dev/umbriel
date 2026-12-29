@@ -157,6 +157,7 @@ foreach shader : [
   'blur2.frag',
   'border.frag',
   'box_shadow.frag',
+  'box_shadow.glsl',
   'common.vert',
   'corner_alpha.frag',
   'corner_shape.glsl',
@@ -230,6 +231,7 @@ if build_tests
   )
   foreach case_name : [
     'blur-region-alignment',
+    'blur-region-coverage',
     'shadow-fractional-alignment',
     'implicit-srgb-target',
     'scene-unset-primaries',
@@ -289,7 +291,7 @@ if build_tests
     link_with: umbrielfx_lib,
     build_by_default: false,
   )
-  foreach case_name : ['linear-target', 'linear-shm-capture', 'full-format-avoids-readback']
+  foreach case_name : ['linear-target', 'linear-xrgb-target', 'linear-shm-capture', 'full-format-avoids-readback']
     test('readback-' + case_name, umbrielfx_readback_test, args: case_name, suite: 'umbrielfx')
   endforeach
 
@@ -320,6 +322,16 @@ if build_tests
     suite: 'umbrielfx',
   )
 
+  shell_composite_test = executable(
+    'umbrielfx-shell-composite-test', 'tests/shell_composite.c',
+    c_args: umbrielfx_c_args,
+    dependencies: umbrielfx_deps,
+    include_directories: [umbrielfx_inc, umbrielfx_internal_inc],
+    link_with: umbrielfx_lib,
+    build_by_default: false,
+  )
+  test('shell-composite', shell_composite_test, suite: 'umbrielfx')
+
   umbrielfx_effects_test = executable(
     'umbrielfx-effects-test',
     'tests/effects.c',
@@ -331,6 +343,8 @@ if build_tests
   )
   foreach case_name : [
     'capture-scheduling',
+    'repeat-frame',
+    'repeat-frame-scratch',
     'kinds',
     'reads',
     'uniforms',
@@ -338,15 +352,18 @@ if build_tests
     'expand',
     'renderer-destroy',
     'persistent-scene',
+    'direct-scanout-occluded',
     'occlusion',
     'background-clear',
     'fractional-geometry',
     'fractional-snapshot',
     'fractional-occlusion',
+    'fractional-viewport',
     'continuous-sampling',
     'damage-confinement',
     'whole-box-invalidation',
     'kept-border-effect',
+    'cast-shadow-edge',
     'transient-policy',
     'margin-damage',
     'move-margin-damage',
@@ -355,6 +372,8 @@ if build_tests
     'border-color-damage',
     'border-geometry',
     'blur-bounds',
+    'blur-mask-damage',
+    'blur-mask-opaque-cover',
     'border-geometry-tree',
     'border-light',
     'border-light-capture',
@@ -364,6 +383,7 @@ if build_tests
     'visible-in-box',
     'in-place',
     'damage-expansion',
+    'cast-shadow-damage',
     'capture-policy',
     'capture-policy-encoding',
     'capture-feedback',
@@ -374,6 +394,7 @@ if build_tests
     'capture-exclusion',
     'in-place-shape',
     'corner-shape',
+    'rounded-texture',
     'output-effects',
     'audio-spectrum',
   ]

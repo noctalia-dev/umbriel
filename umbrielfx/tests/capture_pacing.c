@@ -142,8 +142,18 @@ int main(void) {
   CHECK(callbacks == 4);
   // Plane-cursor damage must arrive unchanged on an untransformed output.
   pixman_region32_clear(&capture_output->pending_commit_damage);
+  // The output may need to move the hardware plane without redrawing the scene. A gamma
+  // change or a capture which needs the cursor pixels must still force a redraw.
+  capture->needs_frame = true;
+  capture_output->gamma_lut_changed = false;
+  CHECK(wlr_scene_output_needs_frame(capture_output));
+  CHECK(!wlr_scene_output_needs_redraw(capture_output));
+  capture_output->gamma_lut_changed = true;
+  CHECK(wlr_scene_output_needs_redraw(capture_output));
+  capture_output->gamma_lut_changed = false;
   struct wlr_box cursor_box = {.x = 40, .y = 30, .width = 24, .height = 24};
   wlr_scene_output_damage_box(capture_output, &cursor_box);
+  CHECK(wlr_scene_output_needs_redraw(capture_output));
   pixman_box32_t* extents = pixman_region32_extents(&capture_output->pending_commit_damage);
   CHECK(extents->x1 == 40 && extents->y1 == 30 && extents->x2 == 64 && extents->y2 == 54);
   // Transformed output: same box must still produce a deliverable frame.

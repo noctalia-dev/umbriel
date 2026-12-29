@@ -69,14 +69,14 @@ namespace umbriel {
       return true;
     }
     if (!m_region) {
-      m_regionRestoreBox = m_hasMaximizeRestoreBox
-          ? m_maximizeRestoreBox
-          : wlr_box{.x = layoutTargetX(), .y = layoutTargetY(), .width = width, .height = height};
+      wlr_box restore = m_maximizeRestoreBox.value_or(
+          wlr_box{.x = layoutTargetX(), .y = layoutTargetY(), .width = width, .height = height}
+      );
       if (restoreOrigin) {
-        m_regionRestoreBox.x = restoreOrigin->x;
-        m_regionRestoreBox.y = restoreOrigin->y;
+        restore.x = restoreOrigin->x;
+        restore.y = restoreOrigin->y;
       }
-      m_hasRegionRestoreBox = m_regionRestoreBox.width > 0 && m_regionRestoreBox.height > 0;
+      m_regionRestoreBox = restore.width > 0 && restore.height > 0 ? std::optional{restore} : std::nullopt;
     }
     dropMaximizedForResize();
     m_region = region;
@@ -94,8 +94,7 @@ namespace umbriel {
       m_server->scheduleIpcWindowsEvent();
     }
     m_region.reset();
-    m_hasRegionRestoreBox = false;
-    m_regionRestoreBox = {};
+    m_regionRestoreBox.reset();
     m_regionBox = {};
   }
 
@@ -103,7 +102,7 @@ namespace umbriel {
     if (!m_region || !canUseRegionGeometry()) {
       return;
     }
-    const auto restore = m_hasRegionRestoreBox ? std::optional{m_regionRestoreBox} : std::nullopt;
+    const auto restore = m_regionRestoreBox;
     clearRegionState();
     dropMaximizedForResize();
     if (!restore) {

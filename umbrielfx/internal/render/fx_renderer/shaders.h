@@ -154,6 +154,9 @@ struct tex_shader {
   GLint source_lut_dim;
   GLint pos_attrib;
 
+  GLint has_region_mask;
+  GLint region_mask;
+  GLint region_mask_matrix;
   GLint discard_transparent;
   GLint sample_bounds;
 
@@ -241,6 +244,9 @@ struct blur2_composite_shader {
   struct blur2_with_effects_shader blur;
   GLint alpha;
   GLint clamp_level;
+  GLint has_region_mask;
+  GLint region_mask;
+  GLint region_mask_matrix;
 
   struct {
     GLint size;
@@ -256,5 +262,12 @@ struct blur2_composite_shader {
 };
 
 bool link_blur2_composite_program(struct blur2_composite_shader* shader, bool effects, bool corners);
+struct shell_composite_shader {
+  struct blur2_composite_shader composite;
+  GLint local, extent, bar, radii, card, style, shadow, shadow_color, corner_shape, tint, outline;
+  GLint shell_mask, mask_box;
+};
+
+bool link_shell_composite_program(struct shell_composite_shader* shader, bool blur);
 
 #endif
