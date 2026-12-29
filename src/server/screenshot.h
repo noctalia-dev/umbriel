@@ -21,6 +21,8 @@ namespace umbriel {
     Screenshots();
     ~Screenshots();
     void initialize(Server& server);
+    // Run a screenshot action. A shell that handles them receives the capture unless the action pipes it.
+    bool take(Server& server, const Keybind& bind, std::string* error);
     bool capture(
         Server& server, const Keybind& bind, std::string* error, const ScreenshotProtocol::Request* request = nullptr
     );

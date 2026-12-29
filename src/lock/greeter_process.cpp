@@ -7,9 +7,11 @@
 #include <algorithm>
 #include <array>
 #include <cstdlib>
+#include <cstring>
 #include <fcntl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/un.h>
 #include <unistd.h>
 #include <utility>
 
@@ -17,6 +19,7 @@ namespace umbriel {
 
   namespace {
     constexpr Logger kLog("lock");
+    constexpr auto kLoginSocket = "POLLEN_LOGIN_SOCKET";
     constexpr int kBindDeadlineMs = 1000;
     constexpr std::array kRetryDelaysMs{250, 1000, 4000};
 
@@ -44,12 +47,17 @@ namespace umbriel {
       if (login) {
         unsetenv("WAYLAND_DISPLAY");
       } else {
-        unsetenv("GREETD_SOCK");
+        unsetenv(kLoginSocket);
       }
       execl(executable, executable, login ? "--login" : "--lock", nullptr);
       _exit(1);
     }
   } // namespace
+
+  bool GreeterProcess::hasLoginSocket() {
+    const char* path = std::getenv(kLoginSocket);
+    return path != nullptr && path[0] == '/' && std::strlen(path) < sizeof(sockaddr_un::sun_path);
+  }
 
   GreeterProcess::~GreeterProcess() { stop(); }
 
@@ -158,7 +166,7 @@ namespace umbriel {
   void GreeterProcess::scheduleRecovery() {
     // The client destroy signal precedes destruction of its lock resources. Never launch inline.
     int delay = 1;
-    if (m_activated && !login()) {
+    if (retryUntilUnlock()) {
       delay = kRetryDelaysMs[m_retries];
       m_retries = std::min(m_retries + 1, kRetryDelaysMs.size() - 1);
     }
@@ -179,15 +187,17 @@ namespace umbriel {
       }
       return;
     }
-    if (!login() && (m_activated || m_retries == 0)) {
-      if (!m_activated) {
-        ++m_retries;
-      }
-      if (launch()) {
-        return;
-      }
-      if (m_activated) {
+    // Login keeps its private host even before the first prompt locks (session/session_lock).
+    if (retryUntilUnlock()) {
+      if (!launch()) {
         scheduleRecovery();
+      }
+      return;
+    }
+    // A pending desktop lock gets one retry before reporting failure.
+    if (m_retries == 0) {
+      ++m_retries;
+      if (launch()) {
         return;
       }
     }

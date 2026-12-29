@@ -42,6 +42,7 @@ namespace umbriel {
     static void onSetOverrideRedirect(wl_listener* listener, void* data);
     static void onSetWindowType(wl_listener* listener, void* data);
     static void onSetSizeHints(wl_listener* listener, void* data);
+    static void onFocusIn(wl_listener* listener, void* data);
     // Before associate there is no wrapper to decide, so the client's geometry request is granted.
     static void onRequestConfigure(wl_listener* listener, void* data);
     void handleAssociate();
@@ -72,6 +73,7 @@ namespace umbriel {
     wl_listener m_setWindowType{};
     wl_listener m_setSizeHints{};
     wl_listener m_requestConfigure{};
+    wl_listener m_focusIn{};
   };
 
 } // namespace umbriel

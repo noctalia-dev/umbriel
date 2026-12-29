@@ -32,6 +32,14 @@ assert os.environ["XDG_SESSION_DESKTOP"] == (desktop or "umbriel")
 assert os.environ["XDG_SESSION_TYPE"] == "wayland"
 assert "UMBRIEL_DESKTOP_ID" not in os.environ
 assert "UMBRIEL_DESKTOP_CONFIG" not in os.environ
+if name == "dbus-update-activation-environment" and "WAYLAND_DISPLAY=" in args:
+    expected = {"WAYLAND_DISPLAY=", "DISPLAY=", "UMBRIEL_SOCKET=", "XDG_CURRENT_DESKTOP=",
+                "XDG_SESSION_DESKTOP=", "XDG_SESSION_TYPE=", "XCURSOR_THEME=", "XCURSOR_SIZE="}
+    if desktop:
+        expected.add("UMBRIEL_READINESS_TEST=")
+    assert sorted(args) == sorted(expected), args
+    record("dbus-cleared")
+    sys.exit(0)
 if name == "dbus-update-activation-environment" or "import-environment" in args:
     assert {"XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP", "XDG_SESSION_TYPE"}.issubset(args)
 if name == "systemctl":
@@ -198,8 +206,11 @@ def check(binary, abstract=False, fail_import=False, managed=True, desktop=""):
                         except subprocess.TimeoutExpired:
                             os.killpg(process.pid, signal.SIGKILL)
                             process.wait(timeout=5)
-                        if not fail_import:
-                            assert process.returncode == 0, "private compositor did not shut down cleanly"
+                if fail_import:
+                    assert "dbus-cleared" not in events(root)
+                else:
+                    assert process.returncode == 0, "private compositor did not shut down cleanly"
+                    assert events(root)[-1:] == ["dbus-cleared"], events(root)
 
 
 if __name__ == "__main__":

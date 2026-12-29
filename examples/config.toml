@@ -47,6 +47,16 @@ files = []
 # focus_on_activate = true
 
 # ==============================================================================
+# Environment
+# Restart Umbriel to apply these settings to commands it launches.
+# Sessions started with start-umbriel-desktop also pass them to applications
+# activated through D-Bus. Standalone Umbriel only publishes graphical variables.
+# https://docs.noctalia.dev/umbriel/configuration/#environment
+#
+# [environment]
+# SDL_VIDEODRIVER = "wayland"
+
+# ==============================================================================
 # Lid events
 # Remove the laptop panel from the desktop while the lid is closed, then
 # restore it when the lid opens. Replace eDP-1 with the name from
@@ -87,6 +97,8 @@ files = []
 # Outputs
 # Outputs are machine-specific. Run `umbriel outputs` to find names and modes.
 # With `--overrides`, a settings client can preview display changes for 15 seconds before saving.
+# These settings apply to the desktop. For the login screen, pollen-login can provide
+# a separate layout through UMBRIEL_GREETER_OUTPUTS. See the security guide.
 # https://docs.noctalia.dev/umbriel/outputs/
 #
 # [output.DP-1]
@@ -275,13 +287,15 @@ numlock_toggle = true
 # "Mod+Space" = "unbind"
 
 # Applications and session
-# Print works during Alt+Tab and Mod+drag. Explicit Alt+Print and Mod+Print bindings take priority.
+# Print works during Alt+Tab and Mod+drag. An explicit Alt+Print or Mod+Print binding would replace it there.
 # To capture the lock screen, set allow_when_locked = true on a screenshot-output or screenshot-all binding.
-# "Print" = "screenshot-output"
-# "Mod+Print" = "screenshot-region"
-# "Shift+Print" = "screenshot-all"
-# "Ctrl+Print" = "screenshot-window"
-# "Alt+Print" = "screenshot-output DP-1"
+"Print" = { action = "screenshot-region", repeat = false }
+"Shift+Print" = { action = "screenshot-all", repeat = false }
+"Ctrl+Print" = { action = "screenshot-window", repeat = false }
+# Capture the focused display, or name one: "screenshot-output DP-1"
+# "Ctrl+Shift+Print" = { action = "screenshot-output", repeat = false }
+# Override a setting for one binding: https://docs.noctalia.dev/umbriel/actions/#screenshots
+# "Ctrl+Alt+Print" = { action = "screenshot-output --pick --no-save-to-file", repeat = false }
 
 "Mod+Return" = { action = "spawn kitty", repeat = false }
 "Mod" = "spawn noctalia msg panel-toggle launcher"
@@ -663,7 +677,9 @@ blur_optimized = false
 # [overview.spread]
 # all_workspaces = true
 # all_outputs = true
+# show_app_icon = false # Show the application icon above the title when available.
 # workspace_strip = true # Live workspace miniatures: click to switch, drop a card to move it.
+# strip_size = 1.0 # Scale on the built-in miniature size (0.25-4.0).
 #
 # [overview.switcher]
 # style = "carousel" # carousel, grid, compact or icons

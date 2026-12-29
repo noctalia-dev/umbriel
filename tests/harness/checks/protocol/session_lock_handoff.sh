@@ -103,6 +103,15 @@ assert_pixel "$UMBRIEL_RUNTIME_DIR/locked.png" 16 32 48 "native output missed th
 capture_native "$UMBRIEL_RUNTIME_DIR/locked-all.png" screenshot-all
 assert_pixel "$UMBRIEL_RUNTIME_DIR/locked-all.png" 16 32 48 "native desktop missed the lock surface"
 
+handler_log="$UMBRIEL_RUNTIME_DIR/handler.log"
+"$UMBRIEL_SCREENSHOT_CLIENT" handler > "$handler_log" 2>&1 &
+handler_pid=$!
+wait_for_line "$handler_log" handling
+"$UMBRIEL" msg screenshot-output > /dev/null
+wait_for_line "$handler_log" 'started 1 0 1'
+kill "$handler_pid"
+wait "$handler_pid" 2> /dev/null || true
+
 echo unlock >&"$first_fd"
 wait_for_line "$first_log" unlocked
 wait "$first_pid"

@@ -861,7 +861,8 @@ namespace umbriel::shellMaterial {
             part.anchor->hide();
           }
           clip.include(part.material);
-          const auto& b = part.body;
+          // A flare only touches its bar at the aligned, fixed-point edge.
+          const auto b = align(part.body).onOutlineGrid();
           for (const auto& bend : outline.bends()) {
             if (!part.material.frame
                 && (b.left > bend.right || b.right < bend.left || b.top > bend.bottom || b.bottom < bend.top)) {

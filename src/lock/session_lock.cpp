@@ -473,6 +473,11 @@ namespace umbriel {
 
   bool SessionLock::outputActive(const Output& output) const {
     const wlr_output* wlrOutput = output.wlr();
+    // The login compositor has no session to hide, so a display that cannot show frames must not block sign-in.
+    // A user's lock keeps waiting: that display may still show the desktop.
+    if (m_server->loginSession() && output.framesStalled()) {
+      return false;
+    }
     return output.desktopEnabled()
         && !output.dpmsOff()
         && wlrOutput != nullptr

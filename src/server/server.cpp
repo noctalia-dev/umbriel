@@ -5,6 +5,7 @@
 #include "config/config_watcher.h"
 #include "config/resolve.h"
 #include "core/application_scope.h"
+#include "core/color.h"
 #include "core/fdlimit.h"
 #include "core/log.h"
 #include "core/process.h"
@@ -23,7 +24,6 @@
 #include "lock/session_lock.h"
 #include "output/output.h"
 #include "overview/overview.h"
-#include "scene/color.h"
 #include "scene/effect_registry.h"
 #include "scene/hint_rect.h"
 #include "scene/update_batch.h"
@@ -64,6 +64,7 @@ extern "C" {
 #include <algorithm>
 #include <array>
 #include <cerrno>
+#include <chrono>
 #include <cmath>
 #include <csignal>
 #include <cstdlib>
@@ -180,7 +181,7 @@ namespace umbriel {
       // it is bound, so each client's decisions must remain stable for its
       // entire connection.
       ClientGlobalPolicy* policy = clientGlobalPolicy(client);
-      if (interfaceName == "umbriel_screen_capture_manager_v1") {
+      if (interfaceName == "umbriel_screen_capture_manager_v1" || interfaceName == "umbriel_screenshot_handler_v1") {
         if (!policy->advertiseScreenshots.has_value()) {
           policy->advertiseScreenshots = ScreenshotProtocol::visible(*server, client);
         }
@@ -235,23 +236,80 @@ namespace umbriel {
       }
     }
 
-    std::string sessionEnvironmentCommand(bool managedReadiness, const std::string& dinitControl) {
-      std::string configuredAssignments;
+    const std::string kSessionVariables =
+        "WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE "
+        "XCURSOR_THEME XCURSOR_SIZE UMBRIEL_SOCKET";
+
+    std::string activationCommand(const std::string& arguments) {
+      // Autolaunch over X11 would block on Xwayland while the event loop is stopped.
+      return "if [ -z \"${DBUS_SESSION_BUS_ADDRESS:-}\" ] && [ -S \"${XDG_RUNTIME_DIR:-}/bus\" ]; then "
+             "export DBUS_SESSION_BUS_ADDRESS=\"unix:path=$XDG_RUNTIME_DIR/bus\"; fi; "
+             "if [ -n \"${DBUS_SESSION_BUS_ADDRESS:-}\" ] "
+             "&& command -v dbus-update-activation-environment >/dev/null 2>&1; then "
+             "dbus-update-activation-environment"
+          + arguments
+          + " || { echo 'umbriel: failed to update the D-Bus activation environment' >&2; exit 1; }; fi; ";
+    }
+
+    bool activationSetting(std::string_view name) {
+      // The login session owns the bus and service manager connections.
+      return !std::ranges::contains(kSystemdControlEnvironmentVariables, name)
+          && name != "DBUS_SYSTEM_BUS_ADDRESS"
+          && name != "DINIT_SOCKET_PATH";
+    }
+
+    std::string graphicalActivationArguments(bool desktop, bool clear) {
+      std::string arguments;
+      std::istringstream names(kSessionVariables);
+      for (std::string name; names >> name;) {
+        // Explicit cursor settings take precedence. Send each name only once, including at logout.
+        if (desktop && std::ranges::contains(config().environment.variables | std::views::keys, name)) {
+          continue;
+        }
+        arguments += ' ' + name;
+        if (clear) {
+          arguments += '=';
+        }
+      }
+      return arguments;
+    }
+
+    std::function<bool()> activationCleanup(bool desktop) {
+      std::string arguments = graphicalActivationArguments(desktop, true);
+      // Keep the original importer environment across configuration reloads. The
+      // activation API can only replace values, so clear previously absent ones.
+      std::vector<EnvironmentEntry> original;
       for (const auto& [name, value] : config().environment.variables) {
-        configuredAssignments += ' ';
-        configuredAssignments += shellQuote(std::format("{}={}", name, value));
+        const char* previous = std::getenv(name.c_str());
+        original.emplace_back(name, previous ? std::optional<std::string>(previous) : std::nullopt);
+        if (desktop && activationSetting(name)) {
+          arguments += " " + name + (previous ? "" : "=");
+        }
+      }
+      return [command = activationCommand(arguments), original = std::move(original)] {
+        return runShellCommand(command, original);
+      };
+    }
+
+    std::string sessionEnvironmentCommand(bool managedReadiness, const std::string& dinitControl, bool desktop) {
+      std::string configuredAssignments;
+      std::string activation = graphicalActivationArguments(desktop, false);
+      for (const auto& [name, value] : config().environment.variables) {
+        const auto assignment = ' ' + shellQuote(std::format("{}={}", name, value));
+        configuredAssignments += assignment;
+        if (desktop && activationSetting(name)) {
+          activation += assignment;
+        }
       }
 
       const std::string publishConfigured =
           configuredAssignments.empty() ? "" : " && systemctl --user set-environment" + configuredAssignments;
-      const std::string variables = "WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE "
-                                    "XCURSOR_THEME XCURSOR_SIZE UMBRIEL_SOCKET";
       // A direct launch cannot start packaged systemd services when they were omitted at build time.
       const bool publishSystemd = UMBRIEL_SYSTEMD_SESSION_SERVICES != 0 || managedReadiness;
-      std::string command = "variables='" + variables + "'; ";
+      std::string command = "variables='" + kSessionVariables + "'; ";
       if (!dinitControl.empty()) {
         std::string assignments;
-        std::istringstream names(variables);
+        std::istringstream names(kSessionVariables);
         for (std::string name; names >> name;) {
           if (const char* value = std::getenv(name.c_str()); value != nullptr) {
             assignments += ' ' + shellQuote(name + '=' + value);
@@ -272,16 +330,7 @@ namespace umbriel {
         command += "; then systemd_ready=true; else "
                    "echo 'umbriel: failed to publish the session environment' >&2; exit 1; fi; fi; ";
       }
-      command +=
-          // The compositor waits on this script with its event loop stopped. Without a bus address, libdbus
-          // autolaunches over X11, and DISPLAY names an Xwayland that only that loop can start. Use the
-          // user bus socket when the address is unset, and skip the update when there is no bus at all.
-          "if [ -z \"${DBUS_SESSION_BUS_ADDRESS:-}\" ] && [ -S \"${XDG_RUNTIME_DIR:-}/bus\" ]; then "
-          "export DBUS_SESSION_BUS_ADDRESS=\"unix:path=$XDG_RUNTIME_DIR/bus\"; fi; "
-          "if [ -n \"${DBUS_SESSION_BUS_ADDRESS:-}\" ] "
-          "&& command -v dbus-update-activation-environment >/dev/null 2>&1; then "
-          "dbus-update-activation-environment $variables || { "
-          "echo 'umbriel: failed to update the D-Bus activation environment' >&2; exit 1; }; fi; ";
+      command += activationCommand(activation);
       if (!dinitControl.empty() || !publishSystemd) {
         return command;
       }
@@ -314,7 +363,7 @@ namespace umbriel {
         m_keyboards->notifyClearFocus();
         m_seat->notifyPointerModifiers(true);
       } else if (!sessionLocked()) {
-        refocus();
+        m_focus.refocus();
         if (m_eisInput != nullptr) {
           if (wlr_keyboard* keyboard = wlr_seat_get_keyboard(m_seat->wlr()); keyboard != nullptr) {
             m_eisInput->updateModifiers(keyboard->modifiers);
@@ -761,6 +810,9 @@ namespace umbriel {
   }
 
   Server::~Server() {
+    if (m_clearActivationEnvironment && !m_clearActivationEnvironment()) {
+      kLog.warn("failed to clear the D-Bus display environment");
+    }
     m_greeter.stop();
     m_screenshots.cancel();
     m_stopping = true;
@@ -774,6 +826,9 @@ namespace umbriel {
     m_outputRegionCaptureProtocol.reset();
     if (m_sessionActive.link.next != nullptr) {
       wl_list_remove(&m_sessionActive.link);
+    }
+    if (m_greeterLayoutIdle != nullptr) {
+      wl_event_source_remove(m_greeterLayoutIdle);
     }
     if (m_cursor != nullptr) {
       m_cursor->finishToplevelDrag(false);
@@ -978,6 +1033,9 @@ namespace umbriel {
   }
 
   bool Server::startGreeter(const char* executable) {
+    m_loginSession = true;
+    m_greeterLayout = readGreeterLayout(std::getenv("UMBRIEL_GREETER_OUTPUTS"));
+    unsetenv("UMBRIEL_GREETER_OUTPUTS");
     wl_display_set_global_filter(
         m_display,
         [](const wl_client*, const wl_global* global, void*) {
@@ -996,12 +1054,25 @@ namespace umbriel {
   }
 
   bool Server::startBackend() {
+    if (!m_nested && m_session != nullptr && m_backendManager->native()) {
+      m_handoff.connectManager();
+    }
     m_keyboards->refreshSystemKeymap();
     if (!wlr_backend_start(m_backend)) {
       wlr_log(WLR_ERROR, "failed to start backend");
       return false;
     }
     m_backendManager->markStarted();
+    if (m_greeterLayout) {
+      finishGreeterLayout();
+    }
+    if (m_handoff.connected() && (!m_session->active || std::ranges::none_of(m_outputs, [](const auto& output) {
+          return output->wlr() && output->wlr()->enabled;
+        }))) {
+      kLog.error("no active output for login handoff");
+      return false;
+    }
+    m_handoff.ready();
     if (m_session != nullptr) {
       m_sessionActive.notify = onSessionActive;
       wl_signal_add(&m_session->events.active, &m_sessionActive);
@@ -1048,6 +1119,12 @@ namespace umbriel {
       }
       m_dinitControlCommand = shellQuote(executable) + " --user --socket-path " + shellQuote(controlSocket);
       m_sessionShutdownAvailable = true;
+    }
+    // Capture login values before startup replaces the cursor and consumes NOTIFY_SOCKET.
+    // Standalone dinit sessions leave the graphical cleanup to the launcher.
+    std::function<bool()> clearActivation;
+    if (!m_nested && (m_dinitControlCommand.empty() || !desktopId.empty())) {
+      clearActivation = activationCleanup(!desktopId.empty());
     }
     const char* socket = wl_display_add_socket_auto(m_display);
     if (socket == nullptr) {
@@ -1111,9 +1188,6 @@ namespace umbriel {
     // (see kBackgroundFrameIntervalMs and Server::onBackgroundFrameTimer).
     m_backgroundFrameTimer =
         wl_event_loop_add_timer(wl_display_get_event_loop(m_display), onBackgroundFrameTimer, this);
-    if (m_backgroundFrameTimer != nullptr) {
-      wl_event_source_timer_update(m_backgroundFrameTimer, kBackgroundFrameIntervalMs);
-    }
     // Armed only while a hidden window has a background_render rule.
     m_backgroundRenderTimer =
         wl_event_loop_add_timer(wl_display_get_event_loop(m_display), onBackgroundRenderTimer, this);
@@ -1184,12 +1258,15 @@ namespace umbriel {
     // the inherited PATH and bus addresses. Readiness and autostart must not
     // release session services until these imports have completed.
     if (!m_nested) {
-      const std::string command = sessionEnvironmentCommand(!notifySocket.empty(), m_dinitControlCommand);
+      const std::string command =
+          sessionEnvironmentCommand(!notifySocket.empty(), m_dinitControlCommand, !desktopId.empty());
       if (!runShellCommand(command)) {
         kLog.error("session environment synchronization failed: {}", std::strerror(errno));
         if (!notifySocket.empty() || !m_dinitControlCommand.empty()) {
           return false;
         }
+      } else {
+        m_clearActivationEnvironment = std::move(clearActivation);
       }
     }
     if (!m_nested && m_session != nullptr && m_backendManager->native()) {
@@ -1284,7 +1361,41 @@ namespace umbriel {
     return 0;
   }
 
-  void Server::run() { wl_display_run(m_display); }
+  void Server::run() {
+    wl_display_run(m_display);
+    // Only a controlled stop can still use the backend. A revoked seat must never hold up logout.
+    if (!m_stopping) {
+      return;
+    }
+    if (m_handoff.connected()) {
+      // Ignore client input while dispatching device releases on the outgoing seat.
+      m_sessionLocked = true;
+      m_focus.clearNormalFocus();
+      if (!m_sessionExitRequested) {
+        m_handoff.prepareExit();
+      }
+    }
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(250);
+    while (m_session == nullptr || (m_backendManager->session() != nullptr && m_session->active)) {
+      bool complete = true;
+      for (const auto& output : m_outputs) {
+        if (!output->advanceHandoff()) {
+          complete = false;
+        }
+      }
+      const auto remaining =
+          std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now());
+      if (complete
+          || remaining.count() <= 0
+          || wl_event_loop_dispatch(wl_display_get_event_loop(m_display), static_cast<int>(remaining.count())) < 0) {
+        for (const auto& output : m_outputs) {
+          output->finishHandoff();
+        }
+        m_handoff.retire(wl_display_get_event_loop(m_display));
+        break;
+      }
+    }
+  }
 
   void Server::stop() {
     m_stopping = true;
@@ -1305,6 +1416,15 @@ namespace umbriel {
     if (!m_sessionShutdownAvailable) {
       stop();
       return;
+    }
+    // Managed shutdown can unmap the desktop before the compositor receives SIGTERM.
+    if (m_handoff.connected()) {
+      m_sessionLocked = true;
+      m_focus.clearNormalFocus();
+      m_handoff.prepareExit();
+      for (const auto& output : m_outputs) {
+        (void)output->advanceHandoff();
+      }
     }
     m_sessionExitRequested = true;
     int resultPipe[2]{-1, -1};
@@ -1541,7 +1661,7 @@ namespace umbriel {
   Server::CloseSnapshot::CloseSnapshot(
       Server& server, CloseSnapshotId id, Output* output, wlr_scene_tree* tree, wlr_scene_tree* content,
       std::vector<BorderSnapshot> borders, const wlr_box& box, int durationMs, const AnimationCurve& curve,
-      std::string_view style, double scale, AnimationEvent event, ShadowSnapshot shadow, const ChromeFrame& frame,
+      WindowAnimationStyle style, double scale, AnimationEvent event, ShadowSnapshot shadow, const ChromeFrame& frame,
       bool held
   )
       : m_server(&server), m_id(id), m_tree(tree), m_content(content != nullptr ? content : tree), m_output(output),
@@ -1649,12 +1769,12 @@ namespace umbriel {
     m_alpha.retarget(0.0, durationMs, curve);
 
     if (effectRegistry().animationEffect(event) == nullptr) {
-      if (style == "slide") {
+      if (style == WindowAnimationStyle::Slide) {
         m_slide.snap(0.0);
         m_slide.retarget(80.0, durationMs, curve);
-      } else if (style == "zoom") {
+      } else if (style == WindowAnimationStyle::Zoom) {
         m_shrinkTo = 0.5;
-      } else if (style == "popin") {
+      } else if (style == WindowAnimationStyle::Popin) {
         m_shrinkTo = std::clamp(scale, 0.1, 1.0);
       }
     }
@@ -2171,7 +2291,7 @@ namespace umbriel {
   ) {
     int durationMs = 0;
     AnimationCurve curve{.easing = Easing::Snappy};
-    std::string style = "fade";
+    WindowAnimationStyle style = WindowAnimationStyle::Fade;
     double scale = 0.8;
     if (overrides) {
       durationMs = overrides->held ? 1 : overrides->durationMs;

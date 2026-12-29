@@ -132,24 +132,27 @@ namespace umbriel {
       // strand the float at output size with no way back.
       const auto [restoreWidth, restoreHeight] = floatingSize();
       clearFloatingSizeRequest();
-      m_maximizeRestoreBox = {
-          .x = layoutTargetX(),
-          .y = layoutTargetY(),
-          .width = restoreWidth,
-          .height = restoreHeight,
-      };
-      m_hasMaximizeRestoreBox = restoreWidth > 0 && restoreHeight > 0;
+      m_maximizeRestoreBox.reset();
+      if (restoreWidth > 0 && restoreHeight > 0) {
+        m_maximizeRestoreBox = {
+            .x = layoutTargetX(),
+            .y = layoutTargetY(),
+            .width = restoreWidth,
+            .height = restoreHeight,
+        };
+      }
 
       placeFloatingMaximized(floatingMaximizedBox(floatingUsableArea()), animateFloating);
-    } else if (!maximized && wasMaximized && m_hasMaximizeRestoreBox) {
-      requestFloatingSize(m_maximizeRestoreBox.width, m_maximizeRestoreBox.height);
+    } else if (!maximized && wasMaximized && m_maximizeRestoreBox) {
+      const wlr_box restore = *m_maximizeRestoreBox;
+      requestFloatingSize(restore.width, restore.height);
       if (animateFloating) {
-        beginResizeAnimation(m_maximizeRestoreBox.width, m_maximizeRestoreBox.height);
-        animateTo(m_maximizeRestoreBox.x, m_maximizeRestoreBox.y);
+        beginResizeAnimation(restore.width, restore.height);
+        animateTo(restore.x, restore.y);
       } else {
-        setPosition(m_maximizeRestoreBox.x, m_maximizeRestoreBox.y);
+        setPosition(restore.x, restore.y);
       }
-      m_hasMaximizeRestoreBox = false;
+      m_maximizeRestoreBox.reset();
     } else if (maximized) {
       // Maximize and maximize-to-edges fill different boxes, so a float switching between them is refit.
       placeFloatingMaximized(floatingMaximizedBox(floatingUsableArea()), false);
@@ -186,10 +189,10 @@ namespace umbriel {
       return true;
     }
     setMaximized(true, true);
-    if (restoreOrigin && m_hasMaximizeRestoreBox) {
+    if (restoreOrigin && m_maximizeRestoreBox) {
       // The normal box is the one the window had before the drag, not where the pointer released it.
-      m_maximizeRestoreBox.x = restoreOrigin->x;
-      m_maximizeRestoreBox.y = restoreOrigin->y;
+      m_maximizeRestoreBox->x = restoreOrigin->x;
+      m_maximizeRestoreBox->y = restoreOrigin->y;
     }
     return true;
   }
@@ -345,7 +348,7 @@ namespace umbriel {
       // Nothing else on the workspace took the keyboard, so clear it rather than leave it on a hidden window.
       keyboardView = View::fromSurface(m_server->seat()->wlr()->keyboard_state.focused_surface);
       if (keyboardView != nullptr && keyboardView->placementRoot() == this) {
-        m_server->refocus(workspace->group() != nullptr ? workspace->group()->output() : nullptr);
+        m_server->focus().refocus(workspace->group() != nullptr ? workspace->group()->output() : nullptr);
       }
     }
     m_server->cursor()->refocusAfterSceneChange();
@@ -477,7 +480,7 @@ namespace umbriel {
     m_floatingMaximized = false;
     m_remaximizeOnTile = false;
     m_restoreMaximizedToEdges = false;
-    m_hasMaximizeRestoreBox = false;
+    m_maximizeRestoreBox.reset();
     setMaximizedState(false);
     if (wasEdges) {
       showDecorations(!scheduledFullscreen());
@@ -538,7 +541,7 @@ namespace umbriel {
         moveToWorkspace(destination);
         movedOutput = m_workspace == destination;
         if (movedOutput && activated) {
-          m_server->focusView(this, FocusReason::Directional);
+          m_server->focus().focusView(this, FocusReason::Directional);
         }
       }
     }
@@ -569,7 +572,7 @@ namespace umbriel {
     refreshCaptureProtection();
     if (m_xsurface != nullptr) {
       updateUtilityOffset();
-      m_server->xwaylandHintsChanged(this);
+      m_server->focus().xwaylandHintsChanged(this);
     }
     if (m_mapped) {
       reconcileAttachment();
@@ -649,8 +652,7 @@ namespace umbriel {
     const bool wasTiled = m_tiled;
     const bool keepMaximized = scheduledMaximized() && !scheduledFullscreen() && !currentFullscreen();
     const bool keepMaximizedToEdges = keepMaximized && m_maximizedToEdges;
-    const std::optional<wlr_box> floatingRestore =
-        keepMaximized && !wasTiled && m_hasMaximizeRestoreBox ? std::optional{m_maximizeRestoreBox} : std::nullopt;
+    const std::optional<wlr_box> floatingRestore = keepMaximized && !wasTiled ? m_maximizeRestoreBox : std::nullopt;
     if (floatingRestore
         && !m_savedScrollingExtent
         && !m_savedScrollingExtentPx
@@ -691,7 +693,7 @@ namespace umbriel {
           m_floating.rememberSize(floatingRestore->width, floatingRestore->height);
           m_floating.rememberPositionFraction({.x = floatingRestore->x, .y = floatingRestore->y}, floatingUsableArea());
         }
-        m_hasMaximizeRestoreBox = false;
+        m_maximizeRestoreBox.reset();
       } else {
         // The client can still be committing its maximized tile. Record the floating target explicitly so maximize
         // captures the restore size before the client acknowledges the ordinary-size configure.
@@ -755,7 +757,7 @@ namespace umbriel {
         }
       }
       if (focus) {
-        m_server->focusView(this);
+        m_server->focus().focusView(this);
       }
       refreshStateRuleEffects();
       // A float pins without touching the layout, so the occupancy questions need a pass of their own.
@@ -791,15 +793,14 @@ namespace umbriel {
   void View::floatForStackingLayout() {
     if (m_tiled) {
       const bool fullscreen = scheduledFullscreen() || currentFullscreen();
-      const auto restore = m_hasFullscreenRestoreBox ? std::optional{m_fullscreenRestoreBox} : std::nullopt;
+      const auto restore = m_fullscreenRestoreBox;
       toggleFloating(false);
       if (fullscreen) {
         setFullscreen(true);
         // The internal tiled fullscreen exit discards this box. The layout transition must preserve the floating
         // episode that started before fullscreen, rather than capture the fullscreen client buffer on re-entry.
         if (restore) {
-          m_fullscreenRestoreBox = *restore;
-          m_hasFullscreenRestoreBox = true;
+          m_fullscreenRestoreBox = restore;
         }
       }
     }
@@ -970,7 +971,7 @@ namespace umbriel {
       // Keep the focus ring when floating a tiled window.
       showDecorations(true);
       if (focus) {
-        m_server->focusView(this);
+        m_server->focus().focusView(this);
       }
       updateForeignState();
       if (Overview* overview = m_server->overview(); overview != nullptr && overview->active()) {
@@ -1014,7 +1015,7 @@ namespace umbriel {
     applyCornerRadius();
     updateShadow();
     if (focus) {
-      m_server->focusView(this);
+      m_server->focus().focusView(this);
     }
     // setFullscreen(true) is not re-run on this path, so its scroll snap does not happen; without it the strip can rest
     // showing the neighbor column beside a viewport-wide fullscreen column.
@@ -1065,15 +1066,17 @@ namespace umbriel {
     if (fullscreen && !m_tiled && !scheduledFullscreen() && !currentFullscreen()) {
       // A requested resize or move may still be awaiting its client buffer or animation. Restore its target geometry.
       const auto [width, height] = floatingSize();
-      m_fullscreenRestoreBox = {
-          .x = layoutTargetX(),
-          .y = layoutTargetY(),
-          .width = width,
-          .height = height,
-      };
-      m_hasFullscreenRestoreBox = width > 0 && height > 0;
+      m_fullscreenRestoreBox.reset();
+      if (width > 0 && height > 0) {
+        m_fullscreenRestoreBox = {
+            .x = layoutTargetX(),
+            .y = layoutTargetY(),
+            .width = width,
+            .height = height,
+        };
+      }
     }
-    const bool restoreFloating = !fullscreen && !m_tiled && m_hasFullscreenRestoreBox;
+    const std::optional<wlr_box> floatingRestore = !fullscreen && !m_tiled ? m_fullscreenRestoreBox : std::nullopt;
     // Any leave-fullscreen invalidates a pending float-toggle restore: the
     // float path re-sets the flag right after its own setFullscreen(false).
     if (!fullscreen) {
@@ -1129,12 +1132,12 @@ namespace umbriel {
       } else {
         raiseToTop();
       }
-      if (restoreFloating) {
-        requestFloatingSize(m_fullscreenRestoreBox.width, m_fullscreenRestoreBox.height);
-        beginResizeAnimation(m_fullscreenRestoreBox.width, m_fullscreenRestoreBox.height, true);
-        animateTo(m_fullscreenRestoreBox.x, m_fullscreenRestoreBox.y);
+      if (floatingRestore) {
+        requestFloatingSize(floatingRestore->width, floatingRestore->height);
+        beginResizeAnimation(floatingRestore->width, floatingRestore->height, true);
+        animateTo(floatingRestore->x, floatingRestore->y);
       } else if (m_tiled) {
-        m_hasFullscreenRestoreBox = false;
+        m_fullscreenRestoreBox.reset();
       }
     }
     m_decoration.setBordersEnabled(!fullscreen);
@@ -1161,7 +1164,7 @@ namespace umbriel {
           // A compound transition, such as floating or maximize-to-edges, sets its final geometry after this returns.
           m_workspace->markArrange(true);
         }
-      } else if (!restoreFloating) {
+      } else if (!floatingRestore) {
         placeInUsableArea();
       }
     }
@@ -1183,7 +1186,7 @@ namespace umbriel {
     if (fullscreen && m_mapped && m_onActiveWorkspace) {
       LayerSurface* layer = LayerSurface::fromSurface(m_server->seat()->wlr()->keyboard_state.focused_surface);
       if (layer != nullptr && layer->output() == currentOutput() && !layer->acceptsKeyboard()) {
-        m_server->focusView(this);
+        m_server->focus().focusView(this);
       }
     }
     if (refreshHoverFocus) {

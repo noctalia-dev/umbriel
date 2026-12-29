@@ -2,15 +2,15 @@
 
 #include "config/config.h"
 #include "config/store.h"
-#include "scene/color.h"
+#include "core/color.h"
 #include "scene/effect_registry.h"
 
 extern "C" {
 #include <umbrielfx/render/effect.h>
 }
+#include "scene/border_ring.h"
 #include "scene/tab_label_cache.h"
 #include "scene/title_bar_icon.h"
-#include "view/border_ring.h"
 #include "wlr.h"
 
 #include <algorithm>
