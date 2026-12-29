@@ -31,7 +31,6 @@
 #include <string>
 #include <string_view>
 #include <sys/types.h>
-#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -196,8 +195,8 @@ namespace umbriel {
     wlr_session* session() const { return m_session; }
     wlr_renderer* renderer() const { return m_renderer; }
     wlr_allocator* allocator() const { return m_allocator; }
-    // Allocator for outputs of a secondary GPU the renderer reaches only through readback;
-    // it fails readback allocations when that GPU has no DMA-BUF allocator. One per backend, freed with it.
+    // Allocator for every output of a secondary GPU's backend, freed with that backend.
+    // See createDisplayGpuAllocator for how it routes allocations.
     wlr_allocator* displayGpuAllocator(wlr_backend* outputBackend);
     wlr_scene* scene() const { return m_scene; }
     ContentType surfaceContentType(wlr_surface* surface) const;
