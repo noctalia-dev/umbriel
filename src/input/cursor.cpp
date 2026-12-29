@@ -1510,12 +1510,17 @@ namespace umbriel {
     wlr_seat_pointer_notify_frame(m_server->seat()->wlr());
   }
 
-  void Cursor::processMotion(uint32_t timeMsec, double oldX, double oldY, bool allowFocusChange) {
+  void Cursor::processMotion(uint32_t timeMsec, double oldX, double oldY, bool allowFocusChange, bool allowHotCorner) {
     if (m_server->screenshots().selecting()) {
       setCompositorCursor(m_server->screenshots().motion());
       return;
     }
-    updateHotCorner();
+    if (allowHotCorner) {
+      updateHotCorner();
+    } else if (size_t corner = 0; hotCornerAction(&corner) == nullptr || corner != m_hotCornerIndex) {
+      // Staying in the same corner keeps its state, so an action that already ran does not run again.
+      cancelHotCorner();
+    }
     forwardEffectPointer();
     if (const wlr_drag* drag = m_server->seat()->wlr()->drag; drag != nullptr && drag->dropped) {
       return;

@@ -10,6 +10,8 @@
 // c confines to the left half; o does the same with a oneshot lifetime, and L locks with that region. r moves the
 // region of the current constraint to the right half, t to a small box near the top-left corner, and T to a
 // larger box there.
+// w and W warp the pointer to a quarter and three quarters of the window, z warps to its top-left corner, b does w
+// with a bad serial, and n and N warp past the left and right edges.
 // SHORTCUTS_INHIBIT_CONTROL accepts i/u to create/destroy a shortcut inhibitor.
 // REDRAW_CONTROL accepts a byte on stdin to commit another frame at the current size.
 // TEXT_INPUT_LATE_STATE (with ENABLE_TEXT_INPUT) sets surrounding text and content type in a
@@ -17,6 +19,7 @@
 
 #include "keyboard-shortcuts-inhibit-unstable-v1-client-protocol.h"
 #include "pointer-constraints-unstable-v1-client-protocol.h"
+#include "pointer-warp-v1-client-protocol.h"
 #include "relative-pointer-unstable-v1-client-protocol.h"
 #include "text-input-unstable-v3-client-protocol.h"
 #include "xdg-foreign-unstable-v2-client-protocol.h"
@@ -63,6 +66,7 @@ namespace {
     zwp_text_input_v3* textInput = nullptr;
     bool constraintControl = false;
     zwp_pointer_constraints_v1* constraints = nullptr;
+    wp_pointer_warp_v1* pointerWarp = nullptr;
     zwp_relative_pointer_manager_v1* relativeManager = nullptr;
     zwp_relative_pointer_v1* relative = nullptr;
     zwp_locked_pointer_v1* locked = nullptr;
@@ -94,6 +98,7 @@ namespace {
     // Surface-local pointer position from the latest enter or motion.
     double pointerX = 0;
     double pointerY = 0;
+    uint32_t pointerEnterSerial = 0;
   };
 
   const char* keyStateName(uint32_t value) { return value == WL_KEYBOARD_KEY_STATE_PRESSED ? "pressed" : "released"; }
@@ -230,6 +235,35 @@ namespace {
       std::println("pointer-position x={:.0f} y={:.0f}", state.pointerX, state.pointerY);
       return;
     }
+    if ((command == 'w' || command == 'W' || command == 'b' || command == 'n' || command == 'N' || command == 'z')
+        && state.pointerWarp != nullptr
+        && state.pointer != nullptr) {
+      int targetX = state.width / 4;
+      int targetY = state.height / 4;
+      uint32_t serial = state.pointerEnterSerial;
+      if (command == 'W') {
+        targetX = (state.width * 3) / 4;
+        targetY = (state.height * 3) / 4;
+      } else if (command == 'b') {
+        serial = state.pointerEnterSerial + 10000U;
+      } else if (command == 'z') {
+        targetX = 0;
+        targetY = 0;
+      } else if (command == 'n') {
+        targetX = -10;
+        targetY = 10;
+      } else if (command == 'N') {
+        targetX = state.width + 10;
+        targetY = 10;
+      }
+      wp_pointer_warp_v1_warp_pointer(
+          state.pointerWarp, state.surface, state.pointer, wl_fixed_from_int(targetX), wl_fixed_from_int(targetY),
+          serial
+      );
+      wl_display_roundtrip(state.display);
+      std::println("constraint-command {}", command);
+      return;
+    }
     if (command == 'm' && state.locked != nullptr) {
       zwp_locked_pointer_v1_set_cursor_position_hint(
           state.locked, wl_fixed_from_int(state.width / 2 + 16), wl_fixed_from_int(state.height / 2 + 4)
@@ -304,8 +338,9 @@ namespace {
     std::println("constraint-command {}", command);
   }
 
-  void pointerEnter(void* data, wl_pointer*, uint32_t, wl_surface*, wl_fixed_t sx, wl_fixed_t sy) {
+  void pointerEnter(void* data, wl_pointer*, uint32_t serial, wl_surface*, wl_fixed_t sx, wl_fixed_t sy) {
     auto& state = *static_cast<State*>(data);
+    state.pointerEnterSerial = serial;
     state.pointerX = wl_fixed_to_double(sx);
     state.pointerY = wl_fixed_to_double(sy);
     std::println("pointer-enter");
@@ -534,6 +569,9 @@ namespace {
       state.constraints = static_cast<zwp_pointer_constraints_v1*>(
           wl_registry_bind(registry, name, &zwp_pointer_constraints_v1_interface, 1)
       );
+    } else if (state.constraintControl && std::strcmp(interface, wp_pointer_warp_v1_interface.name) == 0) {
+      state.pointerWarp =
+          static_cast<wp_pointer_warp_v1*>(wl_registry_bind(registry, name, &wp_pointer_warp_v1_interface, 1));
     } else if (state.constraintControl && std::strcmp(interface, zwp_relative_pointer_manager_v1_interface.name) == 0) {
       state.relativeManager = static_cast<zwp_relative_pointer_manager_v1*>(
           wl_registry_bind(registry, name, &zwp_relative_pointer_manager_v1_interface, 1)
