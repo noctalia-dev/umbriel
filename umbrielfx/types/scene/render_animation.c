@@ -510,7 +510,7 @@ static bool border_effect_cache_key(
   }
   pixman_region32_t bounds;
   pixman_region32_init(&bounds);
-  scene_node_bounds(animation->node, lx, ly, &bounds);
+  scene_node_exact_bounds(animation->node, lx, ly, &bounds);
   if (pixman_region32_empty(&bounds)) {
     pixman_region32_fini(&bounds);
     return false;
@@ -727,7 +727,7 @@ static void render_in_place_slots(
         physical_corner.x -= data->logical.x;
         physical_corner.y -= data->logical.y;
         transform_node_box(&physical_corner, data, shape_node);
-        scene_presentation_bounds(shape_node, &corner_box);
+        scene_presentation_exact_bounds(shape_node, &corner_box);
         corner_box.x -= data->logical.x;
         corner_box.y -= data->logical.y;
         // The node bounds can cut edges off the corner box (a client buffer lagging a resize);
@@ -840,7 +840,7 @@ void render_animated_range(
     wlr_scene_node_coords(animation->node, &lx, &ly);
     pixman_region32_t bounds;
     pixman_region32_init(&bounds);
-    scene_node_bounds(animation->node, lx, ly, &bounds);
+    scene_node_exact_bounds(animation->node, lx, ly, &bounds);
     if (cached.texture != NULL && cached.node == animation->node) {
       pixman_region32_t clip;
       if (scene_animation_clip(animation->node, lx, ly, data, &clip)) {
@@ -1180,7 +1180,7 @@ bool animation_effect_box(struct scene_animation* animation, const struct render
   }
   pixman_region32_t bounds;
   pixman_region32_init(&bounds);
-  scene_node_bounds(animation->node, lx, ly, &bounds);
+  scene_node_exact_bounds(animation->node, lx, ly, &bounds);
   if (pixman_region32_empty(&bounds)) {
     pixman_region32_fini(&bounds);
     return false;

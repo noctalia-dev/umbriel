@@ -362,6 +362,8 @@ namespace umbriel {
     void showSwitchViews();
     void endSwitchTransition();
     void setSlideOffset(double x, double y);
+    double slideX() const noexcept { return m_slideX; }
+    double slideY() const noexcept { return m_slideY; }
     void applyLayoutConfig(ResolvedLayoutConfig layoutConfig);
     void rename(std::string name, size_t index, bool named);
 

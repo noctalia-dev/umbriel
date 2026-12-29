@@ -983,7 +983,7 @@ namespace umbriel {
     // Leave the parent and become an ordinary float where the dialog showed.
     void detach();
     // Remove this view from its parent's attachments, keeping the frame where it shows, and return the old parent.
-    View* unlinkAttachment();
+    View* unlinkAttachment(bool includeWorkspaceSlide = false);
     // This view is going away: hand its attachments to its own parent, or let them go as floats.
     void releaseAttachments();
     // Centre dialogs and preserve client offsets for tools.
@@ -1217,6 +1217,7 @@ namespace umbriel {
     PositionPixelAlignment m_positionAlignmentY;
     double m_fractionalX = 0;
     double m_fractionalY = 0;
+    bool m_rigidPresentation = false;
     DragPhysics m_dragPhysics;
     double m_dragPhysicsMsec = 0; // animation clock at the sheet's last tick
     // The resting re-home requested while the released sheet was still

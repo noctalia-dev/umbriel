@@ -146,3 +146,48 @@ done
 if [[ "$ws_checked" -eq 0 || "$ws_moved" -eq 0 ]]; then
   fail "workspace switch did not observe moving touching tiles (checked=$ws_checked moved=$ws_moved)"
 fi
+
+# Phase 3: Mixed resize + move at scale 1.25, gap 0. A resizing column and its
+# moving neighbour must use the same edge-rounding rule so no 1 px seam opens.
+"$UMBRIEL" clock-advance 10000
+"$UMBRIEL" clock-resume
+"$UMBRIEL" settle
+"$UMBRIEL" msg workspace-switch --index 1 > /dev/null
+"$UMBRIEL" settle
+
+cat >> "$UMBRIEL_CONFIG" <<'EOF'
+
+[output."HEADLESS-1"]
+scale = 1.25
+
+[layout.scrolling]
+default_extent_fraction = 0.5
+
+[animation.windows_move]
+enabled = true
+duration_ms = 1000
+curve = "linear"
+
+[animation.windows_resize]
+enabled = true
+duration_ms = 1000
+curve = "linear"
+EOF
+"$UMBRIEL" msg config-reload > /dev/null
+"$UMBRIEL" settle
+
+"$UMBRIEL" msg window-set-primary-extent 0.5 > /dev/null
+"$UMBRIEL" settle
+
+"$UMBRIEL" clock-freeze
+"$UMBRIEL" msg window-set-primary-extent 0.70 > /dev/null
+for step in $(seq 1 20); do
+  "$UMBRIEL" clock-advance 25 > /dev/null
+  grim "$SHOT"
+  leaks=$("$UMBRIEL_PIXEL_PROBE" "$SHOT" count 'g > 0.8 && r < 0.2 && b < 0.2')
+  if [[ "$leaks" -ne 0 ]]; then
+    fail "mixed resize+move step $step leaked $leaks green backdrop pixels"
+  fi
+done
+"$UMBRIEL" clock-resume
+"$UMBRIEL" settle

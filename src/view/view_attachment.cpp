@@ -2,11 +2,13 @@
 #include "input/seat.h"
 #include "output/output.h"
 #include "overview/overview.h"
+#include "scene/presentation_coords.h"
 #include "server/server.h"
 #include "view/view.h"
 // clang-format off
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <vector>
 #include "wlr.h"
 // clang-format on
@@ -213,14 +215,21 @@ namespace umbriel {
     }
   }
 
-  View* View::unlinkAttachment() {
+  View* View::unlinkAttachment(bool includeWorkspaceSlide) {
     View* parent = m_attachedTo;
-    const int x = layoutX();
-    const int y = layoutY();
+    double x = layoutX();
+    double y = layoutY();
+    if (sceneNodePresentationCoords(&m_sceneTree->node, &x, &y) && !includeWorkspaceSlide) {
+      if (const View* root = placementRoot(); root->m_workspace != nullptr && !root->pinned()) {
+        x -= root->m_workspace->slideX();
+        y -= root->m_workspace->slideY();
+      }
+    }
     std::erase(parent->m_attachments, this);
     m_attachedTo = nullptr;
     wlr_scene_node_reparent(&m_sceneTree->node, m_server->sceneRoots().tree(SceneRoot::Windows));
-    setPosition(x, y);
+    setLayoutTarget(static_cast<int>(std::lround(x)), static_cast<int>(std::lround(y)));
+    setScenePosition(x, y);
     parent->layoutAttachments();
     parent->retargetModalShade();
     if (Overview* overview = m_server->overview()) {

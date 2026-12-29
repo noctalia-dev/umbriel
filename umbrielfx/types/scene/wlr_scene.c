@@ -1009,7 +1009,7 @@ bool wlr_scene_node_visible_in_box(struct wlr_scene_node* node, const struct wlr
   return result;
 }
 
-void scene_node_bounds(struct wlr_scene_node* node, int x, int y, pixman_region32_t* visible) {
+static void scene_node_bounds_impl(struct wlr_scene_node* node, int x, int y, pixman_region32_t* visible, bool exact) {
   if (!node->enabled) {
     return;
   }
@@ -1018,7 +1018,7 @@ void scene_node_bounds(struct wlr_scene_node* node, int x, int y, pixman_region3
     struct wlr_scene_tree* scene_tree = wlr_scene_tree_from_node(node);
     struct wlr_scene_node* child;
     wl_list_for_each(child, &scene_tree->children, link) {
-      scene_node_bounds(child, x + child->x, y + child->y, visible);
+      scene_node_bounds_impl(child, x + child->x, y + child->y, visible, exact);
     }
     return;
   }
@@ -1028,8 +1028,20 @@ void scene_node_bounds(struct wlr_scene_node* node, int x, int y, pixman_region3
   int lx, ly;
   wlr_scene_node_coords(node, &lx, &ly);
   struct wlr_box box = {lx, ly, width, height};
-  scene_presentation_bounds(node, &box);
+  if (exact) {
+    scene_presentation_exact_bounds(node, &box);
+  } else {
+    scene_presentation_bounds(node, &box);
+  }
   pixman_region32_union_rect(visible, visible, box.x + x - lx, box.y + y - ly, box.width, box.height);
+}
+
+void scene_node_bounds(struct wlr_scene_node* node, int x, int y, pixman_region32_t* visible) {
+  scene_node_bounds_impl(node, x, y, visible, false);
+}
+
+void scene_node_exact_bounds(struct wlr_scene_node* node, int x, int y, pixman_region32_t* visible) {
+  scene_node_bounds_impl(node, x, y, visible, true);
 }
 
 void scene_update_region_collect(

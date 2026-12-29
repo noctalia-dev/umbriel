@@ -16,6 +16,7 @@
 struct scene_fractional_transform {
   struct wlr_addon addon;
   double x, y, scale_x, scale_y;
+  bool rigid;
 };
 
 // Live corrections across every scene. Umbriel has one scene, so a process-wide
@@ -43,7 +44,7 @@ static struct scene_fractional_transform* scene_fractional_transform_get(struct 
 }
 
 struct scene_presentation scene_presentation_transform(struct wlr_scene_node* node) {
-  struct scene_presentation map = {.scale_x = 1, .scale_y = 1};
+  struct scene_presentation map = {.scale_x = 1, .scale_y = 1, .rigid = true};
   if (fractional_transform_count == 0) {
     return map;
   }
@@ -57,6 +58,7 @@ struct scene_presentation scene_presentation_transform(struct wlr_scene_node* no
       map.scale_x *= transform->scale_x;
       map.scale_y *= transform->scale_y;
       map.active = true;
+      map.rigid = map.rigid && transform->rigid && transform->scale_x == 1.0 && transform->scale_y == 1.0;
     }
     x -= node->x;
     y -= node->y;
@@ -106,9 +108,9 @@ void scene_presentation_region(struct wlr_scene_node* node, pixman_region32_t* r
     const struct wlr_box box = {rects[i].x1, rects[i].y1, rects[i].x2 - rects[i].x1, rects[i].y2 - rects[i].y1};
     const struct wlr_fbox presented = presentation_box(&box, &map);
     struct wlr_box bounds = presentation_bounds(&presented, outward);
-    // Pure integer-pixel translation rounds the resting box and the offset separately,
+    // Rigid translations round the resting box and the offset separately,
     // so e.g. R=2, m=2, s=1.25 reaches round(2*1.25)+round(2*1.25)=6 rather than 5.
-    if (outward && map.scale_x == 1.0 && map.scale_y == 1.0 && bounds.width > 0 && bounds.height > 0) {
+    if (outward && map.rigid && map.scale_x == 1.0 && map.scale_y == 1.0 && bounds.width > 0 && bounds.height > 0) {
       bounds.x -= 1;
       bounds.y -= 1;
       bounds.width += 2;
@@ -121,6 +123,20 @@ void scene_presentation_region(struct wlr_scene_node* node, pixman_region32_t* r
   free(boxes);
 }
 
+void scene_presentation_exact_bounds(struct wlr_scene_node* node, struct wlr_box* box) {
+  const struct scene_presentation map = scene_presentation_transform(node);
+  if (!map.active) {
+    return;
+  }
+  const struct wlr_fbox presented = presentation_box(box, &map);
+  if (map.rigid && map.scale_x == 1.0 && map.scale_y == 1.0) {
+    box->x = (int)lround(presented.x);
+    box->y = (int)lround(presented.y);
+    return;
+  }
+  *box = presentation_bounds(&presented, true);
+}
+
 void scene_presentation_bounds(struct wlr_scene_node* node, struct wlr_box* box) {
   const struct scene_presentation map = scene_presentation_transform(node);
   if (!map.active) {
@@ -128,7 +144,7 @@ void scene_presentation_bounds(struct wlr_scene_node* node, struct wlr_box* box)
   }
   const struct wlr_fbox presented = presentation_box(box, &map);
   *box = presentation_bounds(&presented, true);
-  if (map.scale_x == 1.0 && map.scale_y == 1.0 && box->width > 0 && box->height > 0) {
+  if (map.rigid && map.scale_x == 1.0 && map.scale_y == 1.0 && box->width > 0 && box->height > 0) {
     box->x -= 1;
     box->y -= 1;
     box->width += 2;
@@ -136,11 +152,12 @@ void scene_presentation_bounds(struct wlr_scene_node* node, struct wlr_box* box)
   }
 }
 
-bool wlr_scene_node_set_fractional_transform(
-    struct wlr_scene_node* node, double x, double y, double scale_x, double scale_y
+bool wlr_scene_node_set_fractional_transform_rigid(
+    struct wlr_scene_node* node, double x, double y, double scale_x, double scale_y, bool rigid
 ) {
   assert(isfinite(x) && isfinite(y) && isfinite(scale_x) && isfinite(scale_y));
   assert(scale_x > 0 && scale_y > 0);
+  rigid = rigid && scale_x == 1.0 && scale_y == 1.0;
   struct scene_fractional_transform* transform = scene_fractional_transform_get(node);
   if (x == 0 && y == 0 && scale_x == 1 && scale_y == 1) {
     if (transform != NULL) {
@@ -153,7 +170,8 @@ bool wlr_scene_node_set_fractional_transform(
       && transform->x == x
       && transform->y == y
       && transform->scale_x == scale_x
-      && transform->scale_y == scale_y) {
+      && transform->scale_y == scale_y
+      && transform->rigid == rigid) {
     return true;
   }
   if (transform == NULL) {
@@ -170,22 +188,30 @@ bool wlr_scene_node_set_fractional_transform(
   transform->y = y;
   transform->scale_x = scale_x;
   transform->scale_y = scale_y;
+  transform->rigid = rigid;
   scene_node_update(node, NULL);
   return true;
+}
+
+bool wlr_scene_node_set_fractional_transform(
+    struct wlr_scene_node* node, double x, double y, double scale_x, double scale_y
+) {
+  return wlr_scene_node_set_fractional_transform_rigid(node, x, y, scale_x, scale_y, false);
 }
 
 bool wlr_scene_node_copy_fractional_transform_for_snapshot(struct wlr_scene_node* node, struct wlr_scene_node* source) {
   const struct scene_presentation source_map = scene_presentation_transform(source);
   const struct scene_presentation parent_map = node->parent != NULL
       ? scene_presentation_transform(&node->parent->node)
-      : (struct scene_presentation){.scale_x = 1, .scale_y = 1};
+      : (struct scene_presentation){.scale_x = 1, .scale_y = 1, .rigid = true};
   int sx, sy, dx, dy;
   wlr_scene_node_coords(source, &sx, &sy);
   wlr_scene_node_coords(node, &dx, &dy);
-  return wlr_scene_node_set_fractional_transform(
+  return wlr_scene_node_set_fractional_transform_rigid(
       node, (sx * source_map.scale_x + source_map.x - parent_map.x) / parent_map.scale_x - dx,
       (sy * source_map.scale_y + source_map.y - parent_map.y) / parent_map.scale_y - dy,
-      source_map.scale_x / parent_map.scale_x, source_map.scale_y / parent_map.scale_y
+      source_map.scale_x / parent_map.scale_x, source_map.scale_y / parent_map.scale_y,
+      source_map.rigid && parent_map.rigid
   );
 }
 
@@ -251,7 +277,7 @@ void transform_node_box(struct wlr_box* box, const struct render_data* data, str
     transform_output_box(box, data);
     return;
   }
-  if (map.scale_x == 1.0 && map.scale_y == 1.0) {
+  if (map.rigid && map.scale_x == 1.0 && map.scale_y == 1.0) {
     // Pure translation shifts the static integer physical box by a single shared
     // physical-pixel delta so sizes stay invariant and adjacent tiles stay sealed.
     if (independent) {

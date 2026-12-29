@@ -523,6 +523,16 @@ bool wlr_scene_node_set_fractional_transform(
     struct wlr_scene_node* node, double x, double y, double scale_x, double scale_y
 );
 
+/**
+ * Same as wlr_scene_node_set_fractional_transform, with an explicit rigid flag.
+ * When rigid is true (and scales are 1), physical output rounding shifts the
+ * resting integer box by round(offset * scale) so sizes stay invariant across
+ * slides, scrolls, and pure moves without affecting mixed resize+move motions.
+ */
+bool wlr_scene_node_set_fractional_transform_rigid(
+    struct wlr_scene_node* node, double x, double y, double scale_x, double scale_y, bool rigid
+);
+
 /** Map a layout-coordinate box through this node's effective presentation without rounding. */
 void wlr_scene_node_get_presentation_box(
     struct wlr_scene_node* node, const struct wlr_box* box, struct wlr_fbox* presented

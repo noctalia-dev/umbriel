@@ -1181,6 +1181,7 @@ namespace umbriel {
     const int iy = anchorY.value_or(static_cast<int>(std::lround(y)));
     m_fractionalX = x - ix;
     m_fractionalY = y - iy;
+    m_rigidPresentation = anchorX.has_value() && anchorY.has_value();
     wlr_scene_node_set_position(&m_sceneTree->node, ix, iy);
     m_decoration.setShadowPosition(ix, iy);
     syncFractionalPresentation();
@@ -1198,12 +1199,14 @@ namespace umbriel {
   void View::syncFractionalPresentation() {
     double x = attached() ? 0.0 : m_fractionalX;
     double y = attached() ? 0.0 : m_fractionalY;
+    bool hasScrollOffset = false;
     const Cursor* cursor = m_server->cursor();
     if (m_tiled && m_workspace != nullptr && (cursor == nullptr || !cursor->isDraggingView(this))) {
       if (const ScrollingLayout* scrolling = m_workspace->scrollingLayout()) {
         const double remainder = scrolling->scrollPresentationOffset();
         if (remainder != 0.0 && scrolling->columnOf(this) >= 0) {
           (m_workspace->scrollingVertical() ? y : x) += remainder;
+          hasScrollOffset = true;
         }
       }
     }
@@ -1214,8 +1217,10 @@ namespace umbriel {
     const double sy = fractionalSize && m_presentedBox.height > 0 && m_presentation.height() == m_presentedBox.height
         ? std::max(1.0, m_presentation.fractionalHeight()) / m_presentedBox.height
         : 1.0;
-    if (!wlr_scene_node_set_fractional_transform(&m_sceneTree->node, x, y, sx, sy)
-        || !m_decoration.setShadowFractionalTransform(x, y, sx, sy)) {
+    const bool rigid = (sx == 1.0 && sy == 1.0)
+        && (m_rigidPresentation || (m_fractionalX == 0.0 && m_fractionalY == 0.0 && hasScrollOffset));
+    if (!wlr_scene_node_set_fractional_transform_rigid(&m_sceneTree->node, x, y, sx, sy, rigid)
+        || !m_decoration.setShadowFractionalTransform(x, y, sx, sy, rigid)) {
       kLog.error("failed to store fractional presentation");
     }
   }

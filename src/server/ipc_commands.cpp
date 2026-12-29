@@ -9,6 +9,7 @@
 #include "input/global_shortcuts_controller.h"
 #include "input/input_capture.h"
 #include "layer/layer_surface.h"
+#include "layout/scrolling.h"
 #include "output/identity.h"
 #include "output/output.h"
 #include "scene/cheatsheet_rows.h"
@@ -1020,8 +1021,17 @@ namespace umbriel {
             layout = entry->second.get();
           }
         }
-        const wlr_box box = view.layoutFullscreen() ? workspace->fullscreenTargetBox(&view, layout)
-                                                    : workspace->presentedTiledBox(&view, layout);
+        wlr_box box = view.layoutFullscreen() ? workspace->fullscreenTargetBox(&view, layout)
+                                              : workspace->presentedTiledBox(&view, layout);
+        if (layout->mode() == LayoutMode::Scrolling) {
+          const int scrollOffset =
+              static_cast<int>(std::lround(static_cast<const ScrollingLayout*>(layout)->scrollPresentationOffset()));
+          if (workspace->scrollingVertical()) {
+            box.y += scrollOffset;
+          } else {
+            box.x += scrollOffset;
+          }
+        }
         entry["x"] = box.x;
         entry["y"] = box.y;
       } else if (

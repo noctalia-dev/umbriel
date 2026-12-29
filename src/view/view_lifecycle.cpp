@@ -700,7 +700,7 @@ namespace umbriel {
     if (attached()) {
       const bool heldInput = View::fromSurface(m_server->seat()->wlr()->keyboard_state.focused_surface) == this;
       View* root = placementRoot();
-      unlinkAttachment();
+      unlinkAttachment(/*includeWorkspaceSlide=*/true);
       if (heldInput) {
         m_server->focus().focusView(root, FocusReason::Directional);
       }
