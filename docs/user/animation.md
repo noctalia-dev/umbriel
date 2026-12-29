@@ -94,7 +94,7 @@ Each event other than `windows_drag` also accepts `enabled`, `duration_ms`, and 
 | `[animation.layers]`           | none                                                                | Layer-shell map and unmap                                                      |
 | `[animation.windows_drag]`     | `physics` (default `false`) plus the drag-physics tuning keys below | Drag physics                                                                   |
 
-`windows_minimize` fades a minimizing floating window out while it shrinks to `scale` toward the bottom center of its output's usable area; `scale = 1.0` fades without shrinking. A restore plays the same timeline back from wherever the window is drawn. The window's state changes at once: it reports `minimized` and takes no input while it is still fading.
+`windows_minimize` controls how floating windows minimize and restore. A panel on the same output can supply a minimize target such as a dock icon or a taskbar button (`set_rectangle` in `zwlr_foreign_toplevel_handle_v1`). The window tapers toward that target, drawing in the nearest edge first and fading as it arrives. Without a target, the window shrinks to `scale` toward the bottom center of the usable area as it fades. Set `scale = 1.0` to fade in place in either case. Restoring reverses the motion, even partway through. The window reports `minimized` and stops accepting input as soon as minimization begins.
 
 `windows_in` accepts `popin`, `zoom`, `slide`, `fade`, or `none`. `windows_out` accepts `fade`, `slide`, `popin`, or `zoom`. `workspaces` accepts `slide` or `reveal` (see [Workspace reveal](#workspace-reveal)). `scale` applies to `popin`: an opening window grows from it to full size, and a closing window shrinks toward it, while both fade.
 

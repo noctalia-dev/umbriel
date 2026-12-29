@@ -1497,7 +1497,6 @@ namespace umbriel {
         resetMode();
       } else {
         if (grab->pending) {
-          constexpr double kDragThreshold = 10.0;
           const double dx = m_cursor->x - grab->startX;
           const double dy = m_cursor->y - grab->startY;
           if (dx * dx + dy * dy < kDragThreshold * kDragThreshold) {

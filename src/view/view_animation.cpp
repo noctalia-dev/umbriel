@@ -58,7 +58,7 @@ namespace umbriel {
   }
 
   bool View::fadeComposited() const {
-    // A minimize fade runs no effect program, so it composites plain alpha.
+    // The taper shader only changes the shape. Minimize opacity stays on the surfaces.
     if (!m_fade.animating() || m_minimizeFade) {
       return false;
     }
@@ -258,12 +258,72 @@ namespace umbriel {
     };
   }
 
-  wlr_fbox View::openingInsetBox(const wlr_fbox& box) const {
+  bool View::usesMinimizeTarget() const {
+    return minimizeInsetActive() && m_minimizeTarget && config().animation.windowsMinimize.scale < 1.0;
+  }
+
+  float View::minimizeAlpha(float progress) const {
+    if (!usesMinimizeTarget()) {
+      return progress;
+    }
+    // Keep the window legible until the trailing edge reaches the target.
+    const float t = std::clamp(progress * 4.0F, 0.0F, 1.0F);
+    return t * t * (3.0F - 2.0F * t);
+  }
+
+  wlr_fbox View::minimizeTargetBox(wlr_fbox box, double progress) {
+    wlr_fbox target = fractionalBox(*m_minimizeTarget);
+    const auto transpose = [](wlr_fbox& rect) {
+      std::swap(rect.x, rect.y);
+      std::swap(rect.width, rect.height);
+    };
+    if (m_minimizeHorizontally) {
+      transpose(box);
+      transpose(target);
+    }
+
+    const double fit = std::min({target.width / box.width, target.height / box.height, 1.0});
+    const double width = std::max(1.0, box.width * fit);
+    const double height = std::max(1.0, box.height * fit);
+    const double x = target.x + (target.width - width) / 2.0;
+    const double y = target.y + (target.height - height) / 2.0;
+
+    // Both ends follow the same clock, so reversing a moving window retraces the bend. Without a shader
+    // both ends move together and the window still fits the target.
+    const bool taper = effectRegistry().minimizeTaperShader() != nullptr;
+    const double lead = taper ? progress * progress * progress : progress;
+    const double trail = taper ? progress * (2.0 - progress) : progress;
+    const bool below = y + height / 2.0 >= box.y + box.height / 2.0;
+    const double first = below ? trail : lead;
+    const double last = below ? lead : trail;
+    const double top = std::lerp(y, box.y, first);
+    const double bottom = std::lerp(y + height, box.y + box.height, last);
+    const double leftA = std::lerp(x, box.x, first);
+    const double rightA = std::lerp(x + width, box.x + box.width, first);
+    const double leftB = std::lerp(x, box.x, last);
+    const double rightB = std::lerp(x + width, box.x + box.width, last);
+
+    // Keep scene damage tight around the bent window, with the shader's spans relative to that box.
+    const double left = std::min(leftA, leftB);
+    wlr_fbox bounds{left, top, std::max(rightA, rightB) - left, bottom - top};
+    const auto relative = [&](double edge) { return static_cast<float>((edge - left) / bounds.width); };
+    m_minimizeEdges = {relative(leftA), relative(rightA), relative(leftB), relative(rightB)};
+    if (m_minimizeHorizontally) {
+      transpose(bounds);
+    }
+    return bounds;
+  }
+
+  wlr_fbox View::openingInsetBox(const wlr_fbox& box) {
     wlr_fbox presented = box;
     if (minimizeInsetActive()) {
+      const double progress = std::clamp(m_fade.current(), 0.0, 1.0);
+      const double scale = config().animation.windowsMinimize.scale;
+      if (usesMinimizeTarget() && box.width > 0 && box.height > 0) {
+        return minimizeTargetBox(box, progress);
+      }
       // Scale the box about the bottom center of the usable area, from `scale` up to rest; 1.0 leaves it in place.
-      const double factor =
-          std::lerp(config().animation.windowsMinimize.scale, 1.0, std::clamp(m_fade.current(), 0.0, 1.0));
+      const double factor = std::lerp(scale, 1.0, progress);
       const wlr_box usable = floatingUsableArea();
       const double pointX = usable.x + (usable.width / 2.0);
       const double pointY = usable.y + usable.height;
@@ -338,12 +398,19 @@ namespace umbriel {
       dropOpeningInset();
       m_fade.snap(m_minimized ? 1.0 : 0.0);
       m_minimizeFade = true;
+      m_minimizeTarget = minimizeRectangle();
+      if (m_minimizeTarget) {
+        const wlr_box area = floatingUsableArea();
+        const double x = m_minimizeTarget->x + m_minimizeTarget->width / 2.0 - area.x;
+        const double y = m_minimizeTarget->y + m_minimizeTarget->height / 2.0 - area.y;
+        m_minimizeHorizontally = std::min(x, area.width - x) < std::min(y, area.height - y);
+      }
     }
     m_customFade = false;
     m_scratchpadRestoreFade = false;
     const auto& minimize = config().animation.windowsMinimize;
     m_fade.retarget(m_minimized ? 0.0 : 1.0, minimize.durationMs, minimize.curve);
-    setFadeAlpha(static_cast<float>(m_fade.current()));
+    setFadeAlpha(minimizeAlpha(static_cast<float>(m_fade.current())));
     if (minimizeInsetActive()) {
       presentBox(floatingOpeningBox());
     }
@@ -1280,8 +1347,17 @@ namespace umbriel {
     bindAnimationEffect(&target->node, AnimationEvent::DimUnfocused, m_focusDim);
     const AnimationEvent fade = fadeEvent();
     if (m_minimizeFade) {
-      // Minimize has no effect slot; drop whatever an earlier open bound.
-      wlr_scene_node_set_animation(&target->node, static_cast<unsigned>(fade), nullptr, nullptr);
+      // Minimize owns the lifecycle slot until the window reaches its destination.
+      fx_effect_shader* shader = ownTrees && usesMinimizeTarget() ? effectRegistry().minimizeTaperShader() : nullptr;
+      fx_animation_parameters parameters{};
+      if (shader != nullptr) {
+        parameters.transition_id = m_fade.transitionId();
+        parameters.direction = m_minimizeHorizontally ? -1.0F : 1.0F;
+        if (fx_uniform* edges = fx_parameters_add_uniform(&parameters, "umbriel_minimize_edges", FX_UNIFORM_VEC4, 1)) {
+          std::ranges::copy(m_minimizeEdges, edges->floats);
+        }
+      }
+      wlr_scene_node_set_animation(&target->node, static_cast<unsigned>(fade), shader, shader ? &parameters : nullptr);
     } else {
       bindAnimationEffect(&target->node, fade, m_fade);
     }
@@ -1482,7 +1558,8 @@ namespace umbriel {
           && config().animation.windowsIn.style == WindowAnimationStyle::Slide
           && effectRegistry().animationEffect(AnimationEvent::WindowsIn) == nullptr;
       // Keep the window visible through more of its travel so slide is clearly distinct from fade.
-      setFadeAlpha(builtInSlide ? std::sqrt(rawAlpha) : rawAlpha);
+      const float alpha = builtInSlide ? std::sqrt(rawAlpha) : rawAlpha;
+      setFadeAlpha(m_minimizeFade ? minimizeAlpha(alpha) : alpha);
       if (Overview* overview = m_server->overview(); overview != nullptr && overview->active()) {
         overview->onViewPresentationChanged(this);
       }

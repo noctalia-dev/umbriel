@@ -431,10 +431,14 @@ extent_presets = [0.333, 0.5, 0.667]
 # or borders. The window-toggle-maximize action is unaffected.
 # client_maximize = "column"
 
+# Where floating windows open in any layout: center, cursor, random, or remaining.
+# new_floating_placement = "center"
+
 [layout.stacking]
 # drop_zones = false # Disable edge and corner drop zones when dragging in the stacking layout.
 # What each drop zone does with a window dropped on it: "region" puts it in the zone's
-# half or quarter, "maximize" maximizes it instead, and "none" leaves the zone empty.
+# half or quarter, "maximize" maximizes it inside the layout margin, "edges" maximizes
+# it to the edges without struts, gaps, or borders, and "none" leaves the zone empty.
 # The keys are the region names window-set-region uses.
 # [layout.stacking.drop_zone_actions]
 # top = "maximize"
@@ -725,11 +729,12 @@ action = "overview-open"
 # curve = "spring:1,900"
 # duration_ms = 250 # For non-spring curves; a spring sets its own length.
 
-# A minimizing floating window fades out while it shrinks toward the bottom
-# center of its output; a restore plays the same timeline back.
+# Floating windows taper into the target supplied by the shell and unfold on restore.
+# Without a target they shrink toward the bottom center of the usable area.
 # [animation.windows_minimize]
 # enabled = true
-# curve = "spring:1,1200"
+# curve = "easeinoutsine"
+# duration_ms = 300
 # scale = 0.5 # 1.0 fades without shrinking.
 
 # Deform a floating window like an elastic sheet during pointer resizes.
