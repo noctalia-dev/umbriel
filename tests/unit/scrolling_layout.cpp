@@ -540,6 +540,32 @@ UMBRIEL_TEST(leadingEdgeOfACenteredUnderfullStripFollowsThePointerPastTheViewpor
   }
 }
 
+UMBRIEL_TEST(resizingAColumnCenteredInAnUnderfullStripHoldsTheOppositeEdge) {
+  for (const bool leading : {true, false}) {
+    Fixture fixture;
+    fixture.addColumns(2);
+    CHECK(fixture.layout.setWidthFraction(0, 0.15));
+    CHECK(fixture.layout.setWidthFraction(1, 0.25));
+    CHECK(fixture.layout.centerColumn(1, kViewport));
+    fixture.layout.arrange(kUsable);
+    const wlr_box before = fixture.layout.targetBox(stub(1));
+
+    auto resize = fixture.layout.beginResize(stub(1), leading ? WLR_EDGE_LEFT : WLR_EDGE_RIGHT, kUsable);
+    CHECK(resize != nullptr);
+    for (const int delta : {0, 60, -60}) {
+      resize->applyDelta(delta, 0.0, kUsable);
+      fixture.layout.arrange(kUsable);
+      const wlr_box dragged = fixture.layout.targetBox(stub(1));
+      CHECK_EQ(dragged.x, before.x + (leading ? delta : 0));
+      CHECK_EQ(dragged.x + dragged.width, before.x + before.width + (leading ? 0 : delta));
+    }
+    const wlr_box dragged = fixture.layout.targetBox(stub(1));
+    fixture.layout.reevaluateColumn(1, kViewport);
+    fixture.layout.arrange(kUsable);
+    CHECK_EQ(fixture.layout.targetBox(stub(1)).x, dragged.x);
+  }
+}
+
 UMBRIEL_TEST(leadingEdgeResizeKeepsACenteredRest) {
   Fixture fixture;
   fixture.addColumns(3);

@@ -1815,8 +1815,10 @@ namespace umbriel {
           const double fraction = static_cast<double>(extent + gap) / static_cast<double>(viewportPrimary + gap);
           layout.setWidthFraction(columnIndex, fraction);
         };
-        const bool centerUnderfullStrip =
-            m_startStripPrimaryPx < viewportPrimary && layout.layoutConfig()->scrolling.centerUnderfullStrip;
+        // A nonzero offset means a column was centered instead of the strip, so the strip's center does not apply.
+        const bool centerUnderfullStrip = m_startScroll == 0.0
+            && m_startStripPrimaryPx < viewportPrimary
+            && layout.layoutConfig()->scrolling.centerUnderfullStrip;
         const double centeredEdgeTravel =
             std::max(0.0, static_cast<double>(viewportPrimary - m_startStripPrimaryPx) / 2.0);
         auto centeredPrimaryDelta = [centeredEdgeTravel](double edgeDelta) {
@@ -1836,7 +1838,8 @@ namespace umbriel {
             layout.setScroll(0.0);
           } else {
             layout.setScroll(
-                m_startScroll + static_cast<double>(layout.columnX(m_column, viewportPrimary) - m_startColumnX)
+                m_startScroll + static_cast<double>(layout.columnX(m_column, viewportPrimary) - m_startColumnX),
+                m_startCenteredRest
             );
           }
         } else if ((m_edges & primaryStartEdge) != 0) {
