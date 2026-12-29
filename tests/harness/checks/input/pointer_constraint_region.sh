@@ -189,4 +189,23 @@ fi
 assert_x_in 298 300
 control u
 
+# 9. Shrinking the centered window moves its left edge right, so the pointer is
+#    still inside the region afterwards. The resize must not release the
+#    confinement, which would destroy a oneshot constraint.
+resize_x=$((wx + ww / 2 - 40))
+"$POINTER" 1280 720 move "$resize_x" "$cy" > /dev/null
+confined_before=$(events "$LOG" 'pointer-confined$')
+unconfined_before=$(events "$LOG" 'pointer-unconfined$')
+control o
+await_events "$LOG" 'pointer-confined$' "$((confined_before + 1))" 'confined before the resize'
+"$UMBRIEL" msg window-set-primary-extent 0.4 > /dev/null
+"$UMBRIEL" settle > /dev/null
+new_wx=$("$UMBRIEL" windows --json | jq '.[0].x')
+assert_x_in $((resize_x - new_wx - 1)) $((resize_x - new_wx + 1))
+if (( $(events "$LOG" 'pointer-unconfined$') != unconfined_before )); then
+  echo "resizing the window released a confinement that still covers the pointer"
+  exit 1
+fi
+control u
+
 echo "pointer constraint region activation and dynamic set_region verified"

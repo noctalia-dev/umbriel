@@ -88,6 +88,11 @@ namespace umbriel {
   void Cursor::onConstraintSetRegion(wl_listener* listener, void* /*data*/) {
     ConstraintWatch* watch;
     watch = wl_container_of(listener, watch, setRegion);
+    // wlroots also emits this when a resize changes the input region. The seat position is stale until the window
+    // settles, and refreshPointerContents() then checks the constraint. Pinned by input/pointer_constraint_region.
+    if ((watch->constraint->current.committed & WLR_POINTER_CONSTRAINT_V1_STATE_REGION) == 0) {
+      return;
+    }
     // wlroots emits this from inside the surface commit. Deactivating a oneshot constraint destroys it, which must not
     // happen during its own signal, and the scene has not seen the commit yet.
     watch->cursor->scheduleConstraintUpdate();
