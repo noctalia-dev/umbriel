@@ -108,10 +108,12 @@ expect_drawn 340 160 600 400 "panel gone: restored"
 LAYER_CONTROL=1 "$LAYER" HEADLESS-1 80 exclusive-edge=bottom < "$UMBRIEL_RUNTIME_DIR/layer.fifo" >> "$LAYER_LOG" 2>&1 &
 await_lines "$LAYER_LOG" ready 2
 rectangle quit "100 10 60 60"
+# IPC stops before the process exits, so wait for the process: the harness treats one still alive as running.
+compositor_pid=$(< "$UMBRIEL_RUNTIME_DIR/instance.pgid")
 "$UMBRIEL" msg session-quit skip-confirmation > /dev/null 2>&1 || true
-for _ in $(seq 100); do
-  "$UMBRIEL" windows > /dev/null 2>&1 || exit 0
-  sleep 0.1
+for _ in $(seq 400); do
+  kill -0 "$compositor_pid" 2> /dev/null || exit 0
+  sleep 0.025
 done
-echo "compositor kept answering IPC after session-quit"
+echo "compositor did not exit after session-quit"
 exit 1
