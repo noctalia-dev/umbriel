@@ -564,6 +564,9 @@ namespace umbriel {
       std::vector<Opener> openers;
       std::vector<const View*> frozen;
       std::vector<ViewEntry> views;
+
+      // Every member keeps its size along the axis, so they all move by whole displacements.
+      bool pureMove(bool vertical) const;
     };
     LayoutMotion m_motion;
     struct TrackedCloseSnapshot {

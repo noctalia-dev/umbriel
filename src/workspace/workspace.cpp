@@ -2197,14 +2197,8 @@ namespace umbriel {
       }
     }
 
-    const auto pureAxis = [&](bool vertical) {
-      return std::ranges::all_of(m_motion.views, [vertical](const LayoutMotion::ViewEntry& e) {
-        return vertical ? (e.presentedFrom ? e.presentedFrom->height : e.from.height) == e.to.height
-                        : (e.presentedFrom ? e.presentedFrom->width : e.from.width) == e.to.width;
-      });
-    };
-    const bool pureMotionX = pureAxis(false);
-    const bool pureMotionY = pureAxis(true);
+    const bool pureMotionX = m_motion.pureMove(false);
+    const bool pureMotionY = m_motion.pureMove(true);
 
     for (size_t i = 0; i < m_motion.views.size(); ++i) {
       const LayoutMotion::ViewEntry& entry = m_motion.views[i];
@@ -2250,6 +2244,13 @@ namespace umbriel {
       view->raiseToTop();
     }
     wlr_output_schedule_frame(m_group->output()->wlr());
+  }
+
+  bool Workspace::LayoutMotion::pureMove(bool vertical) const {
+    return std::ranges::all_of(views, [vertical](const ViewEntry& entry) {
+      return vertical ? (entry.presentedFrom ? entry.presentedFrom->height : entry.from.height) == entry.to.height
+                      : (entry.presentedFrom ? entry.presentedFrom->width : entry.from.width) == entry.to.width;
+    });
   }
 
   void Workspace::startLayoutTimelines(double positionSpeed, double sizeSpeed) {
@@ -2393,14 +2394,8 @@ namespace umbriel {
     const double position = timeline(m_motion.progress, m_motion.progressPhysics, m_motion.geometryCurve);
     const double size =
         m_motion.size.animating() ? timeline(m_motion.size, m_motion.sizePhysics, m_motion.sizeCurve) : 1.0;
-    const auto pureAxis = [&](bool vertical) {
-      return std::ranges::all_of(m_motion.views, [vertical](const LayoutMotion::ViewEntry& e) {
-        return vertical ? (e.presentedFrom ? e.presentedFrom->height : e.from.height) == e.to.height
-                        : (e.presentedFrom ? e.presentedFrom->width : e.from.width) == e.to.width;
-      });
-    };
-    const bool pureMotionX = pureAxis(false);
-    const bool pureMotionY = pureAxis(true);
+    const bool pureMotionX = m_motion.pureMove(false);
+    const bool pureMotionY = m_motion.pureMove(true);
     const SceneUpdateBatch batch(m_server->scene());
     for (const LayoutMotion::ViewEntry& entry : m_motion.views) {
       if (entry.view->mapped() && m_layout->columnOf(entry.view) >= 0) {
