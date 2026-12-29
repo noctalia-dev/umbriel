@@ -79,17 +79,8 @@ namespace umbriel {
       return m_phase;
     }
 
-    // A recovery commit proves the backend accepted a frame, but only sustained ordinary commits establish that the
-    // output is healthy enough to leave this recovery episode.
+    // A recovery commit proves the backend accepted a frame, but only time without another stall ends the episode.
     void recordRecoveryCommit(uint64_t nowMsec) { m_recoveredAtMsec = nowMsec; }
-
-    void recordSuccessfulFrame(uint64_t nowMsec) {
-      if (m_phase != OutputRecoveryAction::None
-          && m_recoveredAtMsec != 0
-          && nowMsec >= m_recoveredAtMsec + kRecoveryStabilizesAfterMs) {
-        reset();
-      }
-    }
 
     void reset() {
       m_phase = OutputRecoveryAction::None;

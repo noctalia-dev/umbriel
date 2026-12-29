@@ -2380,9 +2380,7 @@ namespace umbriel {
     if (action == OutputRecoveryAction::None) {
       return;
     }
-    if (static_cast<uint8_t>(action) > static_cast<uint8_t>(m_pendingRecovery)) {
-      m_pendingRecovery = action;
-    }
+    m_pendingRecovery = action;
     if (m_frameRetryTimer != nullptr) {
       wl_event_source_timer_update(m_frameRetryTimer, 0);
     }
@@ -3055,7 +3053,6 @@ namespace umbriel {
 
     if (!commitFailed) {
       m_failedFrameCommits = 0;
-      m_recovery.recordSuccessfulFrame(nowMsec);
       if (m_scratchRetirementPending) {
         armScratchRetirementIdle();
       }
