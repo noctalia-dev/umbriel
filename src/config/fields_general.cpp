@@ -1,5 +1,5 @@
-// [colors], [appearance], [overview], [hot_corners], [general], [environment], [events], [workspaces], and
-// [screencast].
+// [colors], [appearance], [overview], [hot_corners], [hot_edges], [general], [environment], [events], [workspaces],
+// and [screencast].
 
 #include "config/fields.h"
 #include "config/keybind_parse.h"

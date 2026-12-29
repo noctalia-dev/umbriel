@@ -6,7 +6,7 @@
 
 namespace umbriel {
 
-  // Sorted, unique names reached by retained keybinds and enabled hot corners.
+  // Sorted, unique names reached by retained keybinds and enabled hot corners and edges.
   std::vector<std::string> configuredEffectActionRoots(const Config& config);
 
   // Which source sections a reload altered. Runtime effects are derived
