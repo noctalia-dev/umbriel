@@ -64,10 +64,6 @@ void scene_buffer_mask_pass_region(
     pixman_region32_fini(&opaque);
     return;
   }
-  pixman_region32_translate(&opaque, x, y);
-  scene_presentation_region(&buffer->node, &opaque, false);
-  pixman_region32_translate(&opaque, -data->logical.x, -data->logical.y);
-  logical_to_buffer_coords(&opaque, data, false);
   // Filtering mixes in the neighbors of an edge pixel, so stay a source pixel away from anything else.
   double source_width = wlr_fbox_empty(src) ? tex->width : src->width;
   double source_height = wlr_fbox_empty(src) ? tex->height : src->height;
@@ -79,13 +75,18 @@ void scene_buffer_mask_pass_region(
   const struct scene_presentation map = scene_presentation_transform(&buffer->node);
   const double stretch = fmax(width * map.scale_x / source_width, height * map.scale_y / source_height) * data->scale;
   const int inset = (int)ceil(fmax(stretch, 1));
-  const int outside = uncropped ? 0 : inset;
+  // Rounding everything else outward keeps partly covered pixels out at a fractional scale.
+  const int outside = uncropped ? 0 : 1;
   pixman_region32_t other;
-  pixman_region32_init_rect(
-      &other, dst.x - outside, dst.y - outside, dst.width + 2 * outside, dst.height + 2 * outside
-  );
+  pixman_region32_init_rect(&other, -outside, -outside, width + 2 * outside, height + 2 * outside);
   pixman_region32_subtract(&other, &other, &opaque);
+  pixman_region32_translate(&other, x, y);
+  scene_presentation_region(&buffer->node, &other, true);
+  pixman_region32_translate(&other, -data->logical.x, -data->logical.y);
+  logical_to_buffer_coords(&other, data, false);
   wlr_region_expand(&other, &other, inset);
+  pixman_region32_fini(&opaque);
+  pixman_region32_init_rect(&opaque, dst.x, dst.y, dst.width, dst.height);
   pixman_region32_subtract(&opaque, &opaque, &other);
   pixman_region32_union(pass, pass, &opaque);
   pixman_region32_fini(&other);

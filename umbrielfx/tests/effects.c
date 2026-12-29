@@ -1364,11 +1364,12 @@ enum opaque_cover_layout {
   OPAQUE_COVER_CROPPED,
   OPAQUE_COVER_LOW_OPACITY,
   OPAQUE_COVER_SMOOTH_CORNER,
+  OPAQUE_COVER_PARTIAL,
   OPAQUE_COVER_LAYOUT_COUNT,
 };
 
 static const char* const opaque_cover_layout_names[OPAQUE_COVER_LAYOUT_COUNT] = {
-    "single", "split", "hole", "cropped", "low-opacity", "smooth-corner",
+    "single", "split", "hole", "cropped", "low-opacity", "smooth-corner", "partial",
 };
 
 // Renders a translucent window over a two-colored background with a transparency-masked blur behind it, and reads
@@ -1383,7 +1384,12 @@ static bool render_opaque_cover_scene(
   const struct wlr_box window_box = smooth_corner ? (struct wlr_box){.x = -32, .y = 1, .width = 128, .height = 128}
                                                   : (struct wlr_box){.x = 1, .y = 1, .width = 9, .height = 8};
   const int radius = smooth_corner ? 32 : 3;
-  const struct wlr_box hole = {.x = 1, .y = 1, .width = 3, .height = 2};
+  // The partial window is smaller than its blur, and only its right part is opaque.
+  const bool partial = layout == OPAQUE_COVER_PARTIAL;
+  const struct wlr_box content = partial ? (struct wlr_box){.x = 1, .y = 1, .width = 5, .height = 4}
+                                         : (struct wlr_box){.width = window_box.width, .height = window_box.height};
+  const struct wlr_box hole = partial ? (struct wlr_box){.width = 1, .height = content.height}
+                                      : (struct wlr_box){.x = 1, .y = 1, .width = 3, .height = 2};
   const float window_color[4] = {0.3f, 0.0f, 0.0f, 1.0f};
   // The cropped window is nearly opaque, with a threshold its bilinear edge falls below. It stays translucent, since
   // the scene draws a fully opaque buffer without blending at all, whatever the blur does.
@@ -1438,19 +1444,21 @@ static bool render_opaque_cover_scene(
     case OPAQUE_COVER_SINGLE:
     case OPAQUE_COVER_LOW_OPACITY:
     case OPAQUE_COVER_SMOOTH_CORNER:
-    case OPAQUE_COVER_HOLE: {
+    case OPAQUE_COVER_HOLE:
+    case OPAQUE_COVER_PARTIAL: {
       const struct wlr_box no_hole = {0};
       buffers[0] = create_mask_window_buffer(
-          fixture, window_box.width, window_box.height, window_color, layout == OPAQUE_COVER_HOLE ? hole : no_hole
+          fixture, content.width, content.height, window_color, layout == OPAQUE_COVER_HOLE || partial ? hole : no_hole
       );
       ok &= check(buffers[0] != NULL, "opaque cover window buffer");
       if (ok) {
         first = wlr_scene_buffer_create(tree, buffers[0]);
+        wlr_scene_node_set_position(&first->node, content.x, content.y);
         wlr_scene_buffer_set_opacity(first, opacity);
         if (declare_opaque) {
           pixman_region32_t region;
-          pixman_region32_init_rect(&region, 0, 0, window_box.width, window_box.height);
-          if (layout == OPAQUE_COVER_HOLE) {
+          pixman_region32_init_rect(&region, 0, 0, content.width, content.height);
+          if (layout == OPAQUE_COVER_HOLE || partial) {
             pixman_region32_t hole_region;
             pixman_region32_init_rect(&hole_region, hole.x, hole.y, hole.width, hole.height);
             pixman_region32_subtract(&region, &region, &hole_region);
@@ -1567,8 +1575,9 @@ static bool configure_output(struct fixture* fixture, float scale, enum wl_outpu
 // A translucent window whose buffers fill the blurred area with opaque content passes every pixel there through
 // the transparency mask, so the blur composites those pixels without the stencil and masks only where coverage is
 // not certain: at rounded clip corners, in holes the opaque region leaves out, under buffers too faint for the
-// threshold, and under cropped buffers whose sampled edge may blend in transparent texels. The result must match
-// the fully masked blur pixel for pixel, at an integer and a fractional scale and under a rotated output.
+// threshold, under cropped buffers whose sampled edge may blend in transparent texels, and around partly opaque
+// buffers smaller than the blur. The result must match the fully masked blur pixel for pixel, at an integer and a
+// fractional scale and under a rotated output.
 static bool test_blur_mask_opaque_cover(struct fixture* fixture) {
   struct output_config {
     float scale;
