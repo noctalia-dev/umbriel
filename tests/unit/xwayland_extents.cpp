@@ -44,10 +44,6 @@ UMBRIEL_TEST(oversizedExtentsFallBackToFullSurface) {
   const XwaylandFrameExtents huge{std::numeric_limits<int>::max(), std::numeric_limits<int>::max(), 0, 0};
   CHECK(contentBoxFromSurface(800, 600, huge) == (XwaylandBox{0, 0, 800, 600}));
 
-  const XwaylandBox inflated = inflateConfigureForExtents(100, 50, 800, 600, huge);
-  CHECK_EQ(inflated.width, std::numeric_limits<int>::max());
-  CHECK_EQ(inflated.height, 600);
-
   const XwaylandFrameExtents invalid{700, 0, 32, 32};
   const XwaylandFrameExtents effective = frameExtentsForSurface(480, 360, invalid);
   CHECK(effective.empty());

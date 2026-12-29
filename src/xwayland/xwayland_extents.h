@@ -1,8 +1,6 @@
 #pragma once
 
-#include <algorithm>
 #include <cstdint>
-#include <limits>
 
 namespace umbriel {
 
@@ -27,6 +25,7 @@ namespace umbriel {
     bool operator==(const XwaylandBox&) const = default;
   };
 
+  // The advertised margins, or none when they leave no content.
   constexpr XwaylandFrameExtents frameExtentsForSurface(int width, int height, const XwaylandFrameExtents& ext) {
     const int64_t horizontal = int64_t{ext.left} + ext.right;
     const int64_t vertical = int64_t{ext.top} + ext.bottom;
@@ -44,15 +43,14 @@ namespace umbriel {
     };
   }
 
+  // `ext` comes from frameExtentsForSurface, which bounds it by the surface size.
   constexpr XwaylandBox
   inflateConfigureForExtents(int x, int y, int width, int height, const XwaylandFrameExtents& ext) {
-    constexpr int64_t kMinInt = std::numeric_limits<int>::min();
-    constexpr int64_t kMaxInt = std::numeric_limits<int>::max();
     return {
-        .x = static_cast<int>(std::clamp<int64_t>(int64_t{x} - ext.left, kMinInt, kMaxInt)),
-        .y = static_cast<int>(std::clamp<int64_t>(int64_t{y} - ext.top, kMinInt, kMaxInt)),
-        .width = static_cast<int>(std::clamp<int64_t>(int64_t{width} + ext.left + ext.right, 0, kMaxInt)),
-        .height = static_cast<int>(std::clamp<int64_t>(int64_t{height} + ext.top + ext.bottom, 0, kMaxInt)),
+        .x = x - ext.left,
+        .y = y - ext.top,
+        .width = width + ext.left + ext.right,
+        .height = height + ext.top + ext.bottom,
     };
   }
 

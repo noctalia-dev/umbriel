@@ -645,7 +645,8 @@ namespace umbriel {
     void syncXwaylandConfigure();
     // How the X11 window's output maps into X coordinates.
     XwaylandRegion xwaylandRegion() const;
-    XwaylandFrameExtents xwaylandFrameExtents(bool fullscreen) const;
+    // The client's shadow margins, or none while either fullscreen mode is on or when they do not fit the surface.
+    XwaylandFrameExtents xwaylandFrameExtents() const;
     void placeAtXwaylandPosition();
     // Draws the X11 window's surface at `scale` X pixels per layout unit.
     void applyXwaylandScale(double scale);
