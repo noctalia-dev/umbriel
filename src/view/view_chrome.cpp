@@ -18,6 +18,7 @@
 extern "C" {
 #include <umbrielfx/render/effect.h>
 }
+#include "scene/presentation_coords.h"
 #include "scene/ssd_frame.h"
 #include "scene/tab_label_cache.h"
 #include "view/size_hints.h"
@@ -135,9 +136,9 @@ namespace umbriel {
     if (m_ssdFrame == nullptr) {
       return {};
     }
-    int x = 0;
-    int y = 0;
-    if (!wlr_scene_node_coords(&m_contentTree->node, &x, &y)) {
+    double x = 0;
+    double y = 0;
+    if (!sceneNodePresentationCoords(&m_contentTree->node, &x, &y)) {
       return {};
     }
     return m_ssdFrame->pointAt(lx - x, ly - y);

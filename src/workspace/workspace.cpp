@@ -2197,6 +2197,15 @@ namespace umbriel {
       }
     }
 
+    const auto pureAxis = [&](bool vertical) {
+      return std::ranges::all_of(m_motion.views, [vertical](const LayoutMotion::ViewEntry& e) {
+        return vertical ? (e.presentedFrom ? e.presentedFrom->height : e.from.height) == e.to.height
+                        : (e.presentedFrom ? e.presentedFrom->width : e.from.width) == e.to.width;
+      });
+    };
+    const bool pureMotionX = pureAxis(false);
+    const bool pureMotionY = pureAxis(true);
+
     for (size_t i = 0; i < m_motion.views.size(); ++i) {
       const LayoutMotion::ViewEntry& entry = m_motion.views[i];
       const bool resized = significantResize(entry.from, entry.to);
@@ -2214,14 +2223,8 @@ namespace umbriel {
       if (resized && wait && m_motion.animateAfterWait) {
         entry.view->beginResizeCrossfade();
       }
-      const std::optional<int> anchorX =
-          !wait && (entry.presentedFrom ? entry.presentedFrom->width : entry.from.width) == entry.to.width
-          ? std::optional<int>{entry.to.x}
-          : std::nullopt;
-      const std::optional<int> anchorY =
-          !wait && (entry.presentedFrom ? entry.presentedFrom->height : entry.from.height) == entry.to.height
-          ? std::optional<int>{entry.to.y}
-          : std::nullopt;
+      const std::optional<int> anchorX = !wait && pureMotionX ? std::optional<int>{entry.to.x} : std::nullopt;
+      const std::optional<int> anchorY = !wait && pureMotionY ? std::optional<int>{entry.to.y} : std::nullopt;
       const wlr_fbox initialBox = entry.presentedFrom ? *entry.presentedFrom
                                                       : wlr_fbox{
                                                             .x = static_cast<double>(entry.from.x),
@@ -2390,21 +2393,23 @@ namespace umbriel {
     const double position = timeline(m_motion.progress, m_motion.progressPhysics, m_motion.geometryCurve);
     const double size =
         m_motion.size.animating() ? timeline(m_motion.size, m_motion.sizePhysics, m_motion.sizeCurve) : 1.0;
+    const auto pureAxis = [&](bool vertical) {
+      return std::ranges::all_of(m_motion.views, [vertical](const LayoutMotion::ViewEntry& e) {
+        return vertical ? (e.presentedFrom ? e.presentedFrom->height : e.from.height) == e.to.height
+                        : (e.presentedFrom ? e.presentedFrom->width : e.from.width) == e.to.width;
+      });
+    };
+    const bool pureMotionX = pureAxis(false);
+    const bool pureMotionY = pureAxis(true);
     const SceneUpdateBatch batch(m_server->scene());
     for (const LayoutMotion::ViewEntry& entry : m_motion.views) {
       if (entry.view->mapped() && m_layout->columnOf(entry.view) >= 0) {
-        const std::optional<int> anchorX =
-            (entry.presentedFrom ? entry.presentedFrom->width : entry.from.width) == entry.to.width
-            ? std::optional<int>{entry.to.x}
-            : std::nullopt;
-        const std::optional<int> anchorY =
-            (entry.presentedFrom ? entry.presentedFrom->height : entry.from.height) == entry.to.height
-            ? std::optional<int>{entry.to.y}
-            : std::nullopt;
+        const std::optional<int> anchorX = pureMotionX ? std::optional<int>{entry.to.x} : std::nullopt;
+        const std::optional<int> anchorY = pureMotionY ? std::optional<int>{entry.to.y} : std::nullopt;
         entry.view->presentTiledBox(
             interpolatePresentationBox(
                 entry.from, entry.to, position, size, scale, outputBox, outputPixelWidth, outputPixelHeight,
-                entry.presentedFrom ? &*entry.presentedFrom : nullptr
+                entry.presentedFrom ? &*entry.presentedFrom : nullptr, pureMotionX, pureMotionY
             ),
             anchorX, anchorY
         );

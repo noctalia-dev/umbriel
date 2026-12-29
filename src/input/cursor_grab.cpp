@@ -166,10 +166,11 @@ namespace umbriel {
     // A pinned window is floating, but it remembers whether it was tiled when
     // it got pinned, and that is where unpinning it puts it back.
     const bool tiledUnderneath = tiled || (pinned && view->restoresTiledOnUnpin());
+    const wlr_fbox presented = view->fractionalPresentedBox();
     MoveGrab grab{
         .view = view,
-        .offsetX = m_cursor->x - view->layoutX(),
-        .offsetY = m_cursor->y - view->layoutY(),
+        .offsetX = m_cursor->x - presented.x,
+        .offsetY = m_cursor->y - presented.y,
         .target = tiled ? DragTarget::Tiled : (pinned ? DragTarget::Pinned : DragTarget::Floating),
         .stackingLayout = !tiled
             && !pinned

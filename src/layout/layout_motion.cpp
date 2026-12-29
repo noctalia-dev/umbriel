@@ -35,7 +35,8 @@ namespace umbriel {
 
   wlr_fbox interpolatePresentationBox(
       const wlr_box& from, const wlr_box& to, double positionProgress, double sizeProgress, double outputScale,
-      const wlr_box& outputBox, int outputPixelWidth, int outputPixelHeight, const wlr_fbox* presentedFrom
+      const wlr_box& outputBox, int outputPixelWidth, int outputPixelHeight, const wlr_fbox* presentedFrom,
+      bool allowPureMoveX, bool allowPureMoveY
   ) {
     if (positionProgress == sizeProgress && (positionProgress == 0.0 || positionProgress == 1.0)) {
       if (positionProgress == 0.0 && presentedFrom != nullptr) {
@@ -56,8 +57,9 @@ namespace umbriel {
       const double bottom = align(box.y + box.height, outputBox.y, outputBox.height, outputPixelHeight);
       return wlr_fbox{left, top, std::max(0.0, right - left), std::max(0.0, bottom - top)};
     };
-    const bool pureMoveX = (presentedFrom != nullptr ? presentedFrom->width : from.width) == to.width;
-    const bool pureMoveY = (presentedFrom != nullptr ? presentedFrom->height : from.height) == to.height;
+    const bool pureMoveX = allowPureMoveX && (presentedFrom != nullptr ? presentedFrom->width : from.width) == to.width;
+    const bool pureMoveY =
+        allowPureMoveY && (presentedFrom != nullptr ? presentedFrom->height : from.height) == to.height;
     const wlr_fbox alignedFrom = presentedFrom != nullptr ? *presentedFrom : alignedBox(from);
     const wlr_fbox alignedTo = alignedBox(to);
     // Pure moves interpolate logical origins rather than per-window pixel-snapped
@@ -85,7 +87,7 @@ namespace umbriel {
       box.height = std::max(0.0, bottom - y);
     }
     // Rounding both edges can change a moving box's size by a pixel, which the view
-    // presents as a resize of a buffer it draws 1:1. A move keeps its logical size.
+    // presents as a resize of a buffer it draws 1:1. A pure move keeps its logical size.
     if (pureMoveX) {
       box.width = to.width;
     }

@@ -309,10 +309,18 @@ namespace umbriel {
     }
     // Scene coordinates include workspace movement; presented size excludes decorations and shadows.
     // Match the output's scene-root clipping at shared monitor edges.
-    wlr_box bounds = view->presentedBox();
-    if (!wlr_scene_node_coords(&view->sceneTree()->node, &bounds.x, &bounds.y)) {
+    int ignoredX = 0;
+    int ignoredY = 0;
+    if (!wlr_scene_node_coords(&view->sceneTree()->node, &ignoredX, &ignoredY)) {
       return;
     }
+    const wlr_fbox presented = view->fractionalPresentedBox();
+    wlr_box bounds{
+        .x = static_cast<int>(std::lround(presented.x)),
+        .y = static_cast<int>(std::lround(presented.y)),
+        .width = std::max(0, static_cast<int>(std::lround(presented.width))),
+        .height = std::max(0, static_cast<int>(std::lround(presented.height))),
+    };
     const wlr_box outputBox = output->layoutBox();
     if (!wlr_box_intersection(&bounds, &bounds, &outputBox)
         || !wlr_box_contains_point(&bounds, m_cursor->x, m_cursor->y)) {

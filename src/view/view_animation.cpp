@@ -989,10 +989,9 @@ namespace umbriel {
     }
     const int fromX = layoutX();
     const int fromY = layoutY();
-    if (fromX == x && fromY == y) {
+    if (fromX == x && fromY == y && m_fractionalX == 0.0 && m_fractionalY == 0.0) {
       m_posX.snap(x);
       m_posY.snap(y);
-      // The integer node can reach the target before its fractional correction does.
       setScenePosition(x, y);
       return;
     }
