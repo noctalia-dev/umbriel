@@ -213,7 +213,7 @@ namespace umbriel {
     if (m_tiled || !m_mapped || !m_floatingMaximized || m_workspace == nullptr || scheduledFullscreen()) {
       return;
     }
-    if (sizeGrabActive()) {
+    if (m_server->cursor()->isDraggingView(this)) {
       return;
     }
     const wlr_box box = floatingMaximizedBox(floatingUsableArea());
@@ -222,6 +222,7 @@ namespace umbriel {
         || box.width != m_floatingMaximizedBox.width
         || box.height != m_floatingMaximizedBox.height;
     if (moved) {
+      resetResizePhysics();
       placeFloatingMaximized(box, false);
       syncFloatingSurfaceClip();
     }
@@ -851,7 +852,6 @@ namespace umbriel {
     if (m_tiled == wantTiled) {
       return;
     }
-    resetResizePhysics();
     // A window shows before it joins the layout, which cannot hold a hidden tile.
     if (!floating && m_minimized) {
       setMinimized(false);

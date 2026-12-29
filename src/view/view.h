@@ -498,7 +498,7 @@ namespace umbriel {
     // region placement does. False when the window cannot hold a placement.
     bool setMaximizedForDrop(std::optional<FloatingPoint> restoreOrigin, bool toEdges);
     void clearRegion(bool animate = true);
-    void clearRegionState(bool keepResizeGrab = false);
+    void clearRegionState(bool keepResizePhysics = false);
     void refitFloatingRegion();
     // The usable area an opening window is sized against: the target output's,
     // then its full layout box, then whatever sits under the cursor. A hotplug

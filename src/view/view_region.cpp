@@ -90,8 +90,8 @@ namespace umbriel {
     return true;
   }
 
-  void View::clearRegionState(bool keepResizeGrab) {
-    if (!keepResizeGrab) {
+  void View::clearRegionState(bool keepResizePhysics) {
+    if (!keepResizePhysics) {
       resetResizePhysics();
     }
     if (m_region) {
@@ -133,7 +133,7 @@ namespace umbriel {
       clearRegionState();
       return;
     }
-    if (!canUseRegionGeometry() || scheduledMaximized() || sizeGrabActive()) {
+    if (!canUseRegionGeometry() || scheduledMaximized() || m_server->cursor()->isDraggingView(this)) {
       return;
     }
     const auto box = floatingRegionBox(*m_region, floatingUsableArea());
