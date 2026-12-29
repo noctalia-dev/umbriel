@@ -588,7 +588,7 @@ static void scale_box(struct wlr_box* box, float scale) {
   box->y = round(box->y * scale);
 }
 
-static void scale_output_box(struct wlr_box* box, const struct render_data* data) {
+void scale_output_box(struct wlr_box* box, const struct render_data* data) {
   bool touches_right = box->width > 0 && box->x + box->width == data->logical.width;
   bool touches_bottom = box->height > 0 && box->y + box->height == data->logical.height;
   scale_box(box, data->scale);

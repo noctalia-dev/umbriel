@@ -251,34 +251,16 @@ void transform_node_box(struct wlr_box* box, const struct render_data* data, str
     transform_output_box(box, data);
     return;
   }
-  if (independent && !map.active) {
-    scale_independent_box(box, data);
-  } else if (map.active && map.scale_x == 1.0 && map.scale_y == 1.0) {
+  if (map.scale_x == 1.0 && map.scale_y == 1.0) {
     // Pure translation shifts the static integer physical box by a single shared
     // physical-pixel delta so sizes stay invariant and adjacent tiles stay sealed.
-    const int tx = round(map.x * data->scale);
-    const int ty = round(map.y * data->scale);
     if (independent) {
-      const int width = round(box->width * data->scale);
-      const int height = round(box->height * data->scale);
-      *box = (struct wlr_box){
-          (box->x + box->width == data->logical.width ? data->trans_width - width : (int)round(box->x * data->scale))
-              + tx,
-          (box->y + box->height == data->logical.height ? data->trans_height - height
-                                                        : (int)round(box->y * data->scale))
-              + ty,
-          width,
-          height,
-      };
+      scale_independent_box(box, data);
     } else {
-      const bool touches_right = box->width > 0 && box->x + box->width == data->logical.width;
-      const bool touches_bottom = box->height > 0 && box->y + box->height == data->logical.height;
-      const int x0 = round(box->x * data->scale);
-      const int y0 = round(box->y * data->scale);
-      const int r0 = touches_right ? data->trans_width : round((box->x + box->width) * data->scale);
-      const int b0 = touches_bottom ? data->trans_height : round((box->y + box->height) * data->scale);
-      *box = (struct wlr_box){x0 + tx, y0 + ty, r0 - x0, b0 - y0};
+      scale_output_box(box, data);
     }
+    box->x += round(map.x * data->scale);
+    box->y += round(map.y * data->scale);
   } else {
     const struct node_output_edges edges = node_output_edges(box, data, &map);
     const int x = round(edges.x);
