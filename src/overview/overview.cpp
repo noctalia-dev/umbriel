@@ -4526,7 +4526,7 @@ namespace umbriel {
     return speedPxPerSec < 0 ? current > 0 : current < last;
   }
 
-  bool Overview::advanceFilmstripEdgeScroll(Output& output, double speedPxPerSec, uint32_t elapsedMsec) {
+  void Overview::advanceFilmstripEdgeScroll(Output& output, double speedPxPerSec, uint32_t elapsedMsec) {
     OutputState* state = stateFor(&output);
     WorkspaceGroup* group = output.workspaceGroup();
     PreviewMetrics metrics{};
@@ -4534,23 +4534,21 @@ namespace umbriel {
         || group == nullptr
         || elapsedMsec == 0
         || !previewMetrics(*state, *m_server, zoom(), metrics)) {
-      return false;
+      return;
     }
     // Neighbouring previews step one preview plus the gap along the workspace axis. The strip slides at
     // speedPxPerSec world px/s (visible at zoom in the overview); convert so the filmstrip's visible slide matches.
     const double step = (metrics.axis == WorkspaceAxis::Horizontal ? metrics.previewW : metrics.previewH) + metrics.gap;
     if (step <= 0) {
-      return false;
+      return;
     }
     const double rowsPerSec = speedPxPerSec * metrics.zoom / step;
     const double current = state->rowScroll.current();
     const auto last = static_cast<double>(group->workspaceCount() - 1);
     const double next = std::clamp(current + rowsPerSec * static_cast<double>(elapsedMsec) / 1000.0, 0.0, last);
-    if (next == current) {
-      return false;
+    if (next != current) {
+      panDragRows(output, next);
     }
-    panDragRows(output, next);
-    return true;
   }
 
   void Overview::updateDrag(double lx, double ly) {

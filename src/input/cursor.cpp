@@ -550,8 +550,8 @@ namespace umbriel {
     // drags AND compositor tiled moves keep the overview exclusion (DnD-overview semantics, pinned by
     // drag/data_drag_edge_scroll.sh; the MoveGrab-in-overview drag model belongs to a later wave). A concurrent
     // pointer-scroll button press owns the motion while it runs, so the card's frozen drop row must not pair
-    // with the live pointer's edge ramp; the machinery stands down until the hold is the card's alone. The
-    // target maths resolve the real usable-area edges, not the row under the pointer or the preview bounds.
+    // with the live pointer's edge ramp; the machinery stands down until the hold is the card's alone. A card
+    // drag measures from the output's edges, the other drags from the usable area's.
     const bool cardDrag = overview != nullptr && overview->cardDragging() && !overview->pointerScrollPressed();
     const bool tiledMove = tiledMoveDragActive();
     if (!edge.enabled
@@ -579,7 +579,7 @@ namespace umbriel {
     }
     const auto edgeSpeed = [&](bool verticalAxis, double* speed) {
       *speed = 0;
-      if (cardDrag && !DragNavigation::canAdvanceEdge(overview->dragAxisOwner(verticalAxis), 0, 0)) {
+      if (cardDrag && overview->dragAxisOwner(verticalAxis) != DragScrollOwner::Idle) {
         return false;
       }
       const double origin = verticalAxis ? area.y : area.x;
@@ -694,9 +694,8 @@ namespace umbriel {
   }
 
   uint32_t Cursor::EdgeClock::advance(uint32_t now, uint32_t delay) {
-    const auto owner = moving ? DragScrollOwner::Edge : DragScrollOwner::Idle;
     const uint32_t age = now - since;
-    if (!DragNavigation::canAdvanceEdge(owner, age, delay)) {
+    if (!moving && age < delay) {
       return 0;
     }
     const uint32_t elapsed = moving ? age : age - delay;

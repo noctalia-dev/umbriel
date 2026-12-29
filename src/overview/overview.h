@@ -180,7 +180,7 @@ namespace umbriel {
     void panDragStrip(Workspace& workspace, double position, bool interactiveScroll);
     // Convert layout pixels to preview rows at the current zoom.
     bool filmstripEdgeScrolling(Output& output, double speedPxPerSec);
-    bool advanceFilmstripEdgeScroll(Output& output, double speedPxPerSec, uint32_t elapsedMsec);
+    void advanceFilmstripEdgeScroll(Output& output, double speedPxPerSec, uint32_t elapsedMsec);
 
   private:
     static void onNavigationDeviceDestroyed(wl_listener* listener, void* data);

@@ -83,8 +83,6 @@ UMBRIEL_TEST(travelCoversOneStepWhateverTheScreenMeasures) {
   );
 }
 
-int main() { return RUN_TESTS(); }
-
 using umbriel::DragNavigation;
 UMBRIEL_TEST(dragWheelStepsFromVisiblePosition) {
   constexpr double stops[]{300, -40, 100, 100, 0};
@@ -93,16 +91,6 @@ UMBRIEL_TEST(dragWheelStepsFromVisiblePosition) {
   CHECK_EQ(DragNavigation::nextSnap(90, -1, stops), 0.0);
   CHECK_EQ(DragNavigation::nextSnap(0, -1, stops), -40.0);
   CHECK_EQ(DragNavigation::nextSnap(300, 1, stops), 300.0);
-}
-
-UMBRIEL_TEST(dragEdgeWaitsForExplicitRelease) {
-  using O = umbriel::DragScrollOwner;
-  CHECK_EQ(DragNavigation::canAdvanceEdge(O::Finger, 500, 100), false);
-  CHECK_EQ(DragNavigation::canAdvanceEdge(O::Wheel, 500, 100), false);
-  CHECK_EQ(DragNavigation::canAdvanceEdge(O::Idle, 99, 100), false);
-  CHECK_EQ(DragNavigation::canAdvanceEdge(O::Idle, 100, 100), true);
-  CHECK_EQ(DragNavigation::canAdvanceEdge(O::Idle, 0, 0), true);
-  CHECK_EQ(DragNavigation::canAdvanceEdge(O::Edge, 0, 100), true);
 }
 
 UMBRIEL_TEST(dragEdgeUsesOutputDistance) {
@@ -130,3 +118,5 @@ UMBRIEL_TEST(dragEdgeUsesOutputDistance) {
   CHECK_EQ(y(-8.5), 843.75);
   CHECK_EQ(DragNavigation::edgeVelocity(0, 0, 0, 30, 1500), 0.0);
 }
+
+int main() { return RUN_TESTS(); }

@@ -5,7 +5,7 @@
 #include <span>
 
 namespace umbriel {
-  enum class DragScrollOwner : uint8_t { Idle, Edge, Finger, Wheel };
+  enum class DragScrollOwner : uint8_t { Idle, Finger, Wheel };
   struct DragNavigation {
     static double edgeVelocity(double position, double origin, double extent, double triggerZone, double maxSpeed) {
       if (extent <= 0 || triggerZone <= 0 || position < origin || position >= origin + extent) {
@@ -22,9 +22,6 @@ namespace umbriel {
       return (start < end ? -maxSpeed : maxSpeed) * proximity * proximity;
     }
 
-    static bool canAdvanceEdge(DragScrollOwner owner, uint32_t elapsedMs, uint32_t delayMs) {
-      return owner == DragScrollOwner::Edge || (owner == DragScrollOwner::Idle && elapsedMs >= delayMs);
-    }
     static double nextSnap(double current, int sign, std::span<const double> stops) {
       double next = current;
       for (double stop : stops) {
