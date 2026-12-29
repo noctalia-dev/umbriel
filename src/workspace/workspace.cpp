@@ -12,6 +12,7 @@
 #include "output/output.h"
 #include "overview/overview.h"
 #include "scene/effect_registry.h"
+#include "scene/presentation_coords.h"
 #include "scene/ssd_frame_geometry.h"
 #include "scene/update_batch.h"
 #include "server/server.h"
@@ -3348,14 +3349,6 @@ namespace umbriel {
         && m_group != nullptr
         && m_group->output() != nullptr) {
       const wlr_box outputBox = m_group->output()->layoutBox();
-      auto roundedBox = [](const wlr_fbox& box) -> wlr_box {
-        return {
-            .x = static_cast<int>(std::lround(box.x)),
-            .y = static_cast<int>(std::lround(box.y)),
-            .width = std::max(0, static_cast<int>(std::lround(box.width))),
-            .height = std::max(0, static_cast<int>(std::lround(box.height))),
-        };
-      };
       const wlr_box focusedBox = roundedBox(target->fractionalPresentedBox());
       wlr_box focusedVisible{};
       if (wlr_box_intersection(&focusedVisible, &focusedBox, &outputBox)) {
