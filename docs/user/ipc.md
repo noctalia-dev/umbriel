@@ -30,6 +30,24 @@ Replies use `{"ok": ...}` or `{"err": "..."}`. Commands that take arguments send
 | `{"cmd":"global-shortcuts-revoke","args":["<application>"]}`                | `umbriel global-shortcuts-revoke <application>`            |
 | `{"cmd":"global-shortcuts-edit","args":["<application>","<id>","<chord>"]}` | `umbriel global-shortcuts-edit <application> <id> <chord>` |
 
+## Session lock
+
+Run `umbriel lock --json` or send `{"cmd":"lock"}` to request a lock. Umbriel starts `pollen-greeter` or joins the current lock, including a lock another client has requested. There are no arguments, and there is no unlock command. If the locker cannot be launched, the reply is `{"err":"session lock unavailable"}`.
+
+```json
+{ "ok": { "id": 1, "state": "pending", "logind": "umbriel" } }
+```
+
+The CLI prints the object inside `ok`. **Only `locked` confirms protection.** Subscribe to `session_lock` before requesting a lock and use a separate connection for the request. If the reply is `pending`, wait for `locked` with the same `id` before proceeding. An `unlocked` event for that ID, another cycle, a lost connection or a timeout is not confirmation.
+
+```json
+{ "event": "session_lock", "data": { "id": 1, "state": "locked", "logind": "umbriel" } }
+```
+
+- `id` starts at 0 and increases once per lock cycle within this compositor instance. Recovery keeps the same ID. Reconnects receive the current snapshot, not past transitions.
+- `state` is `unlocked`, `pending` or `locked`. An attempt that fails before securing the session returns to `unlocked`. A confirmed lock stays `locked` across a locker crash until a client unlocks it.
+- `logind` identifies who should set `LockedHint`: `umbriel` when Umbriel reports it, `desktop` when the native desktop should report it instead, or `none` for nested and headless sessions. It does not report whether a write succeeded.
+
 ## Actions
 
 Programs run an [action](actions.md) with a typed request instead of the words people type:
@@ -45,7 +63,7 @@ Programs run an [action](actions.md) with a typed request instead of the words p
 | Argument form (see [Actions](actions.md#argument-forms)) | Fields                                                                                                                                                                                                                                                                                    |
 | -------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `<cmd...>`                                               | `command`: string, run through the shell                                                                                                                                                                                                                                                  |
-| screenshots                                              | optional `pipe` string containing a shell command. Only `screenshot-output` accepts an optional `output` string                                                                                                                                                                           |
+| screenshots                                              | optional `pipe` string containing a shell command, and the [options](actions.md#screenshots) with underscores: booleans for switches, an integer `quality`, strings otherwise. `screenshot-output` also accepts an optional `output` string or `pick` boolean                             |
 | submap `<name>`                                          | `submap`: string                                                                                                                                                                                                                                                                          |
 | `<fraction>`                                             | `fraction`: number                                                                                                                                                                                                                                                                        |
 | `<delta>`                                                | `delta`: number                                                                                                                                                                                                                                                                           |
@@ -53,7 +71,7 @@ Programs run an [action](actions.md) with a typed request instead of the words p
 | `<output>`, `[<output>]`                                 | `output`: string, required or optional as in the argument form                                                                                                                                                                                                                            |
 | `<window-id>`, `[<window-id>]`                           | `window`: string, required or optional as in the argument form                                                                                                                                                                                                                            |
 | `[<scratchpad>]`                                         | optional `scratchpad`: string                                                                                                                                                                                                                                                             |
-| effect `set`                                             | `effect`: string; optional `window` (window and border effects) or `output` (screen effects)                                                                                                                                                                                              |
+| effect `set`                                             | `effect`: string; optional `window` (window, backdrop, and border effects) or `output` (screen effects)                                                                                                                                                                                   |
 | effect `cycle`                                           | optional `pool`: string; optional `window` or `output` as for `set`                                                                                                                                                                                                                       |
 | `<nits> [--output <output>]`                             | `nits`: number; optional `output`: string                                                                                                                                                                                                                                                 |
 | layout mode                                              | `layout`: `"scrolling"`, `"dwindle"`, `"master"`, `"stacking"`, or `"toggle"`; with `"toggle"`, optional `cycle`                                                                                                                                                                          |
@@ -65,7 +83,7 @@ Programs run an [action](actions.md) with a typed request instead of the words p
 | `<anchor> <x> <y> [--window <window-id>]`                | `anchor`: string; `x`, `y`: integers; optional `window`: string                                                                                                                                                                                                                           |
 | `<delta-x> <delta-y> [--window <window-id>]`             | `dx`, `dy`: integers; optional `window`: string                                                                                                                                                                                                                                           |
 
-`umbriel msg screenshot-output DP-1` sends `{"cmd":"action","action":"screenshot-output","output":"DP-1"}`. Adding `--pipe '<command>'` sets the optional `pipe` field. The reply acknowledges the request. Encoding and delivery run asynchronously. For `screenshot-region`, the [selector](actions.md#screenshots) waits for confirmation by default. Enter uses the requested destinations. Space does the same unless it is the region modifier. Without `--pipe`, Ctrl+C copies the region to the clipboard only. Set [`screenshot.confirm_region`](configuration.md#screenshot) to `false` to capture on mouse release. A second request while selecting or processing the image returns an error.
+`umbriel msg screenshot-output DP-1` sends `{"cmd":"action","action":"screenshot-output","output":"DP-1"}`. Adding `--pipe '<command>'` sets the optional `pipe` field. The reply acknowledges the request. Encoding and delivery run asynchronously. For `screenshot-region`, the [selector](actions.md#screenshots) waits for confirmation by default. Enter uses the requested destinations. Space does the same unless it is the region modifier. Without `--pipe`, Ctrl+C copies the region to the clipboard only. Set [`screenshot.confirm_region`](configuration.md#screenshot) to `false` to capture on mouse release. While one image is encoding, Umbriel accepts one more capture. Further requests return an error while a selection is pending or open, or while an image is queued.
 
 `workspace-move-to-output` requires a `destination` string (connector, monitor identity, or `current`). Optional `workspace` and `output` fields select the source as in `workspace-switch`, without `create` or `pull`; `output` requires a position `workspace`.
 
@@ -85,7 +103,7 @@ Programs run an [action](actions.md) with a typed request instead of the words p
 {"cmd":"action","action":"session-quit","skip_confirmation":true}
 ```
 
-Window entries include IDs, application identity, process ID, geometry, output, workspace, and scratchpad membership. X11 windows report the process ID they publish as `_NET_WM_PID`, or `-1` when they publish none. A member of a [tab group](tab-groups.md) reports `tabbed`, its place among the group's tabs as `tab_index` (from 0, `-1` outside a group), and `tab_hidden` while its group shows another tab; the plain listing marks it `tab` instead of `tile`.
+Window entries include IDs, application identity, the `sandbox_engine` of the client's [security context](security.md#sandboxed-wayland-clients) (empty outside one), process ID, geometry, output, workspace, and scratchpad membership. X11 windows report the process ID they publish as `_NET_WM_PID`, or `-1` when they publish none. A member of a [tab group](tab-groups.md) reports `tabbed`, its place among the group's tabs as `tab_index` (from 0, `-1` outside a group), and `tab_hidden` while its group shows another tab; the plain listing marks it `tab` instead of `tile`.
 
 `{"cmd":"focused-window"}` answers with the focused window's listing entry: the window the window actions act on. The seat's focused window wins (for a modal dialog, the dialog itself; for a visible scratchpad window holding the keyboard, that window); while a layer surface or the overview holds the keyboard, the answer falls back to the pointer output's active workspace's remembered focus; and the reply is `{"err": "no focused window"}` while a scratchpad owns the seat with no window focused, or when nothing is focused. The entry is exactly a `windows` entry for that window; its `focused` member stays the workspace-local remembered focus and does not select which window the query answers about.
 
@@ -111,6 +129,8 @@ Workspace entries include a stable ID, display name, index, output, layout, occu
 
 The `previous` boolean marks the previous active workspace on each output, using the same history as `back_and_forth`. It is false for every workspace on an output before its first switch or after its previous workspace is removed. This field is also included in `workspaces` event snapshots.
 
+Use `umbriel workspace-activate ws-7 DP-1` (`{"cmd":"workspace-activate","args":["ws-7","DP-1"]}`) with the `id` and `output` from the same workspace entry. It focuses that output and activates exactly that workspace, even with `back_and_forth` enabled. It never creates or moves a workspace. If the workspace disappeared or moved to another output, the request fails without changing focus.
+
 Layer entries describe layer-shell surfaces such as panels, launchers, and wallpapers: `layer`, `namespace`, `output`, `mapped`, `pid`, `keyboard_interactivity` (`none`, `exclusive`, or `on_demand`), `focused` while the surface holds the keyboard, `exclusive_zone`, `anchor` (the anchored edges), `margin`, and the arranged geometry `x`, `y`, `w`, and `h` in layout coordinates.
 
 Output entries list every connected output, including disabled ones: `name`, `description`, `make`, `model`, `serial`, `config_name` (the [monitor identity](outputs.md), or `null` when the display reports none), `physical_size`, `enabled` (part of the desktop), `powered` (enabled and not switched off by DPMS), `focused`, `active_workspace` (its ID), `position`, `logical_size`, `usable_area` (the part layer-shell exclusive zones leave, in layout coordinates), `transform`, `scale`, `adaptive_sync` (`null` when the output cannot use variable refresh), `hdr_active`, `direct_scanout`, and `modes`, each with `width`, `height`, `refresh_mhz`, `preferred`, and `current`. A disabled output reports a zero `logical_size` and `usable_area`.
@@ -133,9 +153,9 @@ Scanout-triggered subscription notifications and routine log messages still wait
 
 `umbriel effects` prints tables; `--json` exposes `presets`, `pools`, `cursor`, and `owners`. Presets and pools keep their configuration declaration order, including includes. Each preset has `name`, `kind`, and current-source `state`: `inert` means missing or empty source, `unreferenced` means no registry entry, `failed` means compilation failed, and `compiled` means a usable program. Border presets also report their configured `overlay`.
 
-Pools have `name`, `kind`, `policy`, and ordered `members`, each with `name` and `held`. Holds count unsuppressed mapped windows, present outputs (including disabled outputs), and the session cursor, independently of visibility or focus. Owners list mapped windows, sorted by stable `id`, followed by present outputs, sorted by `name`. Window owners have `type`, `id`, `app_id`, and `slots` with `border` and `window`; output owners have `type`, `name`, and `slots.screen`. The single cursor appears separately in `cursor`.
+Pools have `name`, `kind`, `policy`, and ordered `members`, each with `name` and `held`. Holds count unsuppressed mapped windows, present outputs (including disabled outputs), and the session cursor, independently of visibility or focus. Owners list mapped windows, sorted by stable `id`, followed by present outputs, sorted by `name`. Window owners have `type`, `id`, `app_id`, and `slots` with `border`, `window`, and `backdrop`; output owners have `type`, `name`, and `slots.screen`. The single cursor appears separately in `cursor`.
 
-Each slot reports `name` (the underlying selected preset), `pool` (empty for a plain preset), `source` (`default`, `rule`, or `runtime`), and `suppressed`. Border slots also have `overlay`. An empty pool retains its pool name with an empty selected name. Suppressed and failed selections retain their names. `windows --json` and `subscribe windows` expose these same slot shapes as `border_effect` and `window_effect`; the window text table is unchanged.
+Each slot reports `name` (the underlying selected preset), `pool` (empty for a plain preset), `source` (`default`, `rule`, or `runtime`), and `suppressed`. Border slots also have `overlay`. An empty pool retains its pool name with an empty selected name. Suppressed and failed selections retain their names. `windows --json` and `subscribe windows` expose these same slot shapes as `border_effect`, `window_effect`, and `backdrop_effect`; the window text table is unchanged.
 
 Inspection never picks, compiles, or binds an effect. Use `effects`, not `outputs`, for screen selections. See [Effects](effects.md) and [Actions](actions.md) for configuration and runtime changes.
 
@@ -196,6 +216,7 @@ The connection first receives the current state of each family, then a new snaps
 | `screencast`      | Manual target and focus-following screencast commands                                                                                             |
 | `layers`          | Layer-shell surfaces appearing, mapping, closing, moving, resizing, or taking and losing the keyboard                                             |
 | `outputs`         | Outputs appearing or leaving, enablement, power, mode, position, scale, transform, variable refresh, HDR, usable area, focus, or active workspace |
+| `session_lock`    | [Session lock](#session-lock) requested, confirmed, abandoned or released                                                                         |
 
 Payloads are full snapshots rather than deltas. Replace local state with the newest event instead of trying to merge increments. Identical consecutive payloads are omitted. `windows`, `workspaces`, `layers`, and `outputs` send at most one snapshot every 16 ms, so a burst of changes skips intermediate states and always ends with the newest one.
 
@@ -204,6 +225,8 @@ Floating-window moves and windows carried by `xdg-toplevel-drag-v1` are reported
 An unknown family returns an error and closes the subscription.
 
 The `overview` payload contains `open` and `mode` (`"workspaces"`, `"spread"` or `"switcher"`). `open` becomes false when closing starts.
+
+The `keyboard_layout` payload contains `names` and the zero-based `current_index`. It is `null` when no physical keyboard has a usable layout, including on subscription and when the last keyboard disconnects.
 
 The `window-switcher-cycle` and `window-switcher-hold` actions accept optional `scope` (`"all"`, `"output"`, `"workspace"` or `"current"`) and `reverse` (boolean, default `false`) fields. For example, `umbriel msg window-switcher-cycle current reverse` steps backward on the current workspace.
 
@@ -224,7 +247,7 @@ Every command advances the serial, even when it selects the same source or mode 
 
 ### Theme payload
 
-The `theme` event mirrors `[colors]`, `[colors.border]`, `[colors.overview]`, and `appearance.corner_radius`:
+The `theme` event mirrors `[colors]`, `[colors.border]`, `[colors.overview]`, and `appearance.corner_radius`. `overview.shadow` carries `colors.shadow` when `colors.overview.shadow` is omitted:
 
 ```json
 {
@@ -248,7 +271,8 @@ The `theme` event mirrors `[colors]`, `[colors.border]`, `[colors.overview]`, an
     "overview": {
       "background_tint": "#10101430",
       "workspace_background": "#00000044",
-      "badge": "#7AA3FFFF"
+      "badge": "#7AA3FFFF",
+      "shadow": "#0000007F"
     },
     "corner_radius": 12
   }
@@ -266,6 +290,7 @@ umbriel subscribe workspaces
 umbriel subscribe workspaces,windows
 umbriel subscribe submap
 umbriel subscribe screencast
+umbriel subscribe session_lock
 ```
 
 It writes one JSON line per event until Umbriel exits or the reader closes:
@@ -334,6 +359,8 @@ Declare matching uniforms in the screen shader. The compositor supplies only uni
 
 `umbriel outputs`, `umbriel color`, `umbriel tearing`, `umbriel layers`, and `umbriel keyboard-layouts` print human-readable state. Each accepts `--json`.
 
+`{"cmd":"actions"}` returns every action that keybinds and `umbriel msg` accept, as `{"ok":[{"name": ..., "arguments": ..., "summary": ..., "group": ...}, ...]}`. `arguments` is empty for an action that takes none, and `group` is its [cheatsheet](actions.md) section. The list stays the same while the compositor runs.
+
 ## Config commands
 
 `umbriel config validate` checks a configuration and `umbriel config schema` lists the keys it accepts, both without a running compositor.
@@ -359,7 +386,7 @@ Umbriel replies with `{"ok":{"id":1,"timeout_ms":15000}}` after applying the lay
 - `{"cmd":"output-confirm","id":1}` saves the previewed changes and ends the countdown.
 - `{"cmd":"output-revert","id":1}` restores the previous layout immediately.
 
-Both return `{"ok":null}` on success. A stale ID returns an error. Each request can use a fresh connection. Umbriel reverts after 15 seconds even if the client disconnects. A failed save, a successful configuration reload or a change to the set of connected displays also cancels the preview.
+Both return `{"ok":null}` on success. A stale ID returns an error. If Umbriel cannot send the preview ID, it restores the previous layout immediately. Once the reply is sent, each request can use a fresh connection. Umbriel reverts after 15 seconds without confirmation. If the restore fails, a follow-up request for that ID reports the failure. A failed save, a successful configuration reload or a change to the set of connected displays also cancels the preview.
 
 Use the same dotted `set` and `unset` keys as `config-overrides`. An unset previews the underlying value, including automatic placement. Only display settings on connected outputs are accepted. Screen effect selections take effect on confirmation and startup focus applies at the next login. Workspace and layout rules, whole tables and `unset_all` are excluded. At least one display must stay on. Only one preview can run at a time. Clear any temporary `output` overrides first. Output management changes are refused while the preview is active.
 
@@ -376,6 +403,12 @@ umbriel completions fish | source        # fish
 Completion covers every action and its arguments, every IPC subcommand and its flags, the `config` subcommands (`validate`, `schema`, `set`, `get`, `unset`, `dump`), `subscribe` event names, and `completions` shells. Action arguments complete the vocabulary their parser accepts: layout modes and `toggle` sequences, window regions, stacking anchors, `normal`/`tabbed`, scratchpad and submap names, effect preset and pool names, and `--output`/`--window`/`--index`/`--create`/`--pull`/`--all` flags that the action takes.
 
 Configured names (outputs, workspaces, scratchpads, submaps, effect presets and pools) come from the configuration file and need no session. Output names, window ids, workspace names, and effect pool names also come from the running compositor when it answers within a 120 ms budget that covers the whole request (connect, send, and reply); a stopped or absent compositor simply leaves those arguments out. Set `UMBRIEL_COMPLETE_LIVE=0` to skip that query entirely. `umbriel complete -- <word>...` is the callback the scripts use: it prints `candidate<TAB>description` lines, or exits 2 for a path (`-c`) and 3 for a command line (`spawn`, the startup `-s` flag), which the shell completes itself.
+
+## Xwayland settings
+
+Use `umbriel xwayland-settings "Example Sans 11.25" "Example"` (`{"cmd":"xwayland-settings","args":["Example Sans 11.25","Example"]}`) to publish an interface font and icon theme to X11 applications through XSETTINGS. This requires [Xwayland and its XSETTINGS manager](configuration.md#general).
+
+Each call replaces both names for the current compositor session. Use an empty string to remove either setting. The font is a Pango description with a size in points. Umbriel already accounts for output scale in the announced DPI. You can set these names before the first X11 application starts.
 
 ## Virtual outputs
 

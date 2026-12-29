@@ -861,7 +861,8 @@ namespace umbriel::shellMaterial {
             part.anchor->hide();
           }
           clip.include(part.material);
-          const auto& b = part.body;
+          // A flare only touches its bar at the aligned, fixed-point edge.
+          const auto b = align(part.body).onOutlineGrid();
           for (const auto& bend : outline.bends()) {
             if (!part.material.frame
                 && (b.left > bend.right || b.right < bend.left || b.top > bend.bottom || b.bottom < bend.top)) {
@@ -870,6 +871,10 @@ namespace umbriel::shellMaterial {
             const float dx = padding(style, style.shadow_x), dy = padding(style, style.shadow_y);
             clip.add(bend.left - dx, bend.top - dy, bend.right + dx, bend.bottom + dy);
           }
+        }
+        if (output.wlr()->scale < 0.5F) {
+          // One logical pixel of padding no longer covers the half physical pixel of antialiasing.
+          wlr_region_expand(&clip.pixels, &clip.pixels, 1);
         }
         if (start && style.frame && anchor.node->parent != paint->node->parent) {
           const int f = static_cast<int>(style.frame);

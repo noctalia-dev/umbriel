@@ -338,6 +338,8 @@ namespace {
 
 } // namespace
 
+void redirectGreeterTty() { redirectStdioIfTty({}); }
+
 void initLogFile() {
   std::error_code ec;
   const std::string dir = resolveCacheDir();

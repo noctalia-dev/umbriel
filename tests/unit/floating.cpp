@@ -258,13 +258,25 @@ UMBRIEL_TEST(clampDoesNotInvertWhenTheBoundsCross) {
 }
 
 UMBRIEL_TEST(resizeClampSnapsOnlyTheAxisTheWindowFills) {
-  // Width fills the usable axis and snaps to its edge; height has slack and
+  // Width fills the full-size box and snaps to its edge; height has slack and
   // keeps the ordinary on-screen clamp, off-screen hang included.
   const wlr_box usable{0, 26, 1280, 694};
-  const wlr_box geo{0, 0, 1280, 300};
-  const FloatingPoint clamped = clampFloatingOriginForResize({500, -5000}, geo, usable);
-  CHECK_EQ(clamped.x, 0);
+  const wlr_box full{10, 36, 1260, 674};
+  const wlr_box geo{0, 0, 1260, 300};
+  const FloatingPoint clamped = clampFloatingOriginForResize({500, -5000}, geo, usable, full);
+  CHECK_EQ(clamped.x, 10);
   CHECK_EQ(clamped.y, clampFloatingOrigin({500, -5000}, geo, usable).y);
+}
+
+UMBRIEL_TEST(resizeClampUsesTheMarginBeforeOverflowing) {
+  const wlr_box usable{0, 26, 1280, 694};
+  const wlr_box full{10, 36, 1260, 674};
+  const FloatingPoint fits = clampFloatingOriginForResize({500, 500}, {0, 0, 1275, 694}, usable, full);
+  CHECK_EQ(fits.x, 5);
+  CHECK_EQ(fits.y, 26);
+  const FloatingPoint overflows = clampFloatingOriginForResize({500, 500}, {0, 0, 1500, 900}, usable, full);
+  CHECK_EQ(overflows.x, 0);
+  CHECK_EQ(overflows.y, 26);
 }
 
 // Dialog placement
@@ -426,6 +438,43 @@ UMBRIEL_TEST(centeringHonoursAnOffsetUsableArea) {
   const FloatingPoint origin = centeredOrigin(usable, 800, 600);
   CHECK_EQ(origin.x, 1920 + 560);
   CHECK_EQ(origin.y, 40 + 220);
+}
+
+UMBRIEL_TEST(remainingChoosesTheNearestClearOriginAndBreaksTiesInRowOrder) {
+  const wlr_box taken[]{{800, 400, 320, 280}};
+  const auto origin = umbriel::remainingOrigin(kUsable, 320, 280, taken, kUsable);
+  CHECK_EQ(origin.x, 800);
+  CHECK_EQ(origin.y, 100);
+}
+
+UMBRIEL_TEST(remainingSamplesScaleWithTheLogicalOutput) {
+  // Only the center is occupied. The nearest sample to its left exposes the column spacing.
+  const auto nearest = [](int width, int height) {
+    const wlr_box taken[]{{680, 0, 1, 1}};
+    return umbriel::remainingOrigin({0, 0, 1361, 1}, 1, 1, taken, {0, 0, width, height}).x;
+  };
+  CHECK_EQ(nearest(1920, 1080), 510);
+  CHECK_EQ(nearest(2560, 1440), 618);
+  CHECK_EQ(nearest(3440, 1440), 635);
+  CHECK_EQ(nearest(3840, 2160), 640);
+  CHECK_EQ(nearest(2160, 3840), 640);
+}
+
+UMBRIEL_TEST(remainingAddsOverlapFromEachFrameInANarrowArea) {
+  const wlr_box area{-30, 40, 3, 1};
+  const wlr_box taken[]{area, {-30, 40, 2, 1}};
+  const auto origin = umbriel::remainingOrigin(area, 1, 1, taken, kUsable);
+  CHECK_EQ(origin.x, -28);
+  CHECK_EQ(origin.y, 40);
+}
+
+UMBRIEL_TEST(remainingUsesTheCenterWhenItIsClear) {
+  const wlr_box area{-1000, 40, 1001, 1000};
+  const wlr_box output{-1000, 0, 1001, 1040};
+  const wlr_box taken[]{{-1000, 40, 100, 100}};
+  const auto origin = umbriel::remainingOrigin(area, 200, 300, taken, output);
+  CHECK_EQ(origin.x, -600);
+  CHECK_EQ(origin.y, 390);
 }
 
 // Fraction sizing (window_rule.default_width / default_height on floats)

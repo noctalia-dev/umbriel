@@ -12,12 +12,12 @@ struct wlr_scene_output_state_options;
 struct wlr_scene;
 
 /**
- * Render the current output or an isolated window scene at the output's scale,
- * without committing a frame. The caller drops the returned XRGB buffer.
+ * Render the whole output (NULL), a subtree of its scene at output size, or
+ * an isolated window scene at its own bounds. The caller drops the XRGB buffer.
  */
 struct wlr_buffer* umbrielfx_scene_snapshot(
-    struct wlr_scene_output* output, struct wlr_scene_node* window,
-    const struct wlr_scene_output_state_options* options, struct wlr_box* logical
+    struct wlr_scene_output* output, struct wlr_scene_node* root,
+    const struct wlr_scene_output_state_options* scene_options, struct wlr_box* bounds
 );
 
 /** Freeze the output cursor separately, before a selector can replace it. The caller drops the ARGB buffer. */

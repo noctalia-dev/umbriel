@@ -11,6 +11,10 @@ namespace umbriel {
 
   // Validation uses the same inventory rules as runtime resolution.
   bool workspaceRuleTargetExists(const Config& config, const WorkspaceConfig& rule);
+  // Privacy is additive: any matching workspace rule can require protection.
+  bool resolveWorkspaceCaptureBlocked(
+      const Config& config, std::optional<std::string_view> name, size_t index, const OutputIdentity* output = nullptr
+  );
 
   // Client identity a compositor may never have received. An unset value matches no pattern; a set but empty one
   // matches a pattern that accepts the empty string, such as `^$`.
@@ -22,10 +26,14 @@ namespace umbriel {
 
   // `output` is the identity of the output the window is on or about to open
   // on; null when unknown, which matches no `match.output` selector.
+  // `initialTitle` is the title it mapped with, or the current one before that.
+  // `sandboxEngine` is the sandbox engine of the client's security context;
+  // unset for a client outside one, which matches no `match.sandbox_engine`.
   ResolvedWindowRule resolveWindowRules(
       const Config& config, std::optional<std::string_view> appId, std::optional<std::string_view> title,
       std::optional<std::string_view> xdgTag, ContentType contentType, const WindowRuleState& state, uint64_t uptimeMs,
-      const OutputIdentity* output = nullptr
+      const OutputIdentity* output = nullptr, std::optional<std::string_view> initialTitle = std::nullopt,
+      std::optional<std::string_view> sandboxEngine = std::nullopt
   );
   inline constexpr double kMinTitleBarGlyphStroke = 0.5;
   void clampTitleBarStyle(Config::Appearance::TitleBar& style);

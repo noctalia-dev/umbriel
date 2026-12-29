@@ -116,6 +116,8 @@ namespace umbriel {
     View* viewAt(const SceneHit& hit, wlr_surface** surface, double* sx, double* sy, LayerSurface** layer = nullptr);
 
   private:
+    // A modal scratchpad owns its output's pointer: the windows behind it are reached by dismissing it.
+    bool behindModalScratchpad(const View* view, const SceneHit& hit) const;
     [[nodiscard]] bool retainCurrentKeyboardFocus();
     void refocusFallback(Output* preferred);
     // The window chosen while an exclusive layer held the seat, or null when it can no longer take focus.

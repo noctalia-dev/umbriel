@@ -66,12 +66,22 @@ namespace umbriel {
     Edges,
   };
 
+  // Initial placement for a newly mapped floating window (new_floating_placement).
+  enum class NewFloatingPlacement : uint8_t {
+    Center,
+    Cursor,
+    Random,
+    Remaining,
+  };
+
   // What a drop zone does with the window it catches (layout.stacking.drop_zone_actions).
   enum class DropZoneAction : uint8_t {
     // The window takes the zone's region: a half on an edge, a quarter in a corner.
     Region,
     // The window maximizes instead of taking a region.
     Maximize,
+    // The window maximizes to the edges instead of taking a region.
+    Edges,
     // The zone catches nothing.
     None,
   };
@@ -118,6 +128,10 @@ namespace umbriel {
     Shrink,
   };
 
+  enum class WorkspaceAnimationStyle : uint8_t { Slide, Reveal };
+
+  enum class SwitcherStyle : uint8_t { Carousel, Grid, Compact, Icons };
+
   // Curve used for rounded corners across surfaces, borders, shadows, and effects.
   enum class CornerShape : uint8_t {
     Smooth,
@@ -143,6 +157,7 @@ namespace umbriel {
     std::optional<std::vector<double>> extentPresets;
     std::optional<FullscreenExitScope> newExitsFullscreen;
     std::optional<ClientMaximize> clientMaximize;
+    std::optional<NewFloatingPlacement> newFloatingPlacement;
     struct Scrolling {
       std::optional<double> defaultExtentFraction;
       std::optional<bool> centerUnderfullStrip;
@@ -203,6 +218,7 @@ namespace umbriel {
     std::optional<int> index; // optional 1-based position selector
     std::optional<bool> persistent;
     std::optional<int> order;
+    std::optional<bool> blockCapture;
     WorkspaceLayoutOverrides layout;
     bool operator==(const WorkspaceConfig&) const = default;
   };
@@ -247,6 +263,7 @@ namespace umbriel {
     std::vector<double> extentPresets{1.0 / 3, 0.5, 2.0 / 3};
     FullscreenExitScope newExitsFullscreen = FullscreenExitScope::None;
     ClientMaximize clientMaximize = ClientMaximize::Column;
+    NewFloatingPlacement newFloatingPlacement = NewFloatingPlacement::Center;
     struct Scrolling {
       std::optional<double> defaultExtentFraction;
       bool centerUnderfullStrip = true;
@@ -561,10 +578,15 @@ namespace umbriel {
   struct WindowRule {
     RegexPatterns appIdPatterns;
     RegexPatterns titlePatterns;
+    // The title the window mapped with.
+    RegexPatterns initialTitlePatterns;
     RegexPatterns xdgTagPatterns;
     // The output the window is on or about to open on: connector name or "<make> <model> <serial>" descriptor.
     RegexPatterns outputPatterns;
     std::optional<WorkspaceReference> matchWorkspace;
+    // The `sandbox_engine` of the wp_security_context_v1 the window's client connected through. Set by whoever created
+    // the restricted socket, so the client cannot change it; a client outside any security context never matches.
+    RegexPatterns sandboxEnginePatterns;
     std::optional<ContentType> matchContentType;
     std::vector<LayoutMode> matchLayouts;
     std::optional<bool> matchFocused;
@@ -664,7 +686,7 @@ namespace umbriel {
     std::optional<int> outerBorderWidth;
     std::optional<int> cornerRadius;
     std::optional<bool> shadow;
-    // Override [effects] border and window for windows this rule matches; "off" disables the default.
+    // Override [effects] defaults for matching windows. "off" disables the selected effect.
     std::optional<std::string> borderEffect;
     std::optional<bool> borderUnfocused;
     std::optional<std::string> windowEffect;
@@ -674,9 +696,11 @@ namespace umbriel {
     bool operator==(const WindowRule& other) const {
       return appIdPatterns == other.appIdPatterns
           && titlePatterns == other.titlePatterns
+          && initialTitlePatterns == other.initialTitlePatterns
           && xdgTagPatterns == other.xdgTagPatterns
           && outputPatterns == other.outputPatterns
           && matchWorkspace == other.matchWorkspace
+          && sandboxEnginePatterns == other.sandboxEnginePatterns
           && matchContentType == other.matchContentType
           && matchLayouts == other.matchLayouts
           && matchFocused == other.matchFocused
@@ -858,6 +882,8 @@ namespace umbriel {
   };
 
   struct LayerRule {
+    std::optional<std::string> backdropEffect;
+    std::optional<int> cornerRadius;
     RegexPatterns namespacePatterns;
     std::optional<LayerShellLayer> matchLayer;
     std::optional<bool> matchAtStartup;
@@ -871,6 +897,8 @@ namespace umbriel {
     // See WindowRule: the regexes are derived from the patterns.
     bool operator==(const LayerRule& other) const {
       return namespacePatterns == other.namespacePatterns
+          && backdropEffect == other.backdropEffect
+          && cornerRadius == other.cornerRadius
           && matchLayer == other.matchLayer
           && matchAtStartup == other.matchAtStartup
           && blur == other.blur
@@ -883,6 +911,8 @@ namespace umbriel {
   };
 
   struct ResolvedLayerRule {
+    std::optional<std::string> backdropEffect;
+    std::optional<int> cornerRadius;
     std::optional<bool> blur;
     std::optional<bool> blurPopups;
     std::optional<double> dimBehind;
@@ -956,6 +986,8 @@ namespace umbriel {
         // Rounded background behind each workspace; alpha controls opacity.
         std::array<float, 4> workspaceBackground{0.0F, 0.0F, 0.0F, 0.2666667F};
         std::array<float, 4> badge{0.4784314F, 0.6392157F, 1.0F, 1.0F};
+        // Shadow color for workspace previews and spread thumbnails; when omitted, follows colors.shadow.
+        std::optional<std::array<float, 4>> shadow;
         bool operator==(const Overview&) const = default;
       } overview;
 
@@ -998,6 +1030,18 @@ namespace umbriel {
         bool buttonBackground = true;
         // Read from the title outward: the last one sits at the bar's edge.
         std::vector<TitleBarButton> buttons{TitleBarButton::Minimize, TitleBarButton::Maximize, TitleBarButton::Close};
+        struct Actions {
+          std::optional<Keybind> doubleClick = [] {
+            Keybind bind;
+            bind.action = KeybindAction::ToggleMaximize;
+            return bind;
+          }();
+          std::optional<Keybind> middleClick;
+          std::optional<Keybind> rightClick;
+          std::optional<Keybind> scrollUp;
+          std::optional<Keybind> scrollDown;
+          bool operator==(const Actions&) const = default;
+        } actions;
         TitleBarButtonGeometry buttonGeometry() const {
           return {.size = buttonSize, .gap = buttonGap, .padding = buttonPadding};
         }
@@ -1016,6 +1060,8 @@ namespace umbriel {
         // Default for honoring client-requested backdrop blur; window rules may override it.
         bool clientRequests = true;
         bool optimized = true;
+        // Share one live blur operation across the title bar and client.
+        bool includeTitleBar = false;
         int passes = 2;
         int radius = 5;
         double noise = 0.02;
@@ -1083,7 +1129,7 @@ namespace umbriel {
         // Springs derive their own length; duration_ms stays at the shared value for a duration-based curve.
         int durationMs = 250;
         AnimationCurve curve{.easing = Easing::Spring, .spring = {.damping = 1.0, .stiffness = 900.0}};
-        std::string style = "popin";
+        WindowAnimationStyle style = WindowAnimationStyle::Popin;
         double scale = 0.5;
         bool operator==(const WindowsIn&) const = default;
       } windowsIn;
@@ -1093,7 +1139,7 @@ namespace umbriel {
         bool enabled = true;
         int durationMs = 250;
         AnimationCurve curve{.easing = Easing::Spring, .spring = {.damping = 1.0, .stiffness = 1400.0}};
-        std::string style = "popin";
+        WindowAnimationStyle style = WindowAnimationStyle::Popin;
         double scale = 0.8;
         bool operator==(const WindowsOut&) const = default;
       } windowsOut;
@@ -1115,7 +1161,7 @@ namespace umbriel {
       } windowsResize;
 
       struct Workspaces {
-        std::string style = "slide";
+        WorkspaceAnimationStyle style = WorkspaceAnimationStyle::Slide;
         std::string effect;
         bool enabled = true;
         int durationMs = 250;
@@ -1287,10 +1333,13 @@ namespace umbriel {
         // Live miniatures of the output's workspaces along its workspace-axis edge: click to switch, drop a card to
         // move its window.
         bool workspaceStrip = true;
+        // Scale on the built-in miniature size.
+        double stripSize = 1.0;
+        bool showAppIcon = false;
         bool operator==(const Spread&) const = default;
       } spread;
       struct Switcher {
-        std::string style = "carousel";
+        SwitcherStyle style = SwitcherStyle::Carousel;
         bool mru = false;
         bool showCaption = true;
         bool showCount = true;
@@ -1323,6 +1372,7 @@ namespace umbriel {
       std::vector<double> extentPresets{1.0 / 3, 0.5, 2.0 / 3};
       FullscreenExitScope newExitsFullscreen = FullscreenExitScope::None;
       ClientMaximize clientMaximize = ClientMaximize::Column;
+      NewFloatingPlacement newFloatingPlacement = NewFloatingPlacement::Center;
       struct Scrolling {
         std::optional<double> defaultExtentFraction;
         bool centerUnderfullStrip = true;
@@ -1331,6 +1381,8 @@ namespace umbriel {
         bool centerOnOverviewSelect = false;
         // Logical pixels per layout-scroll action.
         int scrollStep = 60;
+        // A tile's title bar dragged along the strip pans it instead of moving the window.
+        bool titleBarPan = false;
         bool operator==(const Scrolling&) const = default;
       } scrolling;
       struct Dwindle {
