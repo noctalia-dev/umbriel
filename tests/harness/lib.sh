@@ -301,8 +301,8 @@ await_window_closed() {
 
 # settle refuses while an animation runs on the frozen clock, so advance until it relaxes.
 settle_frozen() {
-  for _ in $(seq 25); do
-    "$UMBRIEL" clock-advance 100 > /dev/null
+  for _ in $(seq 40); do
+    "$UMBRIEL" clock-advance 50 > /dev/null
     if "$UMBRIEL" settle > /dev/null 2>&1; then
       return 0
     fi
