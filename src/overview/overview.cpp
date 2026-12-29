@@ -56,12 +56,12 @@ namespace umbriel {
 
   namespace {
     constexpr Logger kLog("overview");
+    // Pointer travel that promotes a middle- or right-button press into a pan; card drags use kDragThreshold.
+    constexpr double kMiddleDragThreshold = 10.0;
     constexpr double kMiddleScrollStepPx = 105.0;
 
     // Overview progress over which the desktop's shadows and pinned windows fade, starting from the desktop.
     constexpr double kDesktopChromeFade = 0.1;
-    // Pointer travel that promotes a press on a card into a relocate drag.
-    constexpr double kDragThreshold = 10.0;
     // How much of the focused border color mixes into the unfocused one for a landing target that is not the live one.
     constexpr float kLandingTargetBlend = 0.4F;
     // Inset of a shortcut badge, close button, or title pill from the card edge it hugs.
@@ -577,7 +577,8 @@ namespace umbriel {
     const bool hasRootBuffer = layoutCardSurfaces(
         card, metrics, geometry, cardFrame, surfaceRadius, cardSurfaceRadius, titleBarH, cardOpacity
     );
-    const float dim = cardIsFocused(card, liveTarget) ? 0.0F : static_cast<float>(config().animation.dimUnfocused.dim);
+    const float dim =
+        cardIsFocused(card, liveTarget) ? 0.0F : static_cast<float>(card.view->dimUnfocusedAnimation().dim);
     updateCardShade(
         card.surfaceTree, card.shade, contentW, contentH, seamCorners(cardSurfaceRadius, cardFrame.extension),
         hasRootBuffer ? dim * presentedOpacity : 0.0F
@@ -1377,7 +1378,8 @@ namespace umbriel {
       const float opacity = entry->sourceBuffer != nullptr ? entry->sourceBuffer->opacity : 1.0F;
       wlr_scene_buffer_set_opacity(mini, alpha * opacity);
     }
-    const float dim = cardIsFocused(card, liveTarget) ? 0.0F : static_cast<float>(config().animation.dimUnfocused.dim);
+    const float dim =
+        cardIsFocused(card, liveTarget) ? 0.0F : static_cast<float>(card.view->dimUnfocusedAnimation().dim);
     updateCardShade(
         card.miniContent, card.miniShade, card.box.width, card.box.height, corner_radii_all(0),
         hasRootBuffer ? dim * alpha * view->presentedOpacity() : 0.0F
@@ -1770,6 +1772,13 @@ namespace umbriel {
       return;
     }
 
+    auto close = card.view->windowsOutAnimation();
+    if (!close) {
+      return;
+    }
+
+    close->overviewCard = true;
+
     // Takes the card's place in the stack, so a closing tile fades under the floating cards as the live one sat.
     wlr_scene_tree* snapshot = wlr_scene_tree_create(card.tree->node.parent);
     if (snapshot == nullptr) {
@@ -1881,8 +1890,9 @@ namespace umbriel {
     // The frozen card owns its captured geometry and windows_out lifecycle. Retain an interrupted windows_in effect,
     // but do not carry the live card's windows_move effect into the close snapshot.
     wlr_scene_node_set_animation(&snapshot->node, static_cast<unsigned>(AnimationEvent::WindowsMove), nullptr, nullptr);
-    if (const CloseSnapshotId id =
-            m_server->animateCloseSnapshot(card.owner->output, snapshot, snapshot, std::move(borders), {});
+    if (const CloseSnapshotId id = m_server->animateCloseSnapshot(
+            card.owner->output, snapshot, presentation, std::move(borders), card.box, std::move(*close)
+        );
         id != kInvalidCloseSnapshot && snapshot->node.parent == card.owner->tree) {
       std::erase_if(card.owner->closeSnapshots, [this](CloseSnapshotId held) {
         return !m_server->closeSnapshotAlive(held);
@@ -3771,6 +3781,11 @@ namespace umbriel {
       return;
     }
     updateCloseHover(lx, ly);
+    const auto cardDragThresholdReached = [this, lx, ly] {
+      const double dx = lx - m_pressX;
+      const double dy = ly - m_pressY;
+      return dx * dx + dy * dy >= kDragThreshold * kDragThreshold;
+    };
     if (m_spread) {
       if (m_spreadDragCard != nullptr) {
         m_spreadDragX = lx;
@@ -3782,19 +3797,16 @@ namespace umbriel {
       if (m_pressCard != nullptr
           && !m_spreadClosePressed
           && config().overview.spread.workspaceStrip
-          && !m_pressCard->view->pinned()) {
-        const double dx = lx - m_pressX;
-        const double dy = ly - m_pressY;
-        if (dx * dx + dy * dy >= kDragThreshold * kDragThreshold) {
-          m_spreadDragCard = m_pressCard;
-          m_spreadDragX = lx;
-          m_spreadDragY = ly;
-          m_stripHover = stripTileAt(lx, ly);
-          m_server->cursor()->refreshInteractiveCursor();
-          wlr_scene_node_raise_to_top(&m_spreadDragCard->root()->node);
-          applyProgress();
-          return;
-        }
+          && !m_pressCard->view->pinned()
+          && cardDragThresholdReached()) {
+        m_spreadDragCard = m_pressCard;
+        m_spreadDragX = lx;
+        m_spreadDragY = ly;
+        m_stripHover = stripTileAt(lx, ly);
+        m_server->cursor()->refreshInteractiveCursor();
+        wlr_scene_node_raise_to_top(&m_spreadDragCard->root()->node);
+        applyProgress();
+        return;
       }
       // A stationary pointer refresh must not steal the selection from keyboard navigation.
       if (positionChanged) {
@@ -3822,7 +3834,7 @@ namespace umbriel {
       if (!m_middleDragging) {
         const double dx = lx - m_middlePressX;
         const double dy = ly - m_middlePressY;
-        if (dx * dx + dy * dy < kDragThreshold * kDragThreshold) {
+        if (dx * dx + dy * dy < kMiddleDragThreshold * kMiddleDragThreshold) {
           return;
         }
         m_middleDragging = true;
@@ -3864,12 +3876,7 @@ namespace umbriel {
       updateDrag(lx, ly);
       return;
     }
-    if (m_pressCard == nullptr) {
-      return;
-    }
-    const double dx = lx - m_pressX;
-    const double dy = ly - m_pressY;
-    if (dx * dx + dy * dy < kDragThreshold * kDragThreshold) {
+    if (m_pressCard == nullptr || !cardDragThresholdReached()) {
       return;
     }
     beginDrag();
@@ -3952,9 +3959,12 @@ namespace umbriel {
     } else {
       workspace->setFocusedView(target);
     }
-    workspace->activateFocusedColumn();
-    scrolling->snapVisible(scrolling->columnOf(target), workspace->scrollViewportExtent());
-    workspace->markArrange(true);
+    const int column = scrolling->columnOf(target);
+    if (column >= 0) {
+      workspace->activateFocusedColumn();
+      scrolling->snapVisible(column, workspace->scrollViewportExtent());
+      workspace->markArrange(true);
+    }
     return true;
   }
 

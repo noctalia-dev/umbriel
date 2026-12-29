@@ -185,6 +185,11 @@ namespace umbriel {
     int height = 0;
   };
 
+  // Nearest center in the requested 90-degree sector, keeping candidate order on ties.
+  View* spatialFocusNeighbor(
+      const LayoutTarget& source, std::span<const LayoutTarget> candidates, bool horizontal, int direction
+  );
+
   // Directional focus prefers the smallest nonnegative gap, then the greatest
   // overlap, then the closest perpendicular center.
   View* directionalNeighbor(std::span<const LayoutTarget> targets, const View* view, bool horizontal, int direction);

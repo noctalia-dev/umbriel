@@ -257,7 +257,10 @@ namespace umbriel {
   }
 
   void Cursor::attachInputDevice(wlr_input_device* device) { wlr_cursor_attach_input_device(m_cursor, device); }
-  void Cursor::resetWheelAccumulation() { m_wheelAccum[0] = m_wheelAccum[1] = 0; }
+  void Cursor::resetWheelAccumulation() {
+    m_wheelAccum[0] = m_wheelAccum[1] = 0;
+    m_titleBarWheelView = nullptr;
+  }
 
   void Cursor::handleDataDragStarted() {
     m_server->focus().notePointerHover(nullptr);
@@ -1385,6 +1388,13 @@ namespace umbriel {
     }
 
     const int orientation = isVertical ? 0 : 1;
+    if (isVertical) {
+      if (!armed && effective == 0 && scrollTitleBar(event, eventDir == WheelDirection::Up)) {
+        return;
+      }
+      // Horizontal events keep the partial notch: a touchpad interleaves both axes.
+      m_titleBarWheelView = nullptr;
+    }
     // An unmodified wheel over a tab bar steps through its tabs.
     if (!armed && effective == 0 && scrollTabBar(event, orientation)) {
       return;
@@ -1444,6 +1454,47 @@ namespace umbriel {
       if (View* target = workspace->tabs().stepFrom(hit->tab, direction)) {
         m_server->focus().focusView(target, FocusReason::PointerPress);
       }
+    }
+    return true;
+  }
+
+  View* Cursor::titleBarWheelTarget() const {
+    wlr_seat* seat = m_server->seat()->wlr();
+    if (!isPassthrough()
+        || m_server->focus().exclusiveKeyboardLayer() != nullptr
+        || (m_server->overview() != nullptr && m_server->overview()->active())
+        || pointerFocusPinned()
+        || seat->drag != nullptr
+        || wlr_seat_pointer_has_grab(seat)) {
+      return nullptr;
+    }
+    const auto hit = m_server->focus().ssdFrameAt(m_cursor->x, m_cursor->y);
+    return hit && hit->part == SsdFramePart::TitleBar && !hit->view->blocked() ? hit->view : nullptr;
+  }
+
+  bool Cursor::scrollTitleBar(const wlr_pointer_axis_event* event, bool up) {
+    const auto& actions = config().appearance.titleBar.actions;
+    const auto& action = up ? actions.scrollUp : actions.scrollDown;
+    if (!action || (event->delta == 0 && event->delta_discrete == 0)) {
+      return false;
+    }
+    View* target = titleBarWheelTarget();
+    if (target == nullptr) {
+      return false;
+    }
+    const double step =
+        event->delta_discrete != 0 ? static_cast<double>(event->delta_discrete) / 120.0 : event->delta / 15.0;
+    if (m_titleBarWheelView != target || std::signbit(m_titleBarWheelAccum) != std::signbit(step)) {
+      m_titleBarWheelAccum = 0.0;
+      m_titleBarWheelView = target;
+    }
+    m_titleBarWheelAccum += step;
+    const int notches = static_cast<int>(std::abs(m_titleBarWheelAccum));
+    m_titleBarWheelAccum -= std::copysign(static_cast<double>(notches), m_titleBarWheelAccum);
+    // An action can reload the config, or close, move or cover the bar the next notch is for.
+    const Keybind bind = *action;
+    for (int i = 0; i < notches && titleBarWheelTarget() == target; ++i) {
+      runTitleBarAction(target, bind);
     }
     return true;
   }
@@ -1516,10 +1567,12 @@ namespace umbriel {
         resetMode();
       } else {
         if (grab->pending) {
-          constexpr double kDragThreshold = 10.0;
           const double dx = m_cursor->x - grab->startX;
           const double dy = m_cursor->y - grab->startY;
           if (dx * dx + dy * dy < kDragThreshold * kDragThreshold) {
+            return;
+          }
+          if (beginTitleBarScroll(*grab, timeMsec)) {
             return;
           }
           beginDrag(*grab);

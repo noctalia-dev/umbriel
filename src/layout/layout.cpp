@@ -231,6 +231,35 @@ namespace umbriel {
     return shown;
   }
 
+  View* spatialFocusNeighbor(
+      const LayoutTarget& source, std::span<const LayoutTarget> candidates, bool horizontal, int direction
+  ) {
+    if (source.width <= 0 || source.height <= 0 || direction == 0) {
+      return nullptr;
+    }
+    const double centerX = source.x + source.width / 2.0;
+    const double centerY = source.y + source.height / 2.0;
+    View* best = nullptr;
+    double bestDistanceSquared = std::numeric_limits<double>::infinity();
+    for (const auto& box : candidates) {
+      if (box.view == nullptr || box.view == source.view || box.width <= 0 || box.height <= 0) {
+        continue;
+      }
+      const double dx = box.x + box.width / 2.0 - centerX;
+      const double dy = box.y + box.height / 2.0 - centerY;
+      // Assign exact diagonals to the horizontal sectors so each center has only one direction.
+      if (horizontal != (std::abs(dx) >= std::abs(dy)) || (horizontal ? dx : dy) * direction <= 0) {
+        continue;
+      }
+      const double distanceSquared = dx * dx + dy * dy;
+      if (distanceSquared < bestDistanceSquared) {
+        best = box.view;
+        bestDistanceSquared = distanceSquared;
+      }
+    }
+    return best;
+  }
+
   View* directionalNeighbor(std::span<const LayoutTarget> targets, const View* view, bool horizontal, int direction) {
     if (view == nullptr || direction == 0) {
       return nullptr;

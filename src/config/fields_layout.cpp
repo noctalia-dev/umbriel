@@ -56,10 +56,21 @@ namespace umbriel {
       return choices;
     }
 
+    const registry::Choices<NewFloatingPlacement>& newFloatingPlacementModes() {
+      static const registry::Choices<NewFloatingPlacement> choices{
+          {.name = "center", .value = NewFloatingPlacement::Center},
+          {.name = "cursor", .value = NewFloatingPlacement::Cursor},
+          {.name = "random", .value = NewFloatingPlacement::Random},
+          {.name = "remaining", .value = NewFloatingPlacement::Remaining},
+      };
+      return choices;
+    }
+
     const registry::Choices<DropZoneAction>& dropZoneActions() {
       static const registry::Choices<DropZoneAction> choices{
           {.name = "region", .value = DropZoneAction::Region},
           {.name = "maximize", .value = DropZoneAction::Maximize},
+          {.name = "edges", .value = DropZoneAction::Edges},
           {.name = "none", .value = DropZoneAction::None},
       };
       return choices;
@@ -201,6 +212,7 @@ namespace umbriel {
         };
         if constexpr (std::is_same_v<L, Config::Layout>) {
           fields.push_back(integer("scroll_step", 1, 1000, &Scrolling::scrollStep));
+          fields.push_back(boolean("title_bar_pan", &Scrolling::titleBarPan));
         }
         return fields;
       }();
@@ -253,6 +265,7 @@ namespace umbriel {
               }
           ),
           choice("client_maximize", &L::clientMaximize, clientMaximizeModes()),
+          choice("new_floating_placement", &L::newFloatingPlacement, newFloatingPlacementModes()),
           table("scrolling", &L::scrolling, scrolling),
           table("dwindle", &L::dwindle, dwindle),
           table("master", &L::master, master),

@@ -312,6 +312,9 @@ namespace umbriel {
       view.restoreFloatingPosition();
     }
     server.focus().focusView(&view, FocusReason::Directional);
+    if (fromScratchpad) {
+      scratchpad->finishRestoreTransition(view);
+    }
     if (workspaceChanged) {
       finishWorkspaceTransfer(server, view);
     }

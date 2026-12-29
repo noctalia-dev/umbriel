@@ -9,7 +9,7 @@ match.app_id = "^firefox$"
 default_workspace = 2
 ```
 
-The keys are grouped by what they change: [Placement rules](window-rules-placement.md), [Appearance rules](window-rules-appearance.md), and [Behavior rules](window-rules-behavior.md).
+The keys are grouped by what they change: [Placement rules](window-rules-placement.md), [Appearance rules](window-rules-appearance.md), [Behavior rules](window-rules-behavior.md), and [Animation rules](window-rules-animation.md).
 
 ## How rules combine
 
@@ -34,10 +34,11 @@ The keys are grouped by what they change: [Placement rules](window-rules-placeme
 | Keep shortcuts in a virtual machine   | `allow_shortcuts_inhibit`                   | [Behavior](window-rules-behavior.md#keep-compositor-shortcuts)                   |
 | Keep app fullscreen inside its window | `windowed_fullscreen`                       | [Behavior](window-rules-behavior.md#fullscreen-inside-a-window)                  |
 | Hide a window from screen sharing     | `block_capture`                             | [Behavior](window-rules-behavior.md#hide-a-window-from-screenshots)              |
+| Animate one app or kind differently   | `animation.windows_in.style`                | [Animation](window-rules-animation.md)                                           |
 
 ## Match windows
 
-Patterns are regular expressions that match any part of the value; use `^` and `$` for an exact match. `match.app_id`, `match.title`, `match.initial_title`, `match.xdg_tag`, `match.output`, and `match.layout` also take an array: any entry matching is enough, and an empty array places no constraint.
+Patterns are regular expressions that match any part of the value; use `^` and `$` for an exact match. `match.app_id`, `match.title`, `match.initial_title`, `match.xdg_tag`, `match.sandbox_engine`, `match.output`, and `match.layout` also take an array: any entry matching is enough, and an empty array places no constraint.
 
 ```toml
 # Scanlines on two video players
@@ -51,15 +52,18 @@ window_effect = "scanlines"
 
 ### Identity selectors
 
-| Selector              | Matches                                               |
-| --------------------- | ----------------------------------------------------- |
-| `match.app_id`        | The application ID.                                   |
-| `match.title`         | The window title.                                     |
-| `match.initial_title` | The title the window opened with.                     |
-| `match.xdg_tag`       | A tag the application sets on its window.             |
-| `match.content_type`  | `"none"`, `"photo"`, `"video"`, or `"game"`.          |
-| `match.is_dialog`     | Whether the application named a parent window for it. |
-| `match.at_startup`    | Whether the session is within its first 60 seconds.   |
+| Selector               | Matches                                                                                                                |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `match.app_id`         | The application ID.                                                                                                    |
+| `match.title`          | The window title.                                                                                                      |
+| `match.initial_title`  | The title the window opened with.                                                                                      |
+| `match.xdg_tag`        | A tag the application sets on its window.                                                                              |
+| `match.sandbox_engine` | The sandbox engine of the [security context](security.md#sandboxed-wayland-clients) the application connected through. |
+| `match.content_type`   | `"none"`, `"photo"`, `"video"`, or `"game"`.                                                                           |
+| `match.is_dialog`      | Whether the application named a parent window for it.                                                                  |
+| `match.at_startup`     | Whether the session is within its first 60 seconds.                                                                    |
+
+`match.sandbox_engine` never matches a window whose application did not connect through a security context, including every X11 window. Unlike the app ID and title, the application cannot change it: the sandbox that created its connection sets it. See [Rules for sandboxed windows](security.md#rules-for-sandboxed-windows).
 
 `match.title = "^$"` matches an empty title. The `-` shown for untitled windows in `umbriel windows` is only a placeholder and does not match.
 

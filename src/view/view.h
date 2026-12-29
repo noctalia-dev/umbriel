@@ -55,6 +55,7 @@ namespace umbriel {
   class ScratchpadManager;
   class Workspace;
   enum class LayoutAttachOrigin;
+  struct CloseSnapshotOverrides;
   struct OutputIdentity;
   struct ResolvedWindowRule;
   struct WorkspaceLaunchAnchor;
@@ -145,6 +146,9 @@ namespace umbriel {
       uint32_t format = 0;
     };
     const std::optional<std::string>& xdgTag() const { return m_xdgTag; }
+    // The sandbox engine of the wp_security_context_v1 this window's client connected through; unset outside one and
+    // for X11 windows. Fixed for the window's lifetime, so rule caches need not key on it.
+    const std::optional<std::string>& sandboxEngine() const { return m_sandboxEngine; }
     // The title the window mapped with, or the current one before it maps.
     std::optional<std::string_view> initialTitle() const;
     const std::string& iconName() const { return m_iconName; }
@@ -493,7 +497,7 @@ namespace umbriel {
     bool setRegion(WindowRegion region, std::optional<FloatingPoint> restoreOrigin = std::nullopt);
     // A pointer drop that maximizes a float keeps the box the window had before the drag as its restore box, the way a
     // region placement does. False when the window cannot hold a placement.
-    bool setMaximizedForDrop(std::optional<FloatingPoint> restoreOrigin = std::nullopt);
+    bool setMaximizedForDrop(std::optional<FloatingPoint> restoreOrigin, bool toEdges);
     void clearRegion(bool animate = true);
     void clearRegionState();
     void refitFloatingRegion();
@@ -533,6 +537,9 @@ namespace umbriel {
     void cancelPositionAnimation();
     void snapPosition(int x, int y);
     void animateFadeTo(float toAlpha, int durationMs, const AnimationCurve& curve);
+    // Fade a window in as it leaves a scratchpad for its workspace: the second half of the fade that removed it. Bound
+    // to the scratchpad event even though its pad membership is already gone.
+    void beginScratchpadRestoreFade(int durationMs, const AnimationCurve& curve);
     const ViewPresentation& presentation() const { return m_presentation; }
     // Size/position to the full output and drop tile clips (exclusive zones do not apply).
     void applyFullscreenLayout(bool animate = false);
@@ -597,7 +604,8 @@ namespace umbriel {
     inline static PlacementObserver s_placementObserver = nullptr;
     // `withShadow` copies the shadow. `resolvedWorkspace` is the workspace `handleUnmap` resolved before an attached
     // dialog loses its link; null falls back to this view's own workspace.
-    CloseSnapshotId captureSnapshot(bool held, bool withShadow, Workspace* resolvedWorkspace = nullptr);
+    CloseSnapshotId
+    captureSnapshot(CloseSnapshotOverrides overrides, bool withShadow, Workspace* resolvedWorkspace = nullptr);
     friend class Activation;
     friend class Cursor;
     friend class ScratchpadManager;
@@ -708,7 +716,9 @@ namespace umbriel {
     static void onForeignActivate(wl_listener* listener, void* data);
     static void onForeignClose(wl_listener* listener, void* data);
     static void onForeignMinimize(wl_listener* listener, void* data);
+    static void onForeignSetRectangle(wl_listener* listener, void* data);
     static void onForeignDestroy(wl_listener* listener, void* data);
+    static void onMinimizeSurfaceDestroy(wl_listener* listener, void* data);
     static void onExtForeignDestroy(wl_listener* listener, void* data);
     static void onViewSurfaceCommit(wl_listener* listener, void* data);
     static void onViewSurfaceNewSubsurface(wl_listener* listener, void* data);
@@ -748,7 +758,9 @@ namespace umbriel {
     // Drop the minimized state of a window that can no longer be minimized, and offer the client and the title bar
     // minimize only while it can be.
     void syncMinimizeEligibility();
+    void handleForeignSetRectangle(void* data);
     void handleForeignDestroy();
+    void clearMinimizeRectangle();
     void handleExtForeignDestroy();
     void clearCaptureSources();
     void updateBorderGeometry();
@@ -789,6 +801,9 @@ namespace umbriel {
     bool fullscreenOpaque() const;
     // The lifecycle fade runs through a whole-window shader, so buffers and borders stay opaque under it.
     bool fadeComposited() const;
+    // The event the fade binds and eases with: the pad's while the view belongs to one, the lifecycle's otherwise, or
+    // the one a scratchpad restore set for the fade it is running.
+    AnimationEvent fadeEvent() const;
     void applyEffectiveOpacity();
     void applyOpacityTarget(double target);
     void watchViewSurfaceTree(wlr_surface* root, wlr_subsurface* attachment = nullptr);
@@ -846,11 +861,14 @@ namespace umbriel {
       return (openingInsetPending() && (tiledOpeningActive() || fullscreenOpeningActive() || floatingOpeningActive()))
           || minimizeInsetActive();
     }
-    // A minimize or restore fade also insets a floating window: its presented box collapses toward the bottom center of
-    // its usable area while its layout position stays where it rests.
+    // A minimize or restore fade also insets a floating window: its presented box collapses into the rectangle a shell
+    // set for it, else toward the bottom center of its usable area, while its layout position stays where it rests.
     bool minimizeInsetActive() const { return m_minimizeFade && !m_tiled && !layoutFullscreen(); }
+    bool usesMinimizeTarget() const;
+    float minimizeAlpha(float progress) const;
+    wlr_fbox minimizeTargetBox(wlr_fbox box, double progress);
     // `box` with that inset applied, else `box` itself. Both extents are at least 1.
-    wlr_fbox openingInsetBox(const wlr_fbox& box) const;
+    wlr_fbox openingInsetBox(const wlr_fbox& box);
     // The output box a fullscreen view rests in, carrying the scrolling column offset its workspace applies.
     wlr_box fullscreenLayoutBox() const;
     // Position the node at `box` with any opening inset applied and adopt that presented size, without refreshing the
@@ -862,6 +880,9 @@ namespace umbriel {
     std::optional<wlr_fbox> tiledMotionPresentationBox() const;
     // Drop the opening inset and put the node back on its resting origin; the caller settles the presented size.
     void dropOpeningInset();
+    // The rectangle a shell set for this window, in layout coordinates, while its layer surface is mapped on the
+    // window's output.
+    std::optional<wlr_box> minimizeRectangle() const;
     // Fade toward the current minimized state from wherever the window is drawn; the node stays enabled until a
     // minimize lands.
     void beginMinimizeFade();
@@ -961,7 +982,8 @@ namespace umbriel {
     );
     void placeInUsableArea(
         const std::optional<WindowPosition>& position = std::nullopt,
-        std::optional<std::array<int, 2>> placementSize = std::nullopt
+        std::optional<std::array<int, 2>> placementSize = std::nullopt,
+        std::optional<NewFloatingPlacement> policy = std::nullopt
     );
     // The output box a fullscreen window covers: its workspace's output, else the one under it.
     wlr_box fullscreenArea() const;
@@ -1067,6 +1089,19 @@ namespace umbriel {
     // result.
     const ResolvedWindowRule& resolvedRules();
 
+    // [animation] event settings for this window's own transitions, with matching rule overrides merged over the
+    // global values. Reflow and other multi-window timelines keep global timing, so these never affect another window.
+    Config::Animation::WindowsIn windowsInAnimation();
+    std::optional<CloseSnapshotOverrides> windowsOutAnimation();
+    Config::Animation::WindowsMove windowsMoveAnimation();
+    Config::Animation::WindowsResize windowsResizeAnimation();
+    Config::Animation::WindowsOpacity windowsOpacityAnimation();
+    Config::Animation::Border borderAnimation();
+    Config::Animation::DimUnfocused dimUnfocusedAnimation();
+    // The animation preset a rule selects for `event`'s slot, or null when the rule leaves it to [animation]; "" clears
+    // the global selection. Resolved per call, never cached.
+    const std::string* animationEffectOverride(AnimationEvent event);
+
     // Cache for resolvedRules(); m_rulesGeneration 0 means never resolved.
     ResolvedWindowRule m_rules;
     uint64_t m_rulesGeneration = 0;
@@ -1159,6 +1194,9 @@ namespace umbriel {
     // applyPresentedCrop programmed the buffer; the surface clip alone no longer describes it.
     bool m_presentedCropActive = false;
     std::optional<std::string> m_xdgTag;
+    // Copied at creation: the context is gone before a disconnecting client's windows unmap, while rules such as
+    // block_capture must still cover the close animation. Pinned by rule/sandbox_engine.
+    std::optional<std::string> m_sandboxEngine;
     std::optional<std::string> m_initialTitle;
     wlr_xdg_toplevel_icon_v1* m_xdgIcon = nullptr;
     wlr_xdg_toplevel_icon_v1* m_pendingXdgIcon = nullptr;
@@ -1273,6 +1311,7 @@ namespace umbriel {
     std::string m_launchScratchpad;
     bool m_launchFloating = false;
     std::optional<std::string> m_launchToken;
+    std::string m_inheritedActivationToken;
     std::string m_launchWorkspaceId;
     wl_event_source* m_launchPlacementTimer = nullptr;
     // The raw pre-map set_parent request. wlroots discards an unmapped target,
@@ -1312,6 +1351,15 @@ namespace umbriel {
     int m_openingSlide = 0;
     // m_fade is driving a minimize or its restore rather than an opening.
     bool m_minimizeFade = false;
+    // Where that fade collapses to; resolved once when it starts, so a panel moving meanwhile cannot make it jump.
+    std::optional<wlr_box> m_minimizeTarget;
+    bool m_minimizeHorizontally = false;
+    // The two end spans in the current presentation box, transposed for horizontal motion.
+    std::array<float, 4> m_minimizeEdges{};
+    // The foreign-toplevel set_rectangle hint, relative to its surface. Null without one.
+    wlr_surface* m_minimizeSurface = nullptr;
+    wlr_box m_minimizeSurfaceBox{};
+    wl_listener m_minimizeSurfaceDestroy{};
     bool m_tiled = false;
     // Floating because its workspace uses stacking; tiles again when moved to a tiling layout.
     bool m_floatedByStackingLayout = false;
@@ -1355,6 +1403,12 @@ namespace umbriel {
     AnimatedValue m_posY;
     AnimatedValue m_fade;
     bool m_customFade = false;
+    // The resolved windows_in style is "slide": per-buffer alpha instead of the whole-window fade shader.
+    bool m_windowsInSlide = false;
+    // The built-in windows_in fade shader composites this window's open (resolved style != "slide", no custom effect).
+    bool m_windowsInBuiltinFade = false;
+    // True while a scratchpad restore fade runs, so the fade keeps the scratchpad event after membership is cleared.
+    bool m_scratchpadRestoreFade = false;
     AnimatedColor m_borderColorAnim;
     AnimatedColor m_outerBorderColorAnim;
     // The brightness m_focusShade leaves: 1 when focused, 1 - animation.dim_unfocused.dim when unfocused.
@@ -1409,6 +1463,7 @@ namespace umbriel {
     wl_listener m_foreignActivate{};
     wl_listener m_foreignClose{};
     wl_listener m_foreignMinimize{};
+    wl_listener m_foreignSetRectangle{};
     wl_listener m_foreignDestroy{};
     wl_listener m_extForeignDestroy{};
     wl_listener m_xRequestConfigure{};

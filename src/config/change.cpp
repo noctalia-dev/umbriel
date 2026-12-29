@@ -91,7 +91,29 @@ namespace umbriel {
 
     bool selectsEffect(const std::vector<WindowRule>& rules) {
       return std::ranges::any_of(rules, [](const WindowRule& rule) {
-        return rule.borderEffect.has_value() || rule.windowEffect.has_value() || rule.backdropEffect.has_value();
+        return rule.borderEffect.has_value()
+            || rule.windowEffect.has_value()
+            || rule.backdropEffect.has_value()
+            || rule.animationWindowsInEffect.has_value()
+            || rule.animationWindowsOutEffect.has_value()
+            || rule.animationWindowsMoveEffect.has_value()
+            || rule.animationBorderEffect.has_value()
+            || rule.animationDimUnfocusedEffect.has_value();
+      });
+    }
+
+    // A rule that enables or restyles an animation changes which shared programs are needed, so the registry
+    // re-prepares. Pinned by ruleAnimationStyleOrEnablementChangeRepreparesAnimations.
+    bool affectsAnimationPrograms(const std::vector<WindowRule>& rules) {
+      return std::ranges::any_of(rules, [](const WindowRule& rule) {
+        return rule.animationWindowsInEnabled.has_value()
+            || rule.animationWindowsOutEnabled.has_value()
+            || rule.animationWindowsMoveEnabled.has_value()
+            || rule.animationWindowsResizeEnabled.has_value()
+            || rule.animationBorderEnabled.has_value()
+            || rule.animationDimUnfocusedEnabled.has_value()
+            || rule.animationWindowsInStyle.has_value()
+            || rule.animationWindowsOutStyle.has_value();
       });
     }
 
@@ -137,6 +159,7 @@ namespace umbriel {
             || lhs.xdgTagPatterns != rhs.xdgTagPatterns
             || lhs.outputPatterns != rhs.outputPatterns
             || lhs.matchWorkspace != rhs.matchWorkspace
+            || lhs.sandboxEnginePatterns != rhs.sandboxEnginePatterns
             || lhs.matchContentType != rhs.matchContentType
             || lhs.matchFocused != rhs.matchFocused
             || lhs.matchFloating != rhs.matchFloating
@@ -162,6 +185,12 @@ namespace umbriel {
       const OutputRule& lhs = before != nullptr ? *before : defaults;
       const OutputRule& rhs = after != nullptr ? *after : defaults;
       return lhs.workspaces == rhs.workspaces && lhs.minWorkspaces == rhs.minWorkspaces;
+    }
+
+    // Title bar actions are read when a gesture runs one, so changing them redraws and rearranges nothing.
+    Config::Appearance withoutTitleBarActions(Config::Appearance appearance) {
+      appearance.titleBar.actions = {};
+      return appearance;
     }
 
     bool sameWorkspaceDeclarations(const Config& before, const Config& after) {
@@ -213,6 +242,14 @@ namespace umbriel {
         add(*edge.action);
       }
     }
+    const auto& titleBarActions = config.appearance.titleBar.actions;
+    for (const auto* action :
+         {&titleBarActions.doubleClick, &titleBarActions.middleClick, &titleBarActions.rightClick,
+          &titleBarActions.scrollUp, &titleBarActions.scrollDown}) {
+      if (*action) {
+        add(**action);
+      }
+    }
     std::ranges::sort(roots);
     roots.erase(std::ranges::unique(roots).begin(), roots.end());
     return roots;
@@ -234,6 +271,8 @@ namespace umbriel {
         || before.workspaces.emptyAbove != after.workspaces.emptyAbove
         || !sameWorkspaceDeclarations(before, after);
     const bool outputLayout = outputNamesChanged || outputProjectionChanged(before, after, sameOutputLayout);
+    const Config::Appearance beforeAppearance = withoutTitleBarActions(before.appearance);
+    const Config::Appearance afterAppearance = withoutTitleBarActions(after.appearance);
     const bool sceneBlur = before.appearance.blur != after.appearance.blur
         || before.optimizedBlurNeeded() != after.optimizedBlurNeeded()
         || before.clientBlurAvailable() != after.clientBlurAvailable();
@@ -250,7 +289,10 @@ namespace umbriel {
         || outputProjectionChanged(before, after, sameOutputScreenEffect)
         || !sameAnimationEffects(before.animation, after.animation)
         || (before.windowRules != after.windowRules
-            && (selectsEffect(before.windowRules) || selectsEffect(after.windowRules)));
+            && (selectsEffect(before.windowRules)
+                || selectsEffect(after.windowRules)
+                || affectsAnimationPrograms(before.windowRules)
+                || affectsAnimationPrograms(after.windowRules)));
     return {
         .outputState = outputState,
         .tearingPolicy = tearingPolicy,
@@ -262,11 +304,11 @@ namespace umbriel {
             || before.workspaceRules != after.workspaceRules
             || before.appearance.totalBorderWidth() != after.appearance.totalBorderWidth()
             || before.appearance.tabBar != after.appearance.tabBar
-            || before.appearance.titleBar != after.appearance.titleBar,
+            || beforeAppearance.titleBar != afterAppearance.titleBar,
         .sceneBlur = sceneBlur,
         // [colors] owns the border, backdrop, insert-hint, and shadow colors, so
         // any color edit refreshes window chrome.
-        .viewChrome = before.appearance != after.appearance
+        .viewChrome = beforeAppearance != afterAppearance
             || before.colors != after.colors
             || before.windowRules != after.windowRules
             || focusAppearance,

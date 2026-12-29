@@ -42,6 +42,9 @@ namespace umbriel {
   struct SceneHit;
   struct SsdFrameHit;
 
+  // Logical pixels of pointer travel that turn a press into a window drag, on the desktop and on overview cards.
+  inline constexpr double kDragThreshold = 20.0;
+
   class Cursor {
     struct PassthroughGrab {};
     // What the drop does with the dragged window. A press of the free mouse
@@ -88,6 +91,8 @@ namespace umbriel {
       // A Mod-drag on a tab carries its whole group.
       bool carryTabGroup = false;
       LiftedTabGroup tabGroup;
+      // Started on a title bar (Umbriel's or the client's), which `title_bar_pan` lets pan the strip.
+      bool titleBar = false;
     };
     struct FloatingResizeGrab {
       View* view = nullptr;
@@ -334,6 +339,12 @@ namespace umbriel {
     // Step through the tabs of the bar under the pointer by the wheel's notches. False when no bar that takes the
     // wheel is there.
     bool scrollTabBar(const wlr_pointer_axis_event* event, int orientation);
+    // Run the title bar action for the wheel's notches. False when no title bar that takes the wheel is there.
+    bool scrollTitleBar(const wlr_pointer_axis_event* event, bool up);
+    // The window whose empty title bar space takes the wheel at the pointer, or null.
+    View* titleBarWheelTarget() const;
+    // Focus `target` and run a title bar gesture's action on it.
+    void runTitleBarAction(View* target, const Keybind& bind);
     void handleFrame();
     void handleConstraintDestroy();
     void handleTouchDown(void* data);
@@ -403,6 +414,10 @@ namespace umbriel {
     // Take the window out of the layout and into the drag presentation, once
     // the pointer has committed to the drag.
     void beginDrag(MoveGrab& grab);
+    // Pan a scrolling strip while `button` stays held: `workspace`'s, or the one under the pointer when it is null.
+    bool beginScrollDrag(uint32_t button, Workspace* workspace = nullptr);
+    // Turn a pending title bar move that crossed the drag threshold along the scrolling axis into a strip pan.
+    bool beginTitleBarScroll(const MoveGrab& grab, uint32_t timeMsec);
     void showMoveHint(Output* output, const wlr_box& box);
     void hideMoveHint();
     void updateDropTarget();
@@ -573,6 +588,9 @@ namespace umbriel {
     // Last layout output under the pointer; crossing heads updates seat focus like workspace switch.
     wlr_output* m_pointerOutput = nullptr;
     double m_wheelAccum[2]{};
+    // The partial notch over m_titleBarWheelView's title bar; it counts only while that view is set.
+    double m_titleBarWheelAccum = 0.0;
+    View* m_titleBarWheelView = nullptr;
     // Presses consumed by config binds or ignored during an interactive move;
     // their release is swallowed too, even if the grab ended first.
     std::vector<uint32_t> m_swallowedButtons;

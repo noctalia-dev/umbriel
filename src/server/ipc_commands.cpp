@@ -953,6 +953,7 @@ namespace umbriel {
       entry["title"] = view.title() != nullptr ? view.title() : "";
       entry["initial_title"] = view.initialTitle().value_or("");
       entry["xdg_tag"] = view.xdgTag().value_or("");
+      entry["sandbox_engine"] = view.sandboxEngine().value_or("");
       entry["content_type"] = contentTypeName(view.contentType());
       entry["floating"] = view.floating();
       entry["title_bar"] = view.titleBarHeight() > 0;
