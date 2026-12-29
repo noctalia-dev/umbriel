@@ -625,8 +625,9 @@ enabled = true
 delay_ms = 500
 action = "overview-open"
 
-# Window-rule opacity and blur fade on focus changes by default. Disable this
-# independently of border fades, or choose its own duration and curve.
+# Window-rule opacity and blur fade on focus changes by default, as does opacity
+# set by window-set-opacity and window-modify-opacity. Disable this independently
+# of border fades, or choose its own duration and curve.
 # [animation.windows_opacity]
 # enabled = true
 # curve = "spring:1,900"
