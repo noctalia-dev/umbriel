@@ -1739,7 +1739,7 @@ static bool test_fractional_geometry(struct fixture* fixture) {
   for (size_t i = 0; i < sizeof(pure_offsets) / sizeof(pure_offsets[0]); ++i) {
     const double dx = pure_offsets[i];
     const int tx = round(dx * 1.5);
-    ok &= wlr_scene_node_set_fractional_transform(&seam_tree->node, dx, 0, 1, 1);
+    ok &= wlr_scene_node_set_fractional_translation(&seam_tree->node, dx, 0);
     struct wlr_output_state pure_state;
     struct wlr_buffer* pure_rendered = render_frame(output, swapchain, &pure_state);
     ok &= check(pure_rendered != NULL, "pure-translation frame renders");
@@ -1783,7 +1783,7 @@ static bool test_fractional_geometry(struct fixture* fixture) {
   wlr_scene_rect_set_size(rect, 2, 2);
   wlr_scene_node_set_position(&rect->node, 0, 0);
   ok &= wlr_scene_node_set_fractional_transform(&parent->node, 0, 0, 1, 1);
-  ok &= wlr_scene_node_set_fractional_transform(&rect->node, 2, 0, 1, 1);
+  ok &= wlr_scene_node_set_fractional_translation(&rect->node, 2, 0);
   struct wlr_output_state bound_state;
   struct wlr_buffer* bound_rendered = render_frame(output, swapchain, &bound_state);
   ok &= check(bound_rendered != NULL, "pure-translation outward-bounds frame renders");
