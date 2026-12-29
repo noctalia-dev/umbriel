@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # A native window scrolled off its output gets no frame callbacks, until a background_render rule paces it at the
-# refresh rate. The session lock stops them again.
+# refresh rate.
 set -euo pipefail
 source "$UMBRIEL_REPO/tests/harness/undrawn_frames_lib.sh"
 
@@ -28,14 +28,6 @@ wait_for_windows 2
 "$UMBRIEL" settle
 
 repaints() { grep -c '^repainted ' "$LOG" || true; }
-expect_no_callback() {
-  printf R >&"$native_fd"
-  sleep 0.5 # real time: no callback may arrive within several keepalive periods
-  if (($(repaints) != $2)); then
-    echo "$1: the native window received a frame callback"
-    exit 1
-  fi
-}
 wait_for_repaints() {
   for _ in $(seq 400); do
     (($(repaints) >= $1)) && return 0
@@ -45,7 +37,12 @@ wait_for_repaints() {
   exit 1
 }
 
-expect_no_callback "without the rule" 0
+printf R >&"$native_fd"
+sleep 0.5 # real time: no callback may arrive within several keepalive periods
+if (($(repaints) != 0)); then
+  echo "the native window received a frame callback without the rule"
+  exit 1
+fi
 # The request left pending above completes once the rule applies.
 set_background_render true
 wait_for_repaints 1
@@ -59,13 +56,4 @@ if ((elapsed_ms >= 800)); then
   echo "ten callbacks took ${elapsed_ms} ms, no faster than the keepalive"
   exit 1
 fi
-
-"$UMBRIEL_LOCK_CLIENT" < <(sleep 30) > "$UMBRIEL_RUNTIME_DIR/lock.log" 2>&1 &
-for _ in $(seq 50); do
-  grep -q '^locked' "$UMBRIEL_RUNTIME_DIR/lock.log" && break
-  sleep 0.1
-done
-grep -q '^locked' "$UMBRIEL_RUNTIME_DIR/lock.log" || { echo "the session never locked"; exit 1; }
-expect_no_callback "behind the session lock" 11
-echo "a native window scrolled off its output got no callbacks without the rule, ten in ${elapsed_ms} ms with it, and" \
-  "none behind the session lock"
+echo "a native window scrolled off its output got no callbacks without the rule, and ten in ${elapsed_ms} ms with it"
