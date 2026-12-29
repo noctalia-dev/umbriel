@@ -85,7 +85,7 @@ A [window rule](window-rules-animation.md) can override a window's own events fo
 | `[animation.windows_out]`      | `style`, `scale`                                                    | Window closing                                                                 |
 | `[animation.windows_minimize]` | `scale`, and no `effect`                                            | Floating window minimizing and restoring                                       |
 | `[animation.windows_move]`     | none                                                                | Position during moves, reflow, maximize, and restore                           |
-| `[animation.windows_resize]`   | none, and no `effect`                                               | Size during the same changes                                                   |
+| `[animation.windows_resize]`   | `physics`, and no `effect`                                          | Size during the same changes                                                   |
 | `[animation.windows_opacity]`  | none, and no `effect`                                               | Window opacity changes, and backdrop blur on focus changes                     |
 | `[animation.workspaces]`       | `style`                                                             | Workspace switching                                                            |
 | `[animation.overview]`         | `workspace_curve`                                                   | Overview opening, closing, and filmstrip movement                              |
@@ -233,6 +233,8 @@ The tuning keys shape the sheet; out-of-range values are clamped to their range 
 | `settle_after_pause_s` | 0.25    | 0.1 to 5.0     | Rendering pause after which the sheet snaps back to rest. Ordinary frames never trigger it at any refresh rate. |
 
 Only the window's own content deforms; its drop shadow follows that deformation within the window's shadow bounds. Re-grabbing a window while it settles continues its motion. Under the default `popin` style, or under `zoom`, the closing snapshot's clip grows by the deformation margin, so a client-side decoration extending past the window's geometry can remain visible within that margin while the snapshot fades.
+
+Set `physics = true` under `[animation.windows_resize]` (default `false`) to bend floating windows the same way while you resize them with the pointer: the opposite edge or corner stays in place, and the dragged edge trails and settles after release. Tiled windows stay rigid. It uses the tuning keys under `[animation.windows_drag]` and needs the animation master switch, but works even with `[animation.windows_resize] enabled = false`.
 
 ## Workspace reveal
 

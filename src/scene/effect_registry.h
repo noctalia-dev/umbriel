@@ -54,7 +54,7 @@ namespace umbriel {
     fx_effect_shader*
     lifecycleEffect(AnimationEvent event, const std::string* effectOverride = nullptr, bool builtinFade = false) const;
     // The drag slot's built-in deformation program, compiled by prepare() for the current renderer. Null while
-    // animations or windows_drag.physics are off, or when it failed to compile.
+    // animations are off, while neither windows_drag nor windows_resize enables physics, or when it failed to compile.
     fx_effect_shader* deformationShader() const;
     // The resize slot's built-in crossfade program, compiled by prepare() for the current renderer. Null while
     // animations are off, while neither [animation] nor a rule enables windows_resize, or when it failed to compile.

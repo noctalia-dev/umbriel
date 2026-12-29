@@ -774,7 +774,8 @@ namespace umbriel {
     m_remaximizeOnTile = false;
     m_maximizedToEdges = false;
     m_fullscreenRestoreBox.reset();
-    clearRegionState();
+    // The close snapshot below captures a resize sheet as drawn, so the sheet resets after it.
+    clearRegionState(true);
     m_restorePinnedAfterFullscreen = false;
     m_xCompositorFullscreen = false;
     if (m_pinned) {
@@ -846,7 +847,7 @@ namespace umbriel {
     m_heldSnapshotMasked = false;
     m_dragSlotBound = false;
     // The snapshot holds the frozen deformation; the live sheet ends here.
-    m_dragPhysics = DragPhysics{};
+    resetDragPhysics();
     // Land the resting tree so a later remap cannot reappear unclipped under the
     // drag tree. homeTree() is authoritative: the states above are already stripped.
     const bool needsRehome =

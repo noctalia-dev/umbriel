@@ -434,4 +434,104 @@ UMBRIEL_TEST(theQuietWindowDoesNotCreditMovingTimeAsQuiet) {
   CHECK(physics.maxDisplacement() == 0.0F);
 }
 
+UMBRIEL_TEST(resizePinAnchorsTheOppositeEdgeAndCentresUnfedAxes) {
+  using Axes = DragPhysics::ResizeAxes;
+  const auto checkPin = [](Axes axes, float expectedU, float expectedV) {
+    const auto pin = DragPhysics::resizePin(axes);
+    CHECK_EQ(pin[0], expectedU);
+    CHECK_EQ(pin[1], expectedV);
+  };
+  checkPin({-1, 0}, 1.0F, 0.5F);
+  checkPin({1, 0}, 0.0F, 0.5F);
+  checkPin({0, -1}, 0.5F, 1.0F);
+  checkPin({0, 1}, 0.5F, 0.0F);
+  checkPin({-1, -1}, 1.0F, 1.0F);
+  checkPin({1, 1}, 0.0F, 0.0F);
+  checkPin({0, 0}, 0.5F, 0.5F);
+}
+
+UMBRIEL_TEST(resizeFeedGatesUnfedAxesAndInertZeroGrowth) {
+  using Axes = DragPhysics::ResizeAxes;
+
+  // Zero growth leaves the grabbed sheet inactive and at rest.
+  DragPhysics inert;
+  const auto cornerPin = DragPhysics::resizePin({1, 1});
+  inert.begin(400, 300, cornerPin[0], cornerPin[1], 1);
+  inert.moveResize(0.0F, 0.0F, Axes{1, 1});
+  CHECK(!inert.active());
+  CHECK(inert.maxDisplacement() == 0.0F);
+
+  // Horizontal-only grab ignores dh completely.
+  DragPhysics horizontal;
+  const auto rightPin = DragPhysics::resizePin({1, 0});
+  horizontal.begin(400, 300, rightPin[0], rightPin[1], 2);
+  horizontal.moveResize(40.0F, 30.0F, Axes{1, 0});
+  CHECK(horizontal.active());
+  const auto hMid = horizontal.displacementAt(0.5F, 0.5F);
+  const auto hCorner = horizontal.displacementAt(1.0F, 1.0F);
+  CHECK_EQ(hMid[1], 0.0F);
+  CHECK_EQ(hCorner[1], 0.0F);
+
+  // Vertical-only grab ignores dw completely.
+  DragPhysics vertical;
+  const auto bottomPin = DragPhysics::resizePin({0, 1});
+  vertical.begin(400, 300, bottomPin[0], bottomPin[1], 3);
+  vertical.moveResize(40.0F, 30.0F, Axes{0, 1});
+  CHECK(vertical.active());
+  const auto vMid = vertical.displacementAt(0.5F, 0.5F);
+  const auto vCorner = vertical.displacementAt(1.0F, 1.0F);
+  CHECK_EQ(vMid[0], 0.0F);
+  CHECK_EQ(vCorner[0], 0.0F);
+}
+
+UMBRIEL_TEST(resizeFeedTrailsInsideTheDraggedEdgeAndSettlesAfterRelease) {
+  using Axes = DragPhysics::ResizeAxes;
+  // Growing the Right edge feeds +dw, loading negative X displacement at u = 1 so the drawn edge lags behind the
+  // growth inside the new box until the sheet springs outward on settle.
+  DragPhysics right;
+  const auto rightPin = DragPhysics::resizePin({1, 0});
+  right.begin(400, 300, rightPin[0], rightPin[1], 1);
+  right.moveResize(40.0F, 0.0F, Axes{1, 0});
+  const auto rightPinned = right.displacementAt(rightPin[0], rightPin[1]);
+  const auto rightMid = right.displacementAt(0.5F, 0.5F);
+  CHECK_NEAR(rightPinned[0], 0.0F, 1e-4F);
+  CHECK_EQ(rightPinned[1], 0.0F);
+  CHECK_EQ(rightMid[1], 0.0F);
+  const float rightTrail = right.displacementAt(1.0F, 0.5F)[0];
+  CHECK(rightTrail < -5.0F);
+  CHECK(std::abs(rightTrail) <= right.displacementBound() + 1e-3F);
+  CHECK(right.maxDisplacement() <= right.displacementBound() + 1e-3F);
+
+  DragPhysics left;
+  const auto leftPin = DragPhysics::resizePin({-1, 0});
+  left.begin(400, 300, leftPin[0], leftPin[1], 2);
+  left.moveResize(40.0F, 0.0F, Axes{-1, 0});
+  const auto leftPinned = left.displacementAt(leftPin[0], leftPin[1]);
+  CHECK_NEAR(leftPinned[0], 0.0F, 1e-4F);
+  const float leftTrail = left.displacementAt(0.0F, 0.5F)[0];
+  CHECK(leftTrail > 5.0F);
+  CHECK(leftTrail * rightTrail < 0.0F);
+
+  // Refitting while settling preserves contraction and non-folding, and re-pinning holds the anchored edge.
+  right.tick(1.0 / 60);
+  right.release();
+  right.tick(1.0 / 60);
+  CHECK(right.active());
+  right.resize(500, 350, rightPin[0], rightPin[1]);
+  CHECK(contracts(right, 500, 350));
+  CHECK(unfolded(right, 500, 350));
+  right.begin(500, 350, rightPin[0], rightPin[1], 3);
+  const auto repinned = right.displacementAt(rightPin[0], rightPin[1]);
+  CHECK_NEAR(repinned[0], 0.0F, 0.05F);
+  CHECK(contracts(right, 500, 350));
+  CHECK(unfolded(right, 500, 350));
+
+  // Releasing decays back to rest.
+  right.release();
+  run(right, 2.5, 1.0 / 120);
+  CHECK(!right.active());
+  CHECK(!right.grabbed());
+  CHECK(right.maxDisplacement() == 0.0F);
+}
+
 int main() { return RUN_TESTS(); }

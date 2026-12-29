@@ -563,6 +563,7 @@ namespace umbriel {
           height = size[1];
         }
         if (width > 0 && height > 0) {
+          resetResizePhysics();
           requestFloatingSize(width, height);
           if (m_floating.restoredOrigin(usable)) {
             clampFloatingPositionForSize(width, height);
@@ -585,6 +586,7 @@ namespace umbriel {
 
     if (!inScratchpad && !floatingGeometryAppliedOnTransition && floatingPositionChanged) {
       if (!m_tiled) {
+        resetResizePhysics();
         placeInUsableArea(rule.defaultPosition);
       } else {
         m_pendingFloatingPosition = rule.defaultPosition;

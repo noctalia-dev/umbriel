@@ -107,6 +107,10 @@ vec4 animation(vec2 uv) {
       }
     }
 
+    bool deformationEnabled(const Config::Animation& settings) {
+      return settings.enabled && (settings.windowsDrag.physics || settings.windowsResize.physics);
+    }
+
     fx_effect_kind toFxKind(EffectKind kind) {
       switch (kind) {
       case EffectKind::Animation:
@@ -432,16 +436,16 @@ vec4 animation(vec2 uv) {
     } else if (!taperNeeded) {
       m_minimizeTaper.reset();
     }
-    if (!settings.animation.enabled || !settings.animation.windowsDrag.physics) {
+    if (!deformationEnabled(settings.animation)) {
       dropDeformation();
     } else if (!m_deformationCompiled) {
       m_deformationCompiled = true;
       m_deformation = {
-          fx_effect_shader_create(m_renderer, FX_EFFECT_ANIMATION, kDeformation, "animation.windows_drag"),
+          fx_effect_shader_create(m_renderer, FX_EFFECT_ANIMATION, kDeformation, "animation.deformation"),
           fx_effect_shader_unref
       };
       if (m_deformation == nullptr) {
-        kLog.error("the drag physics program failed to compile; dragged windows stay rigid");
+        kLog.error("the drag physics program failed to compile; dragged or resized windows stay rigid");
       } else {
         fx_effect_shader_set_bounded(m_deformation.get(), true);
       }
@@ -568,8 +572,7 @@ vec4 animation(vec2 uv) {
   }
 
   fx_effect_shader* EffectRegistry::deformationShader() const {
-    const Config::Animation& settings = config().animation;
-    return settings.enabled && settings.windowsDrag.physics ? m_deformation.get() : nullptr;
+    return deformationEnabled(config().animation) ? m_deformation.get() : nullptr;
   }
 
   fx_effect_shader* EffectRegistry::resizeCrossfadeShader() const {

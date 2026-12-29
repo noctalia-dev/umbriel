@@ -299,6 +299,17 @@ await_window_closed() {
   echo "window still open: $1"; return 1
 }
 
+# settle refuses while an animation runs on the frozen clock, so advance until it relaxes.
+settle_frozen() {
+  for _ in $(seq 40); do
+    "$UMBRIEL" clock-advance 50 > /dev/null
+    if "$UMBRIEL" settle > /dev/null 2>&1; then
+      return 0
+    fi
+  done
+  "$UMBRIEL" settle > /dev/null
+}
+
 # The border timeline rule_enabled_border_config() writes. assert_rule_enabled_border_effect() advances by it, so the
 # configured duration and the sampled instant cannot drift apart.
 rule_enabled_border_duration_ms=5000

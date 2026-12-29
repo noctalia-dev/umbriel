@@ -116,6 +116,9 @@ namespace umbriel {
       return;
     }
 
+    if (maximized || m_floatingMaximized || scheduledMaximized()) {
+      resetResizePhysics();
+    }
     // Record the target before cancelSizeAnimation synchronizes the current presentation back through the workspace.
     m_floatingMaximized = maximized;
     m_remaximizeOnTile = maximized;
@@ -219,6 +222,7 @@ namespace umbriel {
         || box.width != m_floatingMaximizedBox.width
         || box.height != m_floatingMaximizedBox.height;
     if (moved) {
+      resetResizePhysics();
       placeFloatingMaximized(box, false);
       syncFloatingSurfaceClip();
     }
@@ -396,6 +400,7 @@ namespace umbriel {
       setMaximizedState(false);
       return;
     }
+    resetResizePhysics();
     const bool leavingFullscreen = maximized && scheduledFullscreen();
     if (leavingFullscreen) {
       setFullscreen(false, FullscreenExitLayout::DeferToCaller);
@@ -752,6 +757,7 @@ namespace umbriel {
         || pinned == m_pinned) {
       return;
     }
+    resetResizePhysics();
     if (pinned) {
       m_restoreTiledAfterUnpin = m_tiled;
       if (m_tiled) {
@@ -1057,6 +1063,9 @@ namespace umbriel {
 
   void View::setFullscreen(bool fullscreen, FullscreenExitLayout exitLayout, bool reveal) {
     assert(!attached());
+    if (fullscreen || scheduledFullscreen() || currentFullscreen()) {
+      resetResizePhysics();
+    }
     m_deferredUnfullscreen.clear();
     const bool refreshHoverFocus = !fullscreen
         && m_mapped
