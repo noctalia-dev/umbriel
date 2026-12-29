@@ -450,7 +450,7 @@ namespace umbriel {
     const bool automatic = !placementSize
         && !position
         && transientParent() == nullptr
-        && (stacking || placement != NewFloatingPlacement::Center)
+        && useFramePlacement
         && !m_initialRules.defaultFloatingWidth
         && !m_initialRules.defaultFloatingWidthPx
         && !m_initialRules.defaultFloatingHeight
