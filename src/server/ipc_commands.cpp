@@ -1882,6 +1882,23 @@ namespace umbriel {
     return nlohmann::json{{"ok", nullptr}};
   }
 
+  nlohmann::json IpcCommands::outputFrameFail(Server& server, IpcArgs args) {
+    std::istringstream input{joinArgs(args)};
+    std::string name;
+    unsigned count = 0;
+    std::string extra;
+    if (!(input >> name >> count) || (input >> extra) || name.empty() || count > 100'000) {
+      return nlohmann::json{{"err", "usage: output-frame-fail <output> <count>"}};
+    }
+    for (const auto& output : server.outputs()) {
+      if (output->wlr()->name != nullptr && name == output->wlr()->name) {
+        output->failNextFramesForTest(count);
+        return nlohmann::json{{"ok", nullptr}};
+      }
+    }
+    return nlohmann::json{{"err", "unknown output: " + name}};
+  }
+
   nlohmann::json IpcCommands::planeCursor(Server& server, IpcArgs args) {
     std::string error;
     if (!server.injectPlaneCursor(joinArgs(args), &error)) {
@@ -2028,6 +2045,9 @@ namespace umbriel {
        IpcArgCompletion(IpcArgCompletion::Kind::Choice, kOnOffChoices, "state")},
       {"renderer-recover", "", "emit renderer loss and exercise recovery", IpcCommandGroup::Harness, false,
        &IpcCommands::rendererRecover, nullptr},
+      {"output-frame-fail", "<output> <count>", "inject frame commit failures for one output (harness only)",
+       IpcCommandGroup::Harness, true, &IpcCommands::outputFrameFail, nullptr, 3,
+       IpcArgCompletion(IpcArgCompletion::Kind::Output)},
       {"plane-cursor", "<output> <x> <y> <visible> <image> [width height hotspot_x hotspot_y]",
        "synthesize a hardware cursor plane sample (harness only)", IpcCommandGroup::Harness, true,
        &IpcCommands::planeCursor, nullptr},

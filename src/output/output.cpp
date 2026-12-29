@@ -68,6 +68,12 @@ namespace umbriel {
   namespace {
     constexpr Logger kLog("output");
 
+    uint64_t monotonicNowMsec() {
+      timespec now{};
+      clock_gettime(CLOCK_MONOTONIC, &now);
+      return static_cast<uint64_t>(now.tv_sec) * 1000 + static_cast<uint64_t>(now.tv_nsec) / 1'000'000;
+    }
+
     // Only inputs read by this screen program can cause damage. An empty but
     // present snapshot still matters to a shader reading feed availability.
     std::optional<LiveEffectUniforms>
@@ -1042,7 +1048,7 @@ namespace umbriel {
     return FrameMask(mask);
   }
 
-  bool Output::applyConfiguredState(bool stageGeometry) {
+  bool Output::applyConfiguredState(bool stageGeometry, bool forceModeset) {
     if (m_server->stopping()) {
       return false;
     }
@@ -1064,7 +1070,7 @@ namespace umbriel {
     const bool enabled = desktopEnabled() && !m_dpmsOff;
     wlr_output_state state{};
     wlr_output_state_init(&state);
-    if (stageGeometry && outputEnableNeedsStaging(*m_output, enabled)) {
+    if (stageGeometry && (forceModeset || outputEnableNeedsStaging(*m_output, enabled))) {
       wlr_output_state_set_enabled(&state, enabled);
     }
 
@@ -1084,7 +1090,11 @@ namespace umbriel {
       choice = chooseConfiguredMode(m_output, rule, m_server->loginSession());
       stagedMode = choice.spec ? choice.mode : nullptr;
       if (choice.mode != nullptr) {
-        keptLiveMode = keepLiveModeOrStage(state, *m_output, choice.mode);
+        if (forceModeset) {
+          wlr_output_state_set_mode(&state, choice.mode);
+        } else {
+          keptLiveMode = keepLiveModeOrStage(state, *m_output, choice.mode);
+        }
       } else if (choice.custom) {
         wlr_output_state_set_custom_mode(&state, choice.spec->width, choice.spec->height, choice.spec->refreshMHz);
       }
@@ -1105,7 +1115,7 @@ namespace umbriel {
     if (m_preview && stageGeometry) {
       state.allow_reconfiguration = true;
     }
-    if (enabled && !stageGeometry) {
+    if (enabled && (!stageGeometry || forceModeset)) {
       // Image-description and max-bpc changes may require a modeset even
       // though the live mode and geometry stay unchanged.
       state.allow_reconfiguration = true;
@@ -1789,10 +1799,26 @@ namespace umbriel {
 
     const bool previous = m_dpmsOff;
     m_dpmsOff = dpmsOff;
-    if (!applyConfiguredState()) {
-      m_dpmsOff = previous;
+    bool restored = applyConfiguredState();
+#ifdef UMBRIEL_HARNESS
+    if (restored && powered && m_simulatedFrameFailures > 0) {
+      --m_simulatedFrameFailures;
+      restored = false;
+    }
+#endif
+    if (!restored) {
+      if (powered) {
+        // Keep the requested power state so the output-level recovery includes this output. The failed commit left the
+        // hardware in an unusable state, but the desktop membership and its workspaces remain untouched.
+        m_dpmsOff = false;
+        kLog.warn("output '{}': failed to restore power; scheduling output recovery", m_output->name);
+        requestRecovery();
+      } else {
+        m_dpmsOff = previous;
+      }
       return false;
     }
+    m_recovery.reset();
     applyOutputEffects();
 
     if (powered) {
@@ -1812,6 +1838,11 @@ namespace umbriel {
   }
 
 #ifdef UMBRIEL_HARNESS
+  void Output::failNextFramesForTest(unsigned count) {
+    m_simulatedFrameFailures = count;
+    scheduleFullFrame();
+  }
+
   void Output::setSyntheticPlaneCursorForTest(
       double x, double y, bool visible, std::uintptr_t image, int width, int height, int hotspotX, int hotspotY
   ) {
@@ -1949,6 +1980,10 @@ namespace umbriel {
     if (m_frameRetryTimer != nullptr) {
       wl_event_source_remove(m_frameRetryTimer);
       m_frameRetryTimer = nullptr;
+    }
+    if (m_recoveryIdle != nullptr) {
+      wl_event_source_remove(m_recoveryIdle);
+      m_recoveryIdle = nullptr;
     }
     if (m_effectFrameTimer != nullptr) {
       wl_event_source_remove(m_effectFrameTimer);
@@ -2325,13 +2360,101 @@ namespace umbriel {
       if (m_failedFrameCommits == kModesetAfterFailedFrames) {
         m_pageFlipRetry.defer(false);
       } else if (m_failedFrameCommits == kStalledAfterFailedFrames) {
-        kLog.error("output '{}': still cannot show frames after allowing a modeset", m_output->name);
-        if (SessionLock* lock = m_server->sessionLock(); lock != nullptr && m_server->loginSession()) {
-          lock->handleOutputStateChanged(*this);
-        }
+        kLog.warn("output '{}': still cannot show frames after allowing a modeset", m_output->name);
+        requestRecovery();
       }
     }
   }
+
+  void Output::requestRecovery() {
+    if (m_server->stopping() || !desktopEnabled() || m_dpmsOff) {
+      return;
+    }
+    if (m_recoveryIdle != nullptr) {
+      return;
+    }
+    const OutputRecoveryAction action = m_recovery.actionOnStall(monotonicNowMsec());
+    if (action == OutputRecoveryAction::None) {
+      return;
+    }
+    if (static_cast<uint8_t>(action) > static_cast<uint8_t>(m_pendingRecovery)) {
+      m_pendingRecovery = action;
+    }
+    if (m_frameRetryTimer != nullptr) {
+      wl_event_source_timer_update(m_frameRetryTimer, 0);
+    }
+    m_recoveryIdle = wl_event_loop_add_idle(wl_display_get_event_loop(m_server->display()), onRecoveryIdle, this);
+    if (m_recoveryIdle == nullptr) {
+      kLog.error("output '{}': could not defer output recovery", m_output->name);
+      m_pendingRecovery = OutputRecoveryAction::None;
+      m_server->requestOutputRendererRecovery();
+    }
+  }
+
+  void Output::onRecoveryIdle(void* data) {
+    auto* self = static_cast<Output*>(data);
+    self->m_recoveryIdle = nullptr;
+    const OutputRecoveryAction action = std::exchange(self->m_pendingRecovery, OutputRecoveryAction::None);
+    if (!outputFrameAllowed(self->m_server->stopping(), self->m_server->session())
+        || !self->desktopEnabled()
+        || self->m_dpmsOff) {
+      return;
+    }
+
+    if (action == OutputRecoveryAction::ResetOutput) {
+      kLog.warn("output '{}': cycling the stalled output", self->m_output->name);
+      if (self->recoverOutputBackend()) {
+        return;
+      }
+      if (self->m_recovery.escalateFailedReset() == OutputRecoveryAction::RecreateRenderer) {
+        kLog.warn("output '{}': output cycle failed; recreating renderer and allocator", self->m_output->name);
+        self->m_server->requestOutputRendererRecovery();
+      }
+      return;
+    }
+    if (action == OutputRecoveryAction::RecreateRenderer) {
+      kLog.warn("output '{}': cycling was not sufficient; recreating renderer and allocator", self->m_output->name);
+      self->m_server->requestOutputRendererRecovery();
+    }
+  }
+
+  bool Output::disableForRecovery() {
+    if (!m_output->enabled) {
+      return true;
+    }
+    wlr_output_state state{};
+    wlr_output_state_init(&state);
+    wlr_output_state_set_enabled(&state, false);
+    const bool disabled = wlr_output_commit_state(m_output, &state);
+    wlr_output_state_finish(&state);
+    if (!disabled) {
+      kLog.error("output '{}': failed to disable output for recovery", m_output->name);
+    }
+    return disabled;
+  }
+
+  bool Output::restoreAfterRecovery() {
+    m_pageFlipRetry.reset();
+    m_vrrTransition.reset();
+    resetTearingState();
+    if (!applyConfiguredState(true, true)) {
+      kLog.error("output '{}': failed to restore output after recovery", m_output->name);
+      return false;
+    }
+    m_failedFrameCommits = 0;
+    m_recovery.recordRecoveryCommit(monotonicNowMsec());
+    applyOutputEffects();
+    if (m_server->sessionLocked()) {
+      m_server->updateLockBlank();
+    }
+    if (SessionLock* lock = m_server->sessionLock()) {
+      lock->handleOutputStateChanged(*this);
+    }
+    scheduleFullFrame();
+    return true;
+  }
+
+  bool Output::recoverOutputBackend() { return disableForRecovery() && restoreAfterRecovery(); }
 
   int Output::onEffectFrameTimer(void* data) {
     auto* output = static_cast<Output*>(data);
@@ -2689,7 +2812,12 @@ namespace umbriel {
     CursorPlaneState previousPlane;
     const bool cursorMoved = sampleCursorPlaneMotion(previousPlane);
     const bool redraw = wlr_scene_output_needs_redraw(m_sceneOutput);
-    const bool sceneChanged = m_output->needs_frame || redraw;
+    const bool sceneChanged = m_output->needs_frame
+        || redraw
+#ifdef UMBRIEL_HARNESS
+        || m_simulatedFrameFailures > 0
+#endif
+        ;
     if (sceneChanged) {
       // Scene motion under a stationary cursor must reach the client before its next press.
       if (Cursor* cursor = m_server->cursor()) {
@@ -2706,8 +2834,15 @@ namespace umbriel {
     if (frameApplyPending) {
       const bool stageGeometry = deferredApply.value_or(false);
       m_inFrame = true;
-      const bool committed = applyConfiguredState(stageGeometry);
+      bool committed = applyConfiguredState(stageGeometry);
       m_inFrame = false;
+#ifdef UMBRIEL_HARNESS
+      if (m_simulatedFrameFailures > 0) {
+        --m_simulatedFrameFailures;
+        committed = false;
+        m_output->needs_frame = true;
+      }
+#endif
       commitFailed = !committed;
       if (committed) {
         if (effectFrame) {
@@ -2841,6 +2976,13 @@ namespace umbriel {
           SceneCommit observation(*this, state);
           commitOk = wlr_output_commit_state(m_output, &state);
         }
+#ifdef UMBRIEL_HARNESS
+        if (m_simulatedFrameFailures > 0) {
+          --m_simulatedFrameFailures;
+          commitOk = false;
+          m_output->needs_frame = true;
+        }
+#endif
         if (hasBuffer) {
           m_tearingRecovery.recordCommit(commitTearing, commitOk);
         }
@@ -2910,6 +3052,7 @@ namespace umbriel {
 
     if (!commitFailed) {
       m_failedFrameCommits = 0;
+      m_recovery.recordSuccessfulFrame(nowMsec);
       if (m_scratchRetirementPending) {
         armScratchRetirementIdle();
       }

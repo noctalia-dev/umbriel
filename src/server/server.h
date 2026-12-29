@@ -482,6 +482,9 @@ namespace umbriel {
     // Change logical desktop membership through the same atomic transaction as
     // wlr-output-management. Unlike DPMS, this displaces and restores views.
     bool setOutputEnabled(Output& output, bool enabled);
+    // Rebuild the shared renderer and allocator after output-level recovery was insufficient. Desktop membership and
+    // client connections remain intact.
+    void requestOutputRendererRecovery();
 
     // Create and destroy headless outputs at runtime, which is how a test drives a monitor being unplugged and coming
     // back. `mode` sizes the new output and paces its frames; without one it starts at 1280x720. Returns the new
@@ -601,7 +604,9 @@ namespace umbriel {
     static void destroyPendingVirtualKeyboard(PendingVirtualKeyboard* pending);
     void setLockState(LockState state);
     void beginSessionLock(wlr_session_lock_v1* lock);
-    void recreateRenderer();
+    void requestRendererRecovery(bool resetOutputs);
+    bool recreateRenderer();
+    bool recoverRendererAndOutputs();
     bool applyConfig(const ConfigEffects& effects, bool preview = false);
     void showConfigDiagnostics();
     void setLockBlankEnabled(bool enabled);
@@ -910,6 +915,7 @@ namespace umbriel {
     // Coalesces renderer-loss notifications until their signal dispatch and
     // active render calls have unwound.
     wl_event_source* m_rendererRecoveryIdle = nullptr;
+    bool m_resetOutputsForRendererRecovery = false;
     struct DisplacedWorkspaceSelection {
       std::string outputName;
       std::string workspaceName;

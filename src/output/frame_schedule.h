@@ -40,6 +40,68 @@ namespace umbriel {
   inline constexpr unsigned kModesetAfterFailedFrames = 5;
   // Failures in a row, about a second, after which an output counts as unable to show frames.
   inline constexpr unsigned kStalledAfterFailedFrames = 64;
+  // Keep the recovery stage active until the output has presented normally for this long. A KMS reset that succeeds
+  // once and stalls again shortly afterward should escalate instead of repeating the same recovery forever.
+  inline constexpr uint64_t kRecoveryStabilizesAfterMs = 5'000;
+
+  enum class OutputRecoveryAction : uint8_t {
+    None,
+    ResetOutput,
+    RecreateRenderer,
+  };
+
+  // A stalled output is recovered in two stages: cycle only that output's KMS state first, then rebuild the shared
+  // renderer and allocator only if another stall proves that insufficient. Both operations preserve the compositor,
+  // its clients, desktop membership, and the session lock.
+  class OutputRecoveryPolicy {
+  public:
+    OutputRecoveryAction actionOnStall(uint64_t nowMsec) {
+      if (m_phase != OutputRecoveryAction::None
+          && m_recoveredAtMsec != 0
+          && nowMsec >= m_recoveredAtMsec + kRecoveryStabilizesAfterMs) {
+        reset();
+      }
+      if (m_phase == OutputRecoveryAction::None) {
+        m_phase = OutputRecoveryAction::ResetOutput;
+        return m_phase;
+      }
+      if (m_phase == OutputRecoveryAction::ResetOutput) {
+        m_phase = OutputRecoveryAction::RecreateRenderer;
+        return m_phase;
+      }
+      return OutputRecoveryAction::None;
+    }
+
+    OutputRecoveryAction escalateFailedReset() {
+      if (m_phase == OutputRecoveryAction::ResetOutput) {
+        m_phase = OutputRecoveryAction::RecreateRenderer;
+      }
+      return m_phase;
+    }
+
+    // A recovery commit proves the backend accepted a frame, but only sustained ordinary commits establish that the
+    // output is healthy enough to leave this recovery episode.
+    void recordRecoveryCommit(uint64_t nowMsec) { m_recoveredAtMsec = nowMsec; }
+
+    void recordSuccessfulFrame(uint64_t nowMsec) {
+      if (m_phase != OutputRecoveryAction::None
+          && m_recoveredAtMsec != 0
+          && nowMsec >= m_recoveredAtMsec + kRecoveryStabilizesAfterMs) {
+        reset();
+      }
+    }
+
+    void reset() {
+      m_phase = OutputRecoveryAction::None;
+      m_recoveredAtMsec = 0;
+    }
+
+    OutputRecoveryAction phase() const { return m_phase; }
+
+  private:
+    OutputRecoveryAction m_phase = OutputRecoveryAction::None;
+    uint64_t m_recoveredAtMsec = 0;
+  };
 
   // Delay before the next effect-only frame. 0 follows the output's refresh (schedule immediately); otherwise the
   // interval for max_fps minus the time already elapsed, at least 1 ms so a late timer never spins.

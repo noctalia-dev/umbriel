@@ -134,6 +134,10 @@ namespace umbriel {
     unsigned effectEligible() const;
     void onGammaChanged(wlr_gamma_control_v1* control);
     [[nodiscard]] bool applyOutputState();
+    // Output and shared-renderer recovery disable the backend state without changing desktop membership, then restore
+    // the configured state once KMS or the renderer is usable again.
+    [[nodiscard]] bool disableForRecovery();
+    [[nodiscard]] bool restoreAfterRecovery();
     void stagePreview(const Config& candidate);
     void stageRollback();
     void finishPreview();
@@ -230,6 +234,7 @@ namespace umbriel {
     void setSyntheticPlaneCursorForTest(
         double x, double y, bool visible, std::uintptr_t image, int width, int height, int hotspotX, int hotspotY
     );
+    void failNextFramesForTest(unsigned count);
 #endif
     // True only for sessions needing separate cursor metadata
     bool needsCursorCapturePacing() const;
@@ -267,9 +272,12 @@ namespace umbriel {
     static void onDestroy(wl_listener* listener, void* data);
     static int onStartupFrameTimeout(void* data);
     static int onFrameRetryTimer(void* data);
+    static void onRecoveryIdle(void* data);
     static int onEffectFrameTimer(void* data);
     static int onDirectScanoutTimer(void* data);
 
+    void requestRecovery();
+    bool recoverOutputBackend();
     void clearStartupFrame();
     void handleFrame();
     // Damage transitions needed by cursor-metadata capture. Return true only for deferrable motion.
@@ -281,7 +289,7 @@ namespace umbriel {
     void handleDestroy();
     // Full configuration stages geometry. Frame-bound HDR transitions reuse
     // the live geometry and carry a freshly rendered scene buffer.
-    [[nodiscard]] bool applyConfiguredState(bool stageGeometry = true);
+    [[nodiscard]] bool applyConfiguredState(bool stageGeometry = true, bool forceModeset = false);
     // Render and commit a staged configured state; sets `deferredForPageFlip` when the commit waits for a page flip.
     FormatCommitResult
     commitConfiguredFrame(const wlr_output_state& state, bool stageGeometry, bool* deferredForPageFlip);
@@ -393,6 +401,12 @@ namespace umbriel {
     bool m_appliedConfiguredScale = false;
     wl_event_source* m_frameRetryTimer = nullptr;
     unsigned m_failedFrameCommits = 0; // frame commits failed in a row; paces armFrameRetry()
+    OutputRecoveryPolicy m_recovery;
+    OutputRecoveryAction m_pendingRecovery = OutputRecoveryAction::None;
+    wl_event_source* m_recoveryIdle = nullptr;
+#ifdef UMBRIEL_HARNESS
+    unsigned m_simulatedFrameFailures = 0;
+#endif
     wl_event_source* m_effectFrameTimer = nullptr;
     wl_event_source* m_directScanoutTimer = nullptr;
     bool m_scratchRetirementPending = false;

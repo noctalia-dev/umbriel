@@ -2,6 +2,12 @@
 
 These per-output settings trade composition work for latency, smoothness, or color range. Each goes in an output's table, as in `[output.DP-1]`; see [Outputs](outputs.md) for naming outputs and the other output settings.
 
+## Automatic output recovery
+
+If an output keeps rejecting frame commits or cannot restore after DPMS wakes it, Umbriel first disables and re-enables that output without changing desktop membership. Other outputs keep working during this step. If the output stalls again, Umbriel disables the active outputs, recreates the shared renderer and allocator, and restores the outputs that should be on.
+
+Neither step restarts the compositor, disconnects applications, or drops a session lock. The second step briefly affects every active display and may make a static session lock appear black until its client submits a fresh frame.
+
 ## Direct scanout
 
 Direct scanout can reduce composition work for eligible fullscreen applications. Disable it if fullscreen content causes corruption, black frames, or flicker:

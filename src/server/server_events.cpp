@@ -326,50 +326,66 @@ namespace umbriel {
   void Server::onRendererLost(wl_listener* listener, void* /*data*/) {
     Server* self;
     self = wl_container_of(listener, self, m_rendererLost);
-    if (self->m_stopping || self->m_rendererRecoveryIdle != nullptr) {
+    self->requestRendererRecovery(false);
+  }
+
+  void Server::requestRendererRecovery(bool resetOutputs) {
+    if (m_stopping) {
       return;
     }
-    self->m_rendererRecoveryIdle =
-        wl_event_loop_add_idle(wl_display_get_event_loop(self->m_display), onRendererRecoveryIdle, self);
-    if (self->m_rendererRecoveryIdle == nullptr) {
+    m_resetOutputsForRendererRecovery = m_resetOutputsForRendererRecovery || resetOutputs;
+    if (m_rendererRecoveryIdle != nullptr) {
+      return;
+    }
+    m_rendererRecoveryIdle = wl_event_loop_add_idle(wl_display_get_event_loop(m_display), onRendererRecoveryIdle, this);
+    if (m_rendererRecoveryIdle == nullptr) {
       kLog.error("could not defer renderer recovery, terminating");
-      self->stop();
+      m_resetOutputsForRendererRecovery = false;
+      stop();
     }
   }
+
+  void Server::requestOutputRendererRecovery() { requestRendererRecovery(true); }
 
   void Server::onRendererRecoveryIdle(void* data) {
     auto* self = static_cast<Server*>(data);
     self->m_rendererRecoveryIdle = nullptr;
-    if (!self->m_stopping) {
-      self->recreateRenderer();
+    const bool resetOutputs = std::exchange(self->m_resetOutputsForRendererRecovery, false);
+    if (self->m_stopping) {
+      return;
+    }
+    if (resetOutputs) {
+      if (!self->recoverRendererAndOutputs()) {
+        kLog.error("could not recover outputs after recreating renderer and allocator");
+      }
+      return;
+    }
+    kLog.warn("GPU context lost, recreating renderer");
+    if (!self->recreateRenderer()) {
+      self->stop();
     }
   }
 
-  void Server::recreateRenderer() {
-    kLog.warn("GPU context lost, recreating renderer");
-
+  bool Server::recreateRenderer() {
     wlr_renderer* oldRenderer = m_renderer;
     wlr_allocator* oldAllocator = m_allocator;
 
     wlr_renderer* newRenderer = m_backendManager->createRenderer();
     if (newRenderer == nullptr) {
-      kLog.error("could not recreate fx_renderer after GPU reset, terminating");
-      stop();
-      return;
+      kLog.error("could not recreate fx_renderer");
+      return false;
     }
     wlr_allocator* newAllocator = createAllocator(m_backend, newRenderer);
     if (newAllocator == nullptr) {
-      kLog.error("could not recreate allocator after GPU reset, terminating");
+      kLog.error("could not recreate allocator");
       wlr_renderer_destroy(newRenderer);
-      stop();
-      return;
+      return false;
     }
     if (!m_backendManager->verifyOpenDevices("after renderer recovery")) {
       wlr_allocator_destroy(newAllocator);
       wlr_renderer_destroy(newRenderer);
-      kLog.error("renderer recovery opened an excluded GPU, terminating");
-      stop();
-      return;
+      kLog.error("renderer recovery opened an excluded GPU");
+      return false;
     }
 
     // Rewire the lost signal onto the new renderer BEFORE swapping the pointers so that
@@ -428,6 +444,41 @@ namespace umbriel {
     wlr_renderer_destroy(oldRenderer);
 
     kLog.info("renderer recreated");
+    return true;
+  }
+
+  bool Server::recoverRendererAndOutputs() {
+    std::vector<Output*> restore;
+    restore.reserve(m_outputs.size());
+    for (const auto& output : m_outputs) {
+      if (output->wlr() == nullptr) {
+        continue;
+      }
+      if (output->desktopEnabled() && !output->dpmsOff()) {
+        restore.push_back(output.get());
+      }
+      (void)output->disableForRecovery();
+    }
+
+    if (!recreateRenderer()) {
+      // Output disabling does not invalidate the existing renderer. If creating its replacement failed, put the
+      // outputs back on the old one instead of leaving every display dark.
+      for (Output* output : restore) {
+        (void)output->restoreAfterRecovery();
+      }
+      return false;
+    }
+
+    bool recovered = true;
+    for (Output* output : restore) {
+      if (!output->restoreAfterRecovery()) {
+        recovered = false;
+      }
+    }
+    if (recovered) {
+      kLog.info("recreated renderer and restored {} output(s)", restore.size());
+    }
+    return recovered;
   }
 
   void
