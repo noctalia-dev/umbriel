@@ -35,6 +35,12 @@ namespace umbriel {
   // time for the next vblank; failures that persist back off to one 60 Hz frame so a retry never spins.
   inline int frameRetryDelayMs(unsigned consecutiveFailures) { return 1 << std::min(consecutiveFailures, 4U); }
 
+  // An ordinary frame commit never allows a modeset, so an output whose driver needs one would fail forever. Allow one
+  // after this many failures in a row, about 30 ms, which leaves transient failures to the plain retry.
+  inline constexpr unsigned kModesetAfterFailedFrames = 5;
+  // Failures in a row, about a second, after which an output counts as unable to show frames.
+  inline constexpr unsigned kStalledAfterFailedFrames = 64;
+
   // Delay before the next effect-only frame. 0 follows the output's refresh (schedule immediately); otherwise the
   // interval for max_fps minus the time already elapsed, at least 1 ms so a late timer never spins.
   inline uint64_t effectFrameDelayMs(int maxFps, uint64_t nowMsec, uint64_t lastEffectFrameMsec) {
@@ -51,13 +57,16 @@ namespace umbriel {
   // The latest vblank at or before `nowNs` on the cadence of the last presentation: evenly spaced per output, yet
   // never ahead of now. Projecting forward to the next vblank instead would put a slow output's instant up to a whole
   // period ahead of a fast one's; outputs share one animation state, so the fast output would then repeat frames.
-  // 0 when nothing predicts it (no presentation yet, or no fixed refresh), so the caller uses now.
+  // 0 when nothing predicts it (no presentation yet, no fixed refresh, or a presentation more than a refresh ahead), so
+  // the caller uses now.
   inline uint64_t latestVblankNs(uint64_t nowNs, uint64_t lastPresentNs, uint64_t refreshNs) {
     if (lastPresentNs == 0 || refreshNs == 0) {
       return 0;
     }
     if (lastPresentNs >= nowNs) {
-      return lastPresentNs;
+      // Drivers can stamp presentations from a clock ahead of CLOCK_MONOTONIC, which would end an animation on its
+      // second tick (latestVblankIgnoresAPresentationClockRunningAhead).
+      return lastPresentNs - nowNs <= refreshNs ? lastPresentNs : 0;
     }
     return lastPresentNs + (nowNs - lastPresentNs) / refreshNs * refreshNs;
   }

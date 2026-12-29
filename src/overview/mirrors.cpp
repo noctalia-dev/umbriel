@@ -263,8 +263,8 @@ namespace umbriel {
     if (entry->buffer == nullptr) {
       return;
     }
-    if (card->miniTree != nullptr) {
-      entry->miniBuffer = entry->mirror->addCopy(card->miniTree);
+    if (card->miniContent != nullptr) {
+      entry->miniBuffer = entry->mirror->addCopy(card->miniContent);
     }
     syncCardBuffer(*entry);
     card->surfaces.push_back(std::move(entry));

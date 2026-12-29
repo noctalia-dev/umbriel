@@ -34,13 +34,15 @@ namespace umbriel {
       EventScreenCast = 1 << 6,
       EventLayers = 1 << 7,
       EventOutputs = 1 << 8,
+      EventSessionLock = 1 << 9,
     };
     // Number of bits above; sizes the last-broadcast cache.
-    static constexpr size_t kEventCount = 9;
+    static constexpr size_t kEventCount = 10;
     // Subscribable names in bit order: the subscribe handler matches against this table and `umbriel subscribe`
     // lists it, so a new family cannot be accepted by one and unknown to the other.
     static constexpr std::array<std::string_view, kEventCount> kEventNames = {
-        "theme", "overview", "keyboard_layout", "windows", "workspaces", "submap", "screencast", "layers", "outputs"
+        "theme",  "overview",   "keyboard_layout", "windows", "workspaces",
+        "submap", "screencast", "layers",          "outputs", "session_lock"
     };
 
     Ipc(Server& server, const std::string& waylandSocketName);
@@ -53,6 +55,7 @@ namespace umbriel {
     bool outputPreviewActive() const { return m_outputPreview.active(); }
     void notifyThemeChanged();
     void notifyOverviewChanged();
+    void notifySessionLockChanged();
     void notifyKeyboardLayoutChanged();
     void notifySubmapChanged();
     void notifyScreenCastChanged();
@@ -80,6 +83,8 @@ namespace umbriel {
       std::string input;
       std::string output;
       size_t writeOffset = 0;
+      uint64_t previewId = 0;
+      size_t previewReplyEnd = 0;
       wl_event_source* fdSource = nullptr;
       wl_event_source* deadline = nullptr;
       bool responding = false;

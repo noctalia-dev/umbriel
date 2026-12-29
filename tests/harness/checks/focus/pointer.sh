@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Pointer hit-testing: a click focuses the window under the cursor. Every other check drives the compositor through
-# IPC, which never hit-tests (Server::viewAt). The headless backend has no input devices, so the cursor is driven
+# IPC, which never hit-tests (FocusManager::viewAt). The headless backend has no input devices, so the cursor is driven
 # through zwlr_virtual_pointer_v1 by tests/harness/clients/pointer_client.cpp; the compositor attaches it to its
 # wlr_cursor like a physical mouse, so events take the real input path.
 set -euo pipefail

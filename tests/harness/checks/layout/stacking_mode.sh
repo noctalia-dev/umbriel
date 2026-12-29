@@ -43,9 +43,15 @@ reject_toggle window-toggle-floating "$(title_bar_window a | jq -r .id)"
 focus b
 "$UMBRIEL" msg window-focus-left >/dev/null
 title_bar_wait_field a focused true
-"$UMBRIEL" msg window-focus-down >/dev/null
+"$UMBRIEL" msg window-focus-right >/dev/null
 title_bar_wait_field b focused true
 spawn explicit
+# Moving up from a reaches the window above it, while cycling backward would wrap to b.
+"$UMBRIEL" msg window-move-to top_left 405 80 >/dev/null
+focus a
+"$UMBRIEL" msg window-focus-up >/dev/null
+title_bar_wait_field explicit focused true
+"$UMBRIEL" msg window-move-to top_left 464 274 >/dev/null
 # Raising a cycle target must keep the stacking layout's navigation order stable.
 title_bar_wait_field explicit active true
 for title in b a explicit; do
@@ -130,7 +136,7 @@ kill -0 "$late_pid"
 "$UMBRIEL" settle
 count=$("$UMBRIEL" windows --json | jq length)
 start=$(title_bar_window a | jq -r .id)
-for action in window-focus-next window-focus-previous window-focus-left window-focus-right window-focus-up window-focus-down; do
+for action in window-focus-next window-focus-previous; do
   focus a
   seen=()
   for ((step = 1; step <= count; step++)); do

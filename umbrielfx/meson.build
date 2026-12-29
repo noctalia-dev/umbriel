@@ -231,6 +231,7 @@ if build_tests
   )
   foreach case_name : [
     'blur-region-alignment',
+    'blur-region-coverage',
     'shadow-fractional-alignment',
     'implicit-srgb-target',
     'scene-unset-primaries',
@@ -290,7 +291,7 @@ if build_tests
     link_with: umbrielfx_lib,
     build_by_default: false,
   )
-  foreach case_name : ['linear-target', 'linear-shm-capture', 'full-format-avoids-readback']
+  foreach case_name : ['linear-target', 'linear-xrgb-target', 'linear-shm-capture', 'full-format-avoids-readback']
     test('readback-' + case_name, umbrielfx_readback_test, args: case_name, suite: 'umbrielfx')
   endforeach
 
@@ -351,6 +352,7 @@ if build_tests
     'expand',
     'renderer-destroy',
     'persistent-scene',
+    'direct-scanout-occluded',
     'occlusion',
     'background-clear',
     'fractional-geometry',
@@ -361,6 +363,7 @@ if build_tests
     'damage-confinement',
     'whole-box-invalidation',
     'kept-border-effect',
+    'cast-shadow-edge',
     'transient-policy',
     'margin-damage',
     'move-margin-damage',
@@ -369,6 +372,8 @@ if build_tests
     'border-color-damage',
     'border-geometry',
     'blur-bounds',
+    'blur-mask-damage',
+    'blur-mask-opaque-cover',
     'border-geometry-tree',
     'border-light',
     'border-light-capture',
@@ -378,6 +383,7 @@ if build_tests
     'visible-in-box',
     'in-place',
     'damage-expansion',
+    'cast-shadow-damage',
     'capture-policy',
     'capture-policy-encoding',
     'capture-feedback',
@@ -388,6 +394,7 @@ if build_tests
     'capture-exclusion',
     'in-place-shape',
     'corner-shape',
+    'rounded-texture',
     'output-effects',
     'audio-spectrum',
   ]

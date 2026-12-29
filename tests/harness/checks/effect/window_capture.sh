@@ -23,8 +23,7 @@ cat > "$UMBRIEL_RUNTIME_DIR/flat.glsl" <<'GLSL'
 vec4 window(vec2 uv) { return umbriel_sample(uv); }
 GLSL
 
-spawn() {
-  FILL_COLOR=0xFF00FF00 "$UMBRIEL_UNMAP_CLIENT" "$1" 300 200 > "$UMBRIEL_RUNTIME_DIR/$1.log" 2>&1 &
+window_geometry() {
   for _ in $(seq 80); do
     window=$("$UMBRIEL" windows --json | jq -c --arg title "$1" '.[] | select(.title == $title)')
     [[ -n $window ]] && break
@@ -32,6 +31,10 @@ spawn() {
   done
   [[ -n $window ]]
   read -r x y w h id < <(jq -r '"\(.x) \(.y) \(.w) \(.h) \(.id)"' <<< "$window")
+}
+spawn() {
+  FILL_COLOR=0xFF00FF00 "$UMBRIEL_UNMAP_CLIENT" "$1" 300 200 > "$UMBRIEL_RUNTIME_DIR/$1.log" 2>&1 &
+  window_geometry "$1"
 }
 centre() { grim "$IMAGE"; "$UMBRIEL_PIXEL_PROBE" "$IMAGE" pixel "$((x + w / 2))" "$((y + h / 2))"; }
 toplevel_centre() { grim -T "$id" "$IMAGE"; "$UMBRIEL_PIXEL_PROBE" "$IMAGE" pixel "$((w / 2))" "$((h / 2))"; }
@@ -307,3 +310,40 @@ if (( pulsing_after <= pulsing_before )); then
 fi
 
 echo "capture policy on grim and a toplevel capture, its reload flip, close-snapshot policy, unmap/remap slot reuse, and frame gating verified"
+
+# Window shaders tint opaque green content yellow in output and isolated toplevel captures,
+# including after renderer replacement.
+cat >> "$UMBRIEL_CONFIG" <<'EOF'
+[[window_rule]]
+match.title = "^cap-opaque$"
+default_floating = true
+window_effect = "tint"
+EOF
+sed -i 's/^in_capture = false$/in_capture = true/' "$UMBRIEL_CONFIG"
+"$UMBRIEL" msg config-reload > /dev/null
+mkfifo "$UMBRIEL_RUNTIME_DIR/cap-opaque-control"
+exec {opaque_fd}<>"$UMBRIEL_RUNTIME_DIR/cap-opaque-control"
+REPAINT_ON_STDIN=1 FILL_COLOR=0xFF00FF00 "$UMBRIEL_UNMAP_CLIENT" cap-opaque 300 200 <&"${opaque_fd}" > "$UMBRIEL_RUNTIME_DIR/cap-opaque.log" 2>&1 &
+window_geometry cap-opaque
+for phase in initial recovered; do
+  if [[ $phase == recovered ]]; then
+    "$UMBRIEL" renderer-recover > /dev/null
+    "$UMBRIEL" settle > /dev/null
+    # Recovery invalidates old client textures; the client must submit a fresh buffer.
+    printf G >&"${opaque_fd}"
+    for _ in $(seq 80); do
+      grep -q '^repainted ' "$UMBRIEL_RUNTIME_DIR/cap-opaque.log" && break
+      sleep 0.025
+    done
+    grep -q '^repainted ' "$UMBRIEL_RUNTIME_DIR/cap-opaque.log"
+  fi
+  "$UMBRIEL" settle > /dev/null
+  for probe in centre toplevel_centre; do
+    read -r r g b < <("$probe")
+    if (( r < 240 || g < 240 || b > 15 )); then
+      echo "$phase $probe: expected yellow over opaque green: $r $g $b"
+      exit 1
+    fi
+  done
+done
+echo "opaque content shaded in output and toplevel captures, including renderer recovery"

@@ -5,11 +5,15 @@
 // a bar opening a menu: the first left press switches the layer to on-demand and opens a grabbing xdg_popup.
 // `popup-on-release` batches the release until the pointer frame and anchors its menu at the last valid position.
 // `popup-color=<ARGB>` paints that menu in a premultiplied colour, so a translucent menu can show what lies below it.
+// LAYER_ACTIVATION_TOKEN requests and prints an activation token on a keyboard press.
 // LAYER_CONTROL enables stdin commands: frames LABEL COUNT, color LABEL AARRGGBB, child-color LABEL AARRGGBB,
+// blur LABEL [X Y WIDTH HEIGHT]... commits a region, with no rectangles clearing it.
 // child-move LABEL X Y, and margins LABEL TOP RIGHT BOTTOM LEFT. Each prints done after its frame callbacks arrive.
 // unmap LABEL and map LABEL unmap the surface and map it again; they print nothing.
 // rectangle LABEL TITLE X Y WIDTH HEIGHT sets the foreign-toplevel rectangle of the window TITLE on this surface, as a
 // dock does for its icons, and prints done once the compositor has it.
+// With hold-configures, ack LABEL acknowledges the newest configure and draw LABEL commits its buffer separately.
+// sync LABEL drains pending events, and on-demand LABEL requests on-demand keyboard interactivity.
 // popup-resize LABEL WIDTH HEIGHT overlaps two reposition requests and waits for its own token before redrawing.
 // `commit-on-stdin` prints waiting and holds the initial commit until a line arrives on stdin, so a check can map the
 // surface right after another request, as a shell OSD does.
@@ -20,7 +24,9 @@
 #include "wlr-layer-shell-unstable-v1-client-protocol.h"
 #undef namespace
 
+#include "ext-background-effect-v1-client-protocol.h"
 #include "wlr-foreign-toplevel-management-unstable-v1-client-protocol.h"
+#include "xdg-activation-v1-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
 
 #include <algorithm>
@@ -66,6 +72,8 @@ namespace {
     zwlr_foreign_toplevel_manager_v1* toplevelManager = nullptr;
     std::vector<std::unique_ptr<Toplevel>> toplevels;
     wl_compositor* compositor = nullptr;
+    ext_background_effect_manager_v1* blurManager = nullptr;
+    ext_background_effect_surface_v1* blur = nullptr;
     wl_shm* shm = nullptr;
     wl_subcompositor* subcompositor = nullptr;
     zwlr_layer_shell_v1* layerShell = nullptr;
@@ -73,6 +81,7 @@ namespace {
     wl_keyboard* keyboard = nullptr;
     wl_pointer* pointer = nullptr;
     xdg_wm_base* wmBase = nullptr;
+    xdg_activation_v1* activation = nullptr;
     wl_surface* popupSurface = nullptr;
     xdg_surface* popupXdgSurface = nullptr;
     xdg_popup* popup = nullptr;
@@ -110,6 +119,8 @@ namespace {
     uint32_t fillColor = 0xFF202020;
     std::optional<uint32_t> popupColor;
     bool logConfigures = false;
+    bool holdConfigures = false;
+    std::optional<uint32_t> pendingConfigure;
     bool releaseOnEscape = false;
     uint32_t keyboardInteractivity = ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE;
   };
@@ -275,6 +286,20 @@ namespace {
       if (state.requestedFrames <= 0) {
         command.setstate(std::ios::failbit);
       }
+    } else if (action == "blur" && state.blurManager != nullptr) {
+      if (state.blur == nullptr) {
+        state.blur = ext_background_effect_manager_v1_get_background_effect(state.blurManager, state.surface);
+      }
+      wl_region* region = wl_compositor_create_region(state.compositor);
+      while (!command.eof()) {
+        int x = 0, y = 0, width = 0, height = 0;
+        if (!(command >> x >> y >> width >> height)) {
+          break;
+        }
+        wl_region_add(region, x, y, width, height);
+      }
+      ext_background_effect_surface_v1_set_blur_region(state.blur, region);
+      wl_region_destroy(region);
     } else if (action == "color" || action == "child-color") {
       uint32_t color = 0;
       command >> std::hex >> color;
@@ -318,6 +343,26 @@ namespace {
       } else {
         wl_subsurface_set_position(state.childSubsurface, x, y);
       }
+    } else if (action == "sync" || (action == "ack" && state.pendingConfigure)) {
+      if (action == "ack") {
+        zwlr_layer_surface_v1_ack_configure(state.layerSurface, *state.pendingConfigure);
+        state.pendingConfigure.reset();
+      }
+      if (wl_display_roundtrip(state.display) < 0) {
+        state.failed = state.closed = true;
+        return;
+      }
+      std::println("done {}", state.commandLabel);
+      return;
+    } else if (
+        action == "draw" && state.holdConfigures && !state.pendingConfigure && state.buffer.resource != nullptr
+    ) {
+      wl_surface_attach(state.surface, state.buffer.resource, 0, 0);
+      wl_surface_damage_buffer(state.surface, 0, 0, state.buffer.width, state.buffer.height);
+    } else if (action == "on-demand") {
+      zwlr_layer_surface_v1_set_keyboard_interactivity(
+          state.layerSurface, ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_ON_DEMAND
+      );
     } else if (action == "unmap") {
       wl_surface_attach(state.surface, nullptr, 0, 0);
       wl_surface_commit(state.surface);
@@ -401,7 +446,6 @@ namespace {
   void
   layerConfigure(void* data, zwlr_layer_surface_v1* layerSurface, uint32_t serial, uint32_t width, uint32_t height) {
     auto& state = *static_cast<State*>(data);
-    zwlr_layer_surface_v1_ack_configure(layerSurface, serial);
     const int configuredWidth = std::max(1, static_cast<int>(width));
     const int configuredHeight = std::max(1, static_cast<int>(height));
     if (state.logConfigures) {
@@ -418,6 +462,11 @@ namespace {
       state.closed = true;
       return;
     }
+    if (state.holdConfigures) {
+      state.pendingConfigure = serial;
+      return;
+    }
+    zwlr_layer_surface_v1_ack_configure(layerSurface, serial);
     wl_surface_attach(state.surface, state.buffer.resource, 0, 0);
     wl_surface_damage_buffer(state.surface, 0, 0, configuredWidth, configuredHeight);
     if (!state.ready && state.frame == nullptr) {
@@ -437,9 +486,25 @@ namespace {
   void keyboardKeymap(void*, wl_keyboard*, uint32_t, int32_t fd, uint32_t) { close(fd); }
   void keyboardEnter(void*, wl_keyboard*, uint32_t, wl_surface*, wl_array*) { std::println("keyboard-enter"); }
   void keyboardLeave(void*, wl_keyboard*, uint32_t, wl_surface*) { std::println("keyboard-leave"); }
-  void keyboardKey(void* data, wl_keyboard*, uint32_t, uint32_t, uint32_t key, uint32_t keyState) {
+  void activationTokenDone(void*, xdg_activation_token_v1* request, const char* token) {
+    std::println("activation-token {}", token);
+    xdg_activation_token_v1_destroy(request);
+  }
+
+  constexpr xdg_activation_token_v1_listener kActivationTokenListener = {.done = activationTokenDone};
+
+  void keyboardKey(void* data, wl_keyboard*, uint32_t serial, uint32_t, uint32_t key, uint32_t keyState) {
     std::println("keyboard-key code={} state={}", key, keyState);
     auto& state = *static_cast<State*>(data);
+    if (std::getenv("LAYER_ACTIVATION_TOKEN") != nullptr
+        && state.activation != nullptr
+        && keyState == WL_KEYBOARD_KEY_STATE_PRESSED) {
+      auto* request = xdg_activation_v1_get_activation_token(state.activation);
+      xdg_activation_token_v1_add_listener(request, &kActivationTokenListener, nullptr);
+      xdg_activation_token_v1_set_serial(request, serial, state.seat);
+      xdg_activation_token_v1_set_surface(request, state.surface);
+      xdg_activation_token_v1_commit(request);
+    }
     if (state.releaseOnEscape && key == 1 && keyState == WL_KEYBOARD_KEY_STATE_RELEASED) {
       zwlr_layer_surface_v1_set_keyboard_interactivity(
           state.layerSurface, ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE
@@ -644,6 +709,10 @@ namespace {
     auto& state = *static_cast<State*>(data);
     if (std::strcmp(interface, wl_compositor_interface.name) == 0) {
       state.compositor = static_cast<wl_compositor*>(wl_registry_bind(registry, name, &wl_compositor_interface, 4));
+    } else if (std::strcmp(interface, ext_background_effect_manager_v1_interface.name) == 0) {
+      state.blurManager = static_cast<ext_background_effect_manager_v1*>(
+          wl_registry_bind(registry, name, &ext_background_effect_manager_v1_interface, 1)
+      );
     } else if (std::strcmp(interface, wl_shm_interface.name) == 0) {
       state.shm = static_cast<wl_shm*>(wl_registry_bind(registry, name, &wl_shm_interface, 1));
     } else if (std::strcmp(interface, wl_subcompositor_interface.name) == 0) {
@@ -658,6 +727,9 @@ namespace {
       state.layerShell = static_cast<zwlr_layer_shell_v1*>(
           wl_registry_bind(registry, name, &zwlr_layer_shell_v1_interface, std::min(version, 4U))
       );
+    } else if (std::strcmp(interface, xdg_activation_v1_interface.name) == 0) {
+      state.activation =
+          static_cast<xdg_activation_v1*>(wl_registry_bind(registry, name, &xdg_activation_v1_interface, 1));
     } else if (std::strcmp(interface, xdg_wm_base_interface.name) == 0) {
       state.wmBase =
           static_cast<xdg_wm_base*>(wl_registry_bind(registry, name, &xdg_wm_base_interface, std::min(version, 6U)));
@@ -685,7 +757,7 @@ int main(int argc, char** argv) {
   if (argc < 3) {
     std::println(
         "usage: layer-client <output> <exclusive-size-or-zero-background> [bottom-layer|overlay-layer] "
-        "[log-configures] [commit-on-stdin] "
+        "[log-configures] [hold-configures] [commit-on-stdin] "
         "[keyboard=none|on-demand|exclusive] [release-on-escape] [popup-on-click|popup-on-release] "
         "[popup-color=<ARGB>] [exclusive-edge=top|bottom|left|right]"
     );
@@ -722,6 +794,8 @@ int main(int argc, char** argv) {
       commitOnStdin = true;
     } else if (option == "log-configures") {
       state.logConfigures = true;
+    } else if (option == "hold-configures") {
+      state.holdConfigures = true;
     } else if (option == "popup-on-click") {
       state.popupOnClick = true;
     } else if (option == "popup-on-release") {
@@ -881,6 +955,9 @@ int main(int argc, char** argv) {
   if (state.pointer != nullptr) {
     wl_pointer_release(state.pointer);
   }
+  if (state.activation != nullptr) {
+    xdg_activation_v1_destroy(state.activation);
+  }
   if (state.wmBase != nullptr) {
     xdg_wm_base_destroy(state.wmBase);
   }
@@ -891,6 +968,12 @@ int main(int argc, char** argv) {
     zwlr_foreign_toplevel_manager_v1_destroy(state.toplevelManager);
   }
   zwlr_layer_surface_v1_destroy(state.layerSurface);
+  if (state.blur != nullptr) {
+    ext_background_effect_surface_v1_destroy(state.blur);
+  }
+  if (state.blurManager != nullptr) {
+    ext_background_effect_manager_v1_destroy(state.blurManager);
+  }
   wl_surface_destroy(state.surface);
   destroyBuffer(state.buffer);
   if (state.keyboard != nullptr) {

@@ -185,6 +185,11 @@ namespace umbriel {
     int height = 0;
   };
 
+  // Nearest center in the requested 90-degree sector, keeping candidate order on ties.
+  View* spatialFocusNeighbor(
+      const LayoutTarget& source, std::span<const LayoutTarget> candidates, bool horizontal, int direction
+  );
+
   // Directional focus prefers the smallest nonnegative gap, then the greatest
   // overlap, then the closest perpendicular center.
   View* directionalNeighbor(std::span<const LayoutTarget> targets, const View* view, bool horizontal, int direction);
@@ -207,6 +212,16 @@ namespace umbriel {
       if (preset <= max + kFractionEpsilon) {
         out.push_back(preset);
       }
+    }
+    return out;
+  }
+
+  // Presets a float can realize. `full` is the fraction that fills its area, so the presets past it become that size
+  // and the cycle visits it once.
+  inline std::vector<double> floatingPresets(const std::vector<double>& presets, double full) {
+    std::vector<double> out = boundedPresets(presets, 1.0);
+    for (double& preset : out) {
+      preset = std::min(preset, full);
     }
     return out;
   }

@@ -25,20 +25,17 @@ namespace umbriel {
   void ViewEffects::resetSlots() {
     m_borderSlot = {};
     m_windowSlot = {};
+    m_backdropSlot = {};
     m_border.clear();
     m_window.clear();
     m_backdrop.clear();
     m_overlay = false;
   }
 
-  void ViewEffects::syncNames(const Effects& effects, std::string_view backdrop) {
-    if (backdrop == kEffectOff) {
-      backdrop = {};
-    }
-    if (m_backdrop != backdrop && !m_backdrop.empty()) {
-      detach();
-    }
-    m_backdrop = backdrop;
+  void ViewEffects::syncNames(const Effects& effects) {
+    // Keep owners until apply() has cleared the old slots, including when the
+    // last window and backdrop selections disappear in the same reload.
+    m_backdrop = m_backdropSlot.effectiveName();
     m_border = m_borderSlot.effectiveName();
     m_window = m_windowSlot.effectiveName();
     const EffectPreset* border = m_border.empty() ? nullptr : findEffectPreset(effects, m_border);
@@ -104,8 +101,8 @@ namespace umbriel {
           }
       );
     }
-    if (!m_backdrop.empty()) {
-      fx_effect_shader* backdrop = registry.preset(m_backdrop, EffectKind::Backdrop);
+    fx_effect_shader* backdrop = m_backdrop.empty() ? nullptr : registry.preset(m_backdrop, EffectKind::Backdrop);
+    if (backdrop != nullptr || !m_owners.empty()) {
       for (wlr_scene_node* node : input.backdrops) {
         if (node == nullptr) {
           continue;
@@ -113,7 +110,7 @@ namespace umbriel {
         if (backdrop != nullptr && node->enabled) {
           fx_animation_parameters parameters{};
           parameters.scale = input.scale;
-          registry.fillTimeUniforms(parameters, input.seconds, *registry.presetConfig(m_backdrop), backdrop);
+          registry.fillBackdropUniforms(parameters, input.seconds, *registry.presetConfig(m_backdrop), backdrop);
           wlr_scene_node_set_animation(node, FX_SLOT_WINDOW, backdrop, &parameters);
           track(node);
           registry.updateInstance(

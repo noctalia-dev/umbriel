@@ -75,7 +75,7 @@ void render_background(
 );
 
 void logical_to_buffer_pixel_centers(
-    pixman_region32_t* region, const struct render_data* data, const struct wlr_box* surface
+    pixman_region32_t* region, const struct render_data* data, const struct wlr_box* surface, bool independent
 );
 
 struct wlr_texture* scene_buffer_get_texture(struct wlr_scene_buffer* scene_buffer, struct wlr_renderer* renderer);
