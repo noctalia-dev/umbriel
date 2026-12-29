@@ -3567,11 +3567,9 @@ namespace umbriel {
     m_slideX = x;
     m_slideY = y;
     if (m_tree != nullptr) {
-      wlr_scene_node_set_position(&m_tree->node, 0, 0);
       wlr_scene_node_set_fractional_transform(&m_tree->node, x, y, 1.0, 1.0);
     }
     if (m_fullscreenTree != nullptr) {
-      wlr_scene_node_set_position(&m_fullscreenTree->node, 0, 0);
       wlr_scene_node_set_fractional_transform(&m_fullscreenTree->node, x, y, 1.0, 1.0);
     }
     for (View* view : m_views) {
