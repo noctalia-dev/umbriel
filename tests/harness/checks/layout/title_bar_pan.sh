@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# A tile's title bar drag that starts along the scrolling axis pans the strip and leaves the window in its column, for
-# the client's own bar (an xdg_toplevel.move request) and Umbriel's. A drag that starts across the axis lifts the
-# window out as before, a click right after a pan is no double-click, and the axis follows the strip when it turns
+# With title_bar_pan, a tile's title bar drag that starts along the scrolling axis pans the strip and leaves the window
+# in its column, for the client's own bar (an xdg_toplevel.move request) and Umbriel's. A drag that starts across the
+# axis lifts the window out, a click right after a pan is no double-click, and the axis follows the strip when it turns
 # vertical.
 set -euo pipefail
 source "$(dirname "$UMBRIEL_HARNESS_LIB")/title_bar.sh"
@@ -11,6 +11,7 @@ cat >> "$UMBRIEL_CONFIG" <<'CONFIG'
 mode = "scrolling"
 [layout.scrolling]
 default_extent_fraction = 0.5
+title_bar_pan = true
 [output.HEADLESS-1]
 workspace_axis = "vertical"
 [input.focus]

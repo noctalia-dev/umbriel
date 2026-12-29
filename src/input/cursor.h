@@ -86,7 +86,7 @@ namespace umbriel {
       // A Mod-drag on a tab carries its whole group.
       bool carryTabGroup = false;
       LiftedTabGroup tabGroup;
-      // Started on a title bar (Umbriel's or the client's): a tile dragged along the scrolling axis pans the strip.
+      // Started on a title bar (Umbriel's or the client's), which `title_bar_pan` lets pan the strip.
       bool titleBar = false;
     };
     struct FloatingResizeGrab {

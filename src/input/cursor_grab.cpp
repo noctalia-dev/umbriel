@@ -499,7 +499,8 @@ namespace umbriel {
 
   bool Cursor::beginTitleBarScroll(const MoveGrab& grab, uint32_t timeMsec) {
     Workspace* workspace = grab.view->workspace();
-    if (!grab.titleBar
+    if (!config().layout.scrolling.titleBarPan
+        || !grab.titleBar
         || grab.target != DragTarget::Tiled
         || workspace == nullptr
         || workspace->scrollingLayout() == nullptr) {

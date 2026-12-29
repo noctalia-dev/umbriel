@@ -205,6 +205,7 @@ namespace umbriel {
         };
         if constexpr (std::is_same_v<L, Config::Layout>) {
           fields.push_back(integer("scroll_step", 1, 1000, &Scrolling::scrollStep));
+          fields.push_back(boolean("title_bar_pan", &Scrolling::titleBarPan));
         }
         return fields;
       }();

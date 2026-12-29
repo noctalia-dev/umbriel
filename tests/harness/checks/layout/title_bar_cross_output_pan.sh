@@ -10,6 +10,7 @@ cat >> "$UMBRIEL_CONFIG" <<'CONFIG'
 mode = "scrolling"
 [layout.scrolling]
 default_extent_fraction = 0.5
+title_bar_pan = true
 [input.focus]
 follows_mouse = "off"
 [output.HEADLESS-1]

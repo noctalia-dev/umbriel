@@ -15,6 +15,7 @@ center_underfull_strip = true
 center_focused = "never"
 center_on_overview_select = false
 scroll_step = 60
+title_bar_pan = false
 ```
 
 | Key                         | Default   | Description                                                                                                                                                   |
@@ -24,6 +25,7 @@ scroll_step = 60
 | `center_focused`            | `"never"` | Use `"never"`, `"always"`, or `"on_overflow"` to control focus centering.                                                                                     |
 | `center_on_overview_select` | `false`   | Center the column picked in the overview on close, like `column-center`, whatever `center_focused` says.                                                      |
 | `scroll_step`               | `60`      | Logical pixels the strip moves per `layout-scroll-*` action, 1 to 1000. Global only. Scrolling inside applications is unaffected.                             |
+| `title_bar_pan`             | `false`   | Pan the strip by dragging a tile's title bar along it. Global only.                                                                                           |
 
 ## Horizontal and vertical scrolling
 
@@ -51,7 +53,7 @@ A workspace rule can override both global and output defaults. Reloading these s
 
 When focus moves to a hidden column, Umbriel scrolls just far enough to reveal it. A window that opens without taking focus does not scroll the strip to itself, even when a rule opens it fullscreen or maximized to edges. Dragged windows show an insertion preview and can be dropped into a new or existing column.
 
-Dragging a tiled window's title bar, Umbriel's or the one the application draws, pans the strip when the drag starts along the scrolling axis, and settles like a three-finger swipe on release. A drag that starts across the axis moves the window instead, as does Mod+left-drag in any direction.
+With `title_bar_pan = true`, dragging a tiled window's title bar, Umbriel's or the one the application draws, pans the strip when the drag starts along the scrolling axis, and settles like a three-finger swipe on release. A drag that starts across the axis moves the window instead, as does Mod+left-drag in any direction.
 
 During an application drag-and-drop operation, holding the pointer near either edge of the scrolling axis reveals offscreen columns after a short delay. The strip moves faster as the pointer approaches the edge, and stops when the pointer moves away or the drag ends. A window revealed beneath a stationary pointer becomes the active drop target, so the file or other payload can be dropped without extra pointer motion. Dropping onto that window focuses it even when `follows_mouse` is `"off"`.
 

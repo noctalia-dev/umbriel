@@ -1301,6 +1301,8 @@ namespace umbriel {
         bool centerOnOverviewSelect = false;
         // Logical pixels per layout-scroll action.
         int scrollStep = 60;
+        // A tile's title bar dragged along the strip pans it instead of moving the window.
+        bool titleBarPan = false;
         bool operator==(const Scrolling&) const = default;
       } scrolling;
       struct Dwindle {
