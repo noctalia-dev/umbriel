@@ -226,8 +226,7 @@ void main() {
 #endif
 
   if (has_region_mask) {
-    vec2 pixel = gl_FragCoord.xy;
-    vec2 uv = (region_mask_matrix * vec3(pixel, 1.0)).xy;
+    vec2 uv = (vec3(gl_FragCoord.xy, 1.0) * region_mask_matrix).xy;
     gl_FragColor *= texture2D(region_mask, uv).a;
   }
   if (gl_FragColor.a < discard_transparent) {

@@ -942,13 +942,7 @@ bind_region_mask(const struct fx_render_texture_options* options, GLint enabled,
   make_tex_matrix(transform, options->region_mask_transform, &(struct wlr_fbox){.width = 1, .height = 1});
   wlr_matrix_scale(transform, 1.0 / box->width, 1.0 / box->height);
   wlr_matrix_translate(transform, -box->x, -box->y);
-  float transposed[9];
-  for (int row = 0; row < 3; row++) {
-    for (int col = 0; col < 3; col++) {
-      transposed[col * 3 + row] = transform[row * 3 + col];
-    }
-  }
-  glUniformMatrix3fv(matrix, 1, GL_FALSE, transposed);
+  glUniformMatrix3fv(matrix, 1, GL_FALSE, transform);
   glActiveTexture(GL_TEXTURE0);
 }
 

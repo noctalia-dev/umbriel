@@ -144,6 +144,7 @@ struct fx_render_texture_options {
   struct wlr_render_texture_options base;
   const struct wlr_box* clip_box; // Used to clip csd. Ignored if NULL
   struct fx_corner_fradii corners;
+  // Multiplies the draw by this texture's alpha, placed at region_mask_box in render-buffer pixels. Ignored if NULL
   struct wlr_texture* region_mask;
   struct wlr_fbox region_mask_box;
   enum wl_output_transform region_mask_transform;
