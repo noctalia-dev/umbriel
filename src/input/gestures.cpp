@@ -293,14 +293,8 @@ namespace umbriel {
       return true;
     }
     Output* output = m_server->outputFromWlr(m_server->preferredOutput());
-    Workspace* workspace =
-        output != nullptr && output->workspaceGroup() != nullptr ? output->workspaceGroup()->active() : nullptr;
-    m_output = output;
-    if (!beginScroll(workspace, 1.0, ScrollSource::Pointer)) {
-      m_output = nullptr;
-      return false;
-    }
-    return true;
+    WorkspaceGroup* group = output != nullptr ? output->workspaceGroup() : nullptr;
+    return beginPointerScroll(group != nullptr ? group->active() : nullptr);
   }
 
   bool Gestures::beginPointerScroll(Workspace* workspace) {
