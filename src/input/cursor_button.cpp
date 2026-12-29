@@ -418,7 +418,7 @@ namespace umbriel {
         runTitleBarAction(target, *action);
       } else {
         m_lastTitleBarClick = {timeMsec, m_cursor->x, m_cursor->y, target};
-        if (beginMove(target, button, true)) {
+        if (beginMove(target, button, true, /*deferBlockRefusal=*/true)) {
           std::get<MoveGrab>(m_grab).titleBar = true;
           return true;
         }

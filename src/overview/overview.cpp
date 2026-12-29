@@ -3782,7 +3782,8 @@ namespace umbriel {
       if (m_pressCard != nullptr
           && !m_spreadClosePressed
           && config().overview.spread.workspaceStrip
-          && !m_pressCard->view->pinned()) {
+          && !m_pressCard->view->pinned()
+          && !m_pressCard->view->resolvedRules().blockMove.value_or(false)) {
         const double dx = lx - m_pressX;
         const double dy = ly - m_pressY;
         if (dx * dx + dy * dy >= kDragThreshold * kDragThreshold) {
@@ -3870,6 +3871,12 @@ namespace umbriel {
     const double dx = lx - m_pressX;
     const double dy = ly - m_pressY;
     if (dx * dx + dy * dy < kDragThreshold * kDragThreshold) {
+      return;
+    }
+    // `block_move`: the drag never starts, so the release acts as the card click it would have been.
+    if (m_pressCard->view != nullptr
+        && m_pressCard->view->mapped()
+        && m_pressCard->view->resolvedRules().blockMove.value_or(false)) {
       return;
     }
     beginDrag();

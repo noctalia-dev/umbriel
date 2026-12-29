@@ -1504,6 +1504,13 @@ namespace umbriel {
           if (beginTitleBarScroll(*grab, timeMsec)) {
             return;
           }
+          if (grab->moveBlocked) {
+            if (!grab->pressReachedClient) {
+              m_swallowedButtons.push_back(m_grabButton);
+            }
+            resetMode();
+            return;
+          }
           beginDrag(*grab);
         }
         processMove();

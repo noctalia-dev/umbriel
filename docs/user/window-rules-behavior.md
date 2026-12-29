@@ -117,7 +117,7 @@ match.app_id = "^private-app$"
 block_move = true
 ```
 
-- Pointer drags leave the window where it is. Floating windows keep resizing from their edges and corners, and keyboard window moves still work.
+- Pointer drags leave the window where it is, including drags of its card in the workspace overview and the spread. Dragging a tile's title bar still pans a scrolling layout when [`title_bar_pan`](layout-scrolling.md#settings) is on: the pan scrolls the strip and leaves the window in its column. Floating windows keep resizing from their edges and corners, and keyboard window moves still work.
 
 ## Touchpad scroll speed
 
