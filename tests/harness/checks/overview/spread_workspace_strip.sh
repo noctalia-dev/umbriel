@@ -120,24 +120,22 @@ fi
 "$UMBRIEL" msg overview-close > /dev/null
 "$UMBRIEL" settle
 
-# Below drag_threshold a short press-and-move stays a click that closes the spread onto the card; at the threshold
+# Below the drag threshold a short press-and-move stays a click that closes the spread onto the card; at the threshold
 # the card drags and a release over its own workspace keeps the spread open.
-sed -i '/^\[overview\]$/a drag_threshold = 40' "$UMBRIEL_CONFIG"
-"$UMBRIEL" msg config-reload > /dev/null
 "$UMBRIEL" msg overview-open spread > /dev/null
 "$UMBRIEL" settle
-pointer move "$CARD_X" 360 press "$BTN_LEFT" move $((CARD_X + 39)) 360 release "$BTN_LEFT"
+pointer move "$CARD_X" 360 press "$BTN_LEFT" move $((CARD_X + 19)) 360 release "$BTN_LEFT"
 "$UMBRIEL" settle
 if [[ $(state) != false* ]]; then
-  echo "RED: 39 px at drag_threshold = 40 did not stay a click (state: $(state))"
+  echo "RED: a 19 px move did not stay a click (state: $(state))"
   exit 1
 fi
 "$UMBRIEL" msg overview-open spread > /dev/null
 "$UMBRIEL" settle
-pointer move "$CARD_X" 360 press "$BTN_LEFT" move $((CARD_X + 40)) 360 release "$BTN_LEFT"
+pointer move "$CARD_X" 360 press "$BTN_LEFT" move $((CARD_X + 20)) 360 release "$BTN_LEFT"
 "$UMBRIEL" settle
 if [[ $(state) != "true spread" ]]; then
-  echo "RED: 40 px at drag_threshold = 40 did not start a card drag (state: $(state))"
+  echo "RED: a 20 px move did not start a card drag (state: $(state))"
   exit 1
 fi
 if [[ $(window_workspace) != "$(ws_id 2)" ]]; then

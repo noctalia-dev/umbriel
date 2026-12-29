@@ -56,7 +56,7 @@ namespace umbriel {
 
   namespace {
     constexpr Logger kLog("overview");
-    // Pointer travel that promotes a middle- or right-button press into a pan; card drags use overview.drag_threshold.
+    // Pointer travel that promotes a middle- or right-button press into a pan; card drags use kDragThreshold.
     constexpr double kMiddleDragThreshold = 10.0;
     constexpr double kMiddleScrollStepPx = 105.0;
 
@@ -3774,8 +3774,7 @@ namespace umbriel {
     const auto cardDragThresholdReached = [this, lx, ly] {
       const double dx = lx - m_pressX;
       const double dy = ly - m_pressY;
-      const double threshold = config().overview.dragThreshold;
-      return dx * dx + dy * dy >= threshold * threshold;
+      return dx * dx + dy * dy >= kDragThreshold * kDragThreshold;
     };
     if (m_spread) {
       if (m_spreadDragCard != nullptr) {

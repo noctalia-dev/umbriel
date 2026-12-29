@@ -692,7 +692,6 @@ blur_optimized = false
 # Animation: https://docs.noctalia.dev/umbriel/animation/
 #
 # [overview]
-# drag_threshold = 10.0 # Logical pixels from a left press to start dragging a card in either overview (1 to 100).
 # shortcut_keys = "1234567890" # Window badges take priority over typing to search in the shell.
 # titles = true # Window title along the bottom of each card.
 # close_buttons = true # Close button on each card.
