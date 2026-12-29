@@ -145,7 +145,7 @@ To handle a screenshot yourself, append `--pipe '<command>'` to any screenshot a
 | `output-focus-right`             | Focus the output to the right                         |
 | `output-focus-up`                | Focus the output above                                |
 | `window-focus <window-id>`       | Focus a window, revealing it from a hidden scratchpad |
-| `window-focus-down`              | Focus the next window down in the column              |
+| `window-focus-down`              | Focus the window below                                |
 | `window-focus-last`              | Focus the previously focused window                   |
 | `window-focus-left`              | Focus the window to the left                          |
 | `window-focus-next`              | Focus the next window in layout order                 |
@@ -158,9 +158,13 @@ To handle a screenshot yourself, append `--pipe '<command>'` to any screenshot a
 | `window-focus-previous`          | Focus the previous window in layout order             |
 | `window-focus-right`             | Focus the window to the right                         |
 | `window-focus-switch-floating`   | Focus the last window of the opposite floating state  |
-| `window-focus-up`                | Focus the next window up in the column                |
+| `window-focus-up`                | Focus the window above                                |
 | `window-focus-warp <window-id>`  | Focus or reveal a window and warp the cursor to it    |
 | `workspace-focus-last`           | Focus the previously active workspace                 |
+
+Directional focus follows the layout's navigation when a tiled window has focus. When a floating window has focus, it searches a 90-degree sector from that window's center and picks the nearest eligible floating window by straight-line distance between centers. Exact diagonals count as left or right, and workspace order breaks distance ties. Use `window-focus-switch-floating` to switch between tiled and floating windows.
+
+If there is no target in the requested direction, the plain directional actions leave focus in place. The `window-focus-or-output-*` and `window-focus-or-workspace-*` actions try the same search before moving to another output or workspace.
 
 ## Move & size
 
