@@ -4,8 +4,8 @@
 # changes the target's open style from the global slide to fade, the target fades in. Regression: a reload that only
 # changes a rule's animation style or enablement must re-prepare the effect registry.
 set -euo pipefail
+source "$UMBRIEL_HARNESS_LIB"
 
-readonly CLIENT="${UMBRIEL_UNMAP_CLIENT:-./build-debug/tests/unmap-client}"
 readonly IMAGE="$UMBRIEL_RUNTIME_DIR/style-reload.png"
 readonly DURATION_MS=5000
 
@@ -53,28 +53,13 @@ animation.windows_in.style = "fade"
 EOF
 "$UMBRIEL" msg config-reload > /dev/null
 
-spawn() {
-  FILL_COLOR=0xFF0000FF "$CLIENT" "$1" 400 240 > "$UMBRIEL_RUNTIME_DIR/$1.log" 2>&1 &
-  for _ in $(seq 80); do
-    if "$UMBRIEL" windows --json | jq -e --arg title "$1" 'any(.[]; .title == $title)' > /dev/null; then
-      return 0
-    fi
-    sleep 0.025
-  done
-  echo "timed out waiting for $1" >&2
-  return 1
-}
-
-sample_blue() {
-  grim "$IMAGE"
-  "$UMBRIEL_PIXEL_PROBE" "$IMAGE" mean "40x40+$1+$2" | awk '{ print $3 }'
-}
-
 # Animation time only moves by clock-advance: 2500 ms is half the 5000 ms timeline, so a prepared fade is partway.
 "$UMBRIEL" clock-freeze
-spawn reload-target
+FILL_COLOR=0xFF0000FF "$UMBRIEL_UNMAP_CLIENT" reload-target 400 240 > "$UMBRIEL_RUNTIME_DIR/reload-target.log" 2>&1 &
+await_window reload-target
 "$UMBRIEL" clock-advance "$((DURATION_MS / 2))"
-target=$(sample_blue 280 280)
+grim "$IMAGE"
+read -r _ _ target _ < <("$UMBRIEL_PIXEL_PROBE" "$IMAGE" mean "40x40+280+280")
 
 if ! ((target >= 90 && target <= 165)); then
   echo "rule restyle reload did not prepare the fade program: blue=$target"
