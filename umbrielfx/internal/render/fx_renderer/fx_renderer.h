@@ -36,6 +36,8 @@ struct fx_renderer_stats {
   uint64_t alloc_count;
   uint64_t live_scratch_bytes;
   uint64_t live_cache_bytes;
+  // Pixels filled by plain rects, the background clear included.
+  uint64_t rect_pixels;
 };
 
 void fx_renderer_reset_stats_for_test(struct wlr_renderer* renderer);

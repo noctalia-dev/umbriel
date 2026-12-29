@@ -109,6 +109,14 @@ send_command M "$COLUMN_LOG" 'unmaximize-requested$'
 wait_for_field client-maximize-column w 628
 wait_for_field client-maximize-column h 704
 
+# Fullscreen covers an unmaximized column. Process a repeated unmaximize before leaving fullscreen.
+"$UMBRIEL" msg window-toggle-fullscreen > /dev/null
+wait_for_field client-maximize-column fullscreen true
+send_command M "$COLUMN_LOG" 'unmaximize-requested$'
+send_command s "$COLUMN_LOG" 'surface-committed$'
+"$UMBRIEL" msg window-toggle-fullscreen > /dev/null
+wait_for_field client-maximize-column w 628
+
 # A compositor-driven column maximize is undone by the client's unmaximize request too.
 "$UMBRIEL" msg window-toggle-maximize > /dev/null
 wait_for_field client-maximize-column w 1264
@@ -198,11 +206,29 @@ cat >> "$UMBRIEL_CONFIG" <<'EOF'
 [[workspace]]
 index = 1
 layout.client_maximize = "column"
+layout.scrolling.center_focused = "on_overflow"
+layout.scrolling.default_extent_fraction = 0.6
 EOF
 "$UMBRIEL" msg config-reload > /dev/null
 request_maximize client-maximize-override "$OVERRIDE_LOG"
 wait_for_field client-maximize-override w 1264
 wait_for_field client-maximize-override h 704
+
+# A redundant unmaximize must not reapply on_overflow after the user scrolled away from center.
+send_command M "$OVERRIDE_LOG" 'unmaximize-requested$'
+wait_for_field client-maximize-override maximized false
+FOLLOW_CONFIGURES=1 "$CLIENT" neighbor 640 480 > "$UMBRIEL_RUNTIME_DIR/neighbor.log" 2>&1 &
+wait_for_field neighbor focused true
+"$UMBRIEL" msg window-focus-left > /dev/null
+wait_for_field client-maximize-override x 263
+"$UMBRIEL" msg layout-scroll-right > /dev/null
+wait_for_field client-maximize-override x 8
+send_command M "$OVERRIDE_LOG" 'unmaximize-requested$'
+send_command s "$OVERRIDE_LOG" 'surface-committed$'
+"$UMBRIEL" settle
+wait_for_field client-maximize-override x 8
+"$UMBRIEL" msg window-close "$(field_of neighbor id)" > /dev/null
+await_window_closed neighbor
 stop_client
 
 # Stacking uses floating placement, but its client maximize follows the workspace policy too.

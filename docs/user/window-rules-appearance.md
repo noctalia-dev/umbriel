@@ -18,13 +18,13 @@ blur = true
 | `blur`                 | off     | Blur behind the window, including a translucent Umbriel title bar.                                     |
 | `blur_popups`          | off     | Also blur the window's popups. Popups always blur the live content behind them.                        |
 | `blur_client_requests` | global  | Honor client blur requests for the window and its popups; overrides `appearance.blur.client_requests`. |
-| `blur_ignore_alpha`    | `0.4`   | Skip blur where the content is more transparent than this, 0.0 to 1.0.                                 |
+| `blur_ignore_alpha`    | `0.4`   | Skip rule-based blur where the content is more transparent than this, 0.0 to 1.0.                      |
 | `blur_optimized`       | global  | Override `appearance.blur.optimized`.                                                                  |
 | `dim_behind`           | `0.0`   | Darken what is below the window on its output, 0.0 to 1.0. See [Dim behind](#dim-behind).              |
 
 ### Client blur requests
 
-`blur_client_requests` decides whether an application controls blur through `ext_background_effect_v1`. When `true`, a non-empty client region enables blur for that surface without a `blur` or `blur_popups` rule, and an empty region disables it even under a rule. When `false`, the application's requests are ignored and `blur` and `blur_popups` control their respective surfaces.
+`blur_client_requests` decides whether an application controls blur through `ext_background_effect_v1`. When `true`, a non-empty client region enables blur for that surface without a `blur` or `blur_popups` rule, and an empty region disables it even under a rule. When `false`, the application's requests are ignored and `blur` and `blur_popups` control their respective surfaces. Client-requested blur follows the declared region independently of surface alpha and `blur_ignore_alpha`.
 
 An unset value inherits `[appearance.blur].client_requests`. Later matching rules override earlier ones. The setting follows the window and its popups as rules change or the config is reloaded; it does not hide the protocol from the application.
 
@@ -79,12 +79,12 @@ A rule can also set `blur_client_requests = true` when the global default is `fa
 
 ### Effects
 
-| Key                       | Default | Description                                                                                                                                                                                            |
-| ------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `border_effect`           | global  | Replace `effects.border` with a border preset or pool, or `"off"`.                                                                                                                                     |
-| `border_effect_unfocused` | global  | Override `effects.border_unfocused` with `true` or `false`.                                                                                                                                            |
-| `window_effect`           | global  | Replace `effects.window` with a window preset or pool, or `"off"`.                                                                                                                                     |
-| `backdrop_effect`         | off     | Select a `backdrop` preset behind the client area, translucent Umbriel title bar, and descendant XDG popups, or `"off"` to restore native blur settings. Works with `blur` and `blur_popups` disabled. |
+| Key                       | Default | Description                                                                                                                                                                                                    |
+| ------------------------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `border_effect`           | global  | Replace `effects.border` with a border preset or pool, or `"off"`.                                                                                                                                             |
+| `border_effect_unfocused` | global  | Override `effects.border_unfocused` with `true` or `false`.                                                                                                                                                    |
+| `window_effect`           | global  | Replace `effects.window` with a window preset or pool, or `"off"`.                                                                                                                                             |
+| `backdrop_effect`         | global  | Select a `backdrop` preset or pool behind the client area, translucent Umbriel title bar, and descendant XDG popups, or `"off"` to restore native blur settings. Works with `blur` and `blur_popups` disabled. |
 
 > [!NOTE]
 > Fullscreen windows ignore rule `opacity` unless `appearance.opaque_fullscreen = false`. See [Windows](appearance.md#windows).
@@ -195,7 +195,7 @@ shadow = false
 
 ## Transparent content and blur
 
-- `blur_ignore_alpha = 0.01` skips blur under fully or nearly transparent pixels, while still blurring translucent content.
+- For rule-based blur, `blur_ignore_alpha = 0.01` skips blur under fully or nearly transparent pixels, while still blurring translucent content.
 - Some applications clear their content just before closing a window, which can leave a blurred rectangle for a moment. `blur_optimized = false` blurs the live content behind it instead of the wallpaper.
 - If a shadow outline remains, add `shadow = false`. This removes the shadow from those windows entirely.
 
@@ -219,7 +219,7 @@ window_effect = "scanlines"
 
 Names refer to `[effects.preset.<name>]` or `[effects.pool.<name>]` tables of the matching kind; see [Effects](effects.md#turn-a-default-off-for-one-window-or-output). A window keeps its pick from a pool across rule changes, and runtime overrides take precedence over rules ([Pools](effects.md#pools)).
 
-The `backdrop_effect` key accepts a `backdrop` preset or `"off"`; see [Backdrop shaders](effects.md#backdrop-shaders).
+Use `backdrop_effect` to override `effects.backdrop` with a preset, a pool, or `"off"`. See [Backdrop shaders](effects.md#backdrop-shaders).
 
 ## Dim behind
 

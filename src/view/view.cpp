@@ -199,6 +199,11 @@ namespace umbriel {
 
   View::View(Server& server, wlr_xdg_toplevel* toplevel)
       : SceneNode(SceneNodeKind::View), m_server(&server), m_toplevel(toplevel) {
+    if (const wlr_security_context_v1_state* context =
+            server.clientSecurityContext(wl_resource_get_client(toplevel->resource));
+        context != nullptr) {
+      m_sandboxEngine = ruleText(context->sandbox_engine);
+    }
     initCommon();
   }
 
@@ -320,6 +325,8 @@ namespace umbriel {
       wl_signal_add(&m_xsurface->events.set_decorations, &m_setDecorations);
       m_xShapeChanged.notify = onXwaylandShapeChanged;
       wl_signal_add(m_server->xwayland()->shapeChanged(), &m_xShapeChanged);
+      m_xFrameExtentsChanged.notify = onXwaylandFrameExtentsChanged;
+      wl_signal_add(m_server->xwayland()->frameExtentsChanged(), &m_xFrameExtentsChanged);
       syncXwaylandShape();
       m_xSetOpacity.notify = onXwaylandSetOpacity;
       wl_signal_add(&m_xsurface->events.set_opacity, &m_xSetOpacity);
@@ -339,6 +346,8 @@ namespace umbriel {
         wl_signal_add(&m_foreign->events.request_close, &m_foreignClose);
         m_foreignMinimize.notify = onForeignMinimize;
         wl_signal_add(&m_foreign->events.request_minimize, &m_foreignMinimize);
+        m_foreignSetRectangle.notify = onForeignSetRectangle;
+        wl_signal_add(&m_foreign->events.set_rectangle, &m_foreignSetRectangle);
         m_foreignDestroy.notify = onForeignDestroy;
         wl_signal_add(&m_foreign->events.destroy, &m_foreignDestroy);
         updateForeignIdentity();
@@ -428,6 +437,7 @@ namespace umbriel {
           &m_xSetHints,
           &m_xRequestDemandsAttention,
           &m_xShapeChanged,
+          &m_xFrameExtentsChanged,
           &m_xSetOpacity,
           &m_xSetIcon,
           &m_setDecorations}) {
@@ -438,6 +448,7 @@ namespace umbriel {
       m_rootSurfaceDestroy.link.next = nullptr;
       m_rootSurfaceDestroy.link.prev = nullptr;
     }
+    clearMinimizeRectangle();
     if (m_foreign != nullptr) {
       leaveForeignOutput();
       wlr_foreign_toplevel_handle_v1_destroy(m_foreign);
@@ -518,6 +529,7 @@ namespace umbriel {
     if (m_workspace == workspace) {
       return;
     }
+    resetResizePhysics();
     if (workspace == nullptr || workspace->layoutMode() != LayoutMode::Stacking) {
       clearRegionState();
     }
@@ -738,6 +750,7 @@ namespace umbriel {
     }
     m_onActiveWorkspace = active;
     if (!active) {
+      resetResizePhysics();
       // The deferral only protects visible displaced pixels. A view parked under
       // the shared drag tree cannot travel or hide with its workspace, so land it
       // before the workspace stops presenting it.

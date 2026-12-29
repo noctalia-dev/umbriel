@@ -171,7 +171,6 @@ namespace {
         state.connection, XCB_PROP_MODE_REPLACE, state.windows[0], XCB_ATOM_WM_HINTS, XCB_ATOM_WM_HINTS, 32,
         hints.size(), hints.data()
     );
-    xcb_flush(state.connection);
   }
 
   void handleCommand(State& state, std::string_view command) {
@@ -200,6 +199,7 @@ namespace {
       requestFullscreen(state, false);
     } else if (command == "input true" || command == "input false") {
       setHints(state, command == "input true", false);
+      xcb_flush(state.connection);
       std::println("input-requested={}", command == "input true");
     } else if (command == "attention") {
       std::println("attention={}", hasNetWmState(state, state.atoms.netWmStateDemandsAttention));
@@ -207,6 +207,7 @@ namespace {
       requestNetWmState(state, state.atoms.netWmStateDemandsAttention, command == "attention true");
     } else if (command == "urgent true" || command == "urgent false") {
       setHints(state, state.inputModel == "passive", command == "urgent true");
+      xcb_flush(state.connection);
     } else if (command == "unmap" || command == "map") {
       if (command == "unmap") {
         xcb_unmap_window(state.connection, state.windows[0]);
@@ -303,7 +304,12 @@ namespace {
         | XCB_EVENT_MASK_KEY_RELEASE
         | XCB_EVENT_MASK_BUTTON_PRESS
         | XCB_EVENT_MASK_BUTTON_RELEASE;
-    const uint32_t values[] = {state.screen->black_pixel, eventMask};
+    const xcb_atom_t frameExtents = std::getenv("GTK_FRAME_EXTENTS") != nullptr
+        ? internAtom(state.connection, "_GTK_FRAME_EXTENTS")
+        : static_cast<xcb_atom_t>(XCB_ATOM_NONE);
+    const uint32_t values[] = {
+        frameExtents != XCB_ATOM_NONE ? state.screen->white_pixel : state.screen->black_pixel, eventMask
+    };
     xcb_create_window(
         state.connection, XCB_COPY_FROM_PARENT, window, state.screen->root, x, 80, 480, 360, 0,
         XCB_WINDOW_CLASS_INPUT_OUTPUT, state.screen->root_visual, XCB_CW_BACK_PIXEL | XCB_CW_EVENT_MASK, values
@@ -334,6 +340,13 @@ namespace {
       xcb_change_property(
           state.connection, XCB_PROP_MODE_REPLACE, window, state.atoms.netWmWindowType, XCB_ATOM_ATOM, 32, 1,
           &state.atoms.netWmWindowTypeUtility
+      );
+    }
+    if (frameExtents != XCB_ATOM_NONE) {
+      const std::array<uint32_t, 4> margins{32, 32, 32, 32};
+      xcb_change_property(
+          state.connection, XCB_PROP_MODE_REPLACE, window, frameExtents, XCB_ATOM_CARDINAL, 32, margins.size(),
+          margins.data()
       );
     }
     xcb_map_window(state.connection, window);

@@ -261,7 +261,7 @@ namespace umbriel {
     wlr_scene_node_copy_animations_for_snapshot(&snap->node, &tree->node);
     (void)m_server->animateCloseSnapshot(
         out, snap, snap, {}, {},
-        Server::CloseSnapshotOverrides{
+        CloseSnapshotOverrides{
             .durationMs = layers.durationMs,
             .curve = layers.curve,
             .style = WindowAnimationStyle::Fade,
@@ -529,15 +529,17 @@ namespace umbriel {
     } else {
       stopBackdropClock();
     }
-    const auto* clip = wlr_scene_node_get_clip_region(&blur->node);
-    if (refreshShape && clip != nullptr && fx_effect_shader_reads(shader, "umbriel_region_area")) {
+    // Layer requests are already node-local. The blur's work clip can span several separate cards.
+    const auto* request = wlr_scene_blur_get_region(blur);
+    const auto* shape = request != nullptr ? request : wlr_scene_node_get_clip_region(&blur->node);
+    if (refreshShape && shape != nullptr && fx_effect_shader_reads(shader, "umbriel_region_area")) {
       const auto& node = m_scene->tree->node;
-      m_bodies = glassBodies(*clip, {-node.x, -node.y, area.width, area.height});
+      m_bodies = glassBodies(*shape, {-node.x, -node.y, area.width, area.height});
     }
     fx_animation_parameters parameters{};
     registry.fillBackdropUniforms(
         parameters, out->effectSeconds(), *registry.presetConfig(*m_rule.backdropEffect), shader,
-        clip != nullptr ? &m_bodies : nullptr
+        shape != nullptr ? &m_bodies : nullptr
     );
     wlr_scene_node_set_animation(&blur->node, FX_SLOT_WINDOW, shader, &parameters);
   }

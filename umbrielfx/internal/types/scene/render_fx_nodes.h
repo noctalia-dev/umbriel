@@ -6,6 +6,13 @@
 
 struct fx_gles_render_pass;
 
+// Adds to `pass` the output pixels that a buffer at (x, y) in the layout fills with alpha at or above `ignore_alpha`
+// for certain when it is drawn into a blur's transparency mask. `tex` is the buffer's texture.
+void scene_buffer_mask_pass_region(
+    struct wlr_scene_buffer* buffer, struct wlr_texture* tex, const struct render_data* data, int x, int y,
+    float ignore_alpha, pixman_region32_t* pass
+);
+
 void render_border_entry(
     struct wlr_scene_node* node, const struct render_data* data, struct fx_gles_render_pass* fx_pass,
     pixman_region32_t* render_region, struct wlr_box dst_box, int x, int y, enum wl_output_transform node_transform

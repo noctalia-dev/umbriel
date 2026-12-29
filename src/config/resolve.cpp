@@ -17,6 +17,18 @@ namespace umbriel {
       return bar.gap < 0 ? layoutGap : bar.gap;
     }
 
+    UnderfullStripAlign resolveUnderfullStrip(
+        std::optional<UnderfullStripAlign> alignment, std::optional<bool> center, UnderfullStripAlign inherited
+    ) {
+      if (alignment) {
+        return *alignment;
+      }
+      if (center) {
+        return *center ? UnderfullStripAlign::Center : UnderfullStripAlign::Start;
+      }
+      return inherited;
+    }
+
     const OutputRule* matchingOutputRule(const Config& config, const OutputIdentity& identity) {
       const OutputRule* connectorRule = nullptr;
       for (const OutputRule& rule : config.outputs) {
@@ -101,9 +113,10 @@ namespace umbriel {
       if (overrides.scrolling.defaultExtentFraction) {
         resolved.scrolling.defaultExtentFraction = overrides.scrolling.defaultExtentFraction;
       }
-      if (overrides.scrolling.centerUnderfullStrip) {
-        resolved.scrolling.centerUnderfullStrip = *overrides.scrolling.centerUnderfullStrip;
-      }
+      resolved.scrolling.underfullStrip = resolveUnderfullStrip(
+          overrides.scrolling.underfullStripAlign, overrides.scrolling.centerUnderfullStrip,
+          resolved.scrolling.underfullStrip
+      );
       if (overrides.scrolling.centerFocused) {
         resolved.scrolling.centerFocused = *overrides.scrolling.centerFocused;
       }
@@ -144,6 +157,9 @@ namespace umbriel {
       }
       if (overrides.clientMaximize) {
         resolved.clientMaximize = *overrides.clientMaximize;
+      }
+      if (overrides.newFloatingPlacement) {
+        resolved.newFloatingPlacement = *overrides.newFloatingPlacement;
       }
       if (overrides.tabs.defaultDisplay) {
         resolved.tabs.defaultDisplay = *overrides.tabs.defaultDisplay;
@@ -294,14 +310,17 @@ namespace umbriel {
   ResolvedWindowRule resolveWindowRules(
       const Config& config, std::optional<std::string_view> appId, std::optional<std::string_view> title,
       std::optional<std::string_view> xdgTag, ContentType contentType, const WindowRuleState& state, uint64_t uptimeMs,
-      const OutputIdentity* output
+      const OutputIdentity* output, std::optional<std::string_view> initialTitle,
+      std::optional<std::string_view> sandboxEngine
   ) {
     ResolvedWindowRule resolved;
 
     for (const auto& rule : config.windowRules) {
       if (!patternMatches(rule.appIdPatterns, appId)
           || !patternMatches(rule.titlePatterns, title)
+          || !patternMatches(rule.initialTitlePatterns, initialTitle)
           || !patternMatches(rule.xdgTagPatterns, xdgTag)
+          || !patternMatches(rule.sandboxEnginePatterns, sandboxEngine)
           || !outputPatternMatches(rule.outputPatterns, output)) {
         continue;
       }
@@ -422,6 +441,9 @@ namespace umbriel {
       }
       if (rule.blockCapture) {
         resolved.blockCapture = rule.blockCapture;
+      }
+      if (rule.blockMove) {
+        resolved.blockMove = rule.blockMove;
       }
       if (rule.backgroundRender) {
         resolved.backgroundRender = rule.backgroundRender;
@@ -578,6 +600,99 @@ namespace umbriel {
       }
       if (rule.windowEffect) {
         resolved.windowEffect = rule.windowEffect;
+      }
+      if (rule.animationWindowsInEnabled) {
+        resolved.animationWindowsInEnabled = rule.animationWindowsInEnabled;
+      }
+      if (rule.animationWindowsInDurationMs) {
+        resolved.animationWindowsInDurationMs = rule.animationWindowsInDurationMs;
+      }
+      if (rule.animationWindowsInCurve) {
+        resolved.animationWindowsInCurve = rule.animationWindowsInCurve;
+      }
+      if (rule.animationWindowsInStyle) {
+        resolved.animationWindowsInStyle = rule.animationWindowsInStyle;
+      }
+      if (rule.animationWindowsInScale) {
+        resolved.animationWindowsInScale = rule.animationWindowsInScale;
+      }
+      if (rule.animationWindowsOutEnabled) {
+        resolved.animationWindowsOutEnabled = rule.animationWindowsOutEnabled;
+      }
+      if (rule.animationWindowsOutDurationMs) {
+        resolved.animationWindowsOutDurationMs = rule.animationWindowsOutDurationMs;
+      }
+      if (rule.animationWindowsOutCurve) {
+        resolved.animationWindowsOutCurve = rule.animationWindowsOutCurve;
+      }
+      if (rule.animationWindowsOutStyle) {
+        resolved.animationWindowsOutStyle = rule.animationWindowsOutStyle;
+      }
+      if (rule.animationWindowsOutScale) {
+        resolved.animationWindowsOutScale = rule.animationWindowsOutScale;
+      }
+      if (rule.animationWindowsMoveEnabled) {
+        resolved.animationWindowsMoveEnabled = rule.animationWindowsMoveEnabled;
+      }
+      if (rule.animationWindowsMoveDurationMs) {
+        resolved.animationWindowsMoveDurationMs = rule.animationWindowsMoveDurationMs;
+      }
+      if (rule.animationWindowsMoveCurve) {
+        resolved.animationWindowsMoveCurve = rule.animationWindowsMoveCurve;
+      }
+      if (rule.animationWindowsResizeEnabled) {
+        resolved.animationWindowsResizeEnabled = rule.animationWindowsResizeEnabled;
+      }
+      if (rule.animationWindowsResizeDurationMs) {
+        resolved.animationWindowsResizeDurationMs = rule.animationWindowsResizeDurationMs;
+      }
+      if (rule.animationWindowsResizeCurve) {
+        resolved.animationWindowsResizeCurve = rule.animationWindowsResizeCurve;
+      }
+      if (rule.animationWindowsOpacityEnabled) {
+        resolved.animationWindowsOpacityEnabled = rule.animationWindowsOpacityEnabled;
+      }
+      if (rule.animationWindowsOpacityDurationMs) {
+        resolved.animationWindowsOpacityDurationMs = rule.animationWindowsOpacityDurationMs;
+      }
+      if (rule.animationWindowsOpacityCurve) {
+        resolved.animationWindowsOpacityCurve = rule.animationWindowsOpacityCurve;
+      }
+      if (rule.animationBorderEnabled) {
+        resolved.animationBorderEnabled = rule.animationBorderEnabled;
+      }
+      if (rule.animationBorderDurationMs) {
+        resolved.animationBorderDurationMs = rule.animationBorderDurationMs;
+      }
+      if (rule.animationBorderCurve) {
+        resolved.animationBorderCurve = rule.animationBorderCurve;
+      }
+      if (rule.animationDimUnfocusedEnabled) {
+        resolved.animationDimUnfocusedEnabled = rule.animationDimUnfocusedEnabled;
+      }
+      if (rule.animationDimUnfocusedDurationMs) {
+        resolved.animationDimUnfocusedDurationMs = rule.animationDimUnfocusedDurationMs;
+      }
+      if (rule.animationDimUnfocusedCurve) {
+        resolved.animationDimUnfocusedCurve = rule.animationDimUnfocusedCurve;
+      }
+      if (rule.animationDimUnfocusedDim) {
+        resolved.animationDimUnfocusedDim = rule.animationDimUnfocusedDim;
+      }
+      if (rule.animationWindowsInEffect) {
+        resolved.animationWindowsInEffect = rule.animationWindowsInEffect;
+      }
+      if (rule.animationWindowsOutEffect) {
+        resolved.animationWindowsOutEffect = rule.animationWindowsOutEffect;
+      }
+      if (rule.animationWindowsMoveEffect) {
+        resolved.animationWindowsMoveEffect = rule.animationWindowsMoveEffect;
+      }
+      if (rule.animationBorderEffect) {
+        resolved.animationBorderEffect = rule.animationBorderEffect;
+      }
+      if (rule.animationDimUnfocusedEffect) {
+        resolved.animationDimUnfocusedEffect = rule.animationDimUnfocusedEffect;
       }
     }
     return resolved;
@@ -739,8 +854,12 @@ namespace umbriel {
     resolved.extentPresets = config.layout.extentPresets;
     resolved.newExitsFullscreen = config.layout.newExitsFullscreen;
     resolved.clientMaximize = config.layout.clientMaximize;
+    resolved.newFloatingPlacement = config.layout.newFloatingPlacement;
     resolved.scrolling.defaultExtentFraction = config.layout.scrolling.defaultExtentFraction;
-    resolved.scrolling.centerUnderfullStrip = config.layout.scrolling.centerUnderfullStrip;
+    resolved.scrolling.underfullStrip = resolveUnderfullStrip(
+        config.layout.scrolling.underfullStripAlign, config.layout.scrolling.centerUnderfullStrip,
+        resolved.scrolling.underfullStrip
+    );
     resolved.scrolling.centerFocused = config.layout.scrolling.centerFocused;
     resolved.scrolling.centerOnOverviewSelect = config.layout.scrolling.centerOnOverviewSelect;
     resolved.dwindle.preserveSplit = config.layout.dwindle.preserveSplit;
@@ -791,6 +910,9 @@ namespace umbriel {
         }
         if (output->layout.scrolling.defaultExtentFraction) {
           resolved.scrolling.defaultExtentFraction = output->layout.scrolling.defaultExtentFraction;
+        }
+        if (output->layout.scrolling.underfullStripAlign) {
+          resolved.scrolling.underfullStrip = *output->layout.scrolling.underfullStripAlign;
         }
         resolved.scrolling.direction = output->workspaceAxis == WorkspaceAxis::Horizontal
             ? ScrollingDirection::Vertical

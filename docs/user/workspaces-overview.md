@@ -33,7 +33,7 @@ right_button_pan = false
 | `shortcut_keys`            | `"1234567890"` | Preferred keys for shortcut badges.                          |
 | `right_button_pan`         | `false`        | Also navigate the overview with a right-button drag.         |
 
-Background blur uses `[appearance.blur]`. Workspace previews cast a shadow according to `[appearance.shadow]`. Preview backgrounds use `colors.overview.workspace_background` when wallpaper mirroring is disabled or no background surface is available.
+Background blur uses `[appearance.blur]`. Workspace previews cast a shadow according to `[appearance.shadow]`, colored by `colors.overview.shadow` (falling back to `colors.shadow` when omitted). Preview backgrounds use `colors.overview.workspace_background` when wallpaper mirroring is disabled or no background surface is available.
 
 Every key except `zoom`, the two scroll factors, and `right_button_pan` also applies to the [spread overview](spread-overview.md#settings), which has its own `[overview.spread]` table.
 
@@ -71,7 +71,9 @@ Press `Mod+O` by default, or use an [overview action](actions.md#overview). Open
 
 Two-finger scrolling and three-finger swipes navigate continuously. Movement along the output's [workspace axis](workspaces-configuration.md#workspace-axis) moves between workspaces. Movement across it pans a scrolling workspace preview. Dwindle and Master layouts have no strip to pan.
 
-While a window card drag is held, scrolling stays live and both dimensions use the same mechanic: two-finger travel pans the layout strip across the workspace axis and the workspace rows along it, and holding the dragged card near a screen edge slides whichever dimension runs toward it with [drag edge scroll](pointer-and-focus.md#drag-edge-scroll) (the strip at its ends, the workspace rows at theirs). The rows never step to another workspace under the hold; releasing drops the window on the workspace under the pointer, which then becomes active.
+While dragging a card, use either mouse wheel, Shift+wheel or two-finger scrolling to move the previews under the pointer. Along the workspace axis, each wheel step moves one workspace. Across it, each step reveals the next column position in the scrolling workspace under the card. Hold the pointer near a screen edge for [automatic scrolling](pointer-and-focus.md#drag-edge-scroll). At a corner both directions can scroll together.
+
+Scrolling keeps focus and the active workspace unchanged. Release to drop the card at the new location and activate its destination, or press Escape to cancel.
 
 Touchpad `natural_scroll` controls gesture direction. The horizontal and vertical overview factors adjust gesture distance and wheel sensitivity without changing application scrolling.
 

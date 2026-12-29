@@ -160,9 +160,8 @@ await_lines "$CLIENT_LOG" 'region none' 1
 grim "$FRAME"
 identical "$FRAME" "cleared region"
 
-# At a fractional scale the blur covers the physical pixels whose centers the requested region covers. The region
-# starts at logical x 203, physical 253.75, so columns up to 253 (center 253.5, only a quarter covered) keep their
-# unblurred pixels while the columns from 254 pick up the square's blur.
+# At 1.25x the first covered texel starts at physical x 253.75. Column 253 samples 0.2 texels before
+# that edge, so bilinear coverage is 0.3. Compare it with the same column under a wider request.
 configure false true false true 1.25
 "$UMBRIEL" settle
 grim "$EDGE_BASE"
@@ -170,10 +169,18 @@ send "r 103 0 200 300"
 await_lines "$CLIENT_LOG" 'region 103 0 200 300' 1
 "$UMBRIEL" settle
 grim "$FRAME"
-read -r _ outside < <("$UMBRIEL_PIXEL_PROBE" "$EDGE_BASE" diff "$FRAME" 4x100+250+130)
+read -r _ outside < <("$UMBRIEL_PIXEL_PROBE" "$EDGE_BASE" diff "$FRAME" 3x100+250+130)
 ((outside == 0)) || fail "fractional scale: the blur spilled $outside pixels past the requested edge"
 read -r _ inside < <("$UMBRIEL_PIXEL_PROBE" "$EDGE_BASE" diff "$FRAME" 4x100+254+130)
 ((inside > 0)) || fail "fractional scale: the requested region did not blur"
+read -r edge _ < <("$UMBRIEL_PIXEL_PROBE" "$EDGE_BASE" diff "$FRAME" 1x100+253+130)
+send "r 96 0 200 300"
+await_lines "$CLIENT_LOG" 'region 96 0 200 300' 1
+"$UMBRIEL" settle
+grim "$FRAME"
+read -r full _ < <("$UMBRIEL_PIXEL_PROBE" "$EDGE_BASE" diff "$FRAME" 1x100+253+130)
+((full > 10 && 10 * edge >= 3 * full - 20 && 10 * edge <= 3 * full + 20)) \
+  || fail "fractional scale: edge difference $edge should be 30% of $full within two channel levels"
 send "n"
 await_lines "$CLIENT_LOG" 'region none' 2
 

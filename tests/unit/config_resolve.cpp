@@ -219,6 +219,31 @@ UMBRIEL_TEST(outputScrollingDefaultPrecedesWorkspaceRulesAndFollowsGlobalLayout)
   CHECK_EQ(*globalDefault.scrolling.defaultExtentFraction, 0.2);
 }
 
+UMBRIEL_TEST(outputStripAlignmentInheritsAndAllowsWorkspaceOverrides) {
+  using umbriel::UnderfullStripAlign;
+  Config config;
+  config.layout.scrolling.underfullStripAlign = UnderfullStripAlign::Left;
+  OutputRule output;
+  output.name = "DP-1";
+  output.layout.scrolling.underfullStripAlign = UnderfullStripAlign::Right;
+  config.outputs.push_back(std::move(output));
+  WorkspaceConfig rule;
+  rule.name = "dev";
+  rule.layout.scrolling.centerUnderfullStrip = true;
+  config.workspaceRules.push_back(std::move(rule));
+
+  const auto alignment = [&](const char* connector, const char* name) {
+    return umbriel::resolveWorkspaceLayout(config, identity(connector), name, 0).scrolling.underfullStrip;
+  };
+  CHECK(alignment("DP-2", "chat") == UnderfullStripAlign::Left);
+  CHECK(alignment("DP-1", "chat") == UnderfullStripAlign::Right);
+  CHECK(alignment("DP-1", "dev") == UnderfullStripAlign::Center);
+  config.workspaceRules.front().layout.scrolling.centerUnderfullStrip = false;
+  CHECK(alignment("DP-1", "dev") == UnderfullStripAlign::Start);
+  config.workspaceRules.front().layout.scrolling.underfullStripAlign = UnderfullStripAlign::Center;
+  CHECK(alignment("DP-1", "dev") == UnderfullStripAlign::Center);
+}
+
 UMBRIEL_TEST(outputLayoutModePrecedesWorkspaceRulesAndFollowsGlobalLayout) {
   Config config;
   config.layout.mode = LayoutMode::Scrolling;
@@ -673,6 +698,66 @@ UMBRIEL_TEST(windowRuleDecorationOverridesMergePerField) {
   CHECK(appOnly.borderWidth && *appOnly.borderWidth == 0);
   CHECK(appOnly.shadow && !*appOnly.shadow);
   CHECK(!appOnly.cornerRadius);
+}
+
+// A rule's animation overrides resolve per field for the windows it matches, and nothing else: the last matching rule
+// wins a field, a field no rule sets stays unset so the window keeps the global [animation] value, an explicit false
+// survives, and an unmatched window resolves nothing.
+UMBRIEL_TEST(windowRuleAnimationOverridesMergePerField) {
+  Config config;
+
+  WindowRule app;
+  app.appIdPatterns.add("^foot$");
+  app.animationWindowsInStyle = umbriel::WindowAnimationStyle::Slide;
+  app.animationWindowsInDurationMs = 1200;
+  app.animationWindowsOutEnabled = false;
+  app.animationWindowsMoveCurve = umbriel::AnimationCurve{.easing = umbriel::Easing::Linear};
+  config.windowRules.push_back(std::move(app));
+
+  WindowRule title;
+  title.titlePatterns.add("editor");
+  title.animationWindowsInStyle = umbriel::WindowAnimationStyle::Fade;
+  title.animationWindowsInScale = 0.3;
+  config.windowRules.push_back(std::move(title));
+
+  const auto both = umbriel::resolveWindowRules(config, "foot", "editor", std::nullopt, ContentType::None, {}, 0);
+  CHECK(both.animationWindowsInStyle && *both.animationWindowsInStyle == umbriel::WindowAnimationStyle::Fade);
+  CHECK(both.animationWindowsInDurationMs && *both.animationWindowsInDurationMs == 1200);
+  CHECK(both.animationWindowsInScale && *both.animationWindowsInScale == 0.3);
+  CHECK(both.animationWindowsOutEnabled && !*both.animationWindowsOutEnabled);
+  CHECK(both.animationWindowsMoveCurve && both.animationWindowsMoveCurve->easing == umbriel::Easing::Linear);
+
+  const auto appOnly = umbriel::resolveWindowRules(config, "foot", "docs", std::nullopt, ContentType::None, {}, 0);
+  CHECK(appOnly.animationWindowsInStyle && *appOnly.animationWindowsInStyle == umbriel::WindowAnimationStyle::Slide);
+  CHECK(!appOnly.animationWindowsInScale);
+
+  const auto unmatched =
+      umbriel::resolveWindowRules(config, "other", std::nullopt, std::nullopt, ContentType::None, {}, 0);
+  CHECK(!unmatched.animationWindowsInStyle.has_value());
+  CHECK(!unmatched.animationWindowsOutEnabled.has_value());
+}
+
+// Effect names merge by the same last-writer-wins rule, and an explicit "" clears an inherited override.
+UMBRIEL_TEST(windowRuleAnimationEffectOverridesUseLastWriterWins) {
+  Config config;
+  WindowRule first;
+  first.appIdPatterns.add("foot");
+  first.animationWindowsInEffect = "wipe";
+  first.animationWindowsOutEffect = "fade";
+  WindowRule second = first;
+  second.animationWindowsInEffect = "spin";
+  second.animationWindowsOutEffect.reset();
+  config.windowRules = {first, second};
+
+  const auto resolved =
+      umbriel::resolveWindowRules(config, "foot", std::nullopt, std::nullopt, ContentType::None, {}, 0);
+  CHECK(resolved.animationWindowsInEffect == "spin");
+  CHECK(resolved.animationWindowsOutEffect == "fade");
+
+  config.windowRules[1].animationWindowsOutEffect = "";
+  const auto cleared =
+      umbriel::resolveWindowRules(config, "foot", std::nullopt, std::nullopt, ContentType::None, {}, 0);
+  CHECK(cleared.animationWindowsOutEffect == "");
 }
 
 UMBRIEL_TEST(windowRuleEffectOverridesUseLastWriterWins) {
@@ -1197,6 +1282,45 @@ UMBRIEL_TEST(windowRulesAcceptSeveralPatternsPerSelector) {
   CHECK(!otherTag.defaultMaximize);
 }
 
+UMBRIEL_TEST(windowRulesMatchSandboxEngineOnlyInsideASecurityContext) {
+  Config config;
+
+  WindowRule exampleSandbox;
+  exampleSandbox.sandboxEnginePatterns.add("^org\\.example\\.sandbox$");
+  exampleSandbox.blockCapture = true;
+  config.windowRules.push_back(std::move(exampleSandbox));
+
+  WindowRule anySandbox;
+  anySandbox.sandboxEnginePatterns.add("flatpak");
+  anySandbox.sandboxEnginePatterns.add("example");
+  anySandbox.opacity = 0.9;
+  config.windowRules.push_back(std::move(anySandbox));
+
+  const auto resolve = [&](std::optional<std::string_view> engine) {
+    return umbriel::resolveWindowRules(
+        config, "foot", std::nullopt, std::nullopt, ContentType::None, {}, 0, nullptr, std::nullopt, engine
+    );
+  };
+
+  const auto inExampleSandbox = resolve("org.example.sandbox");
+  CHECK(inExampleSandbox.blockCapture && *inExampleSandbox.blockCapture);
+  CHECK(inExampleSandbox.opacity && *inExampleSandbox.opacity == 0.9);
+
+  // Like the other window-rule patterns, an unanchored one matches any part of the engine.
+  const auto inFlatpak = resolve("org.flatpak");
+  CHECK(!inFlatpak.blockCapture);
+  CHECK(inFlatpak.opacity && *inFlatpak.opacity == 0.9);
+
+  // A client outside any security context matches no sandbox_engine selector.
+  const auto unsandboxed = resolve(std::nullopt);
+  CHECK(!unsandboxed.blockCapture);
+  CHECK(!unsandboxed.opacity);
+
+  // The other selectors still apply alongside it.
+  config.windowRules[0].appIdPatterns.add("^firefox$");
+  CHECK(!resolve("org.example.sandbox").blockCapture);
+}
+
 UMBRIEL_TEST(windowRulesMatchEmptyIdentityOnlyWhenTheClientSetIt) {
   Config config;
 
@@ -1234,6 +1358,39 @@ UMBRIEL_TEST(windowRulesMatchEmptyIdentityOnlyWhenTheClientSetIt) {
   CHECK(emptyTitleOnly.defaultFloating && *emptyTitleOnly.defaultFloating);
   CHECK(!emptyTitleOnly.opacity);
   CHECK(!emptyTitleOnly.defaultMaximize);
+}
+
+UMBRIEL_TEST(windowRuleInitialTitleIsIndependentOfTheCurrentTitle) {
+  Config config;
+
+  WindowRule popup;
+  popup.initialTitlePatterns.add("^Untitled$");
+  popup.defaultFloating = true;
+  config.windowRules.push_back(std::move(popup));
+
+  WindowRule both;
+  both.initialTitlePatterns.add("^Untitled$");
+  both.titlePatterns.add("^Sign in$");
+  both.opacity = 0.5;
+  config.windowRules.push_back(std::move(both));
+
+  const auto resolve = [&](const char* title, const char* initialTitle) {
+    return umbriel::resolveWindowRules(
+        config, "browser", umbriel::ruleText(title), std::nullopt, ContentType::None, {}, 0, nullptr,
+        umbriel::ruleText(initialTitle)
+    );
+  };
+  const auto opening = resolve("Untitled", "Untitled");
+  CHECK(opening.defaultFloating == true);
+  CHECK(!opening.opacity);
+  const auto retitled = resolve("Sign in", "Untitled");
+  CHECK(retitled.defaultFloating == true);
+  CHECK(retitled.opacity == 0.5);
+  CHECK(!resolve("Untitled", "Sign in").defaultFloating);
+  CHECK(!resolve("Untitled", nullptr).defaultFloating);
+  // Only rules on the current title wait for a late one.
+  config.windowRules.pop_back();
+  CHECK(!umbriel::anyWindowRuleHasTitlePattern(config));
 }
 
 UMBRIEL_TEST(windowRulesMatchLayout) {
@@ -1637,6 +1794,25 @@ UMBRIEL_TEST(blockCaptureLastMatchingRuleWins) {
   config.windowRules.push_back(disabled);
   CHECK(resolve("secret").blockCapture.has_value());
   CHECK(!*resolve("secret").blockCapture);
+}
+
+UMBRIEL_TEST(blockMoveLastMatchingRuleWins) {
+  Config config;
+  const auto resolve = [&](std::string_view appId) {
+    return umbriel::resolveWindowRules(config, appId, "private", std::nullopt, ContentType::None, {}, 0);
+  };
+  CHECK(!resolve("secret").blockMove.has_value());
+  WindowRule enabled;
+  enabled.appIdPatterns.add("^secret$");
+  enabled.blockMove = true;
+  config.windowRules.push_back(enabled);
+  CHECK(resolve("secret").blockMove.value_or(false));
+  CHECK(!resolve("editor").blockMove.has_value());
+  WindowRule disabled;
+  disabled.blockMove = false;
+  config.windowRules.push_back(disabled);
+  CHECK(resolve("secret").blockMove.has_value());
+  CHECK(!*resolve("secret").blockMove);
 }
 
 UMBRIEL_TEST(titleBarAutoResetsAnEarlierOverride) {

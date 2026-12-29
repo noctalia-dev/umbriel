@@ -157,8 +157,7 @@ namespace umbriel {
     if (pressTabBar(button, drag, surface, view, layer)) {
       return;
     }
-    if (drag && view != nullptr) {
-      pressWindowDrag(timeMsec, button, *drag, view);
+    if (drag && view != nullptr && pressWindowDrag(timeMsec, button, *drag, view)) {
       return;
     }
     if (!drag && pressTiledEdge(timeMsec, button)) {
@@ -233,18 +232,7 @@ namespace umbriel {
         // The rest of dispatch starts the drag, the same way as the built-in Mod drags.
         return false;
       }
-      if (mouseBindExecuted
-          && bound->action == KeybindAction::LayoutScrollDrag
-          && m_server->gestures()->beginPointerScroll(m_cursor->x, m_cursor->y)) {
-        setActiveConstraint(nullptr);
-        m_grab = ScrollDragGrab{
-            .button = button,
-            .lastX = m_cursor->x,
-            .lastY = m_cursor->y,
-        };
-        m_grabButton = button;
-        setCompositorCursor("grabbing");
-        clearPointerFocus();
+      if (mouseBindExecuted && bound->action == KeybindAction::LayoutScrollDrag && beginScrollDrag(button)) {
         return true;
       }
       m_swallowedButtons.push_back(button);
@@ -422,21 +410,31 @@ namespace umbriel {
         return true;
       }
     } else if (button == BTN_LEFT && hit->part == SsdFramePart::TitleBar) {
+      const auto& action = config().appearance.titleBar.actions.doubleClick;
       m_server->focus().focusView(target, FocusReason::PointerPress);
       const double dx = m_cursor->x - m_lastTitleBarClick.x;
       const double dy = m_cursor->y - m_lastTitleBarClick.y;
-      if (m_lastTitleBarClick.view == target
+      if (action
+          && !target->blocked()
+          && m_lastTitleBarClick.view == target
           && timeMsec - m_lastTitleBarClick.timeMsec <= kDoubleClickMsec
           && dx * dx + dy * dy <= kDoubleClickSlop * kDoubleClickSlop) {
         m_lastTitleBarClick = {};
-        const bool maximized =
-            target->maximizedToEdges() || target->scheduledMaximized() || target->floatingMaximized();
-        target->setMaximizedLikeClientRequest(!maximized);
+        runTitleBarAction(target, *action);
       } else {
         m_lastTitleBarClick = {timeMsec, m_cursor->x, m_cursor->y, target};
         if (beginMove(target, button, true)) {
+          std::get<MoveGrab>(m_grab).titleBar = true;
           return true;
         }
+      }
+    } else if (
+        (button == BTN_MIDDLE || button == BTN_RIGHT) && hit->part == SsdFramePart::TitleBar && !target->blocked()
+    ) {
+      const auto& actions = config().appearance.titleBar.actions;
+      if (const auto& action = button == BTN_MIDDLE ? actions.middleClick : actions.rightClick) {
+        m_lastTitleBarClick = {};
+        runTitleBarAction(target, *action);
       }
     } else if (
         button == BTN_LEFT
@@ -451,6 +449,20 @@ namespace umbriel {
     }
     m_swallowedButtons.push_back(button);
     return true;
+  }
+
+  void Cursor::runTitleBarAction(View* target, const Keybind& bind) {
+    m_server->focus().focusView(target, FocusReason::PointerPress);
+    // Follows client_maximize, like the maximize button on the same bar.
+    if (bind.action == KeybindAction::ToggleMaximize) {
+      const bool maximized = target->maximizedToEdges() || target->scheduledMaximized() || target->floatingMaximized();
+      target->setMaximizedLikeClientRequest(!maximized);
+      return;
+    }
+    // Actions run on the focused window, which is another one when the target refuses the keyboard.
+    if (m_server->seat()->wlr()->keyboard_state.focused_surface == target->inputDelegate()->rootSurface()) {
+      m_server->executeAction(bind);
+    }
   }
 
   bool Cursor::pressTabBar(
@@ -486,13 +498,14 @@ namespace umbriel {
     return true;
   }
 
-  void Cursor::pressWindowDrag(uint32_t timeMsec, uint32_t button, WindowDrag drag, View* view) {
+  bool Cursor::pressWindowDrag(uint32_t timeMsec, uint32_t button, WindowDrag drag, View* view) {
     if (drag == WindowDrag::Move) {
       m_server->focus().focusView(view, FocusReason::Grab);
-      if (beginMove(view, button)) {
-        std::get<MoveGrab>(m_grab).carryTabGroup = true;
+      if (!beginMove(view, button)) {
+        return false;
       }
-      return;
+      std::get<MoveGrab>(m_grab).carryTabGroup = true;
+      return true;
     }
     if (view->attachedUtility()) {
       view = view->placementRoot();
@@ -500,7 +513,7 @@ namespace umbriel {
     m_server->focus().focusView(view, FocusReason::Grab);
     if (config().input.modRightDoubleClick == ModRightDoubleClick::None) {
       beginResize(view, view->tiled() ? 0 : floatResizeEdges(view), button);
-      return;
+      return true;
     }
     // A second Mod+right-click on the same window within the double-click
     // window applies the opposite maximize state with a titlebar
@@ -515,7 +528,7 @@ namespace umbriel {
       m_swallowedButtons.push_back(button);
       const bool wasMaximized = view->maximizedToEdges() || view->scheduledMaximized() || view->floatingMaximized();
       view->setMaximizedLikeClientRequest(!wasMaximized);
-      return;
+      return true;
     }
     recordModRightClick(timeMsec, view);
     // Defer the grab until the pointer leaves the slop: a grab would drop the
@@ -537,6 +550,7 @@ namespace umbriel {
     } else if (view->tiled()) {
       revealClickedTile(view);
     }
+    return true;
   }
 
   void Cursor::deliverPress(

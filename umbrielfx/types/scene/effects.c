@@ -1,6 +1,7 @@
 #include "types/scene/effects.h"
 
 #include "render/fx_renderer/fx_renderer.h"
+#include "types/scene/clip.h"
 #include "types/scene/output_effects.h"
 #include "types/scene/render.h"
 #include "types/scene/update.h"
@@ -558,7 +559,13 @@ static void scene_effect_damage(struct wlr_scene_node* node, int min_expand) {
   }
   pixman_region32_t bounds;
   pixman_region32_init(&bounds);
-  scene_node_bounds(node, x, y, &bounds);
+  // A layer's backdrop uniforms can change with each card move. Damage only the working clip;
+  // updating that clip already damages the previous coverage.
+  if (node->type != WLR_SCENE_NODE_BLUR
+      || wlr_scene_blur_get_region(wlr_scene_blur_from_node(node)) == NULL
+      || !scene_node_local_clip(node, x, y, &bounds)) {
+    scene_node_bounds(node, x, y, &bounds);
+  }
   const int expand = scene_node_effect_expand(node);
   const int margin = expand > min_expand ? expand : min_expand;
   if (margin > 0) {
