@@ -566,6 +566,8 @@ namespace umbriel {
   struct WindowRule {
     RegexPatterns appIdPatterns;
     RegexPatterns titlePatterns;
+    // The title the window mapped with.
+    RegexPatterns initialTitlePatterns;
     RegexPatterns xdgTagPatterns;
     // The output the window is on or about to open on: connector name or "<make> <model> <serial>" descriptor.
     RegexPatterns outputPatterns;
@@ -679,6 +681,7 @@ namespace umbriel {
     bool operator==(const WindowRule& other) const {
       return appIdPatterns == other.appIdPatterns
           && titlePatterns == other.titlePatterns
+          && initialTitlePatterns == other.initialTitlePatterns
           && xdgTagPatterns == other.xdgTagPatterns
           && outputPatterns == other.outputPatterns
           && matchWorkspace == other.matchWorkspace

@@ -261,7 +261,7 @@ namespace umbriel {
       }
       return resolveWindowRules(
           config(), ruleText(appId()), ruleText(title()), m_xdgTag, m_contentType, state, m_server->uptimeMs(),
-          identity ? &*identity : nullptr
+          identity ? &*identity : nullptr, initialTitle()
       );
     };
 
@@ -320,6 +320,7 @@ namespace umbriel {
       handleCommit(!utility);
     }
     const auto openingFloatingRuleSize = std::exchange(m_openingFloatingRuleSize, std::array<int, 2>{});
+    m_initialTitle = ruleText(title());
     m_mapped = true;
     // A remap can keep its hidden place, so no visibility change would schedule this.
     m_server->scheduleSuspensionSync();
