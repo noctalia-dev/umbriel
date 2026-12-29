@@ -3929,7 +3929,8 @@ namespace umbriel {
     if (drop) {
       handleTouchpadFrame();
     }
-    endNavigation(!drop, m_scrollTime, NavigationSource::Scroll);
+    // The release time, not the last scroll event's, bleeds the speed of fingers that came to rest before the drop.
+    endNavigation(!drop, monotonicMsec(), NavigationSource::Scroll);
     for (auto& stream : m_dragStreams) {
       stream.draining = true;
     }
