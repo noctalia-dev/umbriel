@@ -1,4 +1,5 @@
 #pragma once
+#include "input/hot_edge.h"
 #include "scene/ssd_frame_geometry.h"
 #include "view/window_region.h"
 #include "workspace/drop_target.h"
@@ -503,6 +504,9 @@ namespace umbriel {
     void cancelHotCorner();
     const Keybind* hotCornerAction(size_t* index = nullptr) const;
     static int onHotCornerTimer(void* data);
+    bool inputBlocksHotZones() const;
+    bool fullscreenBlocksHotZone(const Output* output) const;
+    void updateHotEdge(double dx, double dy, double oldX, double oldY);
     bool tiledMoveDragActive() const;
     // Card drags can scroll the hovered strip and workspace rows independently.
     // File drags and tiled moves scroll only the active strip.
@@ -666,6 +670,7 @@ namespace umbriel {
     bool m_hotCornerPending = false;
     bool m_hotCornerTriggered = false;
     size_t m_hotCornerIndex = 4;
+    HotEdgeAccumulator m_hotEdge;
 
     wl_listener m_motion{};
     wl_listener m_motionAbsolute{};

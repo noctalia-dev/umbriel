@@ -1,6 +1,6 @@
 # Actions
 
-Actions are the compositor's verbs. Bind one under `[keybinds]`, attach it to a [hot corner](keybinds.md#hot-corners), or run it with `umbriel msg <action>`. `umbriel msg --help` prints this same list, with the same wording and the same grouping. See [Keybinds](keybinds.md) for chord syntax, [IPC](ipc.md#actions) for the typed request programs send instead of words, and the [event stream](ipc.md#event-stream) that reports what an action changed.
+Actions are the compositor's verbs. Bind one under `[keybinds]`, attach it to a [hot corner](keybinds.md#hot-corners) or [hot edge](keybinds.md#hot-edges), or run it with `umbriel msg <action>`. `umbriel msg --help` prints this same list, with the same wording and the same grouping. See [Keybinds](keybinds.md) for chord syntax, [IPC](ipc.md#actions) for the typed request programs send instead of words, and the [event stream](ipc.md#event-stream) that reports what an action changed.
 
 ## Argument forms
 

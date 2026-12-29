@@ -4,6 +4,7 @@
 #include "input/cursor_internal.h"
 #include "input/event_time.h"
 #include "input/gestures.h"
+#include "input/hot_edge.h"
 #include "input/input_capture.h"
 #include "input/seat.h"
 #include "layer/layer_surface.h"
@@ -275,6 +276,7 @@ namespace umbriel {
     updateHideTimer();
     cancelHotCorner();
     updateHotCorner();
+    m_hotEdge.reset();
     if (configured.theme == m_xcursorTheme && configured.size == m_xcursorSize) {
       return;
     }
@@ -420,18 +422,21 @@ namespace umbriel {
     return 0;
   }
 
+  bool Cursor::inputBlocksHotZones() const {
+    // The open overview owns the pointer regardless of exclusive-keyboard layers (a shell may keep a keyboard capture
+    // over it), so those layers do not block hot zones there. A closing overview follows the desktop rule.
+    const bool overviewOpen = m_server->overview() != nullptr && m_server->overview()->interactive();
+    const wlr_seat* seat = m_server->seat()->wlr();
+    return !isPassthrough()
+        || m_server->sessionLocked()
+        || (!overviewOpen && m_server->focus().exclusiveKeyboardLayer() != nullptr)
+        || seat->drag != nullptr
+        || seat->pointer_state.button_count != 0;
+  }
+
   const Keybind* Cursor::hotCornerAction(size_t* cornerIndex) const {
     const Config::HotCorners& configured = config().hotCorners;
-    // The open overview owns the pointer regardless of exclusive-keyboard layers (a shell may keep a keyboard capture
-    // over it), so those layers do not block corners there. A closing overview follows the desktop rule.
-    const bool overviewOpen = m_server->overview() != nullptr && m_server->overview()->interactive();
-    if (!isPassthrough()
-        || m_server->sessionLocked()
-        || (!overviewOpen && m_server->focus().exclusiveKeyboardLayer() != nullptr)) {
-      return nullptr;
-    }
-    const wlr_seat* seat = m_server->seat()->wlr();
-    if (seat->drag != nullptr || seat->pointer_state.button_count != 0) {
+    if (inputBlocksHotZones()) {
       return nullptr;
     }
 
@@ -466,26 +471,80 @@ namespace umbriel {
     if (!corner.enabled || !corner.action) {
       return nullptr;
     }
-    const Output* umbrielOutput = m_server->outputFromWlr(output);
-    View* focused = View::fromSurface(seat->keyboard_state.focused_surface);
-    // Corner handling precedes pointer-output refocus. Use the destination's remembered focus when the seat is
-    // elsewhere, including click-to-focus sessions where crossing outputs does not move keyboard focus at all.
-    if (umbrielOutput != nullptr && (focused == nullptr || focused->currentOutput() != umbrielOutput)) {
-      const WorkspaceGroup* group = umbrielOutput->workspaceGroup();
-      const Workspace* workspace = group != nullptr ? group->active() : nullptr;
-      focused = workspace != nullptr ? workspace->focusedView() : nullptr;
-    }
-    if (focused != nullptr
-        && focused->mapped()
-        && focused->onActiveWorkspace()
-        && focused->currentOutput() == umbrielOutput
-        && (focused->layoutFullscreen() || focused->currentFullscreen())) {
+    if (fullscreenBlocksHotZone(m_server->outputFromWlr(output))) {
       return nullptr;
     }
     if (cornerIndex != nullptr) {
       *cornerIndex = index;
     }
     return &*corner.action;
+  }
+
+  bool Cursor::fullscreenBlocksHotZone(const Output* umbrielOutput) const {
+    const wlr_seat* seat = m_server->seat()->wlr();
+    View* focused = View::fromSurface(seat->keyboard_state.focused_surface);
+    // Zone handling precedes pointer-output refocus. Use the destination's remembered focus when the seat is
+    // elsewhere, including click-to-focus sessions where crossing outputs does not move keyboard focus at all.
+    if (umbrielOutput != nullptr && (focused == nullptr || focused->currentOutput() != umbrielOutput)) {
+      const WorkspaceGroup* group = umbrielOutput->workspaceGroup();
+      const Workspace* workspace = group != nullptr ? group->active() : nullptr;
+      focused = workspace != nullptr ? workspace->focusedView() : nullptr;
+    }
+    return focused != nullptr
+        && focused->mapped()
+        && focused->onActiveWorkspace()
+        && focused->currentOutput() == umbrielOutput
+        && (focused->layoutFullscreen() || focused->currentFullscreen());
+  }
+
+  void Cursor::updateHotEdge(double dx, double dy, double oldX, double oldY) {
+    const double overX = oldX + dx - m_cursor->x;
+    const double overY = oldY + dy - m_cursor->y;
+    m_hotEdge.release(dx, dy, overX, overY);
+    const auto side = hotEdgeSide(dx, dy, overX, overY);
+    if (!side) {
+      return;
+    }
+    const Config::HotEdge& edge = config().hotEdges.edges[static_cast<size_t>(*side)];
+    wlr_output_layout* layout = m_server->outputLayout();
+    wlr_output* output = wlr_output_layout_output_at(layout, m_cursor->x, m_cursor->y);
+    if (output == nullptr
+        || output != wlr_output_layout_output_at(layout, oldX, oldY)
+        || inputBlocksHotZones()
+        || wlr_seat_pointer_has_grab(m_server->seat()->wlr())
+        || fullscreenBlocksHotZone(m_server->outputFromWlr(output))) {
+      m_hotEdge.reset();
+      return;
+    }
+    const bool overviewOpen = m_server->overview() != nullptr && m_server->overview()->interactive();
+    if (!edge.enabled || !edge.action || (overviewOpen && !edge.overview)) {
+      m_hotEdge.reset(*side);
+      return;
+    }
+
+    std::vector<OutputBox> boxes;
+    size_t referenceIndex = 0;
+    for (const auto& candidate : m_server->outputs()) {
+      wlr_box box{};
+      wlr_output_layout_get_box(layout, candidate->wlr(), &box);
+      if (box.width <= 0 || box.height <= 0) {
+        continue;
+      }
+      if (candidate->wlr() == output) {
+        referenceIndex = boxes.size();
+      }
+      boxes.push_back({box.x, box.y, box.width, box.height});
+    }
+    if (adjacentOutputIndex(boxes, referenceIndex, *side, m_cursor->x, m_cursor->y)) {
+      m_hotEdge.reset(*side);
+      return;
+    }
+
+    const bool horizontal = *side == OutputDirection::Left || *side == OutputDirection::Right;
+    if (m_hotEdge.push(*side, std::abs(horizontal ? overX : overY), edge.resistancePx)) {
+      Keybind triggered = *edge.action;
+      m_server->executeAction(triggered);
+    }
   }
 
   void Cursor::cancelHotCorner() {
@@ -1041,6 +1100,7 @@ namespace umbriel {
     sendRelativeMotion(event->time_msec, event->delta_x, event->delta_y, event->unaccel_dx, event->unaccel_dy);
 
     if (refreshPointerLock()) {
+      m_hotEdge.reset();
       rememberHintBeforeRelativeMotion();
       return;
     }
@@ -1050,14 +1110,22 @@ namespace umbriel {
     if (m_activeConstraint != nullptr
         && m_activeConstraint->type == WLR_POINTER_CONSTRAINT_V1_CONFINED
         && !confineDelta(&dx, &dy)) {
+      m_hotEdge.reset();
       return;
     }
 
+    const double requestedDx = dx;
+    const double requestedDy = dy;
     confineRuleDelta(&dx, &dy);
     promotePendingResize(m_cursor->x + dx, m_cursor->y + dy);
     const double oldX = m_cursor->x;
     const double oldY = m_cursor->y;
     wlr_cursor_move(m_cursor, &event->pointer->base, dx, dy);
+    if (m_activeConstraint == nullptr && dx == requestedDx && dy == requestedDy) {
+      updateHotEdge(dx, dy, oldX, oldY);
+    } else {
+      m_hotEdge.reset();
+    }
     processMotion(event->time_msec, oldX, oldY);
   }
 
@@ -1065,6 +1133,7 @@ namespace umbriel {
     auto* event = static_cast<wlr_pointer_motion_absolute_event*>(data);
     noteActivity();
     m_server->notifyInputActivity();
+    m_hotEdge.reset();
     double lx = 0;
     double ly = 0;
     wlr_cursor_absolute_to_layout_coords(m_cursor, &event->pointer->base, event->x, event->y, &lx, &ly);

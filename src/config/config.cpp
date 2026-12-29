@@ -34,6 +34,7 @@ namespace umbriel {
           appearanceTable(),
           overviewTable(),
           hotCornersTable(),
+          hotEdgesTable(),
           layoutTable(),
           generalTable(),
           drmTable(),
