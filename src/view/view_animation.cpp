@@ -509,10 +509,14 @@ namespace umbriel {
     // Only xdg content: an X11 window's surface offset would disagree with the position its X clients are told.
     const wlr_box drawn = (centerDrawn || endEdges != 0) && m_toplevel != nullptr ? committedContentBox() : wlr_box{};
     const bool fullscreen = currentFullscreen();
+    wlr_scene_node* surfaceNode = toplevelSurfaceTreeNode(m_contentTree, rootSurface());
+    const wlr_box geometry = fullscreen ? committedContentBox() : geometryBox();
     m_presentation.updateFullscreen(
-        fullscreen, width, height, toplevelSurfaceTreeNode(m_contentTree, rootSurface()),
-        fullscreen ? committedContentBox() : geometryBox(), drawn.width, drawn.height, endEdges
+        fullscreen, width, height, surfaceNode, geometry, drawn.width, drawn.height, endEdges
     );
+    if (m_xsurface != nullptr && !fullscreen && surfaceNode != nullptr) {
+      wlr_scene_node_set_position(surfaceNode, -geometry.x, -geometry.y);
+    }
   }
 
   uint32_t View::edgeDragEndEdges(const wlr_box& target) {

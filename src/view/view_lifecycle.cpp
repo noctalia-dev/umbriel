@@ -315,8 +315,7 @@ namespace umbriel {
     if (m_xsurface != nullptr) {
       updateUtilityOffset();
       if (utility && shellParent() == nullptr) {
-        const XwaylandRegion region = m_server->xwayland()->outputs().regionAtX(m_xsurface->x, m_xsurface->y);
-        setPosition(region.toLayoutX(m_xsurface->x), region.toLayoutY(m_xsurface->y));
+        placeAtXwaylandPosition();
       }
       // X11 has no initial-commit handshake: send the opening configure now. The first buffer is presented through
       // committedContentBox() until the client redraws at the configured size. A tool already has its client size.
@@ -1110,8 +1109,7 @@ namespace umbriel {
           && (rule.defaultFloating ? !*rule.defaultFloating : looksTiled());
       if (passiveUtility) {
         // The opening configure carries the frame's position, so start it where the client put the window.
-        const XwaylandRegion region = m_server->xwayland()->outputs().regionAtX(m_xsurface->x, m_xsurface->y);
-        setPosition(region.toLayoutX(m_xsurface->x), region.toLayoutY(m_xsurface->y));
+        placeAtXwaylandPosition();
       }
 
       // Resolve the workspace this view will attach to, so the output and layout that will actually arrange it are the
@@ -1429,6 +1427,7 @@ namespace umbriel {
           &m_xSetHints,
           &m_xRequestDemandsAttention,
           &m_xShapeChanged,
+          &m_xFrameExtentsChanged,
           &m_xSetOpacity,
           &m_xSetIcon,
           &m_setDecorations}) {

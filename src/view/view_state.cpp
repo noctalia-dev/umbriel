@@ -642,6 +642,9 @@ namespace umbriel {
     m_deferredUnfullscreen.clear();
     m_windowedFullscreen = windowed;
     sendClientFullscreen(windowed);
+    if (m_xsurface != nullptr && !m_server->xwayland()->frameExtents(m_xsurface).empty()) {
+      handleXwaylandFrameExtentsChanged();
+    }
     m_windowedFullscreenExitSerial.reset();
     if (!windowed && m_toplevel != nullptr) {
       m_windowedFullscreenExitSerial = m_toplevel->base->scheduled_serial;

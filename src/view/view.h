@@ -61,6 +61,7 @@ namespace umbriel {
   struct WorkspaceLaunchAnchor;
   struct DisplacedWorkspace;
   struct SizeHints;
+  struct XwaylandFrameExtents;
   struct XwaylandRegion;
 
   class View : public SceneNode, public Animatable {
@@ -652,6 +653,9 @@ namespace umbriel {
     void syncXwaylandConfigure();
     // How the X11 window's output maps into X coordinates.
     XwaylandRegion xwaylandRegion() const;
+    // The client's shadow margins, or none while either fullscreen mode is on or when they do not fit the surface.
+    XwaylandFrameExtents xwaylandFrameExtents() const;
+    void placeAtXwaylandPosition();
     // Draws the X11 window's surface at `scale` X pixels per layout unit.
     void applyXwaylandScale(double scale);
     // Reproject the X11 bounding shape after a buffer crop, scale, commit, or ShapeNotify.
@@ -673,6 +677,8 @@ namespace umbriel {
     static void onXwaylandSetHints(wl_listener* listener, void* data);
     static void onXwaylandRequestDemandsAttention(wl_listener* listener, void* data);
     static void onXwaylandShapeChanged(wl_listener* listener, void* data);
+    static void onXwaylandFrameExtentsChanged(wl_listener* listener, void* data);
+    void handleXwaylandFrameExtentsChanged();
     static void onXwaylandSetOpacity(wl_listener* listener, void* data);
     static void onXwaylandSetIcon(wl_listener* listener, void* data);
     // Lend the shadow to the workspace's tile shadow layer while the frame is in the tiled layer, or take it back.
@@ -1488,6 +1494,7 @@ namespace umbriel {
     wl_listener m_xSetHints{};
     wl_listener m_xRequestDemandsAttention{};
     wl_listener m_xShapeChanged{};
+    wl_listener m_xFrameExtentsChanged{};
     wl_listener m_xSetOpacity{};
     wl_listener m_xSetIcon{};
     wl_listener m_setDecorations{};
