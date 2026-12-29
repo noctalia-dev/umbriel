@@ -33,15 +33,6 @@ pointer() {
   "$UMBRIEL_POINTER_CLIENT" 1280 720 "$@"
 }
 
-wait_for_windows() {
-  for _ in $(seq 60); do
-    [[ $("$UMBRIEL" windows --json | jq length) -eq $1 ]] && return
-    sleep 0.05
-  done
-  echo "expected $1 windows: $("$UMBRIEL" windows --json)"
-  exit 1
-}
-
 expect_focus() {
   if ! "$UMBRIEL" windows --json | jq -e --arg title "$1" 'any(.[]; .title == $title and .focused and .active)' > /dev/null; then
     echo "$2: expected focus on $1: $("$UMBRIEL" windows --json)"
@@ -50,25 +41,26 @@ expect_focus() {
 }
 
 assert_spread_shade() {
-  local bright=$1 dim=$2 region live inactive
+  local bright=$1 other=$2 region live inactive
+  local shade=${3:-"${other} > 0.65 && ${other} < 0.95"}
   local image="$UMBRIEL_RUNTIME_DIR/spread-shade.png"
   grim "$image"
   # The workspace strip occupies the left edge and the full-size cards occupy the grid to its right.
   for region in 176x720+0+0 1088x720+192+0; do
-    live=$("$UMBRIEL_PIXEL_PROBE" "$image" count "${bright} > 0.97 && g < 0.02 && ${dim} < 0.02" "$region")
-    inactive=$("$UMBRIEL_PIXEL_PROBE" "$image" count "${dim} > 0.65 && ${dim} < 0.95 && g < 0.02 && ${bright} < 0.02" "$region")
+    live=$("$UMBRIEL_PIXEL_PROBE" "$image" count "${bright} > 0.97 && g < 0.02 && ${other} < 0.02" "$region")
+    inactive=$("$UMBRIEL_PIXEL_PROBE" "$image" count "${shade} && g < 0.02 && ${bright} < 0.02" "$region")
     if ((live < 100 || inactive < 100)); then
-      echo "Spread shade did not follow selection in $region: bright=$live dim=$inactive"
+      echo "Spread shade did not follow selection in $region: bright=$live inactive=$inactive"
       return 1
     fi
   done
 }
 
 FILL_COLOR=0xFFFF0000 "$UMBRIEL_UNMAP_CLIENT" spread-left 1200 700 > "$LEFT_LOG" 2>&1 &
-wait_for_windows 1
+await_window spread-left
 FILL_COLOR=0xFF0000FF "$UMBRIEL_UNMAP_CLIENT" spread-right 1200 700 > "$RIGHT_LOG" 2>&1 &
-wait_for_windows 2
-left_id=$("$UMBRIEL" windows --json | jq -r '.[] | select(.title == "spread-left") | .id')
+await_window spread-right
+left_id=$(window_by_title spread-left | jq -r .id)
 "$UMBRIEL" msg window-focus "$left_id" > /dev/null
 "$UMBRIEL" settle
 
@@ -102,9 +94,19 @@ pointer keyboard-only tap 28
 "$UMBRIEL" settle
 expect_focus spread-left "real pointer motion did not select the hovered card"
 
-# The toggle that dismisses the spread activates the highlighted card, as Enter would.
+# The same unfocused blue card now opts out of dimming in both the grid and the workspace strip.
+cat >> "$UMBRIEL_CONFIG" <<'EOF'
+
+[[window_rule]]
+match.title = "^spread-right$"
+animation.dim_unfocused.dim = 0.0
+EOF
+"$UMBRIEL" msg config-reload > /dev/null
 "$UMBRIEL" msg overview-open spread > /dev/null
 "$UMBRIEL" settle
+assert_spread_shade r b 'b > 0.97'
+
+# The toggle that dismisses the spread activates the highlighted card, as Enter would.
 pointer keyboard-only tap 106 # Right
 "$UMBRIEL" msg overview-toggle spread > /dev/null
 "$UMBRIEL" settle

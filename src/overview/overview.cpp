@@ -577,7 +577,8 @@ namespace umbriel {
     const bool hasRootBuffer = layoutCardSurfaces(
         card, metrics, geometry, cardFrame, surfaceRadius, cardSurfaceRadius, titleBarH, cardOpacity
     );
-    const float dim = cardIsFocused(card, liveTarget) ? 0.0F : static_cast<float>(config().animation.dimUnfocused.dim);
+    const float dim =
+        cardIsFocused(card, liveTarget) ? 0.0F : static_cast<float>(card.view->dimUnfocusedAnimation().dim);
     updateCardShade(
         card.surfaceTree, card.shade, contentW, contentH, seamCorners(cardSurfaceRadius, cardFrame.extension),
         hasRootBuffer ? dim * presentedOpacity : 0.0F
@@ -1377,7 +1378,8 @@ namespace umbriel {
       const float opacity = entry->sourceBuffer != nullptr ? entry->sourceBuffer->opacity : 1.0F;
       wlr_scene_buffer_set_opacity(mini, alpha * opacity);
     }
-    const float dim = cardIsFocused(card, liveTarget) ? 0.0F : static_cast<float>(config().animation.dimUnfocused.dim);
+    const float dim =
+        cardIsFocused(card, liveTarget) ? 0.0F : static_cast<float>(card.view->dimUnfocusedAnimation().dim);
     updateCardShade(
         card.miniContent, card.miniShade, card.box.width, card.box.height, corner_radii_all(0),
         hasRootBuffer ? dim * alpha * view->presentedOpacity() : 0.0F
@@ -1770,6 +1772,13 @@ namespace umbriel {
       return;
     }
 
+    auto close = card.view->windowsOutAnimation();
+    if (!close) {
+      return;
+    }
+
+    close->overviewCard = true;
+
     // Takes the card's place in the stack, so a closing tile fades under the floating cards as the live one sat.
     wlr_scene_tree* snapshot = wlr_scene_tree_create(card.tree->node.parent);
     if (snapshot == nullptr) {
@@ -1881,8 +1890,9 @@ namespace umbriel {
     // The frozen card owns its captured geometry and windows_out lifecycle. Retain an interrupted windows_in effect,
     // but do not carry the live card's windows_move effect into the close snapshot.
     wlr_scene_node_set_animation(&snapshot->node, static_cast<unsigned>(AnimationEvent::WindowsMove), nullptr, nullptr);
-    if (const CloseSnapshotId id =
-            m_server->animateCloseSnapshot(card.owner->output, snapshot, snapshot, std::move(borders), {});
+    if (const CloseSnapshotId id = m_server->animateCloseSnapshot(
+            card.owner->output, snapshot, presentation, std::move(borders), card.box, std::move(*close)
+        );
         id != kInvalidCloseSnapshot && snapshot->node.parent == card.owner->tree) {
       std::erase_if(card.owner->closeSnapshots, [this](CloseSnapshotId held) {
         return !m_server->closeSnapshotAlive(held);

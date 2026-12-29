@@ -55,6 +55,7 @@ namespace umbriel {
   class ScratchpadManager;
   class Workspace;
   enum class LayoutAttachOrigin;
+  struct CloseSnapshotOverrides;
   struct OutputIdentity;
   struct ResolvedWindowRule;
   struct WorkspaceLaunchAnchor;
@@ -603,7 +604,8 @@ namespace umbriel {
     inline static PlacementObserver s_placementObserver = nullptr;
     // `withShadow` copies the shadow. `resolvedWorkspace` is the workspace `handleUnmap` resolved before an attached
     // dialog loses its link; null falls back to this view's own workspace.
-    CloseSnapshotId captureSnapshot(bool held, bool withShadow, Workspace* resolvedWorkspace = nullptr);
+    CloseSnapshotId
+    captureSnapshot(CloseSnapshotOverrides overrides, bool withShadow, Workspace* resolvedWorkspace = nullptr);
     friend class Activation;
     friend class Cursor;
     friend class ScratchpadManager;
@@ -1099,6 +1101,19 @@ namespace umbriel {
     // result.
     const ResolvedWindowRule& resolvedRules();
 
+    // [animation] event settings for this window's own transitions, with matching rule overrides merged over the
+    // global values. Reflow and other multi-window timelines keep global timing, so these never affect another window.
+    Config::Animation::WindowsIn windowsInAnimation();
+    std::optional<CloseSnapshotOverrides> windowsOutAnimation();
+    Config::Animation::WindowsMove windowsMoveAnimation();
+    Config::Animation::WindowsResize windowsResizeAnimation();
+    Config::Animation::WindowsOpacity windowsOpacityAnimation();
+    Config::Animation::Border borderAnimation();
+    Config::Animation::DimUnfocused dimUnfocusedAnimation();
+    // The animation preset a rule selects for `event`'s slot, or null when the rule leaves it to [animation]; "" clears
+    // the global selection. Resolved per call, never cached.
+    const std::string* animationEffectOverride(AnimationEvent event);
+
     // Cache for resolvedRules(); m_rulesGeneration 0 means never resolved.
     ResolvedWindowRule m_rules;
     uint64_t m_rulesGeneration = 0;
@@ -1405,6 +1420,10 @@ namespace umbriel {
     AnimatedValue m_posY;
     AnimatedValue m_fade;
     bool m_customFade = false;
+    // The resolved windows_in style is "slide": per-buffer alpha instead of the whole-window fade shader.
+    bool m_windowsInSlide = false;
+    // The built-in windows_in fade shader composites this window's open (resolved style != "slide", no custom effect).
+    bool m_windowsInBuiltinFade = false;
     // True while a scratchpad restore fade runs, so the fade keeps the scratchpad event after membership is cleared.
     bool m_scratchpadRestoreFade = false;
     AnimatedColor m_borderColorAnim;
