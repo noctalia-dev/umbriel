@@ -60,6 +60,7 @@ namespace umbriel {
       static const registry::Choices<DropZoneAction> choices{
           {.name = "region", .value = DropZoneAction::Region},
           {.name = "maximize", .value = DropZoneAction::Maximize},
+          {.name = "edges", .value = DropZoneAction::Edges},
           {.name = "none", .value = DropZoneAction::None},
       };
       return choices;
