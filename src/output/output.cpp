@@ -2361,6 +2361,9 @@ namespace umbriel {
         m_pageFlipRetry.defer(false);
       } else if (m_failedFrameCommits == kStalledAfterFailedFrames) {
         kLog.warn("output '{}': still cannot show frames after allowing a modeset", m_output->name);
+        if (SessionLock* lock = m_server->sessionLock(); lock != nullptr && m_server->loginSession()) {
+          lock->handleOutputStateChanged(*this);
+        }
         requestRecovery();
       }
     }
