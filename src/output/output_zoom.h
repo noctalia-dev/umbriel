@@ -35,6 +35,8 @@ namespace umbriel {
     void retarget(double factor, double lx, double ly);
     void apply();
     void animateTo(double factor);
+    // Starting from unzoomed: centres on (lx, ly) when it lies on this output, else on the output.
+    void centerIfUnzoomed(double lx, double ly);
     void focus(const wlr_box& box, double lx, double ly);
 
     Output* m_output;

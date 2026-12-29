@@ -31,16 +31,7 @@ namespace umbriel {
     if (target == m_factor.target()) {
       return;
     }
-    if (m_factor.current() <= 1.0 && target > 1.0) {
-      // Starting from unzoomed: centre on the pointer when it is here, else on the output.
-      const wlr_box box = m_output->layoutBox();
-      if (wlr_box_contains_point(&box, lx, ly)) {
-        focus(box, lx, ly);
-      } else {
-        m_u = 0.5;
-        m_v = 0.5;
-      }
-    }
+    centerIfUnzoomed(lx, ly);
     m_factor.snap(target);
     apply();
   }
@@ -55,17 +46,21 @@ namespace umbriel {
     if (factor == m_factor.target()) {
       return;
     }
-    if (m_factor.current() <= 1.0) {
-      // Starting from unzoomed: centre on the pointer when it is here, else on the output.
-      const wlr_box box = m_output->layoutBox();
-      if (wlr_box_contains_point(&box, lx, ly)) {
-        focus(box, lx, ly);
-      } else {
-        m_u = 0.5;
-        m_v = 0.5;
-      }
-    }
+    centerIfUnzoomed(lx, ly);
     animateTo(factor);
+  }
+
+  void OutputZoom::centerIfUnzoomed(double lx, double ly) {
+    if (m_factor.current() > 1.0) {
+      return;
+    }
+    const wlr_box box = m_output->layoutBox();
+    if (wlr_box_contains_point(&box, lx, ly)) {
+      focus(box, lx, ly);
+    } else {
+      m_u = 0.5;
+      m_v = 0.5;
+    }
   }
 
   void OutputZoom::animateTo(double factor) {
