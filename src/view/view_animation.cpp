@@ -40,6 +40,18 @@ namespace umbriel {
           static_cast<double>(box.height),
       };
     }
+
+    DragPhysics::Tuning dragTuning() {
+      const auto& drag = config().animation.windowsDrag;
+      return {
+          .stiffness = static_cast<float>(drag.stiffness),
+          .damping = static_cast<float>(drag.damping),
+          .coupling = static_cast<float>(drag.coupling),
+          .pointerResponse = static_cast<float>(drag.pointerResponse),
+          .maxDisplacementPx = static_cast<float>(drag.maxDisplacementPx),
+          .settleAfterPauseS = drag.settleAfterPauseS,
+      };
+    }
   } // namespace
 
   using view_detail::toplevelSurfaceTreeNode;
@@ -562,18 +574,9 @@ namespace umbriel {
       return false;
     }
     m_dragBounds = fit->bounds;
-    const auto& drag = config().animation.windowsDrag;
     m_dragPhysics.begin(
         static_cast<float>(fit->bounds.width), static_cast<float>(fit->bounds.height), fit->grab[0], fit->grab[1],
-        m_dragPhysics.active() ? m_dragPhysics.transitionId() : nextAnimationTransitionId(),
-        DragPhysics::Tuning{
-            .stiffness = static_cast<float>(drag.stiffness),
-            .damping = static_cast<float>(drag.damping),
-            .coupling = static_cast<float>(drag.coupling),
-            .pointerResponse = static_cast<float>(drag.pointerResponse),
-            .maxDisplacementPx = static_cast<float>(drag.maxDisplacementPx),
-            .settleAfterPauseS = drag.settleAfterPauseS,
-        }
+        m_dragPhysics.active() ? m_dragPhysics.transitionId() : nextAnimationTransitionId(), dragTuning()
     );
     return true;
   }
@@ -639,17 +642,9 @@ namespace umbriel {
       return false;
     }
     m_dragBounds = bounds;
-    const auto& drag = config().animation.windowsDrag;
     m_dragPhysics.begin(
         static_cast<float>(bounds.width), static_cast<float>(bounds.height), 0.5F, 0.5F, nextAnimationTransitionId(),
-        DragPhysics::Tuning{
-            .stiffness = static_cast<float>(drag.stiffness),
-            .damping = static_cast<float>(drag.damping),
-            .coupling = static_cast<float>(drag.coupling),
-            .pointerResponse = static_cast<float>(drag.pointerResponse),
-            .maxDisplacementPx = static_cast<float>(drag.maxDisplacementPx),
-            .settleAfterPauseS = drag.settleAfterPauseS,
-        }
+        dragTuning()
     );
     m_moveSheet = true;
     m_moveSheetGeo = true;
@@ -1373,8 +1368,8 @@ namespace umbriel {
       active = m_posX.animating() || m_posY.animating();
     }
 
-    // The move is over: the sheet lets go and springs back on its own. It counts as over when the layout has not
-    // moved the window for a moment, door whichever path did the moving.
+    // The move is over: the sheet lets go and springs back on its own. It counts as over when nothing has moved or
+    // resized the window for a moment.
     if (m_moveSheet && nowMsec - m_moveSheetMsec > 120.0) {
       m_moveSheet = false;
       m_dragPhysics.release();
