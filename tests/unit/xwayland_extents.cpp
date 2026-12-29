@@ -7,6 +7,7 @@
 
 namespace {
   using umbriel::contentBoxFromSurface;
+  using umbriel::frameExtentsForSurface;
   using umbriel::inflateConfigureForExtents;
   using umbriel::XwaylandBox;
   using umbriel::XwaylandFrameExtents;
@@ -22,6 +23,7 @@ UMBRIEL_TEST(zeroExtentsLeaveSurfaceUntouched) {
 UMBRIEL_TEST(onlyofficeExtentsTrimAndInflate) {
   const XwaylandFrameExtents ext = {32, 32, 30, 34};
   CHECK(!ext.empty());
+  CHECK_EQ(frameExtentsForSurface(1064, 764, ext), ext);
 
   const XwaylandBox content = contentBoxFromSurface(1064, 764, ext);
   CHECK(content == (XwaylandBox{32, 30, 1000, 700}));
@@ -45,6 +47,11 @@ UMBRIEL_TEST(oversizedExtentsFallBackToFullSurface) {
   const XwaylandBox inflated = inflateConfigureForExtents(100, 50, 800, 600, huge);
   CHECK_EQ(inflated.width, std::numeric_limits<int>::max());
   CHECK_EQ(inflated.height, 600);
+
+  const XwaylandFrameExtents invalid{700, 0, 32, 32};
+  const XwaylandFrameExtents effective = frameExtentsForSurface(480, 360, invalid);
+  CHECK(effective.empty());
+  CHECK(inflateConfigureForExtents(100, 50, 480, 360, effective) == (XwaylandBox{100, 50, 480, 360}));
 }
 
 int main() { return RUN_TESTS(); }

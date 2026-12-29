@@ -269,15 +269,18 @@ namespace umbriel {
     }
     SizeHints hints = x11SizeHints(m_xsurface->size_hints);
     const XwaylandFrameExtents extents = xwaylandFrameExtents(scheduledFullscreen() || m_windowedFullscreen);
-    const auto shrink = [](int hint, int64_t margin) {
-      return hint > 0 ? static_cast<int>(std::max<int64_t>(1, int64_t{hint} - margin)) : hint;
+    const auto contentHint = [this](int hint, int64_t margin) {
+      if (hint == 0) {
+        return 0;
+      }
+      return std::max(1, xToLayoutLength(static_cast<int>(std::max<int64_t>(0, int64_t{hint} - margin))));
     };
     const int64_t horizontal = int64_t{extents.left} + extents.right;
     const int64_t vertical = int64_t{extents.top} + extents.bottom;
-    hints.minWidth = std::max(1, xToLayoutLength(shrink(hints.minWidth, horizontal)));
-    hints.minHeight = std::max(1, xToLayoutLength(shrink(hints.minHeight, vertical)));
-    hints.maxWidth = xToLayoutLength(shrink(hints.maxWidth, horizontal));
-    hints.maxHeight = xToLayoutLength(shrink(hints.maxHeight, vertical));
+    hints.minWidth = contentHint(hints.minWidth, horizontal);
+    hints.minHeight = contentHint(hints.minHeight, vertical);
+    hints.maxWidth = contentHint(hints.maxWidth, horizontal);
+    hints.maxHeight = contentHint(hints.maxHeight, vertical);
     return hints;
   }
 
@@ -546,7 +549,14 @@ namespace umbriel {
   }
 
   XwaylandFrameExtents View::xwaylandFrameExtents(bool fullscreen) const {
-    return fullscreen ? XwaylandFrameExtents{} : m_server->xwayland()->frameExtents(m_xsurface);
+    if (fullscreen) {
+      return {};
+    }
+    const wlr_surface* surface = m_xsurface->surface;
+    const bool committed = surface != nullptr && surface->current.width > 0 && surface->current.height > 0;
+    const int width = committed ? surface->current.width : m_xsurface->width;
+    const int height = committed ? surface->current.height : m_xsurface->height;
+    return frameExtentsForSurface(width, height, m_server->xwayland()->frameExtents(m_xsurface));
   }
 
   void View::placeAtXwaylandPosition() {

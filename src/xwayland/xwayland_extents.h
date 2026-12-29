@@ -27,12 +27,15 @@ namespace umbriel {
     bool operator==(const XwaylandBox&) const = default;
   };
 
-  constexpr XwaylandBox contentBoxFromSurface(int surfaceWidth, int surfaceHeight, const XwaylandFrameExtents& ext) {
+  constexpr XwaylandFrameExtents frameExtentsForSurface(int width, int height, const XwaylandFrameExtents& ext) {
     const int64_t horizontal = int64_t{ext.left} + ext.right;
     const int64_t vertical = int64_t{ext.top} + ext.bottom;
-    if (surfaceWidth <= 0 || surfaceHeight <= 0 || horizontal >= surfaceWidth || vertical >= surfaceHeight) {
-      return {.x = 0, .y = 0, .width = surfaceWidth, .height = surfaceHeight};
-    }
+    return horizontal < width && vertical < height ? ext : XwaylandFrameExtents{};
+  }
+
+  constexpr XwaylandBox
+  contentBoxFromSurface(int surfaceWidth, int surfaceHeight, const XwaylandFrameExtents& advertised) {
+    const XwaylandFrameExtents ext = frameExtentsForSurface(surfaceWidth, surfaceHeight, advertised);
     return {
         .x = ext.left,
         .y = ext.top,
