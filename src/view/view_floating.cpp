@@ -524,8 +524,7 @@ namespace umbriel {
               && other->mapped()
               && other->floating()
               && other->positioned()
-              && (placement != NewFloatingPlacement::Remaining || !other->minimized())
-              && !other->pinned()
+              && (placement == NewFloatingPlacement::Remaining ? !other->minimized() : !other->pinned())
               && !other->scheduledFullscreen()) {
             const int otherBorder = other->borderInset();
             const int otherBar = other->titleBarHeight();

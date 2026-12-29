@@ -70,6 +70,12 @@ assert_window float-second '
   .floating and (.x >= 0 and .y >= 0 and .x + .w <= 1280 and .y + .h <= 720)
     and (.x + .w <= 520 or .y + .h <= 280 or .x >= 760 or .y >= 440)
 '
+# A pinned window stays visible, so remaining mode avoids it too.
+msg window-toggle-pinned
+spawn float-third
+read -r pinned_x pinned_y < <(window_by_title float-second | jq -r '"\(.x) \(.y)"')
+assert_window float-second .pinned
+assert_window float-third "(.x + .w <= $pinned_x or .y + .h <= $pinned_y or .x >= $pinned_x + 240 or .y >= $pinned_y + 160)"
 
 workspace 2
 "$UMBRIEL_POINTER_CLIENT" 1280 720 move 200 180 > /dev/null
