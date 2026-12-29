@@ -16,6 +16,7 @@ extern "C" {
 #include <cctype>
 #include <charconv>
 #include <cstddef>
+#include <format>
 #include <ranges>
 #include <system_error>
 #include <utility>
@@ -725,6 +726,10 @@ namespace umbriel {
 
   std::span<const ActionSpec> actionSpecs() { return kActionSpecs; }
 
+  std::string ActionSpec::usage() const {
+    return param.empty() ? std::string(name) : std::format("{} {}", name, param);
+  }
+
   std::span<const ScreenshotOptionSpec> screenshotOptionSpecs() {
     using enum ScreenshotOptionSpec::Kind;
     using enum ScreenshotOptionSpec::Scope;
@@ -1051,8 +1056,8 @@ namespace umbriel {
     return true;
   }
 
-  std::optional<std::vector<std::string>> splitActionString(std::string_view text) {
-    std::vector<std::string> words;
+  bool splitActionString(std::string_view text, std::vector<std::string>& words) {
+    words.clear();
     std::string word;
     bool inWord = false;
     for (size_t index = 0; index < text.size(); ++index) {
@@ -1069,7 +1074,7 @@ namespace umbriel {
       if (character == '\'') {
         const size_t close = text.find('\'', index + 1);
         if (close == std::string_view::npos) {
-          return std::nullopt;
+          return false;
         }
         word.append(text.substr(index + 1, close - index - 1));
         index = close;
@@ -1086,11 +1091,11 @@ namespace umbriel {
           word.push_back(text[index]);
         }
         if (!closed) {
-          return std::nullopt;
+          return false;
         }
       } else if (character == '\\') {
         if (index + 1 >= text.size()) {
-          return std::nullopt;
+          return false;
         }
         word.push_back(text[++index]);
       } else {
@@ -1100,7 +1105,7 @@ namespace umbriel {
     if (inWord) {
       words.push_back(std::move(word));
     }
-    return words;
+    return true;
   }
 
   namespace {
@@ -1357,34 +1362,32 @@ namespace umbriel {
 
   } // namespace
 
-  bool parseActionWords(std::span<const std::string> words, Keybind& output) {
-    if (words.empty()) {
-      return false;
-    }
-    const ActionSpec* spec = findActionSpec(words.front());
+  ActionParseResult parseActionWords(std::span<const std::string> words, Keybind& output) {
+    const ActionSpec* spec = words.empty() ? nullptr : findActionSpec(words.front());
     if (spec == nullptr) {
-      return false;
+      return {};
     }
     auto payload = parseActionPayload(*spec, words.subspan(1));
     if (!payload) {
-      return false;
+      return {.spec = spec};
     }
     output.action = spec->action;
     output.payload = std::move(*payload);
-    return true;
+    return {.spec = spec, .success = true};
   }
 
-  bool parseAction(std::string_view value, Keybind& output) {
+  ActionParseResult parseAction(std::string_view value, Keybind& output) {
     const size_t start = value.find_first_not_of(kActionSpace);
     if (start == std::string_view::npos) {
-      return false;
+      return {};
     }
     const size_t end = value.find_first_of(kActionSpace, start);
     const std::string_view name = value.substr(start, end == std::string_view::npos ? end : end - start);
+    std::vector<std::string> words;
     // A command keeps its raw text after the separating whitespace, so its own quoting and escapes, including a
     // trailing escaped space, reach the shell unchanged.
     if (const ActionSpec* spec = findActionSpec(name); spec != nullptr && spec->argKind == ActionArgKind::Command) {
-      std::vector<std::string> words{std::string(name)};
+      words.emplace_back(name);
       if (end != std::string_view::npos) {
         std::string_view rest = value.substr(end);
         rest.remove_prefix(std::min(rest.find_first_not_of(kActionSpace), rest.size()));
@@ -1392,10 +1395,10 @@ namespace umbriel {
           words.emplace_back(rest);
         }
       }
-      return parseActionWords(words, output);
+    } else if (!splitActionString(value, words)) {
+      return {.spec = words.empty() ? nullptr : findActionSpec(words.front())};
     }
-    const auto words = splitActionString(value);
-    return words.has_value() && parseActionWords(*words, output);
+    return parseActionWords(words, output);
   }
 
   std::optional<EffectKind> effectSlotKind(KeybindAction action) {
