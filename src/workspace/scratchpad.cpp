@@ -1451,9 +1451,7 @@ namespace umbriel {
     return true;
   }
 
-  bool ScratchpadManager::restoreView(
-      View* view, Output* fallback, bool focus, Workspace* target, RestoreTransition transition
-  ) {
+  bool ScratchpadManager::restoreView(View* view, Output* fallback, bool focus, Workspace* target) {
     const auto iterator =
         std::ranges::find_if(m_entries, [view](const Entry& candidate) { return candidate.view == view; });
     if (iterator == m_entries.end()) {
@@ -1606,14 +1604,6 @@ namespace umbriel {
     if (scratchpad != nullptr && (wasSolo || !hasEntries(entry.scratchpad)) && scratchpad->visible) {
       setVisible(entry.scratchpad, false);
     }
-    // The window returns the way the pad removed it: a fade-out hides it, so an interactive restore fades it back in
-    // over the same curve. An automatic restore or a move to an inactive workspace snaps instead, since nothing of it
-    // is on screen, and a member a hidden pad left transparent must not stay that way on its workspace.
-    if (transition == RestoreTransition::Animated) {
-      finishRestoreTransition(*view);
-    } else if (transition == RestoreTransition::Snap) {
-      view->cancelFadeAnimation();
-    }
     if (scratchpadOutput != nullptr) {
       scratchpadOutput->updateVrr();
       scratchpadOutput->updateHdr();
@@ -1647,14 +1637,20 @@ namespace umbriel {
       return false;
     }
     const Scratchpad* scratchpad = findScratchpad(name);
-    return restoreView(
-        view, scratchpad != nullptr ? scratchpad->output : nullptr, true, nullptr, RestoreTransition::Animated
-    );
+    if (!restoreView(view, scratchpad != nullptr ? scratchpad->output : nullptr, true)) {
+      return false;
+    }
+    // After the focus, which activates the window's saved workspace.
+    finishRestoreTransition(*view);
+    return true;
   }
 
-  bool ScratchpadManager::restoreToWorkspace(View* view, Workspace* workspace, bool deferTransition) {
-    const RestoreTransition transition = deferTransition ? RestoreTransition::Deferred : RestoreTransition::Animated;
-    return workspace != nullptr && restoreView(view, outputFor(view), false, workspace, transition);
+  bool ScratchpadManager::restoreToWorkspace(View* view, Workspace* workspace) {
+    if (workspace == nullptr || !restoreView(view, outputFor(view), false, workspace)) {
+      return false;
+    }
+    finishRestoreTransition(*view);
+    return true;
   }
 
   void ScratchpadManager::remove(View* view) {
@@ -1768,7 +1764,7 @@ namespace umbriel {
         }
       }
       for (View* view : views) {
-        refocusNeeded = restoreView(view, fallback, false, nullptr, RestoreTransition::Snap) || refocusNeeded;
+        refocusNeeded = restoreView(view, fallback, false) || refocusNeeded;
       }
       m_scratchpads.erase(name);
     }

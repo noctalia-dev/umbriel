@@ -171,6 +171,14 @@ enter_pad follow-before
 "$UMBRIEL" msg window-move-to-workspace TWO > /dev/null
 follow_trace=$(assert_restore_fade follow)
 
+# Restoring to a saved workspace that is not active switches to it and fades the window in there.
+"$UMBRIEL" msg window-move-to-scratchpad > /dev/null
+"$UMBRIEL" msg workspace-switch ONE > /dev/null
+"$UMBRIEL" clock-advance 2000
+show_pad saved-before
+"$UMBRIEL" msg window-restore-from-scratchpad > /dev/null
+saved_trace=$(assert_restore_fade saved)
+
 # A silent move to an inactive workspace snaps to full opacity instead of holding a pending fade.
 enter_pad silent-before
 "$UMBRIEL" msg window-move-to-workspace-silent ONE > /dev/null
@@ -192,4 +200,4 @@ if (( $(awk -v blue="$at_once_disabled" 'BEGIN { print blue < 80 }') )); then
   exit 1
 fi
 
-echo "scratchpad hide/restore fade: hide $before_blue -> $during_blue -> $after_blue; restore $restore_trace; follow $follow_trace; silent $silent_blue; disabled $at_once_disabled"
+echo "scratchpad hide/restore fade: hide $before_blue -> $during_blue -> $after_blue; restore $restore_trace; follow $follow_trace; saved $saved_trace; silent $silent_blue; disabled $at_once_disabled"

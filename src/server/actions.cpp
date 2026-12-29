@@ -256,7 +256,7 @@ namespace umbriel {
     Output* sourceOutput = fromScratchpad                 ? scratchpad->outputFor(&view)
         : source != nullptr && source->group() != nullptr ? source->group()->output()
                                                           : nullptr;
-    if (fromScratchpad && !scratchpad->restoreToWorkspace(&view, &target, follow)) {
+    if (fromScratchpad && !scratchpad->restoreToWorkspace(&view, &target)) {
       return;
     }
     const bool floating = view.floating();
