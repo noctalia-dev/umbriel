@@ -395,7 +395,7 @@ namespace umbriel {
     m_lastModRightClick = ModRightClick{timeMsec, m_cursor->x, m_cursor->y, view};
   }
 
-  void Cursor::promotePendingModRightResize(double nextX, double nextY) {
+  void Cursor::promotePendingResize(double nextX, double nextY) {
     const auto* pending = std::get_if<PendingResizeGrab>(&m_grab);
     if (pending == nullptr) {
       return;

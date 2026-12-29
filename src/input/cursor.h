@@ -114,9 +114,9 @@ namespace umbriel {
       double lastX = 0;
       double lastY = 0;
     };
-    // A Mod+right-click awaiting enough pointer motion to become a resize. The
-    // real grab would drop the maximize bookkeeping the double-click toggle
-    // restores from (scrolling clears the saved width fraction at grab start);
+    // A Mod+right-click, or a press on a maximized tile's edge, awaiting enough
+    // pointer motion to become a resize. The real grab would drop the maximize
+    // bookkeeping (scrolling clears the saved width fraction at grab start);
     // as a grab state the press still sits behind the release, swallow,
     // isPassthrough() and reset paths. The edges are the press point's, since
     // the thirds zones make them position-sensitive.
@@ -130,6 +130,7 @@ namespace umbriel {
       // (a floating press keeps nullptr: its edges are plain flags).
       Workspace* workspace = nullptr;
       Layout* layout = nullptr;
+      // Passed to beginResize.
       bool edgeDrag = false;
     };
     using GrabState =
@@ -428,12 +429,12 @@ namespace umbriel {
     bool isModRightDoubleClick(uint32_t timeMsec, const View* view) const;
     // Record a Mod+right-click as the pair's first press.
     void recordModRightClick(uint32_t timeMsec, View* view);
-    // Promote a deferred Mod+right resize to a real grab once the pointer is
+    // Promote a deferred resize press to a real grab once the pointer is
     // about to leave the click's slop. Runs before the cursor moves so the grab
     // starts at the press-side position: beginResize derives its resize edges
     // and grab offsets from the pointer, and a jump-then-grab would propose the
     // wrong edges.
-    void promotePendingModRightResize(double nextX, double nextY);
+    void promotePendingResize(double nextX, double nextY);
     // The resize edges a press point proposes (0 = none): thirds zones over the
     // presented box intersected with the usable area, minus the edges the
     // layout cannot resize. Shared with beginResize so a deferred grab and a

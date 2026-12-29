@@ -372,10 +372,10 @@ namespace umbriel {
     }
     if (const auto* pending = std::get_if<PendingResizeGrab>(&m_grab)) {
       revealClickedTile(pending->view);
-      // A deferred Mod+right resize that never left the click's slop ends as
-      // a plain click. Its press reached no client, so swallow the release
-      // too rather than deliver an unmatched one; the click pair stays
-      // recorded for the double-click.
+      // A deferred resize that never left the click's slop ends as a plain
+      // click. Its press reached no client, so swallow the release too rather
+      // than deliver an unmatched one; a Mod+right-click pair stays recorded
+      // for the double-click.
       resetMode();
       return;
     }
