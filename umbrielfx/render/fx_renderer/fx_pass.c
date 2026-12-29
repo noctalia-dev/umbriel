@@ -925,6 +925,36 @@ static void set_tex_matrix(GLint loc, enum wl_output_transform trans, const stru
   glUniformMatrix3fv(loc, 1, GL_FALSE, tex_matrix);
 }
 
+static void
+bind_region_mask(const struct fx_render_texture_options* options, GLint enabled, GLint sampler, GLint matrix) {
+  glUniform1i(enabled, options->region_mask != NULL);
+  glUniform1i(sampler, 3);
+  if (options->region_mask == NULL) {
+    return;
+  }
+  struct fx_texture* texture = fx_get_texture(options->region_mask);
+  glActiveTexture(GL_TEXTURE3);
+  glBindTexture(texture->target, texture->tex);
+  glTexParameteri(texture->target, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+  glTexParameteri(texture->target, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+  const struct wlr_fbox* box = &options->region_mask_box;
+  float transform[9];
+  make_tex_matrix(transform, options->region_mask_transform, &(struct wlr_fbox){.width = 1, .height = 1});
+  wlr_matrix_scale(transform, 1.0 / box->width, 1.0 / box->height);
+  wlr_matrix_translate(transform, -box->x, -box->y);
+  glUniformMatrix3fv(matrix, 1, GL_FALSE, transform);
+  glActiveTexture(GL_TEXTURE0);
+}
+
+static void unbind_region_mask(const struct fx_render_texture_options* options) {
+  if (options->region_mask == NULL) {
+    return;
+  }
+  glActiveTexture(GL_TEXTURE3);
+  glBindTexture(GL_TEXTURE_2D, 0);
+  glActiveTexture(GL_TEXTURE0);
+}
+
 static bool push_capture(struct fx_gles_render_pass* pass, const struct wlr_box* box, bool group) {
   if (pass->fx_offscreen_buffers == NULL
       || pass->animation_depth == FX_ANIMATION_DEPTH
@@ -2672,7 +2702,7 @@ static void draw_texture(
   );
   push_fx_debug(renderer);
 
-  bool has_alpha = texture->has_alpha || alpha < 1.0 || use_effects;
+  bool has_alpha = texture->has_alpha || alpha < 1.0 || use_effects || fx_options->region_mask != NULL;
   TRACY_ZONE_TEXT_f("Has Alpha: %d", has_alpha);
   setup_blending(!has_alpha ? WLR_RENDER_BLEND_MODE_NONE : options->blend_mode);
 
@@ -2762,6 +2792,7 @@ static void draw_texture(
   glUniform1i(shader->target_tf, color_passthrough ? 0 : target_tf);
   glUniform1i(shader->map_hdr_to_sdr, fx_options->map_hdr_to_sdr);
 
+  bind_region_mask(fx_options, shader->has_region_mask, shader->region_mask, shader->region_mask_matrix);
   glUniform1f(shader->discard_transparent, fx_options->discard_transparent);
   if (use_clamp) {
     glUniform4f(shader->sample_bounds, sample_bounds[0], sample_bounds[1], sample_bounds[2], sample_bounds[3]);
@@ -2805,6 +2836,7 @@ static void draw_texture(
   render(&dst_box, clip_region, shader->pos_attrib);
 
   glBindTexture(texture->target, 0);
+  unbind_region_mask(fx_options);
   if (source_lut != NULL) {
     glActiveTexture(GL_TEXTURE2);
     glBindTexture(GL_TEXTURE_2D, 0);
@@ -3993,6 +4025,7 @@ static void render_blur_composite(
     glUniform1i(shader->blur.linear, linear_sdr_tf(pass));
   }
 
+  bind_region_mask(tex_options, shader->has_region_mask, shader->region_mask, shader->region_mask_matrix);
   glUniform1f(shader->alpha, wlr_render_texture_options_get_alpha(options));
   // The full-resolution level would share the half-resolution level's format.
   glUniform1i(shader->clamp_level, level->drm_format != DRM_FORMAT_ABGR16161616F);
@@ -4025,6 +4058,7 @@ static void render_blur_composite(
   } else {
     render(&dst_box, &clip_region, blur->pos_attrib);
   }
+  unbind_region_mask(tex_options);
   pixman_region32_fini(&clip_region);
 
   glBindTexture(texture->target, 0);
@@ -4239,7 +4273,14 @@ void fx_render_pass_add_blur(struct fx_gles_render_pass* pass, struct fx_render_
   pixman_region32_t plain_draw;
   pixman_region32_init(&mask_draw);
   pixman_region32_init(&plain_draw);
-  if (fx_options->ignore_alpha > 0.0F && has_mask) {
+  struct wlr_texture* region_mask = tex_options->region_mask;
+  const struct wlr_box* title = &fx_options->unmasked_box;
+  const bool shared_title = region_mask != NULL && !wlr_box_empty(title);
+  if (shared_title) {
+    // The title shares the same backdrop and UVs, but the client's mask only applies below it.
+    pixman_region32_intersect_rect(&plain_draw, &composite_clip, title->x, title->y, title->width, title->height);
+    pixman_region32_subtract(&mask_draw, &composite_clip, &plain_draw);
+  } else if (fx_options->ignore_alpha > 0.0F && has_mask) {
     pixman_region32_t clear;
     if (fx_options->mask_pass_region != NULL) {
       pixman_region32_subtract(&mask_draw, &composite_clip, fx_options->mask_pass_region);
@@ -4294,16 +4335,22 @@ void fx_render_pass_add_blur(struct fx_gles_render_pass* pass, struct fx_render_
   }
 
   const bool sampled_optimized = use_optimized && !has_strength;
-  // A masked composite draws its masked pixels under the stencil test first,
-  // then the pixels known to pass the mask without it.
+  const bool split = masked || shared_title;
+  // Draw masked pixels first, then pixels that bypass the stencil or the client region.
   for (int part = 0; part < 2; part++) {
     if (part == 1) {
-      if (!masked || !pixman_region32_not_empty(&plain_draw)) {
+      if (!split || pixman_region32_empty(&plain_draw)) {
         break;
       }
-      glDisable(GL_STENCIL_TEST);
+      if (masked) {
+        glDisable(GL_STENCIL_TEST);
+      }
+      tex_options->region_mask = NULL;
     }
-    tex_options->base.clip = !masked ? &composite_clip : part == 0 ? &mask_draw : &plain_draw;
+    tex_options->base.clip = !split ? &composite_clip : part == 0 ? &mask_draw : &plain_draw;
+    if (pixman_region32_empty(tex_options->base.clip)) {
+      continue;
+    }
     if (fuse) {
       render_blur_composite(
           pass, fx_options, buffer, blur_texture, &final_upsample,
@@ -4342,6 +4389,7 @@ void fx_render_pass_add_blur(struct fx_gles_render_pass* pass, struct fx_render_
     }
   }
 
+  tex_options->region_mask = region_mask;
   tex_options->base.clip = original_clip;
   pixman_region32_fini(&mask_draw);
   pixman_region32_fini(&plain_draw);
