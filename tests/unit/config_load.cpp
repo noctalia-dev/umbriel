@@ -907,7 +907,7 @@ UMBRIEL_TEST(underfullAlignmentOverridesCenteringWithinEachScope) {
 
   file.write(R"(
 [layout.scrolling]
-underfull_strip_align = "end"
+underfull_strip_align = "right"
 center_underfull_strip = true
 
 [[workspace]]
@@ -920,7 +920,7 @@ layout.scrolling.center_underfull_strip = false
 layout.scrolling.underfull_strip_align = "center"
 )");
   CHECK(store.reload().success);
-  CHECK(alignment() == UnderfullStripAlign::End);
+  CHECK(alignment() == UnderfullStripAlign::Right);
   CHECK(!containsDiagnostic(store, "underfull"));
   CHECK(
       umbriel::resolveWorkspaceLayout(store.config(), {}, "dev", 0).scrolling.underfullStrip
@@ -931,7 +931,7 @@ layout.scrolling.underfull_strip_align = "center"
       == UnderfullStripAlign::Center
   );
 
-  file.write("[layout.scrolling]\ncenter_underfull_strip = false\nunderfull_strip_align = \"left\"\n");
+  file.write("[layout.scrolling]\ncenter_underfull_strip = false\nunderfull_strip_align = \"start\"\n");
   CHECK(store.reload().success);
   CHECK(containsDiagnostic(store, "underfull_strip_align"));
   CHECK(alignment() == UnderfullStripAlign::Start);

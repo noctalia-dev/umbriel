@@ -19,7 +19,7 @@ geometry() {
 }
 
 read -r start width < <(geometry)
-echo 'underfull_strip_align = "end"' >> "$UMBRIEL_CONFIG"
+echo 'underfull_strip_align = "right"' >> "$UMBRIEL_CONFIG"
 "$UMBRIEL" msg config-reload > /dev/null
 read -r end extent < <(geometry)
 echo "start=$start end=$end width=$width"
@@ -47,7 +47,7 @@ done
 "$UMBRIEL" msg column-center > /dev/null
 "$UMBRIEL" settle > /dev/null
 before=$(window_by_title last | jq -r '.x')
-echo 'underfull_strip_align = "end"' >> "$UMBRIEL_CONFIG"
+echo 'underfull_strip_align = "right"' >> "$UMBRIEL_CONFIG"
 "$UMBRIEL" msg config-reload > /dev/null
 "$UMBRIEL" settle > /dev/null
 after=$(window_by_title last | jq -r '.x')

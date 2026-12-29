@@ -30,9 +30,11 @@ namespace umbriel {
 
   const registry::Choices<UnderfullStripAlign>& underfullStripAligns() {
     static const registry::Choices<UnderfullStripAlign> choices{
-        {.name = "start", .value = UnderfullStripAlign::Start},
+        {.name = "left", .value = UnderfullStripAlign::Left},
+        {.name = "right", .value = UnderfullStripAlign::Right},
+        {.name = "top", .value = UnderfullStripAlign::Top},
+        {.name = "bottom", .value = UnderfullStripAlign::Bottom},
         {.name = "center", .value = UnderfullStripAlign::Center},
-        {.name = "end", .value = UnderfullStripAlign::End},
     };
     return choices;
   }

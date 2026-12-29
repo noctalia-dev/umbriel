@@ -20,24 +20,24 @@ scroll_step = 60
 | Key                         | Default   | Description                                                                                                                                                   |
 | --------------------------- | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `default_extent_fraction`   | unset     | Initial column extent from 0.1 to 4.0 (above 1.0 spans several viewports; see [Wide columns](window-states.md#wide-columns)). The packaged config uses `0.5`. |
-| `center_underfull_strip`    | `true`    | Center a strip narrower than the viewport. Set to `false` to align it to the start.                                                                           |
-| `underfull_strip_align`     | unset     | Place a narrower strip at `"start"`, `"center"`, or `"end"`.                                                                                                  |
+| `center_underfull_strip`    | `true`    | Center a strip narrower than the viewport. Set to `false` to align it to the leading edge.                                                                    |
+| `underfull_strip_align`     | unset     | Place a narrower strip at `"left"`, `"right"`, `"top"`, `"bottom"`, or `"center"`.                                                                            |
 | `center_focused`            | `"never"` | Use `"never"`, `"always"`, or `"on_overflow"` to control focus centering.                                                                                     |
 | `center_on_overview_select` | `false`   | Center the column picked in the overview on close, like `column-center`, whatever `center_focused` says.                                                      |
 | `scroll_step`               | `60`      | Logical pixels the strip moves per `layout-scroll-*` action, 1 to 1000. Global only. Scrolling inside applications is unaffected.                             |
 
 `underfull_strip_align` takes precedence over `center_underfull_strip` in the same table. An output can override the global alignment with `underfull_strip_align`. A workspace can override either default with either key. With neither set, the strip rests in the center.
 
-`"start"` and `"end"` mean left and right on a horizontal strip, top and bottom on a vertical strip. With `"end"`, the last column stays against the far edge as the strip grows. Once the strip fills the viewport, normal scrolling takes over.
+Use `"left"` or `"right"` on a horizontal strip and `"top"` or `"bottom"` on a vertical strip. A side that is not on the strip's axis (for example `"right"` on a vertical strip) leaves the strip centered. With `"right"` or `"bottom"`, the last column stays against the far edge as the strip grows. Once the strip fills the viewport, normal scrolling takes over.
 
-To keep windows near the shared edge of two monitors, set the left monitor to `"end"` and the right monitor to `"start"`. With the default `center_focused = "never"`, reloading moves existing underfull strips to the selected edge. With `center_focused = "always"`, centering the focused column takes precedence.
+To keep windows near the shared edge of two monitors, set the left monitor to `"right"` and the right monitor to `"left"`. With the default `center_focused = "never"`, reloading moves existing underfull strips to the selected edge. With `center_focused = "always"`, centering the focused column takes precedence.
 
 ```toml
 [output.DP-1.layout.scrolling]
-underfull_strip_align = "end"
+underfull_strip_align = "right"
 
 [output.DP-2.layout.scrolling]
-underfull_strip_align = "start"
+underfull_strip_align = "left"
 ```
 
 ## Horizontal and vertical scrolling

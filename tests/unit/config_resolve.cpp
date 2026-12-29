@@ -222,10 +222,10 @@ UMBRIEL_TEST(outputScrollingDefaultPrecedesWorkspaceRulesAndFollowsGlobalLayout)
 UMBRIEL_TEST(outputStripAlignmentInheritsAndAllowsWorkspaceOverrides) {
   using umbriel::UnderfullStripAlign;
   Config config;
-  config.layout.scrolling.underfullStripAlign = UnderfullStripAlign::Start;
+  config.layout.scrolling.underfullStripAlign = UnderfullStripAlign::Left;
   OutputRule output;
   output.name = "DP-1";
-  output.layout.scrolling.underfullStripAlign = UnderfullStripAlign::End;
+  output.layout.scrolling.underfullStripAlign = UnderfullStripAlign::Right;
   config.outputs.push_back(std::move(output));
   WorkspaceConfig rule;
   rule.name = "dev";
@@ -235,8 +235,8 @@ UMBRIEL_TEST(outputStripAlignmentInheritsAndAllowsWorkspaceOverrides) {
   const auto alignment = [&](const char* connector, const char* name) {
     return umbriel::resolveWorkspaceLayout(config, identity(connector), name, 0).scrolling.underfullStrip;
   };
-  CHECK(alignment("DP-2", "chat") == UnderfullStripAlign::Start);
-  CHECK(alignment("DP-1", "chat") == UnderfullStripAlign::End);
+  CHECK(alignment("DP-2", "chat") == UnderfullStripAlign::Left);
+  CHECK(alignment("DP-1", "chat") == UnderfullStripAlign::Right);
   CHECK(alignment("DP-1", "dev") == UnderfullStripAlign::Center);
   config.workspaceRules.front().layout.scrolling.centerUnderfullStrip = false;
   CHECK(alignment("DP-1", "dev") == UnderfullStripAlign::Start);
