@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# A window rule's block_move keeps a pointer drag in the workspace overview from moving the window: the card's drag
-# never starts, and the same drag moves the floating window again once block_move is turned off with a config
-# reload.
+# A window rule's block_move keeps a pointer drag in the workspace overview or the spread from moving the window: the
+# card's drag never starts, and the same drags move the window again once block_move is turned off with a config reload.
 set -euo pipefail
 source "$(dirname "$UMBRIEL_HARNESS_LIB")/title_bar.sh"
 
@@ -10,6 +9,8 @@ readonly SUBJECT="block-move-overview"
 
 title_bar_config
 cat >> "$UMBRIEL_CONFIG" <<'CONFIG'
+[output.HEADLESS-1]
+workspaces = 3
 [overview]
 zoom = 0.5
 [[window_rule]]
@@ -41,11 +42,27 @@ drag_card() {
   "$UMBRIEL" settle > /dev/null
 }
 
+# Drops the spread's only card on the second tile of the workspace strip (geometry as in overview/spread_workspace_strip).
+drag_spread_card() {
+  "$UMBRIEL" msg overview-open spread > /dev/null
+  "$UMBRIEL" settle > /dev/null
+  "$UMBRIEL_POINTER_CLIENT" 1280 720 move 736 360 press "$BTN_LEFT" move 716 360 move 96 349 release "$BTN_LEFT"
+  "$UMBRIEL" msg overview-close > /dev/null
+  "$UMBRIEL" settle > /dev/null
+}
+
 before=$(title_bar_window "$SUBJECT" | jq -r '"\(.x) \(.y) \(.w) \(.h) \(.column)"')
 drag_card
 after=$(title_bar_window "$SUBJECT" | jq -r '"\(.x) \(.y) \(.w) \(.h) \(.column)"')
 if [[ $after != "$before" ]]; then
   echo "an overview card drag moved a block_move window: $before to $after"
+  exit 1
+fi
+
+workspace=$(title_bar_window "$SUBJECT" | jq -r .workspace)
+drag_spread_card
+if [[ $(title_bar_window "$SUBJECT" | jq -r .workspace) != "$workspace" ]]; then
+  echo "a spread card drag moved a block_move window to another workspace: $(title_bar_window "$SUBJECT")"
   exit 1
 fi
 
@@ -60,4 +77,10 @@ if [[ $after == "$before" ]]; then
   exit 1
 fi
 
-echo "block_move windows keep their place in an overview card drag and move again once the rule is off"
+drag_spread_card
+if [[ $(title_bar_window "$SUBJECT" | jq -r .workspace) == "$workspace" ]]; then
+  echo "a spread card drag did not move the window after block_move = false: $(title_bar_window "$SUBJECT")"
+  exit 1
+fi
+
+echo "block_move windows keep their place in overview and spread card drags and move again once the rule is off"
