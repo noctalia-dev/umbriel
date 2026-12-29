@@ -41,6 +41,9 @@ namespace umbriel {
   struct SceneHit;
   struct SsdFrameHit;
 
+  // Logical pixels of pointer travel that turn a press into a window drag, on the desktop and on overview cards.
+  inline constexpr double kDragThreshold = 20.0;
+
   class Cursor {
     struct PassthroughGrab {};
     // What the drop does with the dragged window. A press of the free mouse

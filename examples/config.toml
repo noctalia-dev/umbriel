@@ -431,6 +431,9 @@ extent_presets = [0.333, 0.5, 0.667]
 # or borders. The window-toggle-maximize action is unaffected.
 # client_maximize = "column"
 
+# Where floating windows open in any layout: center, cursor, random, or remaining.
+# new_floating_placement = "center"
+
 [layout.stacking]
 # drop_zones = false # Disable edge and corner drop zones when dragging in the stacking layout.
 # What each drop zone does with a window dropped on it: "region" puts it in the zone's
@@ -611,6 +614,23 @@ default_pinned = true
 # match.output = "AU Optronics"
 # default_scrolling_extent = 1
 
+# Give lone windows a slide and floating windows a quick fade. A rule changes only the matched window's own events;
+# crowded tiles and workspace reflow keep the global [animation] timing.
+# [[window_rule]]
+# match.is_alone = true
+# animation.windows_in.style = "slide"
+#
+# [[window_rule]]
+# match.is_floating = true
+# animation.windows_in.style = "fade"
+# animation.windows_in.curve = "easeout" # duration_ms has no effect on the default spring curve
+# animation.windows_in.duration_ms = 150
+
+# Run a custom open shader on one application. Clear a global effect with animation.windows_in.effect = "".
+# [[window_rule]]
+# match.app_id = "^mpv$"
+# animation.windows_in.effect = "wipe"
+
 # Named scratchpads can launch an application when toggled while empty.
 # [[scratchpad]]
 # name = "music"
@@ -732,12 +752,12 @@ action = "overview-open"
 # curve = "spring:1,900"
 # duration_ms = 250 # For non-spring curves; a spring sets its own length.
 
-# A minimizing floating window fades out while it shrinks into its dock or
-# taskbar icon when the shell reports one, otherwise toward the bottom center
-# of its output; a restore plays the same timeline back.
+# Floating windows taper into the target supplied by the shell and unfold on restore.
+# Without a target they shrink toward the bottom center of the usable area.
 # [animation.windows_minimize]
 # enabled = true
-# curve = "spring:1,1200"
+# curve = "easeinoutsine"
+# duration_ms = 300
 # scale = 0.5 # 1.0 fades without shrinking.
 
 # Optional live workspace reveal (see docs/user/animation.md).

@@ -261,7 +261,7 @@ namespace umbriel {
     wlr_scene_node_copy_animations_for_snapshot(&snap->node, &tree->node);
     (void)m_server->animateCloseSnapshot(
         out, snap, snap, {}, {},
-        Server::CloseSnapshotOverrides{
+        CloseSnapshotOverrides{
             .durationMs = layers.durationMs,
             .curve = layers.curve,
             .style = WindowAnimationStyle::Fade,

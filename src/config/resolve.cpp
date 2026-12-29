@@ -145,6 +145,9 @@ namespace umbriel {
       if (overrides.clientMaximize) {
         resolved.clientMaximize = *overrides.clientMaximize;
       }
+      if (overrides.newFloatingPlacement) {
+        resolved.newFloatingPlacement = *overrides.newFloatingPlacement;
+      }
       if (overrides.tabs.defaultDisplay) {
         resolved.tabs.defaultDisplay = *overrides.tabs.defaultDisplay;
       }
@@ -585,6 +588,99 @@ namespace umbriel {
       if (rule.windowEffect) {
         resolved.windowEffect = rule.windowEffect;
       }
+      if (rule.animationWindowsInEnabled) {
+        resolved.animationWindowsInEnabled = rule.animationWindowsInEnabled;
+      }
+      if (rule.animationWindowsInDurationMs) {
+        resolved.animationWindowsInDurationMs = rule.animationWindowsInDurationMs;
+      }
+      if (rule.animationWindowsInCurve) {
+        resolved.animationWindowsInCurve = rule.animationWindowsInCurve;
+      }
+      if (rule.animationWindowsInStyle) {
+        resolved.animationWindowsInStyle = rule.animationWindowsInStyle;
+      }
+      if (rule.animationWindowsInScale) {
+        resolved.animationWindowsInScale = rule.animationWindowsInScale;
+      }
+      if (rule.animationWindowsOutEnabled) {
+        resolved.animationWindowsOutEnabled = rule.animationWindowsOutEnabled;
+      }
+      if (rule.animationWindowsOutDurationMs) {
+        resolved.animationWindowsOutDurationMs = rule.animationWindowsOutDurationMs;
+      }
+      if (rule.animationWindowsOutCurve) {
+        resolved.animationWindowsOutCurve = rule.animationWindowsOutCurve;
+      }
+      if (rule.animationWindowsOutStyle) {
+        resolved.animationWindowsOutStyle = rule.animationWindowsOutStyle;
+      }
+      if (rule.animationWindowsOutScale) {
+        resolved.animationWindowsOutScale = rule.animationWindowsOutScale;
+      }
+      if (rule.animationWindowsMoveEnabled) {
+        resolved.animationWindowsMoveEnabled = rule.animationWindowsMoveEnabled;
+      }
+      if (rule.animationWindowsMoveDurationMs) {
+        resolved.animationWindowsMoveDurationMs = rule.animationWindowsMoveDurationMs;
+      }
+      if (rule.animationWindowsMoveCurve) {
+        resolved.animationWindowsMoveCurve = rule.animationWindowsMoveCurve;
+      }
+      if (rule.animationWindowsResizeEnabled) {
+        resolved.animationWindowsResizeEnabled = rule.animationWindowsResizeEnabled;
+      }
+      if (rule.animationWindowsResizeDurationMs) {
+        resolved.animationWindowsResizeDurationMs = rule.animationWindowsResizeDurationMs;
+      }
+      if (rule.animationWindowsResizeCurve) {
+        resolved.animationWindowsResizeCurve = rule.animationWindowsResizeCurve;
+      }
+      if (rule.animationWindowsOpacityEnabled) {
+        resolved.animationWindowsOpacityEnabled = rule.animationWindowsOpacityEnabled;
+      }
+      if (rule.animationWindowsOpacityDurationMs) {
+        resolved.animationWindowsOpacityDurationMs = rule.animationWindowsOpacityDurationMs;
+      }
+      if (rule.animationWindowsOpacityCurve) {
+        resolved.animationWindowsOpacityCurve = rule.animationWindowsOpacityCurve;
+      }
+      if (rule.animationBorderEnabled) {
+        resolved.animationBorderEnabled = rule.animationBorderEnabled;
+      }
+      if (rule.animationBorderDurationMs) {
+        resolved.animationBorderDurationMs = rule.animationBorderDurationMs;
+      }
+      if (rule.animationBorderCurve) {
+        resolved.animationBorderCurve = rule.animationBorderCurve;
+      }
+      if (rule.animationDimUnfocusedEnabled) {
+        resolved.animationDimUnfocusedEnabled = rule.animationDimUnfocusedEnabled;
+      }
+      if (rule.animationDimUnfocusedDurationMs) {
+        resolved.animationDimUnfocusedDurationMs = rule.animationDimUnfocusedDurationMs;
+      }
+      if (rule.animationDimUnfocusedCurve) {
+        resolved.animationDimUnfocusedCurve = rule.animationDimUnfocusedCurve;
+      }
+      if (rule.animationDimUnfocusedDim) {
+        resolved.animationDimUnfocusedDim = rule.animationDimUnfocusedDim;
+      }
+      if (rule.animationWindowsInEffect) {
+        resolved.animationWindowsInEffect = rule.animationWindowsInEffect;
+      }
+      if (rule.animationWindowsOutEffect) {
+        resolved.animationWindowsOutEffect = rule.animationWindowsOutEffect;
+      }
+      if (rule.animationWindowsMoveEffect) {
+        resolved.animationWindowsMoveEffect = rule.animationWindowsMoveEffect;
+      }
+      if (rule.animationBorderEffect) {
+        resolved.animationBorderEffect = rule.animationBorderEffect;
+      }
+      if (rule.animationDimUnfocusedEffect) {
+        resolved.animationDimUnfocusedEffect = rule.animationDimUnfocusedEffect;
+      }
     }
     return resolved;
   }
@@ -745,6 +841,7 @@ namespace umbriel {
     resolved.extentPresets = config.layout.extentPresets;
     resolved.newExitsFullscreen = config.layout.newExitsFullscreen;
     resolved.clientMaximize = config.layout.clientMaximize;
+    resolved.newFloatingPlacement = config.layout.newFloatingPlacement;
     resolved.scrolling.defaultExtentFraction = config.layout.scrolling.defaultExtentFraction;
     resolved.scrolling.centerUnderfullStrip = config.layout.scrolling.centerUnderfullStrip;
     resolved.scrolling.centerFocused = config.layout.scrolling.centerFocused;

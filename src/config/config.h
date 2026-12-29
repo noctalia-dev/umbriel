@@ -66,6 +66,14 @@ namespace umbriel {
     Edges,
   };
 
+  // Initial placement for a newly mapped floating window (new_floating_placement).
+  enum class NewFloatingPlacement : uint8_t {
+    Center,
+    Cursor,
+    Random,
+    Remaining,
+  };
+
   // What a drop zone does with the window it catches (layout.stacking.drop_zone_actions).
   enum class DropZoneAction : uint8_t {
     // The window takes the zone's region: a half on an edge, a quarter in a corner.
@@ -149,6 +157,7 @@ namespace umbriel {
     std::optional<std::vector<double>> extentPresets;
     std::optional<FullscreenExitScope> newExitsFullscreen;
     std::optional<ClientMaximize> clientMaximize;
+    std::optional<NewFloatingPlacement> newFloatingPlacement;
     struct Scrolling {
       std::optional<double> defaultExtentFraction;
       std::optional<bool> centerUnderfullStrip;
@@ -254,6 +263,7 @@ namespace umbriel {
     std::vector<double> extentPresets{1.0 / 3, 0.5, 2.0 / 3};
     FullscreenExitScope newExitsFullscreen = FullscreenExitScope::None;
     ClientMaximize clientMaximize = ClientMaximize::Column;
+    NewFloatingPlacement newFloatingPlacement = NewFloatingPlacement::Center;
     struct Scrolling {
       std::optional<double> defaultExtentFraction;
       bool centerUnderfullStrip = true;
@@ -682,6 +692,40 @@ namespace umbriel {
     std::optional<bool> borderUnfocused;
     std::optional<std::string> windowEffect;
     std::optional<std::string> backdropEffect;
+    // Override [animation] events for windows this rule matches; an unset knob keeps the event's global value. These
+    // resolve for this window's own transitions, never for reflow or other multi-window timelines.
+    std::optional<bool> animationWindowsInEnabled;
+    std::optional<int> animationWindowsInDurationMs;
+    std::optional<AnimationCurve> animationWindowsInCurve;
+    std::optional<WindowAnimationStyle> animationWindowsInStyle;
+    std::optional<double> animationWindowsInScale;
+    std::optional<bool> animationWindowsOutEnabled;
+    std::optional<int> animationWindowsOutDurationMs;
+    std::optional<AnimationCurve> animationWindowsOutCurve;
+    std::optional<WindowAnimationStyle> animationWindowsOutStyle;
+    std::optional<double> animationWindowsOutScale;
+    std::optional<bool> animationWindowsMoveEnabled;
+    std::optional<int> animationWindowsMoveDurationMs;
+    std::optional<AnimationCurve> animationWindowsMoveCurve;
+    std::optional<bool> animationWindowsResizeEnabled;
+    std::optional<int> animationWindowsResizeDurationMs;
+    std::optional<AnimationCurve> animationWindowsResizeCurve;
+    std::optional<bool> animationWindowsOpacityEnabled;
+    std::optional<int> animationWindowsOpacityDurationMs;
+    std::optional<AnimationCurve> animationWindowsOpacityCurve;
+    std::optional<bool> animationBorderEnabled;
+    std::optional<int> animationBorderDurationMs;
+    std::optional<AnimationCurve> animationBorderCurve;
+    std::optional<bool> animationDimUnfocusedEnabled;
+    std::optional<int> animationDimUnfocusedDurationMs;
+    std::optional<AnimationCurve> animationDimUnfocusedCurve;
+    std::optional<double> animationDimUnfocusedDim;
+    // Override the [animation] event's custom shader; "" clears the global selection.
+    std::optional<std::string> animationWindowsInEffect;
+    std::optional<std::string> animationWindowsOutEffect;
+    std::optional<std::string> animationWindowsMoveEffect;
+    std::optional<std::string> animationBorderEffect;
+    std::optional<std::string> animationDimUnfocusedEffect;
 
     // See RegexPatterns: the regexes are derived from the patterns, so equality compares the patterns alone.
     bool operator==(const WindowRule& other) const {
@@ -781,7 +825,38 @@ namespace umbriel {
           && borderEffect == other.borderEffect
           && borderUnfocused == other.borderUnfocused
           && windowEffect == other.windowEffect
-          && backdropEffect == other.backdropEffect;
+          && backdropEffect == other.backdropEffect
+          && animationWindowsInEnabled == other.animationWindowsInEnabled
+          && animationWindowsInDurationMs == other.animationWindowsInDurationMs
+          && animationWindowsInCurve == other.animationWindowsInCurve
+          && animationWindowsInStyle == other.animationWindowsInStyle
+          && animationWindowsInScale == other.animationWindowsInScale
+          && animationWindowsOutEnabled == other.animationWindowsOutEnabled
+          && animationWindowsOutDurationMs == other.animationWindowsOutDurationMs
+          && animationWindowsOutCurve == other.animationWindowsOutCurve
+          && animationWindowsOutStyle == other.animationWindowsOutStyle
+          && animationWindowsOutScale == other.animationWindowsOutScale
+          && animationWindowsMoveEnabled == other.animationWindowsMoveEnabled
+          && animationWindowsMoveDurationMs == other.animationWindowsMoveDurationMs
+          && animationWindowsMoveCurve == other.animationWindowsMoveCurve
+          && animationWindowsResizeEnabled == other.animationWindowsResizeEnabled
+          && animationWindowsResizeDurationMs == other.animationWindowsResizeDurationMs
+          && animationWindowsResizeCurve == other.animationWindowsResizeCurve
+          && animationWindowsOpacityEnabled == other.animationWindowsOpacityEnabled
+          && animationWindowsOpacityDurationMs == other.animationWindowsOpacityDurationMs
+          && animationWindowsOpacityCurve == other.animationWindowsOpacityCurve
+          && animationBorderEnabled == other.animationBorderEnabled
+          && animationBorderDurationMs == other.animationBorderDurationMs
+          && animationBorderCurve == other.animationBorderCurve
+          && animationDimUnfocusedEnabled == other.animationDimUnfocusedEnabled
+          && animationDimUnfocusedDurationMs == other.animationDimUnfocusedDurationMs
+          && animationDimUnfocusedCurve == other.animationDimUnfocusedCurve
+          && animationDimUnfocusedDim == other.animationDimUnfocusedDim
+          && animationWindowsInEffect == other.animationWindowsInEffect
+          && animationWindowsOutEffect == other.animationWindowsOutEffect
+          && animationWindowsMoveEffect == other.animationWindowsMoveEffect
+          && animationBorderEffect == other.animationBorderEffect
+          && animationDimUnfocusedEffect == other.animationDimUnfocusedEffect;
     }
   };
 
@@ -863,6 +938,37 @@ namespace umbriel {
     std::optional<bool> borderUnfocused;
     std::optional<std::string> windowEffect;
     std::optional<std::string> backdropEffect;
+    std::optional<bool> animationWindowsInEnabled;
+    std::optional<int> animationWindowsInDurationMs;
+    std::optional<AnimationCurve> animationWindowsInCurve;
+    std::optional<WindowAnimationStyle> animationWindowsInStyle;
+    std::optional<double> animationWindowsInScale;
+    std::optional<bool> animationWindowsOutEnabled;
+    std::optional<int> animationWindowsOutDurationMs;
+    std::optional<AnimationCurve> animationWindowsOutCurve;
+    std::optional<WindowAnimationStyle> animationWindowsOutStyle;
+    std::optional<double> animationWindowsOutScale;
+    std::optional<bool> animationWindowsMoveEnabled;
+    std::optional<int> animationWindowsMoveDurationMs;
+    std::optional<AnimationCurve> animationWindowsMoveCurve;
+    std::optional<bool> animationWindowsResizeEnabled;
+    std::optional<int> animationWindowsResizeDurationMs;
+    std::optional<AnimationCurve> animationWindowsResizeCurve;
+    std::optional<bool> animationWindowsOpacityEnabled;
+    std::optional<int> animationWindowsOpacityDurationMs;
+    std::optional<AnimationCurve> animationWindowsOpacityCurve;
+    std::optional<bool> animationBorderEnabled;
+    std::optional<int> animationBorderDurationMs;
+    std::optional<AnimationCurve> animationBorderCurve;
+    std::optional<bool> animationDimUnfocusedEnabled;
+    std::optional<int> animationDimUnfocusedDurationMs;
+    std::optional<AnimationCurve> animationDimUnfocusedCurve;
+    std::optional<double> animationDimUnfocusedDim;
+    std::optional<std::string> animationWindowsInEffect;
+    std::optional<std::string> animationWindowsOutEffect;
+    std::optional<std::string> animationWindowsMoveEffect;
+    std::optional<std::string> animationBorderEffect;
+    std::optional<std::string> animationDimUnfocusedEffect;
     bool operator==(const ResolvedWindowRule&) const = default;
   };
 
@@ -1112,10 +1218,6 @@ namespace umbriel {
       AnimationCurve curve{.easing = Easing::EaseOutCubic};
       std::map<std::string, BezierCurve> beziers;
       std::map<std::string, SpringConfig> springs;
-      // While the tiles that fill a closed tile's space wait for their clients, an instant close keeps the closed
-      // tile's last frame there until they have redrawn.
-      bool holdsClosedTile() const { return !(enabled && windowsOut.enabled); }
-
       struct WindowsIn {
         std::string effect;
         bool enabled = true;
@@ -1124,6 +1226,8 @@ namespace umbriel {
         AnimationCurve curve{.easing = Easing::Spring, .spring = {.damping = 1.0, .stiffness = 900.0}};
         WindowAnimationStyle style = WindowAnimationStyle::Popin;
         double scale = 0.5;
+        // "slide" moves per-buffer instead of fading through the built-in shader.
+        bool isSlide() const { return style == WindowAnimationStyle::Slide; }
         bool operator==(const WindowsIn&) const = default;
       } windowsIn;
 
@@ -1134,6 +1238,7 @@ namespace umbriel {
         AnimationCurve curve{.easing = Easing::Spring, .spring = {.damping = 1.0, .stiffness = 1400.0}};
         WindowAnimationStyle style = WindowAnimationStyle::Popin;
         double scale = 0.8;
+        bool isSlide() const { return style == WindowAnimationStyle::Slide; }
         bool operator==(const WindowsOut&) const = default;
       } windowsOut;
 
@@ -1186,12 +1291,11 @@ namespace umbriel {
         bool operator==(const Scratchpad&) const = default;
       } scratchpad;
 
-      // A floating window minimizing and restoring: it fades while shrinking to `scale` toward the bottom center of its
-      // output's usable area. Minimize has no effect slot, so there is no `effect` key.
+      // Taper into the target supplied by the shell. Otherwise scale toward the bottom center of the usable area.
       struct WindowsMinimize {
         bool enabled = true;
-        int durationMs = 250;
-        AnimationCurve curve{.easing = Easing::Spring, .spring = {.damping = 1.0, .stiffness = 1200.0}};
+        int durationMs = 300;
+        AnimationCurve curve{.easing = Easing::EaseInOutSine};
         double scale = 0.5;
         bool operator==(const WindowsMinimize&) const = default;
       } windowsMinimize;
@@ -1362,6 +1466,7 @@ namespace umbriel {
       std::vector<double> extentPresets{1.0 / 3, 0.5, 2.0 / 3};
       FullscreenExitScope newExitsFullscreen = FullscreenExitScope::None;
       ClientMaximize clientMaximize = ClientMaximize::Column;
+      NewFloatingPlacement newFloatingPlacement = NewFloatingPlacement::Center;
       struct Scrolling {
         std::optional<double> defaultExtentFraction;
         bool centerUnderfullStrip = true;

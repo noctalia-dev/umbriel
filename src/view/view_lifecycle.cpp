@@ -491,7 +491,19 @@ namespace umbriel {
       }
     }
     if (!m_tiled && !utility) {
-      placeInUsableArea(rule.defaultPosition, mapFloatingSize);
+      const bool ordinary = m_workspace != nullptr
+          && !assignedScratchpad
+          && !draggedToplevel
+          && !pinned()
+          && !rule.defaultFullscreen.value_or(false)
+          && !rule.defaultMaximize.value_or(false)
+          && !rule.defaultMaximizeToEdges.value_or(false)
+          && !requestedFullscreen()
+          && !(config().general.honorRestoredMaximize && requestedMaximized());
+      placeInUsableArea(
+          rule.defaultPosition, mapFloatingSize,
+          ordinary ? std::optional{m_workspace->layoutConfig().newFloatingPlacement} : std::nullopt
+      );
       // Enable + clip the float against its home output now that per-output
       // visibility is resolved data-side (no per-render-pass pass to do it).
       if (m_workspace != nullptr) {
@@ -601,9 +613,12 @@ namespace umbriel {
       m_fade.snap(1.0);
     } else if (m_onActiveWorkspace) {
       const auto& animation = config().animation;
-      const auto& open = animation.windowsIn;
-      const bool customShader = effectRegistry().animationEffect(AnimationEvent::WindowsIn) != nullptr;
+      const auto& open = windowsInAnimation();
+      const std::string* inEffect = animationEffectOverride(AnimationEvent::WindowsIn);
+      const bool customShader = effectRegistry().animationEffect(AnimationEvent::WindowsIn, inEffect) != nullptr;
       m_customFade = animation.enabled && open.enabled && customShader;
+      m_windowsInBuiltinFade = animation.enabled && open.enabled && !customShader && !open.isSlide();
+      m_windowsInSlide = open.isSlide();
       const bool animates =
           animation.enabled && open.enabled && (open.style != WindowAnimationStyle::None || customShader);
       const bool tiledMember =
