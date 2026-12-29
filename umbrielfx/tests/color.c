@@ -4129,9 +4129,47 @@ static bool read_region_coverage(struct fixture* fixture, struct wlr_buffer* buf
   return check(ok, "region coverage readback");
 }
 
+// The title expands the blur node above the client, leaving the request in client coordinates.
+static bool test_blur_region_title_band(
+    struct fixture* fixture, struct wlr_scene_output* output, struct wlr_scene_blur* blur,
+    struct wlr_scene_buffer* panel
+) {
+  const int position = 10;
+  const struct wlr_box source = {0, 0, panel->dst_width, panel->dst_height};
+  const struct wlr_box title = {0, 0, source.width, 12};
+  wlr_scene_blur_set_size(blur, source.width, title.height + source.height);
+  wlr_scene_blur_set_unmasked_box(blur, &title);
+  wlr_scene_node_set_position(&blur->node, position, position);
+  wlr_scene_node_set_position(&panel->node, position, position + title.height);
+  pixman_region32_t region;
+  pixman_region32_init_rect(&region, 10, 8, 20, 20);
+  struct wlr_output_state state;
+  wlr_output_state_init(&state);
+  uint8_t rendered[160 * 144 * 4];
+  bool ok = wlr_scene_blur_set_region(blur, &region, &source)
+      && wlr_scene_output_build_state(output, &state, NULL)
+      && state.buffer != NULL
+      && read_region_coverage(fixture, state.buffer, rendered);
+  for (int y = 0; y < title.height + source.height && ok; y++) {
+    for (int x = 0; x < source.width && ok; x++) {
+      const bool covered = y < title.height || pixman_region32_contains_point(&region, x, y - title.height, NULL);
+      const int actual = rendered[((position + y) * 160 + position + x) * 4];
+      if (abs(actual - (covered ? 0 : 255)) > 2) {
+        fprintf(stderr, "title/client blur at=%d,%d got=%d expected=%s\n", x, y, actual, covered ? "black" : "white");
+        ok = false;
+      }
+    }
+  }
+  wlr_output_state_finish(&state);
+  pixman_region32_fini(&region);
+  wlr_scene_blur_set_unmasked_box(blur, NULL);
+  return check(ok, "title covers the full width and preserves the client blur region");
+}
+
 // Compare two actual scene draws: an opaque client shape and the same declared
 // blur region. White minus the result is coverage in both draws.
 static bool test_blur_region_coverage(struct fixture* fixture, bool optimized, bool continuous) {
+  enum { Rectangle, Stepped, Full, Cropped, Rotated, Inset, InsetFull, Popup, Stretched, ShapeCount };
   const float scales[] = {1, 1.25F, 1.5F, 2};
   bool ok = true;
   for (size_t scale_index = 0; scale_index < sizeof(scales) / sizeof(scales[0]) && ok; scale_index++) {
@@ -4169,17 +4207,20 @@ static bool test_blur_region_coverage(struct fixture* fixture, bool optimized, b
       }
       wlr_scene_set_blur_data(scene, 1, 1, 0, 0, 1, 1);
       wlr_scene_blur_set_should_only_blur_bottom_layer(blur, optimized);
-      for (int shape = 0; shape < 7 && ok; shape++) {
-        const int size = shape == 2 ? 41 : 40;
+      for (int shape = Rectangle; shape < ShapeCount && ok; shape++) {
+        // A 42-wide popup at 1.25x keeps all 53 pixels even when its two layout edges round to 52.
+        const bool popup = shape == Popup;
+        const int size = popup ? 42 : shape == Full ? 41 : 40;
         const int size_y = size - 6;
+        const int dest_width = shape == Stretched ? 2 * size : size;
         const int pixels = round(size * scale);
         const int pixels_y = round(size_y * scale);
-        fx_renderer_split_blur_composite_for_test(fixture->renderer, shape == 3);
+        fx_renderer_split_blur_composite_for_test(fixture->renderer, shape == Cropped);
         pixman_region32_t region;
         pixman_region32_init(&region);
-        if (shape == 0 || shape == 3 || shape == 4 || shape == 5) {
+        if (shape == Rectangle || shape == Cropped || shape == Rotated || shape == Inset || shape == Stretched) {
           pixman_region32_union_rect(&region, &region, 10, 8, 20, 23);
-        } else if (shape == 1) {
+        } else if (shape == Stepped) {
           for (int y = 3; y < 37; y++) {
             const int inset = (int)ceil(20 - sqrt(fmax(0, 17 * 17 - (y + 0.5 - 20) * (y + 0.5 - 20))));
             pixman_region32_union_rect(&region, &region, inset, y, 40 - 2 * inset, 1);
@@ -4187,13 +4228,13 @@ static bool test_blur_region_coverage(struct fixture* fixture, bool optimized, b
         } else {
           pixman_region32_union_rect(&region, &region, 0, 0, size, size_y);
         }
-        const struct wlr_fbox crop = shape == 3 ? (struct wlr_fbox){2.25, 3.25, pixels - 0.5, pixels_y - 0.5}
-                                                : (struct wlr_fbox){.width = pixels, .height = pixels_y};
-        const int texture_width = shape == 3 ? pixels + 5 : pixels;
-        const int texture_height = shape == 3 ? pixels_y + 7 : pixels_y;
+        const struct wlr_fbox crop = shape == Cropped ? (struct wlr_fbox){2.25, 3.25, pixels - 0.5, pixels_y - 0.5}
+                                                      : (struct wlr_fbox){.width = pixels, .height = pixels_y};
+        const int texture_width = shape == Cropped ? pixels + 5 : pixels;
+        const int texture_height = shape == Cropped ? pixels_y + 7 : pixels_y;
         struct wlr_buffer* texture = create_output_buffer(
-            fixture, DRM_FORMAT_ABGR8888, shape == 4 ? texture_height : texture_width,
-            shape == 4 ? texture_width : texture_height
+            fixture, DRM_FORMAT_ABGR8888, shape == Rotated ? texture_height : texture_width,
+            shape == Rotated ? texture_width : texture_height
         );
         if (!check(texture != NULL, "allocate region sampling source")) {
           pixman_region32_fini(&region);
@@ -4210,7 +4251,9 @@ static bool test_blur_region_coverage(struct fixture* fixture, bool optimized, b
         wlr_render_pass_add_rect(
             pass,
             &(struct wlr_render_rect_options){
-                .box = {0, 0, shape == 4 ? texture_height : texture_width, shape == 4 ? texture_width : texture_height},
+                .box =
+                    {0, 0, shape == Rotated ? texture_height : texture_width,
+                     shape == Rotated ? texture_width : texture_height},
                 .color = {0},
                 .blend_mode = WLR_RENDER_BLEND_MODE_NONE,
             }
@@ -4223,7 +4266,7 @@ static bool test_blur_region_coverage(struct fixture* fixture, bool optimized, b
           const int x2 = round(crop.x + (double)rects[i].x2 * crop.width / size);
           const int y2 = round(crop.y + (double)rects[i].y2 * crop.height / size_y);
           struct wlr_box rectangle = {x1, y1, x2 - x1, y2 - y1};
-          if (shape == 4) {
+          if (shape == Rotated) {
             wlr_box_transform(&rectangle, &rectangle, WL_OUTPUT_TRANSFORM_270, pixels, pixels_y);
           }
           wlr_render_pass_add_rect(
@@ -4243,22 +4286,26 @@ static bool test_blur_region_coverage(struct fixture* fixture, bool optimized, b
           wlr_scene_node_destroy(&scene->tree.node);
           return false;
         }
-        wlr_scene_buffer_set_transform(panel, shape == 4 ? WL_OUTPUT_TRANSFORM_90 : WL_OUTPUT_TRANSFORM_NORMAL);
+        wlr_scene_buffer_set_transform(panel, shape == Rotated ? WL_OUTPUT_TRANSFORM_90 : WL_OUTPUT_TRANSFORM_NORMAL);
         struct wlr_fbox buffer_crop = crop;
-        if (shape == 4) {
+        if (shape == Rotated) {
           wlr_fbox_transform(&buffer_crop, &crop, WL_OUTPUT_TRANSFORM_270, pixels, pixels_y);
         }
         wlr_scene_buffer_set_source_box(panel, &buffer_crop);
-        wlr_scene_buffer_set_dest_size(panel, size, size_y);
+        wlr_scene_buffer_set_dest_size(panel, dest_width, size_y);
         wlr_scene_buffer_set_sampling_reference_size(
-            panel, shape == 4 ? pixels_y : pixels, shape == 4 ? pixels : pixels_y
+            panel, shape == Rotated ? pixels_y : pixels, shape == Rotated ? pixels : pixels_y
         );
         wlr_scene_buffer_set_continuous_sampling(panel, continuous);
-        const int inset = shape >= 5 ? 5 : 0;
-        wlr_scene_blur_set_size(blur, size + 2 * inset, size_y + 2 * inset);
+        panel->independent_size = popup;
+        const int inset = shape == Inset || shape == InsetFull ? 5 : 0;
+        wlr_scene_blur_set_size(blur, dest_width + 2 * inset, size_y + 2 * inset);
         wlr_scene_blur_set_transparency_mask_source(blur, panel);
         const struct wlr_box source = {-inset, -inset, size + 2 * inset, size_y + 2 * inset};
         ok = wlr_scene_blur_set_region(blur, &region, &source) && ok;
+        if (popup) {
+          ok = wlr_scene_node_set_clip_region(&blur->node, &region) && ok;
+        }
         pixman_region32_fini(&region);
         for (int phase = 0; phase < 4 && ok; phase++) {
           const int position = 10 + phase;
@@ -4312,6 +4359,7 @@ static bool test_blur_region_coverage(struct fixture* fixture, bool optimized, b
             wlr_output_state_finish(&state);
           }
         }
+        ok = wlr_scene_node_set_clip_region(&blur->node, NULL) && ok;
         ok = wlr_scene_blur_set_region(blur, NULL, NULL) && ok;
         wlr_scene_blur_set_ignore_alpha(blur, 0);
         wlr_output_state_init(&state);
@@ -4324,6 +4372,12 @@ static bool test_blur_region_coverage(struct fixture* fixture, bool optimized, b
         ok = ok && fixture_read_display_pixel(fixture, state.buffer, center.x, center.y, restored);
         ok = check(ok && restored[0] <= 2, "cleared region restores whole-box rule blur") && ok;
         wlr_output_state_finish(&state);
+        if (ok && shape == Rectangle && scale == 1 && transform == WL_OUTPUT_TRANSFORM_NORMAL && !continuous) {
+          ok = test_blur_region_title_band(fixture, output, blur, panel);
+          // A viewport can stretch a single texel without stretching the client's request.
+          wlr_scene_buffer_set_source_box(panel, &(struct wlr_fbox){.width = 1, .height = 1});
+          ok = ok && test_blur_region_title_band(fixture, output, blur, panel);
+        }
         wlr_scene_node_destroy(&panel->node);
       }
       wlr_scene_node_destroy(&scene->tree.node);

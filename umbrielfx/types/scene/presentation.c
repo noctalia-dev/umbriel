@@ -8,7 +8,6 @@
 #include <math.h>
 #include <pixman.h>
 #include <stdlib.h>
-#include <wlr/render/wlr_texture.h>
 #include <wlr/util/addon.h>
 #include <wlr/util/box.h>
 #include <wlr/util/transform.h>
@@ -199,24 +198,28 @@ static struct wlr_fbox node_output_box(
   return presented;
 }
 
-void transform_node_box(struct wlr_box* box, const struct render_data* data, struct wlr_scene_node* node) {
-  const struct scene_presentation map = scene_presentation_transform(node);
+void scale_independent_box(struct wlr_box* box, const struct render_data* data) {
   // Adjacent layout boxes share rounded edges. A popup has no shared
   // edges, so a change of position must not add or remove a row or column.
+  const int width = round(box->width * data->scale);
+  const int height = round(box->height * data->scale);
+  *box = (struct wlr_box){
+      box->x + box->width == data->logical.width ? data->trans_width - width : round(box->x * data->scale),
+      box->y + box->height == data->logical.height ? data->trans_height - height : round(box->y * data->scale),
+      width,
+      height,
+  };
+}
+
+void transform_node_box(struct wlr_box* box, const struct render_data* data, struct wlr_scene_node* node) {
+  const struct scene_presentation map = scene_presentation_transform(node);
   const bool independent = node->type == WLR_SCENE_NODE_BUFFER && wlr_scene_buffer_from_node(node)->independent_size;
   if (!map.active && !independent) {
     transform_output_box(box, data);
     return;
   }
   if (independent && !map.active) {
-    const int width = round(box->width * data->scale);
-    const int height = round(box->height * data->scale);
-    *box = (struct wlr_box){
-        box->x + box->width == data->logical.width ? data->trans_width - width : round(box->x * data->scale),
-        box->y + box->height == data->logical.height ? data->trans_height - height : round(box->y * data->scale),
-        width,
-        height,
-    };
+    scale_independent_box(box, data);
   } else {
     const struct wlr_fbox presented = node_output_box(box, data, &map);
     const int x = round(presented.x);
@@ -237,26 +240,6 @@ struct wlr_fbox node_sampling_box(
     const struct wlr_box* box, const struct render_data* data, const struct scene_presentation* presentation
 ) {
   struct wlr_fbox sampled = node_output_box(box, data, presentation);
-  wlr_fbox_transform(
-      &sampled, &sampled, wlr_output_transform_invert(data->transform), data->trans_width, data->trans_height
-  );
-  sampled.x += data->capture_x;
-  sampled.y += data->capture_y;
-  return sampled;
-}
-
-struct wlr_fbox node_region_sampling_box(
-    const struct wlr_box* box, const struct render_data* data, struct wlr_scene_node* node, bool continuous
-) {
-  const struct scene_presentation presentation = scene_presentation_transform(node);
-  struct wlr_fbox sampled = node_output_box(box, data, &presentation);
-  if (!continuous) {
-    // Static buffers fit their snapped source to these same raster bounds.
-    sampled.width = round(sampled.x + sampled.width) - round(sampled.x);
-    sampled.height = round(sampled.y + sampled.height) - round(sampled.y);
-    sampled.x = round(sampled.x);
-    sampled.y = round(sampled.y);
-  }
   wlr_fbox_transform(
       &sampled, &sampled, wlr_output_transform_invert(data->transform), data->trans_width, data->trans_height
   );
@@ -314,13 +297,13 @@ void scene_presentation_clip(struct wlr_scene_node* node, const struct render_da
 // pixels that no other node paints, such as the content hole punched
 // through a border.
 void scene_buffer_sampling_source(
-    const struct wlr_scene_buffer* scene_buffer, const struct wlr_texture* texture, struct wlr_box dst_box,
-    enum wl_output_transform transform, struct wlr_fbox* src_out, struct wlr_fbox* sample_out
+    const struct wlr_scene_buffer* scene_buffer, struct wlr_box dst_box, enum wl_output_transform transform,
+    struct wlr_fbox* src_out, struct wlr_fbox* sample_out
 ) {
   struct wlr_fbox src_box = scene_buffer->src_box;
   if (wlr_fbox_empty(&src_box)) {
-    src_box.width = texture->width;
-    src_box.height = texture->height;
+    src_box.width = scene_buffer->buffer_width;
+    src_box.height = scene_buffer->buffer_height;
   }
   const double src_x2 = src_box.x + src_box.width;
   const double src_y2 = src_box.y + src_box.height;
@@ -378,17 +361,17 @@ void scene_buffer_sampling_source(
     crosses_crop_edge = (snapped_src_box.x < sample_box.x && sample_box.x > 0)
         || (snapped_src_box.y < sample_box.y && sample_box.y > 0)
         || (snapped_src_box.x + snapped_src_box.width > sample_box.x + sample_box.width
-            && sample_box.x + sample_box.width < texture->width)
+            && sample_box.x + sample_box.width < scene_buffer->buffer_width)
         || (snapped_src_box.y + snapped_src_box.height > sample_box.y + sample_box.height
-            && sample_box.y + sample_box.height < texture->height);
+            && sample_box.y + sample_box.height < scene_buffer->buffer_height);
   }
   // Fractional sampling can put an edge fragment within half a texel of an
   // integer crop boundary. Bilinear filtering must not pull in CSD padding.
   if (scene_buffer->continuous_sampling && !wlr_fbox_empty(&sample_box)) {
     crosses_crop_edge |= sample_box.x > 0
         || sample_box.y > 0
-        || sample_box.x + sample_box.width < texture->width
-        || sample_box.y + sample_box.height < texture->height;
+        || sample_box.x + sample_box.width < scene_buffer->buffer_width
+        || sample_box.y + sample_box.height < scene_buffer->buffer_height;
   }
   if (!crosses_crop_edge) {
     sample_box = (struct wlr_fbox){0};

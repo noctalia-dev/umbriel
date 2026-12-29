@@ -620,12 +620,16 @@ static int scale_region_edge(int edge, int length, int pixel_origin, int pixel_l
 // Like logical_to_buffer_coords, but a physical pixel belongs to the result only when its center lies inside the
 // region: each edge rounds to the nearest pixel instead of outward.
 void logical_to_buffer_pixel_centers(
-    pixman_region32_t* region, const struct render_data* data, const struct wlr_box* surface
+    pixman_region32_t* region, const struct render_data* data, const struct wlr_box* surface, bool independent
 ) {
   struct wlr_box logical = {0}, pixels = {0};
   if (surface != NULL) {
     logical = pixels = *surface;
-    scale_output_box(&pixels, data);
+    if (independent) {
+      scale_independent_box(&pixels, data);
+    } else {
+      scale_output_box(&pixels, data);
+    }
   }
   int count = 0;
   const pixman_box32_t* rects = pixman_region32_rectangles(region, &count);
@@ -2343,7 +2347,7 @@ void scene_entry_render(struct render_list_entry* entry, const struct render_dat
     }
 
     struct wlr_fbox src_box, sample_box;
-    scene_buffer_sampling_source(scene_buffer, texture, dst_box, transform, &src_box, &sample_box);
+    scene_buffer_sampling_source(scene_buffer, dst_box, transform, &src_box, &sample_box);
     const struct wlr_fbox crop = scene_buffer->sampling_source_crop;
     if (!wlr_fbox_empty(&crop)) {
       // Keep the base texture's texel alignment and sampling bounds, not those of the moving crop.

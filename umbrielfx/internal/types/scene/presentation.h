@@ -23,16 +23,12 @@ void scene_presentation_region(struct wlr_scene_node* node, pixman_region32_t* r
 
 void scene_presentation_bounds(struct wlr_scene_node* node, struct wlr_box* box);
 
+void scale_independent_box(struct wlr_box* box, const struct render_data* data);
+
 void transform_node_box(struct wlr_box* box, const struct render_data* data, struct wlr_scene_node* node);
 
 struct wlr_fbox node_sampling_box(
     const struct wlr_box* box, const struct render_data* data, const struct scene_presentation* presentation
-);
-
-// Texture-local regions use static buffers' raster bounds or continuous
-// buffers' fractional presentation bounds.
-struct wlr_fbox node_region_sampling_box(
-    const struct wlr_box* box, const struct render_data* data, struct wlr_scene_node* node, bool continuous
 );
 
 // Cached visibility uses enclosing logical pixels. Apply the actual clips at
@@ -40,8 +36,8 @@ struct wlr_fbox node_region_sampling_box(
 void scene_presentation_clip(struct wlr_scene_node* node, const struct render_data* data, pixman_region32_t* region);
 
 void scene_buffer_sampling_source(
-    const struct wlr_scene_buffer* scene_buffer, const struct wlr_texture* texture, struct wlr_box dst_box,
-    enum wl_output_transform transform, struct wlr_fbox* src_out, struct wlr_fbox* sample_out
+    const struct wlr_scene_buffer* scene_buffer, struct wlr_box dst_box, enum wl_output_transform transform,
+    struct wlr_fbox* src_out, struct wlr_fbox* sample_out
 );
 
 #endif

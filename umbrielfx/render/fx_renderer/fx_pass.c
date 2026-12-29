@@ -4279,7 +4279,14 @@ void fx_render_pass_add_blur(struct fx_gles_render_pass* pass, struct fx_render_
   pixman_region32_t plain_draw;
   pixman_region32_init(&mask_draw);
   pixman_region32_init(&plain_draw);
-  if (fx_options->ignore_alpha > 0.0F && has_mask) {
+  struct wlr_texture* region_mask = tex_options->region_mask;
+  const struct wlr_box* title = &fx_options->unmasked_box;
+  const bool shared_title = region_mask != NULL && !wlr_box_empty(title);
+  if (shared_title) {
+    // The title shares the same backdrop and UVs, but the client's mask only applies below it.
+    pixman_region32_intersect_rect(&plain_draw, &composite_clip, title->x, title->y, title->width, title->height);
+    pixman_region32_subtract(&mask_draw, &composite_clip, &plain_draw);
+  } else if (fx_options->ignore_alpha > 0.0F && has_mask) {
     pixman_region32_t clear;
     if (fx_options->mask_pass_region != NULL) {
       pixman_region32_subtract(&mask_draw, &composite_clip, fx_options->mask_pass_region);
@@ -4334,16 +4341,22 @@ void fx_render_pass_add_blur(struct fx_gles_render_pass* pass, struct fx_render_
   }
 
   const bool sampled_optimized = use_optimized && !has_strength;
-  // A masked composite draws its masked pixels under the stencil test first,
-  // then the pixels known to pass the mask without it.
+  const bool split = masked || shared_title;
+  // Draw masked pixels first, then pixels that bypass the stencil or the client region.
   for (int part = 0; part < 2; part++) {
     if (part == 1) {
-      if (!masked || !pixman_region32_not_empty(&plain_draw)) {
+      if (!split || pixman_region32_empty(&plain_draw)) {
         break;
       }
-      glDisable(GL_STENCIL_TEST);
+      if (masked) {
+        glDisable(GL_STENCIL_TEST);
+      }
+      tex_options->region_mask = NULL;
     }
-    tex_options->base.clip = !masked ? &composite_clip : part == 0 ? &mask_draw : &plain_draw;
+    tex_options->base.clip = !split ? &composite_clip : part == 0 ? &mask_draw : &plain_draw;
+    if (pixman_region32_empty(tex_options->base.clip)) {
+      continue;
+    }
     if (fuse) {
       render_blur_composite(
           pass, fx_options, buffer, blur_texture, &final_upsample,
@@ -4382,6 +4395,7 @@ void fx_render_pass_add_blur(struct fx_gles_render_pass* pass, struct fx_render_
     }
   }
 
+  tex_options->region_mask = region_mask;
   tex_options->base.clip = original_clip;
   pixman_region32_fini(&mask_draw);
   pixman_region32_fini(&plain_draw);

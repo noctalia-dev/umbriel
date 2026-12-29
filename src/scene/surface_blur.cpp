@@ -7,6 +7,8 @@ extern "C" {
 #include <umbrielfx/render/effect.h>
 }
 // clang-format off
+#include <algorithm>
+#include <cmath> // IWYU pragma: keep
 #include "wlr.h"
 // clang-format on
 #include <pixman.h>
@@ -135,7 +137,12 @@ namespace umbriel {
     if (m_node->alpha != m_alpha) {
       wlr_scene_blur_set_alpha(m_node, m_alpha);
     }
-    wlr_scene_blur_set_region(m_node, clientArea ? clientRegion : nullptr, clientArea ? &clientBlur.source : nullptr);
+    if (!wlr_scene_blur_set_region(
+            m_node, clientArea ? clientRegion : nullptr, clientArea ? &clientBlur.source : nullptr
+        )) {
+      hide();
+      return;
+    }
     wlr_scene_buffer* shapeSource = wlr_scene_blur_get_transparency_mask_source(m_node);
     clipped_region frame{};
     if (frameTop == 0 && shapeSource != nullptr && !wlr_box_empty(&shapeSource->corner_box)) {
@@ -154,8 +161,6 @@ namespace umbriel {
     wlr_scene_blur_set_clipped_region(m_node, frame);
     const pixman_region32_t* shape =
         shapeSource != nullptr ? wlr_scene_node_get_clip_region(&shapeSource->node) : nullptr;
-    // A client request is a node clip, never a smaller node: the transparency
-    // mask stretches over the whole node, so shrinking it would shift the mask.
     if (shape == nullptr && !clientArea) {
       wlr_scene_node_set_clip_region(&m_node->node, nullptr);
     } else {
@@ -170,8 +175,29 @@ namespace umbriel {
         wlr_scene_node_coords(&shapeSource->node, &sourceX, &sourceY);
         wlr_scene_node_coords(&m_node->node, &blurX, &blurY);
         pixman_region32_translate(&clip, sourceX - blurX, sourceY - blurY);
-      } else {
-        pixman_region32_init_rect(&clip, 0, 0, drawBox.width, drawBox.height);
+      }
+      if (clientArea) {
+        // Limit damage and live blur to the requested area plus filter support.
+        // The sampled mask owns the edge, including fractional coverage.
+        const auto& source = clientBlur.source;
+        const float scaleX = static_cast<float>(drawBox.width) / source.width;
+        const float scaleY = static_cast<float>(drawBox.height - frameTop) / source.height;
+        pixman_region32_t work;
+        pixman_region32_init(&work);
+        pixman_region32_copy(&work, wlr_scene_blur_get_region(m_node));
+        pixman_region32_translate(&work, -source.x, -source.y);
+        wlr_region_scale_xy(&work, &work, scaleX, scaleY);
+        wlr_region_expand(&work, &work, static_cast<int>(std::ceil(std::max(scaleX, scaleY))));
+        pixman_region32_translate(&work, 0, frameTop);
+        pixman_region32_intersect_rect(&work, &work, 0, frameTop, drawBox.width, drawBox.height - frameTop);
+        if (shape != nullptr) {
+          pixman_region32_intersect(&work, &work, &clip);
+        }
+        pixman_region32_copy(&clip, &work);
+        pixman_region32_fini(&work);
+      }
+      if (frameTop > 0) {
+        pixman_region32_union_rect(&clip, &clip, 0, 0, drawBox.width, frameTop);
       }
       wlr_scene_node_set_clip_region(&m_node->node, &clip);
       pixman_region32_fini(&clip);

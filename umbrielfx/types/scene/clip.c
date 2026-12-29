@@ -232,9 +232,8 @@ struct scene_blur_region {
   pixman_region32_t region;
   struct wlr_box source;
   struct wlr_texture* texture;
-  struct wlr_fbox raster, clamp;
-  struct wlr_box node_box;
-  int node_width, node_height;
+  struct wlr_fbox raster;
+  struct wlr_box bounds, texture_box;
   struct wlr_renderer* renderer;
   struct wl_listener renderer_destroy;
 };
@@ -278,7 +277,15 @@ static struct scene_blur_region* blur_region_get(const struct wlr_scene_blur* bl
   return region;
 }
 
-bool scene_blur_has_region(const struct wlr_scene_blur* blur) { return blur_region_get(blur) != NULL; }
+const pixman_region32_t* wlr_scene_blur_get_region(const struct wlr_scene_blur* blur) {
+  const struct scene_blur_region* region = blur_region_get(blur);
+  return region != NULL ? &region->region : NULL;
+}
+
+const struct wlr_box* scene_blur_region_source(const struct wlr_scene_blur* blur) {
+  const struct scene_blur_region* region = blur_region_get(blur);
+  return region != NULL ? &region->source : NULL;
+}
 
 bool wlr_scene_blur_set_region(
     struct wlr_scene_blur* blur, const pixman_region32_t* requested, const struct wlr_box* source
@@ -298,9 +305,13 @@ bool wlr_scene_blur_set_region(
     }
     pixman_region32_t copy;
     pixman_region32_init(&copy);
-    if (!pixman_region32_copy(&copy, requested)) {
+    if (!pixman_region32_intersect_rect(&copy, requested, source->x, source->y, source->width, source->height)) {
       pixman_region32_fini(&copy);
       return false;
+    }
+    if (region != NULL && wlr_box_equal(source, &region->source) && pixman_region32_equal(&copy, &region->region)) {
+      pixman_region32_fini(&copy);
+      return true;
     }
     if (region == NULL) {
       region = calloc(1, sizeof(*region));
@@ -320,99 +331,81 @@ bool wlr_scene_blur_set_region(
   return true;
 }
 
+static int blur_region_edge(double edge, int start, int length) {
+  return fmin(start + length, fmax(start, round(edge)));
+}
+
+// Map both the allocation bounds and each rectangle with the same texel rounding.
+static pixman_box32_t blur_region_rect(
+    const pixman_box32_t* rect, const struct wlr_box* source, const struct wlr_fbox* raster,
+    const struct wlr_box* bounds
+) {
+  const double sx = raster->width / source->width;
+  const double sy = raster->height / source->height;
+  return (pixman_box32_t){
+      .x1 = blur_region_edge(raster->x + (rect->x1 - (double)source->x) * sx, bounds->x, bounds->width),
+      .y1 = blur_region_edge(raster->y + (rect->y1 - (double)source->y) * sy, bounds->y, bounds->height),
+      .x2 = blur_region_edge(raster->x + (rect->x2 - (double)source->x) * sx, bounds->x, bounds->width),
+      .y2 = blur_region_edge(raster->y + (rect->y2 - (double)source->y) * sy, bounds->y, bounds->height),
+  };
+}
+
 struct wlr_texture* scene_blur_region_texture(
     struct wlr_scene_blur* blur, struct wlr_renderer* renderer, const struct wlr_fbox* raster,
-    const struct wlr_fbox* clamp, const struct wlr_box* node_box, struct wlr_fbox* box
+    const struct wlr_box* bounds, struct wlr_box* box
 ) {
   struct scene_blur_region* region = blur_region_get(blur);
-  if (region == NULL || node_box == NULL || wlr_box_empty(node_box)) {
+  if (region == NULL || wlr_box_empty(bounds) || pixman_region32_empty(&region->region)) {
     return NULL;
   }
-  const int origin_x = round(raster->x), origin_y = round(raster->y);
-  const int width = round(raster->x + raster->width) - origin_x;
-  const int height = round(raster->y + raster->height) - origin_y;
-  if (width <= 0
-      || height <= 0
-      || width > INT32_MAX / 4 - 2
-      || height > INT32_MAX - 2
-      || (size_t)(width + 2) > SIZE_MAX / 4 / (height + 2)) {
-    return NULL;
-  }
-  // Padding retains the source crop edge when the panel duplicates its last texel.
-  *box = (struct wlr_fbox){
-      .x = -1.0 / width,
-      .y = -1.0 / height,
-      .width = (double)(width + 2) / width,
-      .height = (double)(height + 2) / height,
-  };
   if (region->renderer == renderer
       && region->texture != NULL
       && wlr_fbox_equal(&region->raster, raster)
-      && wlr_fbox_equal(&region->clamp, clamp)
-      && wlr_box_equal(&region->node_box, node_box)
-      && region->node_width == blur->width
-      && region->node_height == blur->height) {
+      && wlr_box_equal(&region->bounds, bounds)) {
+    *box = region->texture_box;
     return region->texture;
   }
+
+  pixman_box32_t ink = blur_region_rect(pixman_region32_extents(&region->region), &region->source, raster, bounds);
+  if (ink.x2 <= ink.x1 || ink.y2 <= ink.y1) {
+    return NULL;
+  }
+  // Interior edges filter into transparent padding. At the crop boundary GL_CLAMP_TO_EDGE
+  // duplicates the last owned texel, even when snapping reaches past the source.
+  ink.x1 -= ink.x1 > bounds->x;
+  ink.y1 -= ink.y1 > bounds->y;
+  ink.x2 += ink.x2 < bounds->x + bounds->width;
+  ink.y2 += ink.y2 < bounds->y + bounds->height;
+  const int width = ink.x2 - ink.x1;
+  const int height = ink.y2 - ink.y1;
+  if (width > INT32_MAX / 4 || (size_t)width > SIZE_MAX / 4 / height) {
+    return NULL;
+  }
+  *box = (struct wlr_box){ink.x1, ink.y1, width, height};
   blur_region_drop_texture(region);
-  uint32_t* pixels = calloc((size_t)(width + 2) * (height + 2), sizeof(*pixels));
+  uint32_t* pixels = calloc((size_t)box->width * box->height, sizeof(*pixels));
   if (pixels == NULL) {
     return NULL;
   }
-  pixman_region32_t clipped;
-  pixman_region32_init(&clipped);
-  pixman_region32_intersect_rect(
-      &clipped, &region->region, region->source.x, region->source.y, region->source.width, region->source.height
-  );
   int count;
-  const pixman_box32_t* rects = pixman_region32_rectangles(&clipped, &count);
-  const double scale_x = (double)blur->width * raster->width / region->source.width / node_box->width;
-  const double scale_y = (double)blur->height * raster->height / region->source.height / node_box->height;
-  const double offset_x = raster->x - node_box->x * raster->width / node_box->width;
-  const double offset_y = raster->y - node_box->y * raster->height / node_box->height;
+  const pixman_box32_t* rects = pixman_region32_rectangles(&region->region, &count);
   for (int i = 0; i < count; i++) {
-    const int x1 =
-        fmax(0, fmin(width, round(offset_x + (double)(rects[i].x1 - region->source.x) * scale_x) - origin_x));
-    const int x2 =
-        fmax(0, fmin(width, round(offset_x + (double)(rects[i].x2 - region->source.x) * scale_x) - origin_x));
-    const int y1 =
-        fmax(0, fmin(height, round(offset_y + (double)(rects[i].y1 - region->source.y) * scale_y) - origin_y));
-    const int y2 =
-        fmax(0, fmin(height, round(offset_y + (double)(rects[i].y2 - region->source.y) * scale_y) - origin_y));
-    if (x1 == x2 || y1 == y2) {
+    const pixman_box32_t rect = blur_region_rect(&rects[i], &region->source, raster, bounds);
+    if (rect.x1 >= rect.x2 || rect.y1 >= rect.y2) {
       continue;
     }
-    const int left = x1 == 0 ? 0 : x1 + 1;
-    const int right = x2 == width ? width + 2 : x2 + 1;
-    for (int y = y1 == 0 ? 0 : y1 + 1; y < (y2 == height ? height + 2 : y2 + 1); y++) {
-      memset(pixels + (size_t)y * (width + 2) + left, 255, (size_t)(right - left) * 4);
-    }
-  }
-  pixman_region32_fini(&clipped);
-  if (!wlr_fbox_empty(clamp)) {
-    const int x1 = fmax(0, ceil(clamp->x) - origin_x);
-    const int y1 = fmax(0, ceil(clamp->y) - origin_y);
-    const int x2 = fmin(width - 1, floor(clamp->x + clamp->width) - origin_x - 1);
-    const int y2 = fmin(height - 1, floor(clamp->y + clamp->height) - origin_y - 1);
-    for (int y = 0; y < height + 2; y++) {
-      const int source_y = fmax(y1, fmin(y2, y - 1)) + 1;
-      for (int x = 0; x < width + 2; x++) {
-        const int source_x = fmax(x1, fmin(x2, x - 1)) + 1;
-        if (x < x1 + 1 || x > x2 + 1 || y < y1 + 1 || y > y2 + 1) {
-          pixels[(size_t)y * (width + 2) + x] = pixels[(size_t)source_y * (width + 2) + source_x];
-        }
-      }
+    for (int y = rect.y1; y < rect.y2; y++) {
+      const size_t offset = (size_t)(y - box->y) * width + (rect.x1 - box->x);
+      memset(pixels + offset, 255, (size_t)(rect.x2 - rect.x1) * sizeof(*pixels));
     }
   }
   region->texture =
-      wlr_texture_from_pixels(renderer, DRM_FORMAT_ABGR8888, (width + 2) * 4, width + 2, height + 2, pixels);
+      wlr_texture_from_pixels(renderer, DRM_FORMAT_ABGR8888, box->width * 4, box->width, box->height, pixels);
   free(pixels);
   if (region->texture != NULL) {
-    region->node_width = blur->width;
-    region->node_height = blur->height;
-    region->node_box = *node_box;
+    region->texture_box = *box;
+    region->bounds = *bounds;
     region->raster = *raster;
-    region->clamp = *clamp;
     region->renderer = renderer;
     region->renderer_destroy.notify = blur_region_renderer_destroy;
     wl_signal_add(&renderer->events.destroy, &region->renderer_destroy);

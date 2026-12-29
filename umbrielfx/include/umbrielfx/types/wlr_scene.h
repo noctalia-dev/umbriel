@@ -966,6 +966,9 @@ bool wlr_scene_blur_set_region(
     struct wlr_scene_blur* blur, const pixman_region32_t* requested, const struct wlr_box* source
 );
 
+/** The stored surface-local request clipped to its source, or NULL for rule-based blur. */
+const pixman_region32_t* wlr_scene_blur_get_region(const struct wlr_scene_blur* blur);
+
 /**
  * Change the corner radius of all corners of an existing blur node.
  */
