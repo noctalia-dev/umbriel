@@ -445,6 +445,8 @@ extent_presets = [0.333, 0.5, 0.667]
 
 [layout.scrolling]
 default_extent_fraction = 0.5
+# Align a strip narrower than the viewport to "left", "right", "top", "bottom", or "center".
+# underfull_strip_align = "center"
 # Center the window picked in the overview, as column-center would.
 # center_on_overview_select = true
 # Pan the strip by dragging a window's title bar along it.

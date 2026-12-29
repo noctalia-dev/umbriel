@@ -555,23 +555,57 @@ namespace umbriel {
     return true;
   }
 
-  int ScrollingLayout::centeringOffset(int viewportPrimary) const {
-    if (!m_config->scrolling.centerUnderfullStrip) {
-      return 0;
+  namespace {
+
+    enum class AxisAlign {
+      Start,
+      Center,
+      End,
+    };
+
+    AxisAlign resolveAxisAlign(UnderfullStripAlign align, bool vertical) {
+      switch (align) {
+      case UnderfullStripAlign::Start:
+        return AxisAlign::Start;
+      case UnderfullStripAlign::Left:
+        return vertical ? AxisAlign::Center : AxisAlign::Start;
+      case UnderfullStripAlign::Right:
+        return vertical ? AxisAlign::Center : AxisAlign::End;
+      case UnderfullStripAlign::Top:
+        return vertical ? AxisAlign::Start : AxisAlign::Center;
+      case UnderfullStripAlign::Bottom:
+        return vertical ? AxisAlign::End : AxisAlign::Center;
+      case UnderfullStripAlign::Center:
+        return AxisAlign::Center;
+      }
+      return AxisAlign::Center;
     }
-    // When the tiled row is narrower than the viewport, split the leftover
-    // space evenly on both sides.
-    const int total = rawTotalWidth(viewportPrimary);
+
+  } // namespace
+
+  int ScrollingLayout::stripAlignOffset(int viewportPrimary) const {
+    // A strip wider than the viewport starts at 0 and is read through scrolling; only the leftover space of a
+    // narrower one is distributed by the alignment.
+    const int total = totalWidth(viewportPrimary);
     if (total >= viewportPrimary) {
       return 0;
     }
-    return (viewportPrimary - total) / 2;
+    const int slack = viewportPrimary - total;
+    switch (resolveAxisAlign(m_config->scrolling.underfullStrip, vertical())) {
+    case AxisAlign::Start:
+      return 0;
+    case AxisAlign::Center:
+      return slack / 2;
+    case AxisAlign::End:
+      return slack;
+    }
+    return 0;
   }
 
   int ScrollingLayout::columnX(int columnIndex, int viewportPrimary) const {
     const int end = std::clamp(columnIndex, 0, static_cast<int>(m_columns.size()));
     const int gap = m_config->totalGap;
-    int x = centeringOffset(viewportPrimary);
+    int x = stripAlignOffset(viewportPrimary);
     for (int i = 0; i < end; ++i) {
       const ColumnBleed bleed = columnBleed(m_columns[static_cast<size_t>(i)], *this);
       x += bleed.before + columnWidth(i, viewportPrimary) + gap + bleed.after;
@@ -584,7 +618,7 @@ namespace umbriel {
     return x;
   }
 
-  int ScrollingLayout::rawTotalWidth(int viewportPrimary) const {
+  int ScrollingLayout::totalWidth(int viewportPrimary) const {
     if (m_columns.empty()) {
       return 0;
     }
@@ -596,8 +630,6 @@ namespace umbriel {
     }
     return std::max(0, total);
   }
-
-  int ScrollingLayout::totalWidth(int viewportPrimary) const { return rawTotalWidth(viewportPrimary); }
 
   bool ScrollingLayout::isFullWidth(int columnIndex) const {
     if (columnIndex < 0 || columnIndex >= static_cast<int>(m_columns.size())) {
@@ -1331,7 +1363,7 @@ namespace umbriel {
 
     const int gap = m_config->totalGap;
     // columnX() re-sums every prior column each call; keep a running x instead of calling it per column.
-    int runningColumnX = centeringOffset(viewportPrimary);
+    int runningColumnX = stripAlignOffset(viewportPrimary);
     for (size_t columnIndex = 0; columnIndex < m_columns.size(); ++columnIndex) {
       Column& column = m_columns[columnIndex];
       const ColumnBleed bleed = columnBleed(column, *this);
@@ -1830,7 +1862,7 @@ namespace umbriel {
         // A nonzero offset means a column was centered instead of the strip, so the strip's center does not apply.
         const bool centerUnderfullStrip = m_startScroll == 0.0
             && m_startStripPrimaryPx < viewportPrimary
-            && layout.layoutConfig()->scrolling.centerUnderfullStrip;
+            && resolveAxisAlign(layout.layoutConfig()->scrolling.underfullStrip, m_vertical) == AxisAlign::Center;
         const double centeredEdgeTravel =
             std::max(0.0, static_cast<double>(viewportPrimary - m_startStripPrimaryPx) / 2.0);
         auto centeredPrimaryDelta = [centeredEdgeTravel](double edgeDelta) {
@@ -1982,8 +2014,20 @@ namespace umbriel {
 
   uint32_t ScrollingLayout::sanitizeResizeEdges(const View* view, uint32_t edges) const {
     const int columnIndex = columnOf(view);
-    if (columnIndex == 0 && !m_config->scrolling.centerUnderfullStrip) {
-      edges &= ~(vertical() ? WLR_EDGE_TOP : WLR_EDGE_LEFT);
+    const AxisAlign align = resolveAxisAlign(m_config->scrolling.underfullStrip, vertical());
+    const uint32_t startEdge = vertical() ? WLR_EDGE_TOP : WLR_EDGE_LEFT;
+    const uint32_t endEdge = vertical() ? WLR_EDGE_BOTTOM : WLR_EDGE_RIGHT;
+    // A start-aligned strip begins at the viewport edge, so its first column can only grow away from it.
+    if (columnIndex == 0 && align == AxisAlign::Start) {
+      edges &= ~startEdge;
+    }
+    // An end-aligned underfull strip rests against the far viewport edge, so its last column's outer edge is pinned.
+    if ((edges & endEdge) != 0
+        && columnIndex >= 0
+        && columnIndex == static_cast<int>(m_columns.size()) - 1
+        && align == AxisAlign::End
+        && isUnderfull(m_lastViewportPrimary)) {
+      edges &= ~endEdge;
     }
     return edges;
   }
@@ -2036,7 +2080,7 @@ namespace umbriel {
 
     return std::make_unique<ScrollingResizeGrab>(
         this, column, row, edges, v, clearedFullWidth, startScroll, startColumnX, startPrimaryPx,
-        rawTotalWidth(viewportPrimary), upperRow, lowerRow, startUpperWeight, startLowerWeight
+        totalWidth(viewportPrimary), upperRow, lowerRow, startUpperWeight, startLowerWeight
     );
   }
 

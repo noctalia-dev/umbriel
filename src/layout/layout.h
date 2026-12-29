@@ -43,6 +43,17 @@ namespace umbriel {
     OnOverflow,
   };
 
+  // Where a scrolling strip narrower than the viewport comes to rest. A side off the strip's axis falls back to
+  // center; Start is internal-only for center_underfull_strip = false, which aligns to the leading edge on both axes.
+  enum class UnderfullStripAlign {
+    Start,
+    Left,
+    Right,
+    Top,
+    Bottom,
+    Center,
+  };
+
   struct LayoutStruts {
     int left = 0;
     int right = 0;

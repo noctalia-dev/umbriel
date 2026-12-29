@@ -159,6 +159,7 @@ namespace umbriel {
           registry::real(
               "default_extent_fraction", 0.1, kMaxWideFraction, &O::Layout::Scrolling::defaultExtentFraction
           ),
+          registry::choice("underfull_strip_align", &O::Layout::Scrolling::underfullStripAlign, underfullStripAligns()),
       };
       static const registry::Fields<O::Layout> layout{
           registry::choice("mode", &O::Layout::mode, layoutModes()),
