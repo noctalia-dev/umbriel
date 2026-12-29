@@ -15,12 +15,8 @@
 #include <fstream>
 #include <memory>
 #include <optional>
-#include <poll.h>
 #include <string>
 #include <string_view>
-#include <sys/socket.h>
-#include <sys/syscall.h>
-#include <unistd.h>
 #include <utility>
 
 namespace umbriel {
@@ -38,12 +34,6 @@ namespace umbriel {
       bool launchClaimed = false;
       bool launchFloating = false;
       pid_t launchPid = 0;
-      int launchPidFd = -1;
-      ~TokenWatch() {
-        if (launchPidFd >= 0) {
-          close(launchPidFd);
-        }
-      }
       std::shared_ptr<WorkspaceLaunchAnchor> launchWorkspace;
       std::string launchScratchpad;
       std::string tokenName;
@@ -51,37 +41,6 @@ namespace umbriel {
       std::string launchWorkspaceId;
       wl_listener destroy{};
     };
-
-    bool processAlive(int pidfd) {
-      pollfd descriptor{.fd = pidfd, .events = POLLIN, .revents = 0};
-      return pidfd >= 0 && poll(&descriptor, 1, 0) == 0;
-    }
-
-    wl_client* nativeClient(View& view) {
-      return view.toplevel() != nullptr ? wl_resource_get_client(view.toplevel()->resource) : nullptr;
-    }
-
-    int peerPidfd([[maybe_unused]] int socket) {
-#ifdef SO_PEERPIDFD
-      int fd = -1;
-      socklen_t length = sizeof(fd);
-      if (getsockopt(socket, SOL_SOCKET, SO_PEERPIDFD, &fd, &length) == 0) {
-        return fd;
-      }
-#endif
-      return -1;
-    }
-
-    bool livePeer(wl_client* client) {
-      // A Wayland socket can outlive its connecting process when inherited or passed to another process.
-      const int fd = peerPidfd(wl_client_get_fd(client));
-      if (fd < 0) {
-        return false;
-      }
-      const bool alive = processAlive(fd);
-      close(fd);
-      return alive;
-    }
 
     View* viewForSurface(Server& server, wlr_surface* surface) {
       if (surface == nullptr) {
@@ -146,29 +105,6 @@ namespace umbriel {
     }
 
   } // namespace
-
-  struct Activation::StartupWindow {
-    Activation* owner = nullptr;
-    wl_client* client = nullptr;
-    View* first = nullptr;
-    std::chrono::steady_clock::time_point deadline;
-    std::shared_ptr<WorkspaceLaunchAnchor> workspace;
-    std::string scratchpad;
-    std::string token;
-    bool floating = false;
-    bool fallback = false;
-    bool inPadAtUnmap = false;
-    uint64_t successorId = 0;
-    wl_listener disconnect{};
-    wl_event_source* timer = nullptr;
-
-    ~StartupWindow() {
-      wl_list_remove(&disconnect.link);
-      if (timer != nullptr) {
-        wl_event_source_remove(timer);
-      }
-    }
-  };
 
   Activation::Activation(Server& server, wl_display* display)
       : m_server(server), m_activation(wlr_xdg_activation_v1_create(display)) {
@@ -327,9 +263,6 @@ namespace umbriel {
     watch->createdAt = std::chrono::steady_clock::now();
     watch->compositorIssued = compositorIssued;
     watch->launchPid = launchPid;
-    if (compositorIssued && launchPid > 0) {
-      watch->launchPidFd = static_cast<int>(syscall(SYS_pidfd_open, launchPid, 0));
-    }
     watch->launchFloating = launchFloating;
     watch->inputBacked = !compositorIssued && token->seat != nullptr && token->surface != nullptr;
     watch->pointerBacked = watch->inputBacked && token->seat->pointer_state.grab_serial == token->serial;
@@ -386,39 +319,12 @@ namespace umbriel {
     token->data = watch;
   }
 
-  bool Activation::claimLaunchOrigin(View& view, wlr_xdg_activation_token_v1* token, bool fallback) {
+  bool Activation::claimLaunchOrigin(View& view, wlr_xdg_activation_token_v1* token) {
     auto* watch = token != nullptr ? static_cast<TokenWatch*>(token->data) : nullptr;
-    if (watch == nullptr) {
-      return false;
-    }
-    wl_client* client = nativeClient(view);
-    // A fallback scratchpad claim still lets an explicit redemption select one other unmapped toplevel on the same
-    // Wayland connection (pinned by tests/harness/checks/scratchpad/launcher_environment.sh).
-    if (watch->launchClaimed) {
-      const auto entry = m_startupWindows.find(client);
-      if (fallback || entry == m_startupWindows.end()) {
-        return false;
-      }
-      const StartupWindow& startup = *entry->second;
-      const auto* pads = m_server.scratchpadManager();
-      if (!startup.fallback
-          || startup.first == &view
-          || startup.token != watch->tokenName
-          || pads == nullptr
-          || !pads->hasScratchpad(startup.scratchpad)
-          || !view.assignLaunchOrigin(startup.token, startup.workspace, 0, startup.scratchpad, startup.floating)) {
-        return false;
-      }
-      clearStartupWindow(client);
-      return true;
-    }
-    if (watch->launchWorkspace == nullptr) {
+    if (watch == nullptr || watch->launchClaimed || watch->launchWorkspace == nullptr) {
       return false;
     }
     watch->launchClaimed = true;
-    if (watch->launchPidFd >= 0) {
-      close(std::exchange(watch->launchPidFd, -1));
-    }
     std::shared_ptr<WorkspaceLaunchAnchor> launchWorkspace = watch->launchWorkspace;
     Workspace* workspace = launchWorkspace->workspace;
     WorkspaceGroup* sourceGroup = workspace != nullptr ? workspace->group() : nullptr;
@@ -457,44 +363,6 @@ namespace umbriel {
         && view.assignLaunchOrigin(
             tokenName, std::move(launchWorkspace), timeoutMsec, watch->launchScratchpad, watch->launchFloating
         );
-    if (assigned && client != nullptr && !watch->launchScratchpad.empty() && !view.openingParented()) {
-      using namespace std::chrono;
-      const auto deadline = watch->createdAt + seconds(10);
-      const auto remaining =
-          std::max(ceil<milliseconds>(deadline - steady_clock::now()), milliseconds(fallback ? timeoutMsec : 0));
-      if (remaining.count() > 0) {
-        auto startup = std::make_unique<StartupWindow>();
-        startup->owner = this;
-        startup->client = client;
-        startup->first = &view;
-        startup->deadline = deadline;
-        startup->workspace = watch->launchWorkspace;
-        startup->scratchpad = watch->launchScratchpad;
-        startup->token = watch->tokenName;
-        startup->floating = watch->launchFloating;
-        startup->fallback = fallback;
-        startup->disconnect.notify = [](wl_listener* listener, void*) {
-          StartupWindow* entry;
-          entry = wl_container_of(listener, entry, disconnect);
-          entry->owner->clearStartupWindow(entry->client);
-        };
-        wl_client_add_destroy_listener(client, &startup->disconnect);
-        startup->timer = wl_event_loop_add_timer(
-            wl_display_get_event_loop(m_server.display()),
-            [](void* data) {
-              auto* entry = static_cast<StartupWindow*>(data);
-              entry->owner->clearStartupWindow(entry->client);
-              return 0;
-            },
-            startup.get()
-        );
-        if (startup->timer != nullptr
-            && wl_event_source_timer_update(startup->timer, static_cast<int>(remaining.count())) == 0) {
-          clearStartupWindow(client);
-          m_startupWindows.emplace(client, std::move(startup));
-        }
-      }
-    }
     watch->launchWorkspace.reset();
     if (sourceGroup != nullptr && !m_server.stopping()) {
       sourceGroup->reconcileDynamic();
@@ -512,9 +380,6 @@ namespace umbriel {
   }
 
   void Activation::assignLaunchOriginFromEnvironment(View& view) {
-    if (const auto entry = m_startupWindows.find(nativeClient(view)); entry != m_startupWindows.end()) {
-      view.m_startupSuccessorId = entry->second->successorId;
-    }
     const pid_t pid = view.pid();
     if (m_activation == nullptr || pid <= 0) {
       return;
@@ -524,13 +389,12 @@ namespace umbriel {
     if (!privateToken.empty()) {
       auto* token = wlr_xdg_activation_v1_find_token(m_activation, privateToken.c_str());
       const auto* watch = token != nullptr ? static_cast<TokenWatch*>(token->data) : nullptr;
-      if (watch != nullptr && watch->compositorIssued && claimLaunchOrigin(view, token, true)) {
+      if (watch != nullptr && watch->compositorIssued && claimLaunchOrigin(view, token)) {
         return;
       }
     }
 
-    // Defer inherited XDG_ACTIVATION_TOKEN claims until first map so an explicit activation request can claim the
-    // destination earlier (pinned by tests/harness/checks/scratchpad/launcher_environment.sh).
+    // Defer the inherited claim until first map so an explicit activation request can claim the destination earlier.
     std::string tokenName = environmentValue(environment, "XDG_ACTIVATION_TOKEN");
     if (launcherScratchpadToken(m_activation, tokenName) != nullptr) {
       view.m_inheritedActivationToken = std::move(tokenName);
@@ -539,128 +403,11 @@ namespace umbriel {
 
   void Activation::claimInheritedLauncherOrigin(View& view) {
     const std::string tokenName = std::exchange(view.m_inheritedActivationToken, {});
-    if (view.m_launchPlacementPending || view.m_hasEverMapped) {
+    if (tokenName.empty() || view.m_launchPlacementPending || view.m_hasEverMapped) {
       return;
     }
-    // Match a live compositor-spawned process to its native Wayland peer at first map when the environment path has
-    // no claim (pinned by tests/harness/checks/scratchpad/launcher_environment.sh).
-    if (wl_client* client = nativeClient(view); client != nullptr) {
-      pid_t pid = 0;
-      wl_client_get_credentials(client, &pid, nullptr, nullptr);
-      wlr_xdg_activation_token_v1* token;
-      wl_list_for_each(token, &m_activation->tokens, link) {
-        const auto* watch = static_cast<TokenWatch*>(token->data);
-        if (watch != nullptr
-            && !watch->launchClaimed
-            && watch->launchPid == pid
-            && processAlive(watch->launchPidFd)
-            && livePeer(client)
-            && claimLaunchOrigin(view, token, true)) {
-          return;
-        }
-      }
-    }
-    if (auto* token = launcherScratchpadToken(m_activation, tokenName);
-        token != nullptr && claimLaunchOrigin(view, token, true)) {
-      return;
-    }
-
-    // If the initial scratchpad toplevel was destroyed while still in the pad, hand off to one independent successor
-    // on the same connection within 2s of destruction and 10s of launch
-    // (pinned by tests/harness/checks/scratchpad/launcher_environment.sh).
-    wl_client* client = nativeClient(view);
-    const auto entry = m_startupWindows.find(client);
-    if (entry == m_startupWindows.end()
-        || view.m_startupSuccessorId == 0
-        || view.m_startupSuccessorId != entry->second->successorId
-        || view.openingParented()) {
-      return;
-    }
-    const StartupWindow& startup = *entry->second;
-    const auto* pads = m_server.scratchpadManager();
-    if (std::chrono::steady_clock::now() >= startup.deadline) {
-      return;
-    }
-    if (pads != nullptr
-        && pads->hasScratchpad(startup.scratchpad)
-        && view.assignLaunchOrigin(startup.token, startup.workspace, 0, startup.scratchpad, startup.floating)) {
-      view.consumeLaunchActivation(startup.token);
-    }
-    clearStartupWindow(client);
-  }
-
-  void Activation::clearStartupWindow(wl_client* client) {
-    const auto entry = m_startupWindows.find(client);
-    if (entry == m_startupWindows.end()) {
-      return;
-    }
-    Workspace* workspace = entry->second->workspace->workspace;
-    WorkspaceGroup* group = workspace != nullptr ? workspace->group() : nullptr;
-    m_startupWindows.erase(entry);
-    if (group != nullptr && !m_server.stopping()) {
-      group->reconcileDynamic();
-    }
-  }
-
-  void Activation::forgetScratchpad(std::string_view name) {
-    for (auto entry = m_startupWindows.begin(); entry != m_startupWindows.end();) {
-      const auto& [client, startup] = *entry++;
-      if (startup->scratchpad == name) {
-        clearStartupWindow(client);
-      }
-    }
-  }
-
-  void Activation::noteLaunchViewMap(View& view, bool admitted) {
-    if (!admitted) {
-      wl_client* client = nativeClient(view);
-      const auto entry = m_startupWindows.find(client);
-      if (entry != m_startupWindows.end() && entry->second->first == &view) {
-        clearStartupWindow(client);
-      }
-    }
-  }
-
-  void Activation::noteLaunchViewUnmap(View& view) {
-    const auto entry = m_startupWindows.find(nativeClient(view));
-    const auto* pads = m_server.scratchpadManager();
-    if (entry != m_startupWindows.end() && entry->second->first == &view) {
-      entry->second->inPadAtUnmap = pads != nullptr && pads->nameFor(&view) == entry->second->scratchpad;
-    }
-  }
-
-  void Activation::noteLaunchViewDestroy(View& view) {
-    using namespace std::chrono;
-    wl_client* client = nativeClient(view);
-    const auto entry = m_startupWindows.find(client);
-    if (entry == m_startupWindows.end() || entry->second->first != &view) {
-      return;
-    }
-    StartupWindow& startup = *entry->second;
-    const auto* pads = m_server.scratchpadManager();
-    const auto now = steady_clock::now();
-    startup.deadline = std::min(startup.deadline, now + seconds(2));
-    const auto remaining = ceil<milliseconds>(startup.deadline - now);
-    if (!startup.inPadAtUnmap
-        || pads == nullptr
-        || !pads->hasScratchpad(startup.scratchpad)
-        || startup.workspace->workspace == nullptr) {
-      clearStartupWindow(client);
-      return;
-    }
-    // Explicit redemption of a fallback claim follows the token lifetime. Only implicit replacement has a
-    // short deadline after destruction.
-    const bool liveFallback =
-        startup.fallback && wlr_xdg_activation_v1_find_token(m_activation, startup.token.c_str()) != nullptr;
-    if (!liveFallback
-        && (remaining.count() <= 0
-            || wl_event_source_timer_update(startup.timer, static_cast<int>(remaining.count())) != 0)) {
-      clearStartupWindow(client);
-      return;
-    }
-    startup.first = nullptr;
-    if (remaining.count() > 0) {
-      startup.successorId = ++m_nextSuccessorId;
+    if (auto* token = launcherScratchpadToken(m_activation, tokenName)) {
+      claimLaunchOrigin(view, token);
     }
   }
 
