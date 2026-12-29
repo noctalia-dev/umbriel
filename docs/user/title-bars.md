@@ -75,6 +75,8 @@ Under `[appearance.title_bar.actions]`:
 | `scroll_up`    | unset                      | Action run on vertical wheel up over the bar (`""` disables it).                                           |
 | `scroll_down`  | unset                      | Action run on vertical wheel down over the bar (`""` disables it).                                         |
 
+On the title bar, `window-toggle-maximize` follows [`client_maximize`](window-states.md#maximize-and-fullscreen), like the maximize button.
+
 Changes apply to open windows on reload.
 
 ## Colors

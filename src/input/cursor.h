@@ -329,7 +329,12 @@ namespace umbriel {
     // Step through the tabs of the bar under the pointer by the wheel's notches. False when no bar that takes the
     // wheel is there.
     bool scrollTabBar(const wlr_pointer_axis_event* event, int orientation);
+    // Run the title bar action for the wheel's notches. False when no title bar that takes the wheel is there.
     bool scrollTitleBar(const wlr_pointer_axis_event* event, bool up);
+    // The window whose empty title bar space takes the wheel at the pointer, or null.
+    View* titleBarWheelTarget() const;
+    // Focus `target` and run a title bar gesture's action on it.
+    void runTitleBarAction(View* target, const Keybind& bind);
     void handleFrame();
     void handleConstraintDestroy();
     void handleTouchDown(void* data);
@@ -560,6 +565,7 @@ namespace umbriel {
     // Last layout output under the pointer; crossing heads updates seat focus like workspace switch.
     wlr_output* m_pointerOutput = nullptr;
     double m_wheelAccum[2]{};
+    // The partial notch over m_titleBarWheelView's title bar; it counts only while that view is set.
     double m_titleBarWheelAccum = 0.0;
     View* m_titleBarWheelView = nullptr;
     // Presses consumed by config binds or ignored during an interactive move;

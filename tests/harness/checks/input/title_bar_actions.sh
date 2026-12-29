@@ -6,7 +6,7 @@ source "$(dirname "$UMBRIEL_HARNESS_LIB")/title_bar.sh"
 cat >> "$UMBRIEL_CONFIG" << 'EOF'
 
 [layout]
-default_layout = "stacking"
+mode = "stacking"
 gap = 8
 
 [appearance]
@@ -77,8 +77,9 @@ bby=$(($(jq -r '.y' <<< "$win_b") - 14))
 "$UMBRIEL" settle > /dev/null
 title_bar_wait_field win-b maximized false
 
-# A second partial scroll on win-a's title bar completes the notch and maximizes win-a.
-"$UMBRIEL_POINTER_CLIENT" 1280 720 move "$bar_x" "$bar_y" axis vertical -9.0
+# A second partial scroll on win-a's title bar completes the notch and maximizes win-a. The horizontal travel a
+# touchpad interleaves does not restart it.
+"$UMBRIEL_POINTER_CLIENT" 1280 720 move "$bar_x" "$bar_y" axis vertical -9.0 axis horizontal 2.0
 "$UMBRIEL" settle > /dev/null
 title_bar_wait_field win-a maximized false
 "$UMBRIEL_POINTER_CLIENT" 1280 720 move "$bar_x" "$bar_y" axis vertical -9.0
@@ -119,7 +120,7 @@ bar_y=$(($(jq -r '.y' <<< "$win_a") - 14))
 title_bar_wait_absent win-a
 
 # Default double_click preserves [layout] client_maximize = "edges" semantics.
-sed -i 's/default_layout = "stacking"/default_layout = "stacking"\nclient_maximize = "edges"/' "$UMBRIEL_CONFIG"
+sed -i 's/mode = "stacking"/mode = "stacking"\nclient_maximize = "edges"/' "$UMBRIEL_CONFIG"
 sed -i 's/double_click = ""/double_click = "window-toggle-maximize"/' "$UMBRIEL_CONFIG"
 "$UMBRIEL" msg config-reload > /dev/null
 "$UMBRIEL" settle > /dev/null
@@ -128,9 +129,9 @@ bbx=$(($(jq -r '.x' <<< "$win_b") + 80))
 bby=$(($(jq -r '.y' <<< "$win_b") - 14))
 "$UMBRIEL_POINTER_CLIENT" 1280 720 move "$bbx" "$bby" click 272 click 272
 "$UMBRIEL" settle > /dev/null
-title_bar_wait_field win-b maximized true
+title_bar_wait_field win-b maximized_to_edges true
 "$UMBRIEL_POINTER_CLIENT" 1280 720 move 400 14 click 272 click 272
 "$UMBRIEL" settle > /dev/null
-title_bar_wait_field win-b maximized false
+title_bar_wait_field win-b maximized_to_edges false
 
 echo "title bar click and scroll gestures passed"
