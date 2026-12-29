@@ -99,7 +99,7 @@ fi
 # Positive dx drags the strip right (smaller scroll, blue moves right -> higher x).
 # At active_x (150ms into 1000ms scroll to col 2), blue is still moving left toward x=0.
 # A positive drag of +150 pulls the strip back strongly (blue should jump RIGHT of active_x
-# and then settle monotonically LEFT toward target — NOT stay glued to the stale motion).
+# and then settle monotonically LEFT toward target, not stay glued to the stale motion).
 "$UMBRIEL" swipe-test begin 2000 > /dev/null
 "$UMBRIEL" swipe-test update 2010 20 0 > /dev/null
 "$UMBRIEL" swipe-test update 2020 150 0 > /dev/null

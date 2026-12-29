@@ -64,7 +64,7 @@ right_id=$(window_of border-right | jq -r .id)
 
 # Focus right last so border-right sits later in stacking order, then focus
 # border-left without assuming restack raises tiles (scrolling tiles stay in
-# map order on some layouts). Wait a moment and open overview with left focused.
+# map order on some layouts), and open overview with left focused.
 "$UMBRIEL" msg window-focus "$right_id" > /dev/null
 "$UMBRIEL" msg window-focus "$left_id" > /dev/null
 "$UMBRIEL" settle
