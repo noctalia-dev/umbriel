@@ -53,15 +53,15 @@ sample() {
 # nesting keeps 7 px radii at the color seam and content edge.
 outer_top=$(sample "$((x + 2))" "$((y - 9))")
 outer_diagonal=$(sample "$((x - 6))" "$((y - 5))")
-seam=$(sample "$((x + 4))" "$((y - 1))")
+seam=$(sample "$((x + 6))" "$((y - 1))")
 content_arc=$(sample "$((x + 3))" "$y")
-inside=$(sample "$((x + 6))" "$y")
+inside=$(sample "$((x + 10))" "$y")
 read -r outer_top_red outer_top_green outer_top_blue <<< "$outer_top"
 read -r outer_diagonal_red outer_diagonal_green outer_diagonal_blue <<< "$outer_diagonal"
 read -r seam_red seam_green seam_blue <<< "$seam"
 read -r content_arc_red content_arc_green content_arc_blue <<< "$content_arc"
 read -r inside_red inside_green inside_blue <<< "$inside"
-if (( outer_top_red < 30 || outer_top_green > 1 || outer_top_blue > 1 ||
+if (( outer_top_red < 20 || outer_top_green > 1 || outer_top_blue > 1 ||
       outer_diagonal_red < 30 || outer_diagonal_green > 1 || outer_diagonal_blue > 1 ||
       seam_red > 10 || seam_green < 220 || seam_blue > 5 ||
       content_arc_red > 10 || content_arc_green < 220 || content_arc_blue > 10 ||

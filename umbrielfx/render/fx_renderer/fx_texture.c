@@ -496,6 +496,8 @@ static bool update_sdr_capture_buffer(struct fx_framebuffer* output_buffer) {
   }
 
   struct fx_renderer* renderer = output_buffer->renderer;
+  // Keep the output buffer's format: DMA-BUF capture may already have
+  // negotiated that 10-bit storage, and the substitute must match it.
   uint32_t format = output_buffer->drm_format;
   struct wlr_allocator* allocator = output_buffers != NULL ? output_buffers->allocator : renderer->allocator;
   if (allocator == NULL) {
@@ -503,6 +505,7 @@ static bool update_sdr_capture_buffer(struct fx_framebuffer* output_buffer) {
   }
 
   bool failed = false;
+  // Texture import runs outside a render pass, so make the context current.
   struct wlr_egl_context prev_ctx;
   if (!wlr_egl_make_current(renderer->egl, &prev_ctx)) {
     return false;

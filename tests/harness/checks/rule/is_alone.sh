@@ -113,10 +113,10 @@ width_of() {
   field_of "$1" w
 }
 
-# The client reports every presentation, so its first line is the size it
+# The client reports every presentation, so the first one is the size it
 # answered the opening configure with, before the window was in the layout.
 first_configured_width() {
-  sed -n '1s/^mapped \([0-9]\{1,\}\)x.*/\1/p' "$UMBRIEL_RUNTIME_DIR/$1.log"
+  sed -n '/^mapped /{s/^mapped \([0-9]\{1,\}\)x.*/\1/p;q}' "$UMBRIEL_RUNTIME_DIR/$1.log"
 }
 
 "$CLIENT" alone-width > "$UMBRIEL_RUNTIME_DIR/alone-width.log" 2>&1 &

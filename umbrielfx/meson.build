@@ -157,8 +157,10 @@ foreach shader : [
   'blur2.frag',
   'border.frag',
   'box_shadow.frag',
+  'box_shadow.glsl',
   'common.vert',
   'corner_alpha.frag',
+  'corner_shape.glsl',
   'effect_light.frag',
   'gradient.frag',
   'icc_lut.frag',
@@ -319,6 +321,16 @@ if build_tests
     suite: 'umbrielfx',
   )
 
+  shell_composite_test = executable(
+    'umbrielfx-shell-composite-test', 'tests/shell_composite.c',
+    c_args: umbrielfx_c_args,
+    dependencies: umbrielfx_deps,
+    include_directories: [umbrielfx_inc, umbrielfx_internal_inc],
+    link_with: umbrielfx_lib,
+    build_by_default: false,
+  )
+  test('shell-composite', shell_composite_test, suite: 'umbrielfx')
+
   umbrielfx_effects_test = executable(
     'umbrielfx-effects-test',
     'tests/effects.c',
@@ -330,6 +342,8 @@ if build_tests
   )
   foreach case_name : [
     'capture-scheduling',
+    'repeat-frame',
+    'repeat-frame-scratch',
     'kinds',
     'reads',
     'uniforms',
@@ -337,21 +351,28 @@ if build_tests
     'expand',
     'renderer-destroy',
     'persistent-scene',
+    'direct-scanout-occluded',
     'occlusion',
     'background-clear',
     'fractional-geometry',
     'fractional-snapshot',
     'fractional-occlusion',
+    'fractional-viewport',
     'continuous-sampling',
     'damage-confinement',
     'whole-box-invalidation',
+    'kept-border-effect',
+    'cast-shadow-edge',
     'transient-policy',
     'margin-damage',
     'move-margin-damage',
     'offscreen-margin',
     'effect-bounds',
+    'border-color-damage',
     'border-geometry',
     'blur-bounds',
+    'blur-mask-damage',
+    'blur-mask-opaque-cover',
     'border-geometry-tree',
     'border-light',
     'border-light-capture',
@@ -361,6 +382,7 @@ if build_tests
     'visible-in-box',
     'in-place',
     'damage-expansion',
+    'cast-shadow-damage',
     'capture-policy',
     'capture-policy-encoding',
     'capture-feedback',
@@ -370,6 +392,8 @@ if build_tests
     'capture-composition',
     'capture-exclusion',
     'in-place-shape',
+    'corner-shape',
+    'rounded-texture',
     'output-effects',
     'audio-spectrum',
   ]

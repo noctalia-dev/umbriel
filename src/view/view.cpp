@@ -203,7 +203,8 @@ namespace umbriel {
   }
 
   View::View(Server& server, wlr_xwayland_surface* xsurface)
-      : SceneNode(SceneNodeKind::View), m_server(&server), m_xsurface(xsurface) {
+      : SceneNode(SceneNodeKind::View), m_server(&server), m_xsurface(xsurface),
+        m_xRequested{.width = xsurface->width, .height = xsurface->height} {
     initCommon();
   }
 
@@ -282,6 +283,8 @@ namespace umbriel {
     m_setTitle.notify = onSetTitle;
     m_setAppId.notify = onSetAppId;
     if (m_toplevel != nullptr) {
+      m_configure.notify = onConfigure;
+      wl_signal_add(&m_toplevel->base->events.configure, &m_configure);
       m_destroy.notify = onDestroy;
       wl_signal_add(&m_toplevel->events.destroy, &m_destroy);
       wl_signal_add(&m_toplevel->events.request_move, &m_requestMove);
@@ -311,11 +314,16 @@ namespace umbriel {
       wl_signal_add(&m_xsurface->events.request_activate, &m_xRequestActivate);
       m_xSetHints.notify = onXwaylandSetHints;
       wl_signal_add(&m_xsurface->events.set_hints, &m_xSetHints);
+      m_xRequestDemandsAttention.notify = onXwaylandRequestDemandsAttention;
+      wl_signal_add(&m_xsurface->events.request_demands_attention, &m_xRequestDemandsAttention);
       m_setDecorations.notify = onSetDecorations;
       wl_signal_add(&m_xsurface->events.set_decorations, &m_setDecorations);
       m_xShapeChanged.notify = onXwaylandShapeChanged;
       wl_signal_add(m_server->xwayland()->shapeChanged(), &m_xShapeChanged);
       syncXwaylandShape();
+      m_xSetOpacity.notify = onXwaylandSetOpacity;
+      wl_signal_add(&m_xsurface->events.set_opacity, &m_xSetOpacity);
+      syncXwaylandOpacity();
       m_xSetIcon.notify = onXwaylandSetIcon;
       wl_signal_add(&m_xsurface->events.set_icon, &m_xSetIcon);
       syncXwaylandIcon();
@@ -402,9 +410,27 @@ namespace umbriel {
       }
     }
     for (wl_listener* listener :
-         {&m_map, &m_unmap, &m_commit, &m_destroy, &m_requestMove, &m_requestResize, &m_requestMaximize,
-          &m_requestMinimize, &m_requestFullscreen, &m_setParent, &m_setTitle, &m_setAppId, &m_xRequestConfigure,
-          &m_xRequestActivate, &m_xSetHints, &m_xShapeChanged, &m_xSetIcon, &m_setDecorations}) {
+         {&m_map,
+          &m_unmap,
+          &m_commit,
+          &m_configure,
+          &m_destroy,
+          &m_requestMove,
+          &m_requestResize,
+          &m_requestMaximize,
+          &m_requestMinimize,
+          &m_requestFullscreen,
+          &m_setParent,
+          &m_setTitle,
+          &m_setAppId,
+          &m_xRequestConfigure,
+          &m_xRequestActivate,
+          &m_xSetHints,
+          &m_xRequestDemandsAttention,
+          &m_xShapeChanged,
+          &m_xSetOpacity,
+          &m_xSetIcon,
+          &m_setDecorations}) {
       removeListener(*listener);
     }
     if (m_rootSurfaceDestroy.link.next != nullptr) {
@@ -720,7 +746,7 @@ namespace umbriel {
     // A hidden tab or a minimized window stays hidden when its workspace comes back.
     // A window the drag tree presents belongs to it, not to the workspace it was
     // carried out of, so leave its node and shadow exactly as the drag set them.
-    const bool shown = active && !m_tabHidden && !m_minimized;
+    const bool shown = active && m_mapped && !m_tabHidden && !m_minimized;
     if (!dragPresentationOwnsVisibility()) {
       if (m_sceneTree != nullptr) {
         wlr_scene_node_set_enabled(&m_sceneTree->node, shown);
@@ -1006,6 +1032,7 @@ namespace umbriel {
     const auto views = m_server->registry().all();
     for (const auto& view : std::views::reverse(views)) {
       View* child = view.get();
+      // Shutdown can restack while views are destroyed, leaving cleared registry entries behind.
       if (child != nullptr && child != this && child->rehomeParent() == this) {
         child->walkTransientTree(frames, depth + 1);
       }
@@ -1067,12 +1094,14 @@ namespace umbriel {
   bool View::applySceneParent(wlr_scene_tree* parent) {
     // A released sheet stays displaced past its home tree's clip while the spring settles, so the release's re-homes
     // wait for it; a later state change (fullscreen, pin, scratchpad) applies immediately and drops the wait.
-    // closeReleaseRehomeWindow() ends the release's say over where the view rests.
+    // closeReleaseRehomeWindow() ends the release's say over where the view rests. A tile returns to its tiled layer
+    // at once instead, so floating windows stay above it while it settles (drag/tiled_release_stacking).
+    const bool returningToTiles = m_workspace != nullptr && parent == m_workspace->viewLayer(true);
     const bool waitingForThisTree = m_pendingHomeParent != nullptr && m_pendingHomeParent == parent;
     const bool displacedInDragTree = parent != m_server->sceneRoots().tree(SceneRoot::Drag)
         && m_sceneTree->node.parent == m_server->sceneRoots().tree(SceneRoot::Drag)
         && dragSheetDisplaced();
-    if (displacedInDragTree && (m_releaseRehomeArmed || waitingForThisTree)) {
+    if (!returningToTiles && displacedInDragTree && (m_releaseRehomeArmed || waitingForThisTree)) {
       if (m_releaseRehomeArmed) {
         m_pendingHomeParent = parent;
       }
@@ -1210,7 +1239,7 @@ namespace umbriel {
   }
 
   void View::applySeatFocus(bool withKeyboard, bool raise) {
-    // Mechanism only. Policy lives in Server::focusView; do not call directly
+    // Mechanism only. Policy lives in FocusManager::focusView; do not call directly
     // from input/event code.
     if ((!m_onActiveWorkspace && !m_pinned) || !acceptsKeyboardFocus()) {
       return;
@@ -1220,7 +1249,7 @@ namespace umbriel {
     wlr_surface* surface = rootSurface();
     // Always clear other views first: the previous seat surface may be a layer, so
     // deactivating only that surface can leave another window's focus border on.
-    m_server->deactivateViews(this);
+    m_server->focus().deactivateViews(this);
 
     if (raise) {
       raiseToTop();
@@ -1569,9 +1598,7 @@ namespace umbriel {
       }
     }
 
-    if (ToplevelIconProtocol* protocol = m_server->toplevelIconProtocol(); protocol != nullptr) {
-      protocol->notifyViewIconChanged(*this);
-    }
+    notifyIconChanged();
   }
 
   void View::syncXwaylandIcon() {
@@ -1587,6 +1614,15 @@ namespace umbriel {
       return;
     }
     m_xwaylandIconSize = size;
+    notifyIconChanged();
+  }
+
+  void View::notifyIconChanged() {
+    static uint64_t nextSerial = 0;
+    m_iconSerial = ++nextSerial;
+    if (Overview* overview = m_server->overview()) {
+      overview->refreshAppIcons(this);
+    }
     if (ToplevelIconProtocol* protocol = m_server->toplevelIconProtocol(); protocol != nullptr) {
       protocol->notifyViewIconChanged(*this);
     }

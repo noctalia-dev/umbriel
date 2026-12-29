@@ -2,6 +2,7 @@
 
 #include "render/color.h"
 #include "render/fx_renderer/animation_history.h"
+#include "render/fx_renderer/corner_shape.h"
 #include "render/fx_renderer/effect.h"
 #include "render/fx_renderer/fx_renderer.h"
 #include "render/tracy.h"
@@ -238,6 +239,7 @@ struct wlr_scene* wlr_scene_create(void) {
   scene_tree_init(&scene->tree, NULL);
 
   wl_list_init(&scene->outputs);
+  wl_list_init(&scene->cast_shadows);
   wl_list_init(&scene->linux_dmabuf_v1_destroy.link);
   wl_list_init(&scene->gamma_control_manager_v1_destroy.link);
   wl_list_init(&scene->gamma_control_manager_v1_set_gamma.link);
@@ -334,8 +336,16 @@ bool scene_nodes_in_box(
   return found;
 }
 
+// The opaque region always excludes the smooth corner's larger box: in circular mode it only costs a little occlusion
+// culling. Pinned by umbrielfx/tests/effects.c (corner-shape).
 static pixman_region32_t
-create_corner_location_region(struct fx_corner_radii corners, int x, int y, int width, int height) {
+create_corner_location_region(struct fx_corner_radii radii, int x, int y, int width, int height) {
+  const struct fx_corner_radii corners = {
+      .top_left = fx_smooth_corner_extent(radii.top_left, width, height),
+      .top_right = fx_smooth_corner_extent(radii.top_right, width, height),
+      .bottom_right = fx_smooth_corner_extent(radii.bottom_right, width, height),
+      .bottom_left = fx_smooth_corner_extent(radii.bottom_left, width, height),
+  };
   pixman_region32_t corner_region;
   pixman_region32_init(&corner_region);
   if (corners.top_left) {
@@ -388,13 +398,6 @@ static void scene_node_logical_opaque_region(
     pixman_region32_fini(opaque);
     pixman_region32_init_rect(opaque, x, y, width, height);
 
-    // subtract corners from opaque region
-    if (!fx_corner_radii_is_empty(&scene_rect->corners)) {
-      pixman_region32_t corners = create_corner_location_region(scene_rect->corners, x, y, width, height);
-      pixman_region32_subtract(opaque, opaque, &corners);
-      pixman_region32_fini(&corners);
-    }
-
     // subtract clipped area from opaque region
     if (!wlr_box_empty(&scene_rect->clipped_region.area)) {
       struct wlr_box* clipped = &scene_rect->clipped_region.area;
@@ -402,11 +405,6 @@ static void scene_node_logical_opaque_region(
       pixman_region32_init_rect(&clipped_region, clipped->x + x, clipped->y + y, clipped->width, clipped->height);
       if (scene_rect->clipped_region.inside) {
         pixman_region32_intersect(opaque, opaque, &clipped_region);
-        pixman_region32_t corners = create_corner_location_region(
-            scene_rect->clipped_region.corners, clipped->x + x, clipped->y + y, clipped->width, clipped->height
-        );
-        pixman_region32_subtract(opaque, opaque, &corners);
-        pixman_region32_fini(&corners);
       } else {
         pixman_region32_subtract(opaque, opaque, &clipped_region);
       }
@@ -436,21 +434,12 @@ static void scene_node_logical_opaque_region(
       pixman_region32_init_rect(opaque, x, y, width, height);
     }
 
-    // The draw is confined to the corner box and rounded at its corners, so
-    // neither the part outside it nor the area under an arc is opaque.
-    struct wlr_box arc_box = {x, y, width, height};
-    if (!wlr_box_empty(&scene_buffer->corner_box)) {
-      arc_box = scene_buffer->corner_box;
-      arc_box.x += x;
-      arc_box.y += y;
-      pixman_region32_intersect_rect(opaque, opaque, arc_box.x, arc_box.y, arc_box.width, arc_box.height);
-    }
-
-    if (!fx_corner_radii_is_empty(&scene_buffer->corners)) {
-      pixman_region32_t corners =
-          create_corner_location_region(scene_buffer->corners, arc_box.x, arc_box.y, arc_box.width, arc_box.height);
-      pixman_region32_subtract(opaque, opaque, &corners);
-      pixman_region32_fini(&corners);
+    // The draw is confined to the corner box, so the part outside it is not opaque.
+    const struct wlr_box* corner_box = &scene_buffer->corner_box;
+    if (!wlr_box_empty(corner_box)) {
+      pixman_region32_intersect_rect(
+          opaque, opaque, corner_box->x + x, corner_box->y + y, corner_box->width, corner_box->height
+      );
     }
 
     return;
@@ -466,32 +455,59 @@ static void scene_node_logical_opaque_region(
   pixman_region32_init_rect(opaque, x, y, width, height);
 }
 
+static void subtract_box_corners(
+    const struct scene_presentation* map, const struct wlr_box* box, struct fx_corner_radii radii,
+    pixman_region32_t* opaque
+) {
+  if (fx_corner_radii_is_empty(&radii)) {
+    return;
+  }
+  // Boxes scale with presentation, but rendered radii retain their logical size.
+  const struct wlr_fbox presented = presentation_box(box, map);
+  const struct wlr_box arc_box = presentation_bounds(&presented, false);
+  pixman_region32_t corners = create_corner_location_region(radii, arc_box.x, arc_box.y, arc_box.width, arc_box.height);
+  pixman_region32_subtract(opaque, opaque, &corners);
+  pixman_region32_fini(&corners);
+}
+
+// Removes the area under the node's rounded corners from its presented opaque region.
+static void subtract_node_corners(
+    const struct scene_presentation* map, struct wlr_scene_node* node, int x, int y, pixman_region32_t* opaque
+) {
+  struct wlr_box box = {x, y, 0, 0};
+  scene_node_get_size(node, &box.width, &box.height);
+  if (node->type == WLR_SCENE_NODE_RECT) {
+    const struct wlr_scene_rect* rect = wlr_scene_rect_from_node(node);
+    subtract_box_corners(map, &box, rect->corners, opaque);
+    if (rect->clipped_region.inside) {
+      const struct wlr_box* clipped = &rect->clipped_region.area;
+      box = (struct wlr_box){x + clipped->x, y + clipped->y, clipped->width, clipped->height};
+      subtract_box_corners(map, &box, rect->clipped_region.corners, opaque);
+    }
+  } else if (node->type == WLR_SCENE_NODE_BUFFER) {
+    const struct wlr_scene_buffer* buffer = wlr_scene_buffer_from_node(node);
+    const struct wlr_box* corner_box = &buffer->corner_box;
+    if (!wlr_box_empty(corner_box)) {
+      box = (struct wlr_box){x + corner_box->x, y + corner_box->y, corner_box->width, corner_box->height};
+    }
+    subtract_box_corners(map, &box, buffer->corners, opaque);
+  }
+}
+
 static void scene_node_opaque_region(
     const struct scene_effects* effects, struct wlr_scene_node* node, int x, int y, pixman_region32_t* opaque
 ) {
   const struct scene_presentation map = scene_presentation_transform(node);
-  if (map.scale_x != 1 || map.scale_y != 1) {
-    // Quads scale with presentation, but rendered radii retain their logical size.
-    // Scaled corner exclusions cannot safely describe the resulting opaque region.
-    if (node->type == WLR_SCENE_NODE_RECT) {
-      const struct wlr_scene_rect* rect = wlr_scene_rect_from_node(node);
-      if (!fx_corner_radii_is_empty(&rect->corners) || !fx_corner_radii_is_empty(&rect->clipped_region.corners)) {
-        return;
-      }
-    } else if (
-        node->type == WLR_SCENE_NODE_BUFFER && !fx_corner_radii_is_empty(&wlr_scene_buffer_from_node(node)->corners)
-    ) {
-      return;
-    }
-  }
   scene_node_logical_opaque_region(effects, node, x, y, opaque);
   if (!map.active) {
+    subtract_node_corners(&map, node, x, y, opaque);
     return;
   }
   int lx, ly;
   wlr_scene_node_coords(node, &lx, &ly);
   pixman_region32_translate(opaque, lx - x, ly - y);
   scene_presentation_region(node, opaque, false);
+  subtract_node_corners(&map, node, lx, ly, opaque);
   int cx = lx, cy = ly;
   for (struct wlr_scene_node* ancestor = node; ancestor != NULL;
        ancestor = ancestor->parent != NULL ? &ancestor->parent->node : NULL) {
@@ -519,8 +535,7 @@ struct scene_update_data {
   bool calculate_visibility;
   bool restack_xwayland_surfaces;
   bool seen_optimized_blur_consumer;
-  // When set, collects every recomputed visible region, so a batched update
-  // can damage what the nodes show now.
+  // A batch already damaged changed nodes' old pixels. Collect visibility gains only.
   pixman_region32_t* visible_out;
 
 #if WLR_HAS_XWAYLAND
@@ -877,7 +892,15 @@ static bool scene_node_update_iterator(
     }
   }
   const bool keep_input = animation != NULL && (animation->full_damage_box || freeze_history);
-  pixman_region32_subtract(&node->visible, &node->visible, data->update_region);
+  pixman_region32_t previous;
+  if (data->visible_out != NULL) {
+    // Transfer ownership rather than copying a potentially fragmented region.
+    previous = node->visible;
+    pixman_region32_init(&node->visible);
+    pixman_region32_subtract(&node->visible, &previous, data->update_region);
+  } else {
+    pixman_region32_subtract(&node->visible, &node->visible, data->update_region);
+  }
   pixman_region32_union(&node->visible, &node->visible, keep_input ? data->update_region : data->visible);
   struct wlr_box presented = box;
   scene_presentation_bounds(node, &presented);
@@ -892,7 +915,10 @@ static bool scene_node_update_iterator(
     pixman_region32_intersect(&node->visible, &node->visible, acc_clip);
   }
   if (data->visible_out != NULL) {
-    pixman_region32_union(data->visible_out, data->visible_out, &node->visible);
+    // An unchanged occluder is visible over the update but needs no repaint.
+    pixman_region32_subtract(&previous, &node->visible, &previous);
+    pixman_region32_union(data->visible_out, data->visible_out, &previous);
+    pixman_region32_fini(&previous);
   }
 
   if (node->type == WLR_SCENE_NODE_BLUR && pixman_region32_not_empty(&node->visible)) {
@@ -919,7 +945,13 @@ static bool scene_node_update_iterator(
   }
 
   if (animation != NULL && animation->node == node && scene_backdrop_animation(data->effects, node) != NULL) {
-    pixman_region32_union(data->visible, data->visible, &node->visible);
+    pixman_region32_t support;
+    pixman_region32_init(&support);
+    wlr_region_expand(
+        &support, &node->visible, fx_effect_shader_backdrop_support(animation->shaders[FX_SLOT_WINDOW], 1.0F)
+    );
+    pixman_region32_union(data->visible, data->visible, &support);
+    pixman_region32_fini(&support);
     pixman_region32_intersect(data->visible, data->visible, data->update_region);
   }
 
@@ -1126,17 +1158,19 @@ void scene_node_update(struct wlr_scene_node* node, pixman_region32_t* damage) {
   TRACY_ZONE_START_N("scene_node_bounds");
   scene_node_bounds(node, x, y, &update_region);
   TRACY_ZONE_END;
-  if (effects != NULL) {
-    const int expand = scene_node_drawn_expand(node);
-    if (expand > 0) {
-      wlr_region_expand(&update_region, &update_region, expand);
+  const int expand = effects != NULL ? scene_node_drawn_expand(node) : 0;
+  if (expand > 0) {
+    wlr_region_expand(&update_region, &update_region, expand);
+    if (scene->update_batch_depth == 0) {
       wlr_region_expand(damage, damage, expand);
     }
   }
 
   if (scene->update_batch_depth > 0) {
-    // The new visible region is only known after the flush, which damages it.
-    scene_batch_update(scene, &update_region, damage);
+    // The flush adds newly visible pixels. An effect can also draw beyond
+    // visibility, so keep its expanded bounds even when the node is offscreen
+    // (effects-move-margin-damage).
+    scene_batch_update(scene, &update_region, expand > 0 ? &update_region : damage);
     pixman_region32_fini(&update_region);
     pixman_region32_fini(damage);
     return;
@@ -1356,8 +1390,8 @@ void wlr_scene_buffer_set_buffer_with_options(
   }
 
   const struct scene_presentation presentation = scene_presentation_transform(&scene_buffer->node);
-  if (presentation.active) {
-    // Resampling can spread a buffer-local update across fractional edges.
+  if (presentation.active || !wlr_fbox_empty(&scene_buffer->sampling_source_crop)) {
+    // The integer damage mapping below doesn't account for fractional presentation or sampling crops.
     if (options->damage == NULL || pixman_region32_not_empty(options->damage)) {
       scene_node_note_update(&scene_buffer->node);
       scene_damage_outputs(scene_node_get_root(&scene_buffer->node), &scene_buffer->node.visible);
@@ -1564,6 +1598,19 @@ void wlr_scene_buffer_set_sampling_reference_size(struct wlr_scene_buffer* scene
   scene_buffer->sampling_reference_width = width;
   scene_buffer->sampling_reference_height = height;
   scene_node_update(&scene_buffer->node, NULL);
+}
+
+void wlr_scene_buffer_set_sampling_source_crop(struct wlr_scene_buffer* scene_buffer, const struct wlr_fbox* crop) {
+  struct wlr_fbox box = {0};
+  if (crop != NULL
+      && !wlr_fbox_empty(crop)
+      && !(crop->x == 0 && crop->y == 0 && crop->width == 1 && crop->height == 1)) {
+    box = *crop;
+  }
+  if (!wlr_fbox_equal(&scene_buffer->sampling_source_crop, &box)) {
+    scene_buffer->sampling_source_crop = box;
+    scene_node_update(&scene_buffer->node, NULL);
+  }
 }
 
 void wlr_scene_buffer_set_transfer_function(
@@ -1936,8 +1983,10 @@ bool wlr_scene_node_set_input_transparent(struct wlr_scene_node* node, bool tran
       return false;
     }
     wlr_addon_init(addon, &node->addons, NULL, &input_transparency_impl);
+    scene_node_note_input(node);
   } else if (!transparent && addon != NULL) {
     destroy_input_transparency(addon);
+    scene_node_note_input(node);
   }
   return true;
 }
@@ -2062,7 +2111,9 @@ get_luminance_multiplier(const struct wlr_color_luminances* src_lum, const struc
 bool scene_blur_node_effective(
     struct wlr_scene* scene, const struct wlr_scene_blur* blur, struct blur_data* effective
 ) {
-  if (blur->alpha <= 0.0f || blur->strength <= 0.0f) {
+  if (blur->alpha <= 0.0f
+      || blur->strength <= 0.0f
+      || (blur->has_shell_material && (!blur->shell.blur || blur->shell.tint[3] >= 1.0f))) {
     return false;
   }
   struct blur_data data =
@@ -2358,6 +2409,8 @@ void scene_entry_render(struct render_list_entry* entry, const struct render_dat
     }
 
     struct wlr_color_luminances src_lum, srgb_lum;
+    // Unspecified SDR resolves to sRGB only for this luminance lookup. The
+    // renderer still receives zero so it can pick the pass's SDR curve.
     enum wlr_color_transfer_function source_tf = scene_buffer->transfer_function;
     if (source_tf == 0) {
       source_tf = WLR_COLOR_TRANSFER_FUNCTION_SRGB;
@@ -2378,20 +2431,30 @@ void scene_entry_render(struct render_list_entry* entry, const struct render_dat
         ? (src_lum.max - src_lum.min) / (src_lum.reference - src_lum.min)
         : get_luminance_multiplier(&src_lum, &srgb_lum);
     luminance_multiplier *= scene_buffer->luminance_multiplier;
+    // Absolute content (Windows-scRGB) keeps 1.0 at 80 cd/m² whatever
+    // sdr_white is, so undo the output's reference white.
     if (scene_buffer->absolute_luminance && data->hdr && data->output->sdr_white_level > 0.0f) {
       struct wlr_color_luminances pq_lum;
       wlr_color_transfer_function_get_default_luminance(WLR_COLOR_TRANSFER_FUNCTION_ST2084_PQ, &pq_lum);
       luminance_multiplier *= pq_lum.reference / data->output->sdr_white_level;
     }
 
-    struct wlr_fbox snapped_src_box, sample_box;
-    snap_buffer_source_box(scene_buffer, texture, dst_box, transform, &snapped_src_box, &sample_box);
+    struct wlr_fbox src_box, sample_box;
+    snap_buffer_source_box(scene_buffer, texture, dst_box, transform, &src_box, &sample_box);
+    const struct wlr_fbox crop = scene_buffer->sampling_source_crop;
+    if (!wlr_fbox_empty(&crop)) {
+      // Keep the base texture's texel alignment and sampling bounds, not those of the moving crop.
+      src_box.x += crop.x * src_box.width;
+      src_box.y += crop.y * src_box.height;
+      src_box.width *= crop.width;
+      src_box.height *= crop.height;
+    }
 
     struct fx_render_texture_options tex_options = {
         .base =
             (struct wlr_render_texture_options){
                 .texture = texture,
-                .src_box = snapped_src_box,
+                .src_box = src_box,
                 .dst_box = dst_box,
                 .transform = transform,
                 .clip = &render_region, // Render with the smaller region, clipping CSD
@@ -2612,6 +2675,19 @@ void wlr_scene_output_acknowledge_damage_for_test(
   scene_output_acknowledge_damage(scene_output, state);
 }
 
+static void scene_output_set_repeat_buffer(struct wlr_scene_output* scene_output, struct wlr_buffer* buffer) {
+  if (buffer == scene_output->repeat_buffer) {
+    return;
+  }
+  if (buffer != NULL) {
+    wlr_buffer_lock(buffer);
+  }
+  if (scene_output->repeat_buffer != NULL) {
+    wlr_buffer_unlock(scene_output->repeat_buffer);
+  }
+  scene_output->repeat_buffer = buffer;
+}
+
 static void scene_output_handle_commit(struct wl_listener* listener, void* data) {
   struct wlr_scene_output* scene_output = wl_container_of(listener, scene_output, output_commit);
   struct wlr_output_event_commit* event = data;
@@ -2626,6 +2702,12 @@ static void scene_output_handle_commit(struct wl_listener* listener, void* data)
   // anymore
   if (state->committed & WLR_OUTPUT_STATE_BUFFER) {
     scene_output_acknowledge_damage(scene_output, state);
+    // Only a frame this scene composed may be presented again; a scanned-out
+    // client buffer may already belong to its client.
+    const bool composed = state->buffer == scene_output->composed_buffer;
+    scene_output_set_repeat_buffer(scene_output, composed ? state->buffer : NULL);
+  } else if (!scene_output->output->enabled) {
+    scene_output_set_repeat_buffer(scene_output, NULL);
   }
 
   bool force_update =
@@ -2822,6 +2904,7 @@ void wlr_scene_output_destroy(struct wlr_scene_output* scene_output) {
   wlr_color_transform_unref(scene_output->prev_gamma_lut_color_transform);
   wlr_color_transform_unref(scene_output->prev_supplied_color_transform);
   wlr_color_transform_unref(scene_output->combined_color_transform);
+  scene_output_set_repeat_buffer(scene_output, NULL);
   wl_array_release(&scene_output->render_list);
   free(scene_output);
 }
@@ -2889,7 +2972,7 @@ bool scene_node_invisible(struct wlr_scene_node* node) {
       return true;
     }
     // A backdrop program draws at zero native strength, so only then does the addon lookup run.
-    if (blur->strength <= 0.0f) {
+    if (blur->strength <= 0.0f && !blur->has_shell_material) {
       const struct scene_animation* animation = scene_animation_get(node);
       return animation == NULL
           || animation->shaders[FX_SLOT_WINDOW] == NULL
@@ -3121,6 +3204,32 @@ enum scene_direct_scanout_result {
   SCANOUT_SUCCESS,
 };
 
+// A topmost opaque buffer covering the whole output hides every entry below it.
+// Keep direct scan-out eligible when stale blur/backdrop entries remain in the
+// render list, as long as they cannot contribute a pixel.
+static bool scene_entry_is_opaque_full_output(const struct render_data* data, const struct render_list_entry* entry) {
+  struct wlr_scene_node* node = entry->node;
+  if (node->type != WLR_SCENE_NODE_BUFFER) {
+    return false;
+  }
+  const struct wlr_box output_box = data->logical;
+  const pixman_box32_t output_region = {
+      .x1 = output_box.x,
+      .y1 = output_box.y,
+      .x2 = output_box.x + output_box.width,
+      .y2 = output_box.y + output_box.height,
+  };
+  if (pixman_region32_contains_rectangle(&node->visible, &output_region) != PIXMAN_REGION_IN) {
+    return false;
+  }
+  pixman_region32_t opaque;
+  pixman_region32_init(&opaque);
+  scene_node_opaque_region(data->effects, node, entry->x, entry->y, &opaque);
+  const bool opaque_output = pixman_region32_contains_rectangle(&opaque, &output_region) == PIXMAN_REGION_IN;
+  pixman_region32_fini(&opaque);
+  return opaque_output;
+}
+
 static enum scene_direct_scanout_result scene_entry_try_direct_scanout(
     struct render_list_entry* entry, struct wlr_output_state* state, const struct render_data* data,
     enum wlr_scene_direct_scanout_status* status
@@ -3169,6 +3278,10 @@ static enum scene_direct_scanout_result scene_entry_try_direct_scanout(
   struct wlr_scene_buffer* buffer = wlr_scene_buffer_from_node(node);
   if (buffer->buffer == NULL) {
     *status = WLR_SCENE_DIRECT_SCANOUT_NO_CANDIDATE;
+    return SCANOUT_INELIGIBLE;
+  }
+  if (!wlr_fbox_empty(&buffer->sampling_source_crop)) {
+    *status = WLR_SCENE_DIRECT_SCANOUT_CROPPED;
     return SCANOUT_INELIGIBLE;
   }
 
@@ -3269,10 +3382,12 @@ static enum scene_direct_scanout_result scene_entry_try_direct_scanout(
   return SCANOUT_SUCCESS;
 }
 
+bool wlr_scene_output_needs_redraw(struct wlr_scene_output* scene_output) {
+  return !pixman_region32_empty(&scene_output->pending_commit_damage) || scene_output->gamma_lut_changed;
+}
+
 bool wlr_scene_output_needs_frame(struct wlr_scene_output* scene_output) {
-  return scene_output->output->needs_frame
-      || !pixman_region32_empty(&scene_output->pending_commit_damage)
-      || scene_output->gamma_lut_changed;
+  return scene_output->output->needs_frame || wlr_scene_output_needs_redraw(scene_output);
 }
 
 bool wlr_scene_output_commit(
@@ -3714,6 +3829,14 @@ static bool scene_output_build_state(
   const bool in_place_visible = scene_entries_classify_effects(
       &render_data, output_effects, persistent_effects, bounded_effects, capture_pending
   );
+  // Kept border-effect results are buffers the size of their drawn box; an
+  // output that shows no persistent effect has no use for them.
+  if (persistent_effects && !render_data.persistent_visible) {
+    scene_effects_drop_results(effects, output);
+  }
+  if (effects != NULL) {
+    scene_effects_drop_unlisted_results(effects, output, render_data.entries, render_data.entry_count);
+  }
 
   bool capture_unavailable = capture_exclusion && scene_output->scene->capture_policy_failed;
   render_data.capture_exclusion = capture_exclusion;
@@ -3784,7 +3907,8 @@ static bool scene_output_build_state(
   wlr_output_state_set_damage(state, &scene_output->pending_commit_damage);
 
   // We only want to try direct scanout if:
-  // - There is only one entry in the render list
+  // - There is only one entry in the render list, or the topmost entry is an
+  //   opaque full-output buffer that hides every other entry
   // - There are no color transforms that need to be applied
   // - Damage highlight debugging is not enabled
   enum scene_direct_scanout_result scanout_result = SCANOUT_INELIGIBLE;
@@ -3802,7 +3926,7 @@ static bool scene_output_build_state(
     scanout_status = WLR_SCENE_DIRECT_SCANOUT_COLOR;
   } else if (list_len == 0) {
     scanout_status = WLR_SCENE_DIRECT_SCANOUT_NO_CANDIDATE;
-  } else if (list_len > 1) {
+  } else if (list_len > 1 && !scene_entry_is_opaque_full_output(&render_data, &list_data[0])) {
     scanout_status = WLR_SCENE_DIRECT_SCANOUT_COMPOSITED;
   } else if (debug_damage == WLR_SCENE_DEBUG_DAMAGE_HIGHLIGHT) {
     scanout_status = WLR_SCENE_DIRECT_SCANOUT_DEBUG_DAMAGE;
@@ -3840,6 +3964,49 @@ static bool scene_output_build_state(
         fx_offscreen_buffers_age_optimized_blur(fbos, false, false, FX_OFFSCREEN_IDLE_FRAME_LIMIT);
       }
     }
+    scene_output_state_attempt_gamma(scene_output, state);
+
+    if (timer) {
+      struct timespec end_time, duration;
+      clock_gettime(CLOCK_MONOTONIC, &end_time);
+      timespec_sub(&duration, &end_time, &start_time);
+      timer->pre_render_duration = timespec_to_nsec(&duration);
+    }
+
+    TRACY_MARK_FRAME;
+    return true;
+  }
+
+  // Nothing changed since the last committed composition, for example only
+  // the cursor plane moved: present that buffer again. KMS still needs a
+  // commit to move the plane, but composing an identical frame costs a render
+  // pass and, on NVIDIA, a driver wait for it.
+  struct wlr_swapchain* repeat_swapchain = options->swapchain != NULL ? options->swapchain : output->swapchain;
+  if (scene_output->repeat_buffer != NULL
+      // A newer composition that was never committed already consumed the ring damage.
+      && scene_output->repeat_buffer == scene_output->composed_buffer
+      && repeat_swapchain != NULL
+      && wlr_swapchain_has_buffer(repeat_swapchain, scene_output->repeat_buffer)
+      && pixman_region32_empty(&scene_output->pending_commit_damage)
+      // Damage added to the ring alone, such as a requested full repaint,
+      // must still be composed.
+      && pixman_region32_empty(&scene_output->damage_ring.current)
+      && (state->committed & ~WLR_OUTPUT_STATE_DAMAGE) == 0
+      && !rebuild_optimized_blur
+      // Screencopy and image capture wait for a freshly composed frame.
+      && output->attach_render_locks == 0
+      && !options->capture_sdr
+      && !options->effect_capture_pending
+      && !capture_exclusion
+      && options->workspace_from == NULL
+      && options->workspace_to == NULL
+      && options->color_transform == scene_output->prev_supplied_color_transform
+      && gamma_lut == scene_output->prev_gamma_lut_color_transform) {
+    // A repeat renders nothing, as if no frame had come, so it leaves the
+    // scratch pool alone: aging it here would evict the effect working set
+    // while only the pointer moves, and the next composition would allocate
+    // and import every buffer again.
+    wlr_output_state_set_buffer(state, scene_output->repeat_buffer);
     scene_output_state_attempt_gamma(scene_output, state);
 
     if (timer) {
@@ -4100,6 +4267,7 @@ static bool scene_output_build_state(
   }
 
   wlr_output_state_set_buffer(state, buffer);
+  scene_output->composed_buffer = buffer;
   wlr_buffer_unlock(buffer);
 
   if (scene_output->in_timeline != NULL) {
@@ -4114,6 +4282,30 @@ static bool scene_output_build_state(
 
   TRACY_MARK_FRAME;
   return true;
+}
+
+struct wlr_render_pass*
+wlr_scene_output_begin_final_pass(struct wlr_scene_output* scene_output, struct wlr_output_state* state) {
+  struct wlr_output* output = scene_output->output;
+  if (scene_output->combined_color_transform == NULL) {
+    // An HDR output without a composed frame cannot safely display raw SDR pixels.
+    return output->image_description == NULL ? wlr_output_begin_render_pass(output, state, NULL) : NULL;
+  }
+
+  if (!wlr_output_configure_primary_swapchain(output, state, &output->swapchain)) {
+    return NULL;
+  }
+  struct wlr_buffer* buffer = wlr_swapchain_acquire(output->swapchain);
+  if (buffer == NULL) {
+    return NULL;
+  }
+  const struct wlr_buffer_pass_options options = {.color_transform = scene_output->combined_color_transform};
+  struct wlr_render_pass* pass = fx_renderer_begin_output_buffer_pass(output, buffer, &options);
+  if (pass != NULL) {
+    wlr_output_state_set_buffer(state, buffer);
+  }
+  wlr_buffer_unlock(buffer);
+  return pass;
 }
 
 bool wlr_scene_output_build_state(

@@ -257,6 +257,14 @@ def focused_layout(payload):
     return focused[0]["layout"] if focused else None
 
 
+# A virtual keyboard does not supply a physical layout. The snapshot must still clear a subscriber's cache.
+with connect() as keyboard:
+    keyboard.sendall(b'{"cmd":"subscribe","events":["keyboard_layout","workspaces"]}\n')
+    line, _ = read_one(keyboard, b"")
+    if json.loads(line) != {"event": "keyboard_layout", "data": None}:
+        raise SystemExit(f"missing initial keyboard-unavailable snapshot: {line!r}")
+
+
 sub = connect()
 sub.sendall(b'{"cmd":"subscribe","events":["workspaces"]}\n')
 buf = b""

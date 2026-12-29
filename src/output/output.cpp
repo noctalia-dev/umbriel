@@ -13,6 +13,7 @@
 #include "output/format_sequence.h"
 #include "output/frame_schedule.h"
 #include "output/gamma_transition.h"
+#include "output/greeter_layout.h"
 #include "output/hdr_format.h"
 #include "output/hdr_metadata.h"
 #include "output/identity.h"
@@ -26,6 +27,7 @@
 #include "server/ipc.h"
 #include "server/overlays.h"
 #include "server/server.h"
+#include "server/shell_material.h"
 #include "view/view.h"
 #include "wlr.h"
 #include "workspace/scratchpad.h"
@@ -147,24 +149,28 @@ namespace umbriel {
       return {.x = sceneOutput.x, .y = sceneOutput.y, .width = width, .height = height};
     }
 
-    // The mode an output's config asks for: a configured advertised mode, a
-    // configured mode staged as custom, or the preferred mode. Nested outputs
-    // take their size from the host and stage none.
+    // Nested outputs take their size from the host and stage no mode.
     struct ConfiguredModeChoice {
-      const OutputMode* spec = nullptr;
+      std::optional<OutputMode> spec;
       wlr_output_mode* mode = nullptr;
       bool custom = false;
     };
 
-    ConfiguredModeChoice chooseConfiguredMode(wlr_output* output, const OutputRule* rule) {
+    ConfiguredModeChoice chooseConfiguredMode(wlr_output* output, const OutputRule* rule, bool login) {
       ConfiguredModeChoice choice;
       if (wlr_output_is_wl(output)) {
         return choice;
       }
       if (rule != nullptr && rule->mode) {
-        choice.spec = &*rule->mode;
+        choice.spec = rule->mode;
         choice.mode = selectOutputMode(output, *rule->mode);
         choice.custom = choice.mode == nullptr && rule->mode->target == OutputModeTarget::None;
+      } else if (login) {
+        choice.mode = loginOutputMode(output);
+        // Keep the preferred mode as a fallback if the backend rejects the inherited timing.
+        if (choice.mode != nullptr && choice.mode != wlr_output_preferred_mode(output)) {
+          choice.spec = OutputMode{choice.mode->width, choice.mode->height, choice.mode->refresh};
+        }
       } else {
         choice.mode = wlr_output_preferred_mode(output);
       }
@@ -221,9 +227,71 @@ namespace umbriel {
         : OutputIdentity{};
   }
 
+  struct Output::Preview {
+    OutputRule proposed;
+    OutputRule previous;
+    std::optional<int> automaticX;
+    std::optional<float> sdrWhite;
+    bool configuredScale = false;
+    bool dpmsOff = false;
+    bool restoring = false;
+  };
+
+  const OutputRule* Output::outputRule() const {
+    if (m_preview) {
+      return m_preview->restoring ? &m_preview->previous : &m_preview->proposed;
+    }
+    return findOutputRule(config(), identity());
+  }
+
+  void Output::stagePreview(const Config& candidate) {
+    auto preview = std::make_unique<Preview>();
+    auto& previous = preview->previous;
+    if (const auto* rule = outputRule()) {
+      previous = *rule;
+    }
+    if (const auto* rule = findOutputRule(candidate, identity())) {
+      preview->proposed = *rule;
+    } else {
+      preview->proposed.enabled = outputCanAutoEnable(m_output);
+    }
+    if (previous.transform && !preview->proposed.transform) {
+      preview->proposed.transform = WL_OUTPUT_TRANSFORM_NORMAL;
+    }
+
+    // Output management may have changed the live desktop since the last reload (output/preview).
+    previous.enabled = desktopEnabled();
+    previous.scale = m_output->scale;
+    previous.transform = m_output->transform;
+    if (m_output->width > 0 && m_output->height > 0) {
+      previous.mode = OutputMode{m_output->width, m_output->height, m_output->refresh};
+    }
+    previous.position.reset();
+    if (const auto* lo = wlr_output_layout_get(m_server->outputLayout(), m_output)) {
+      if (lo->auto_configured) {
+        preview->automaticX = lo->x;
+      } else {
+        previous.position = {lo->x, lo->y};
+      }
+    }
+    preview->configuredScale = m_appliedConfiguredScale;
+    preview->sdrWhite = m_runtimeSdrWhite;
+    preview->dpmsOff = m_dpmsOff;
+    m_preview = std::move(preview);
+  }
+
+  void Output::stageRollback() { m_preview->restoring = true; }
+
+  void Output::finishPreview() {
+    if (m_preview->restoring) {
+      m_appliedConfiguredScale = m_preview->configuredScale;
+    }
+    m_preview.reset();
+  }
+
   Output::Output(Server& server, wlr_output* output)
       : m_server(&server), m_output(output), m_defaultScale(output->scale),
-        m_hdrStaticMetadata(hdrStaticMetadataForOutput(output)) {
+        m_hdrStaticMetadata(hdrStaticMetadataForOutput(output)), m_scanoutSurface(output) {
     m_output->data = this;
     wlr_output_init_render(m_output, m_server->allocator(), m_server->renderer());
     // Create the scene output before the initial configuration so startup and
@@ -255,9 +323,26 @@ namespace umbriel {
     m_directScanoutTimer =
         wl_event_loop_add_timer(wl_display_get_event_loop(m_server->display()), onDirectScanoutTimer, this);
 
+    m_startupFrame = server.m_handoff.startupFrame(&server.scene()->tree, output->name);
+    if (m_startupFrame.node) {
+      wlr_scene_node_place_above(m_startupFrame.node, &server.m_backdrop->node);
+      // The greeter keeps its public background for prompt recovery. A desktop may never start a wallpaper client.
+      if (!server.loginSession()) {
+        constexpr int kStartupFrameTimeoutMs = 5000;
+        m_startupFrameTimer =
+            wl_event_loop_add_timer(wl_display_get_event_loop(server.display()), onStartupFrameTimeout, this);
+        if (!m_startupFrameTimer || wl_event_source_timer_update(m_startupFrameTimer, kStartupFrameTimeoutMs) < 0) {
+          clearStartupFrame();
+        }
+      }
+    }
     applyCursorConfig();
     m_desktopEnabled = m_server->initialOutputEnabled(*this);
-    if (!applyConfiguredState()) {
+    if (m_desktopEnabled && server.m_greeterLayout) {
+      const auto head = matchGreeterHead(*server.m_greeterLayout, identity(), output);
+      m_pendingGreeterFrame = head && head->deferFirstFrame(*output, configuredPosition());
+    }
+    if (!m_pendingGreeterFrame && !applyConfiguredState()) {
       // Do not advertise a logical output whose initial backend enable failed.
       // Keeping it disabled lets a later output-enable action retry the commit.
       m_desktopEnabled = false;
@@ -296,7 +381,7 @@ namespace umbriel {
   }
 
   bool Output::configuredEnabled() const {
-    const OutputRule* rule = findOutputRule(config(), identity());
+    const OutputRule* rule = outputRule();
     return rule != nullptr ? rule->enabled : outputCanAutoEnable(m_output);
   }
 
@@ -468,7 +553,7 @@ namespace umbriel {
   }
 
   HdrMode Output::hdrMode() const {
-    const OutputRule* rule = findOutputRule(config(), identity());
+    const OutputRule* rule = outputRule();
     return rule != nullptr ? rule->hdr : HdrMode::Off;
   }
 
@@ -556,24 +641,24 @@ namespace umbriel {
   }
 
   float Output::configuredSdrWhite() const {
-    const OutputRule* rule = findOutputRule(config(), identity());
+    const OutputRule* rule = outputRule();
     return rule != nullptr ? rule->sdrWhite : 203.0F;
   }
 
   float Output::sdrWhite() const { return m_runtimeSdrWhite.value_or(configuredSdrWhite()); }
 
   SdrTransfer Output::configuredSdrTransfer() const {
-    const OutputRule* rule = findOutputRule(config(), identity());
+    const OutputRule* rule = outputRule();
     return rule != nullptr ? rule->sdrTransfer : SdrTransfer::Gamma22;
   }
 
   SdrGamut Output::configuredSdrGamut() const {
-    const OutputRule* rule = findOutputRule(config(), identity());
+    const OutputRule* rule = outputRule();
     return rule != nullptr ? rule->sdrGamut : SdrGamut::Native;
   }
 
   std::string Output::configuredColorProfile() const {
-    const OutputRule* rule = findOutputRule(config(), identity());
+    const OutputRule* rule = outputRule();
     return rule != nullptr ? rule->colorProfile : "none";
   }
 
@@ -779,22 +864,22 @@ namespace umbriel {
   }
 
   int Output::configuredBitDepth() const {
-    const OutputRule* rule = findOutputRule(config(), identity());
+    const OutputRule* rule = outputRule();
     return rule != nullptr ? rule->bitDepth : 8;
   }
 
   bool Output::configuredDirectScanoutEnabled() const {
-    const OutputRule* rule = findOutputRule(config(), identity());
+    const OutputRule* rule = outputRule();
     return rule == nullptr || rule->directScanout;
   }
 
   bool Output::configuredTearingAllowed() const {
-    const OutputRule* rule = findOutputRule(config(), identity());
+    const OutputRule* rule = outputRule();
     return rule != nullptr && rule->allowTearing;
   }
 
   bool Output::configuredCyclicWorkspaces() const {
-    const OutputRule* rule = findOutputRule(config(), identity());
+    const OutputRule* rule = outputRule();
     return rule != nullptr && rule->cyclicWorkspaces;
   }
 
@@ -887,7 +972,47 @@ namespace umbriel {
     wlr_scene_output_set_hdr_white_point(m_sceneOutput, white.data());
   }
 
-  wlr_scene_rect* Output::createConfiguredFrameMask(const wlr_output_state& state) const {
+  void Output::finishGreeterLayout(bool applied) {
+    if (m_pendingGreeterFrame && !applied && !applyOutputState()) {
+      kLog.warn("output '{}': could not apply automatic login mode", m_output->name);
+    }
+    if (m_pendingGreeterFrame && desktopEnabled()) {
+      wlr_output_schedule_frame(m_output);
+    }
+    m_pendingGreeterFrame = false;
+    placeStartupFrame();
+  }
+
+  int Output::onStartupFrameTimeout(void* data) {
+    static_cast<Output*>(data)->clearStartupFrame();
+    return 0;
+  }
+
+  void Output::clearStartupFrame() {
+    if (m_startupFrameTimer) {
+      wl_event_source_remove(m_startupFrameTimer);
+      m_startupFrameTimer = nullptr;
+    }
+    if (m_startupFrame.node) {
+      wlr_scene_node_destroy(m_startupFrame.node);
+      m_startupFrame = {};
+    }
+  }
+
+  void Output::placeStartupFrame(const wlr_output_state* pending) const {
+    if (m_startupFrame.node) {
+      m_startupFrame.place(pending ? pendingSceneBox(*m_output, *pending, *m_sceneOutput) : layoutBox());
+    }
+  }
+
+  void Output::FrameMaskDeleter::operator()(wlr_scene_rect* mask) const {
+    if (wallpaper) {
+      wlr_scene_node_place_above(wallpaper, backdrop);
+    }
+    wlr_scene_node_destroy(&mask->node);
+  }
+
+  Output::FrameMask Output::createConfiguredFrameMask(const wlr_output_state& state) const {
     const wlr_box box = pendingSceneBox(*m_output, state, *m_sceneOutput);
     if (box.width <= 0 || box.height <= 0) {
       kLog.error("output '{}': configured frame has no secure logical extent", m_output->name);
@@ -902,14 +1027,26 @@ namespace umbriel {
     }
     wlr_scene_node_set_position(&mask->node, box.x, box.y);
     wlr_scene_node_raise_to_top(&mask->node);
-    return mask;
+    // Only the private login compositor may show the public image over a locked output.
+    auto* wallpaper = m_startupFrame.node;
+    if (wallpaper
+        && wallpaper->parent == mask->node.parent
+        && (!m_server->sessionLocked() || m_server->loginSession())) {
+      m_startupFrame.place(box);
+      wlr_scene_node_place_above(wallpaper, &mask->node);
+      return FrameMask(mask, FrameMaskDeleter{wallpaper, &m_server->m_backdrop->node});
+    }
+    return FrameMask(mask);
   }
 
   bool Output::applyConfiguredState(bool stageGeometry) {
+    if (m_server->stopping()) {
+      return false;
+    }
     if (m_workspaceGroup != nullptr) {
       m_workspaceGroup->abandonReveal();
     }
-    const OutputRule* rule = findOutputRule(config(), identity());
+    const OutputRule* rule = outputRule();
     // Never force from the routine re-apply path: the key below carries the
     // profile's mtime and the EDID fingerprint, so only real changes may
     // re-read and rebuild. Force stays reserved for the mode-change path.
@@ -934,16 +1071,15 @@ namespace umbriel {
 
     // Stage geometry.
     bool scaleStaged = false;
-    const OutputMode* configuredModeSpec = nullptr;
+    ConfiguredModeChoice choice;
     wlr_output_mode* stagedMode = nullptr;
     wlr_output_mode* keptLiveMode = nullptr;
     if (enabled && stageGeometry) {
       if (rule != nullptr && rule->mode && wlr_output_is_wl(m_output)) {
         kLog.info("output '{}': mode is ignored in nested sessions", m_output->name);
       }
-      const ConfiguredModeChoice choice = chooseConfiguredMode(m_output, rule);
-      configuredModeSpec = choice.spec;
-      stagedMode = choice.spec != nullptr ? choice.mode : nullptr;
+      choice = chooseConfiguredMode(m_output, rule, m_server->loginSession());
+      stagedMode = choice.spec ? choice.mode : nullptr;
       if (choice.mode != nullptr) {
         keptLiveMode = keepLiveModeOrStage(state, *m_output, choice.mode);
       } else if (choice.custom) {
@@ -962,6 +1098,10 @@ namespace umbriel {
       }
     }
 
+    // A preview or rollback must finish before the IPC reply releases the snapshot.
+    if (m_preview && stageGeometry) {
+      state.allow_reconfiguration = true;
+    }
     if (enabled && !stageGeometry) {
       // Image-description and max-bpc changes may require a modeset even
       // though the live mode and geometry stay unchanged.
@@ -1082,7 +1222,7 @@ namespace umbriel {
           .currentRenderFormat = m_output->render_format,
           .bitDepth = bitDepth,
           .tryVrrOn = tryVrrOn,
-          .configuredModeSpec = stageGeometry ? configuredModeSpec : nullptr,
+          .configuredModeSpec = choice.spec ? &*choice.spec : nullptr,
           .preferredMode = stageGeometry ? preferredFallbackMode(m_output, stagedMode) : nullptr,
           .keptLiveMode = keptLiveMode,
           .modeFallbackAlreadyWarned = m_modeFallbackWarned,
@@ -1193,6 +1333,9 @@ namespace umbriel {
       kLog.error("output '{}': failed to commit configured state", m_output->name);
       return false;
     }
+    if (stageGeometry && m_preview && !m_preview->restoring && usedModeFallback) {
+      return false;
+    }
     if (stageGeometry && !usedModeFallback) {
       m_modeFallbackWarned = false;
     }
@@ -1234,7 +1377,7 @@ namespace umbriel {
           m_output->height, m_output->refresh, m_output->scale, static_cast<int>(m_output->transform)
       );
     } else if (!desktopEnabled()) {
-      const OutputRule* rule = findOutputRule(config(), identity());
+      const OutputRule* rule = outputRule();
       if (rule == nullptr && !outputCanAutoEnable(m_output)) {
         kLog.info(
             "output '{}': not enabled automatically because it has no preferred mode or display identity",
@@ -1271,7 +1414,7 @@ namespace umbriel {
       return FormatCommitResult::Retry;
     }
 
-    wlr_scene_rect* secureMask = nullptr;
+    FrameMask secureMask;
     const bool unbound = wlr_output_layout_get(m_server->outputLayout(), m_output) == nullptr;
     if (stageGeometry && (m_server->sessionLocked() || unbound)) {
       // An unbound scene output still samples the scene origin, and a
@@ -1307,9 +1450,7 @@ namespace umbriel {
           return wlr_output_commit_state(m_output, &pending);
         }
     );
-    if (secureMask != nullptr) {
-      wlr_scene_node_destroy(&secureMask->node);
-    }
+    secureMask.reset();
     const bool commitAttempted =
         commitResult == RenderedStateCommitResult::Committed || commitResult == RenderedStateCommitResult::CommitFailed;
     const bool commitOk = commitResult == RenderedStateCommitResult::Committed;
@@ -1354,7 +1495,7 @@ namespace umbriel {
   }
 
   bool Output::configuredVrrEnabled() const {
-    const OutputRule* rule = findOutputRule(config(), identity());
+    const OutputRule* rule = outputRule();
     const VrrMode outputMode = rule != nullptr ? rule->vrr : VrrMode::Disabled;
     const bool fullscreen =
         outputMode == VrrMode::FullscreenAny ? hasFullscreenViewOnAnyWorkspace() : hasFullscreenView();
@@ -1386,6 +1527,8 @@ namespace umbriel {
     return false;
   }
 
+  // Only a fullscreen box spanning the output lifts the fullscreen root above the shell's top layers. An unrevealed
+  // tiled fullscreen view stays in its column, so it must not cover the panels.
   bool Output::fullscreenCoversOutput() const {
     const Workspace* workspace = m_workspaceGroup != nullptr ? m_workspaceGroup->active() : nullptr;
     const wlr_box box = layoutBox();
@@ -1471,15 +1614,30 @@ namespace umbriel {
   }
 
   wlr_output_layout_output* Output::addToLayout() {
-    const OutputRule* rule = findOutputRule(config(), identity());
+    const OutputRule* rule = outputRule();
     if (rule != nullptr && rule->position) {
       return wlr_output_layout_add(m_server->outputLayout(), m_output, (*rule->position)[0], (*rule->position)[1]);
     }
-    return wlr_output_layout_add_auto(m_server->outputLayout(), m_output);
+    auto* layout = m_server->outputLayout();
+    // wlroots places automatic heads in list order. Reinsert a disabled head before its original
+    // right neighbour so a rollback preserves both the order and future automatic reflow (output/preview).
+    if (m_preview && m_preview->restoring && m_preview->automaticX && !wlr_output_layout_get(layout, m_output)) {
+      wlr_output_layout_output* next = nullptr;
+      wl_list_for_each(next, &layout->outputs, link) {
+        const auto* other = m_server->outputFromWlr(next->output);
+        if (other && other->m_preview && other->m_preview->automaticX > m_preview->automaticX) {
+          auto* restored = wlr_output_layout_add(layout, m_output, *m_preview->automaticX, next->y);
+          wl_list_remove(&restored->link);
+          wl_list_insert(next->link.prev, &restored->link);
+          break;
+        }
+      }
+    }
+    return wlr_output_layout_add_auto(layout, m_output);
   }
 
   std::array<int, 2> Output::configuredPosition() const {
-    const OutputRule* rule = findOutputRule(config(), identity());
+    const OutputRule* rule = outputRule();
     if (rule != nullptr && rule->position) {
       return *rule->position;
     }
@@ -1512,8 +1670,8 @@ namespace umbriel {
   }
 
   void Output::stageConfiguredHead(wlr_output_head_v1_state& head) const {
-    const OutputRule* rule = findOutputRule(config(), identity());
-    const ConfiguredModeChoice choice = chooseConfiguredMode(m_output, rule);
+    const OutputRule* rule = outputRule();
+    const ConfiguredModeChoice choice = chooseConfiguredMode(m_output, rule, m_server->loginSession());
     if (choice.mode != nullptr) {
       head.mode = choice.mode;
     } else if (choice.custom) {
@@ -1536,11 +1694,14 @@ namespace umbriel {
   }
 
   bool Output::applyOutputState() {
-    m_runtimeSdrWhite.reset();
+    const bool restoring = m_preview && m_preview->restoring;
+    m_runtimeSdrWhite = restoring ? m_preview->sdrWhite : std::nullopt;
     const bool previousDesktopEnabled = m_desktopEnabled;
     const bool previousDpmsOff = m_dpmsOff;
     m_desktopEnabled = configuredEnabled();
-    if (m_desktopEnabled != previousDesktopEnabled) {
+    if (restoring) {
+      m_dpmsOff = m_preview->dpmsOff;
+    } else if (m_desktopEnabled != previousDesktopEnabled) {
       // Logical disablement subsumes DPMS. A later logical enable must power
       // the connector on instead of reviving it in a stale DPMS-off state.
       m_dpmsOff = false;
@@ -1666,7 +1827,7 @@ namespace umbriel {
   }
 #endif
 
-  bool Output::paceCursorPlaneTransition() {
+  bool Output::sampleCursorPlaneMotion(CursorPlaneState& previous) {
     if (m_output == nullptr || m_sceneOutput == nullptr) {
       return false;
     }
@@ -1688,17 +1849,15 @@ namespace umbriel {
       now = *m_syntheticPlaneCursor;
     }
 #endif
-    // The snapshot advances on every sample, consumer or not: a client that
-    // starts recording later must diff from where the cursor is now, not from
-    // wherever it was when the last session ended.
-    CursorPlaneState previous;
+    // Keep tracking the plane even without a recorder. A deferred move restores the old
+    // sample so a capture starting before the next flip still sees both cursor boxes.
     if (!cursorPlaneAdvance(&m_lastCursorPlane, now, &previous)) {
       return false;
     }
     // Past this point the transition is real, so the sweep over live capture
     // sessions is worth its cost; on a stationary cursor it never runs.
     if (!needsCursorCapturePacing()) {
-      return false;
+      return cursorPlaneOnlyMoved(previous, now);
     }
     const CursorPlaneDamage damage = cursorPlaneDamageFor(&previous, &now);
     if (damage.has_leave) {
@@ -1707,7 +1866,7 @@ namespace umbriel {
     if (damage.has_enter) {
       wlr_scene_output_damage_box(m_sceneOutput, &damage.enter_box);
     }
-    return true;
+    return false;
   }
 
   bool Output::needsCursorCapturePacing() const {
@@ -1731,6 +1890,7 @@ namespace umbriel {
     // happens to be; neither is a transition a recorder should see, so discard
     // the snapshot and let the next sample re-seed it.
     m_lastCursorPlane = {};
+    m_vrrCursorPacing = {};
     wlr_output_schedule_frame(m_output);
   }
 
@@ -1753,6 +1913,7 @@ namespace umbriel {
   }
 
   Output::~Output() {
+    clearStartupFrame();
     m_server->unregisterAnimatable(m_zoom.get());
     if (m_backgroundPopupUpdate.link.next != nullptr) {
       wl_list_remove(&m_backgroundPopupUpdate.link);
@@ -1844,7 +2005,7 @@ namespace umbriel {
         continue;
       }
       auto* layerSurface = static_cast<LayerSurface*>(sceneNode);
-      if (layerSurface->scene() == nullptr || layerSurface->arrangingOut()) {
+      if (layerSurface->scene() == nullptr) {
         continue;
       }
       wlr_layer_surface_v1* surface = layerSurface->layerSurface();
@@ -1856,6 +2017,7 @@ namespace umbriel {
         continue;
       }
       wlr_scene_layer_surface_v1_configure(layerSurface->scene(), fullArea, usableArea);
+      layerSurface->syncBackdrop(true);
     }
   }
 
@@ -1867,6 +2029,7 @@ namespace umbriel {
       return;
     }
 
+    m_startupFrame.place({m_sceneOutput->x, m_sceneOutput->y, outputArea.width, outputArea.height});
     int physicalWidth = 0;
     int physicalHeight = 0;
     wlr_output_transformed_resolution(m_output, &physicalWidth, &physicalHeight);
@@ -1876,7 +2039,8 @@ namespace umbriel {
         .width = static_cast<int>(std::ceil(static_cast<double>(physicalWidth) / m_output->scale)),
         .height = static_cast<int>(std::ceil(static_cast<double>(physicalHeight) / m_output->scale)),
     };
-    wlr_box usableArea = outputArea;
+    // All anchors must reach the same perimeter as shell materials at fractional scales (layout/struts).
+    wlr_box usableArea = layerArea;
 
     // Exclusive first, overlay down to background so higher layers win the zone.
     static constexpr uint32_t kExclusiveOrder[] = {
@@ -1891,6 +2055,11 @@ namespace umbriel {
     for (uint32_t layer : kExclusiveOrder) {
       arrangeLayer(m_layerTrees[layer], &layerArea, &usableArea, false);
     }
+    // Apply only the reservations, not the extra layer coverage, to the window layout.
+    usableArea.width = std::max(0, usableArea.width - (layerArea.width - outputArea.width));
+    usableArea.height = std::max(0, usableArea.height - (layerArea.height - outputArea.height));
+    // A decorative frame constrains windows, not the shell's own panels or input shields.
+    shellMaterial::reserve(*this, outputArea, usableArea);
     updateOptimizedBlur(outputArea);
 
     // Layer trees are output-local; pin them to the scene-output origin. They are clipped to the output like the
@@ -1929,18 +2098,17 @@ namespace umbriel {
       scratchpad->refreshOutputGeometry(this);
     }
 
-    // Layer geometry and the usable area settle here.
     m_server->scheduleIpcLayersEvent();
-    m_server->scheduleIpcOutputsEvent();
     const wlr_box layoutUsableArea = this->usableArea();
-    // Arrangement runs on every layer commit. Only a changed usable area re-lays out the workspace: that arrange is
-    // unanimated, so running it for a layer that reserves nothing (an OSD) would land an in-flight scroll at once.
+    // A workspace arrange is unanimated, so running it for a layer that reserves nothing (an OSD) would land an
+    // in-flight scroll at once.
     const wlr_box& arranged = m_arrangedUsableArea;
     if (layoutUsableArea.x != arranged.x
         || layoutUsableArea.y != arranged.y
         || layoutUsableArea.width != arranged.width
         || layoutUsableArea.height != arranged.height) {
       m_arrangedUsableArea = layoutUsableArea;
+      m_server->scheduleIpcOutputsEvent();
       markDirty(Dirty::QuitConfirm);
       kLog.debug(
           "{} usable={}x{}+{}+{}", m_output->name, layoutUsableArea.width, layoutUsableArea.height, layoutUsableArea.x,
@@ -2056,7 +2224,7 @@ namespace umbriel {
     // The submitted state owns the buffer for this scope. Snapshot the decision before commit callbacks can change
     // the scene, and avoid attributing a later cursor or metadata commit to an earlier failed scene build.
     m_buffer = state.buffer;
-    m_state = output.builtDirectScanout();
+    m_state = output.builtDirectScanout(m_surface);
     m_commit.notify = onCommit;
     wl_signal_add(&output.m_output->events.commit, &m_commit);
   }
@@ -2070,19 +2238,23 @@ namespace umbriel {
     if ((event->state->committed & WLR_OUTPUT_STATE_BUFFER) == 0 || event->state->buffer != self->m_buffer) {
       return;
     }
+    self->m_output.m_scanoutSurface.set(event->output->enabled ? self->m_surface.surface() : nullptr);
     self->m_output.recordDirectScanout(self->m_state, event->output->commit_seq);
     // A synchronous backend attempt can account for this built buffer only once.
     wl_list_remove(&self->m_commit.link);
     wl_list_init(&self->m_commit.link);
   }
 
-  DirectScanoutState Output::builtDirectScanout() const {
+  DirectScanoutState Output::builtDirectScanout(ScanoutSurface& candidate) const {
     const wlr_scene_direct_scanout_status status = wlr_scene_output_direct_scanout_status(m_sceneOutput);
     DirectScanoutState state;
     state.active = status == WLR_SCENE_DIRECT_SCANOUT_ACTIVE;
     state.reason = directScanoutReason(status);
     if (wlr_scene_buffer* buffer = wlr_scene_output_direct_scanout_buffer(m_sceneOutput)) {
       wlr_scene_surface* sceneSurface = wlr_scene_surface_try_from_buffer(buffer);
+      if (sceneSurface != nullptr) {
+        candidate.set(sceneSurface->surface);
+      }
       const View* view =
           sceneSurface != nullptr ? View::fromSurface(wlr_surface_get_root_surface(sceneSurface->surface)) : nullptr;
       if (view != nullptr) {
@@ -2127,6 +2299,14 @@ namespace umbriel {
     if (m_frameRetryTimer != nullptr && outputFrameAllowed(m_server->stopping(), m_server->session())) {
       wl_event_source_timer_update(m_frameRetryTimer, frameRetryDelayMs(m_failedFrameCommits));
       ++m_failedFrameCommits;
+      if (m_failedFrameCommits == kModesetAfterFailedFrames) {
+        m_pageFlipRetry.defer(false);
+      } else if (m_failedFrameCommits == kStalledAfterFailedFrames) {
+        kLog.error("output '{}': still cannot show frames after allowing a modeset", m_output->name);
+        if (SessionLock* lock = m_server->sessionLock(); lock != nullptr && m_server->loginSession()) {
+          lock->handleOutputStateChanged(*this);
+        }
+      }
     }
   }
 
@@ -2180,7 +2360,7 @@ namespace umbriel {
       m_vrrTransition.reset();
       // A mode change also rebuilds the SDR gamut transform so the supplied
       // scene transform is re-established from the current characterization.
-      updateSdrGamutTransform(findOutputRule(config(), identity()), true);
+      updateSdrGamutTransform(outputRule(), true);
       updateHdrAvailability();
       m_server->updateColorPreferences();
     }
@@ -2232,6 +2412,7 @@ namespace umbriel {
   }
 
   void Output::scheduleFullFrame() {
+    m_vrrCursorPacing = {};
     wlr_damage_ring_add_whole(&m_sceneOutput->damage_ring);
     wlr_output_schedule_frame(m_output);
   }
@@ -2252,6 +2433,9 @@ namespace umbriel {
       // again rather than let that wait a frame; the same holds for anything a later step records for a step further
       // down.
       pending |= std::exchange(m_dirty, Dirty::None);
+    }
+    if (has(pending, Dirty::LayerArrange | Dirty::ShellMaterial)) {
+      shellMaterial::update(*this);
     }
     if (has(pending, Dirty::Layout) && m_workspaceGroup != nullptr) {
       m_workspaceGroup->flushArrange();
@@ -2275,10 +2459,32 @@ namespace umbriel {
     }
     if (above != m_fullscreenAboveTopLayer) {
       m_fullscreenAboveTopLayer = above;
-      m_server->refreshLayerFocus(this);
+      m_server->focus().refreshLayerFocus(this);
     }
     if (ScratchpadManager* scratchpad = m_server->scratchpadManager()) {
       scratchpad->updateStacking();
+    }
+  }
+
+  void Output::setTopLayerAboveScratchpad(bool above) {
+    if (above == m_topLayerAboveScratchpad || m_layerTrees[ZWLR_LAYER_SHELL_V1_LAYER_TOP] == nullptr) {
+      return;
+    }
+    m_topLayerAboveScratchpad = above;
+    wlr_scene_tree* parent = above ? m_server->sceneRoots().tree(SceneRoot::ScratchpadChrome)
+                                   : m_server->sceneRoots().shellLayer(ZWLR_LAYER_SHELL_V1_LAYER_TOP);
+    wlr_scene_node_reparent(&m_layerTrees[ZWLR_LAYER_SHELL_V1_LAYER_TOP]->node, parent);
+    wlr_scene_node_reparent(&m_layerPopupTrees[ZWLR_LAYER_SHELL_V1_LAYER_TOP]->node, parent);
+    if (!above) {
+      m_server->focus().refreshLayerFocus(this);
+    }
+  }
+
+  void Output::applyWorkspaceReveal(wlr_scene_output_state_options& options) const {
+    if (m_workspaceGroup != nullptr && m_workspaceGroup->revealActive()) {
+      options.require_animation_success = true;
+      options.workspace_from = m_workspaceGroup->revealRoot(false);
+      options.workspace_to = m_workspaceGroup->revealRoot(true);
     }
   }
 
@@ -2288,6 +2494,13 @@ namespace umbriel {
     // retry loop can keep the final event-loop dispatch alive. A null session belongs to a nested or headless backend
     // and remains renderable.
     if (!outputFrameAllowed(m_server->stopping(), m_server->session())) {
+      return;
+    }
+    if (m_server->m_handoff.connected() && m_server->m_sessionExitRequested) {
+      (void)advanceHandoff();
+      return;
+    }
+    if (m_pendingGreeterFrame) {
       return;
     }
     const OutputFrameScope frameScope(*m_server);
@@ -2335,6 +2548,21 @@ namespace umbriel {
     // Sample animations on this output's vblank cadence rather than when the frame event got dispatched, so event-loop
     // latency and other outputs' rendering do not make motion steps uneven.
     m_server->tickAnimations(latestVblankMsec());
+    if (m_startupFrame.node) {
+      if (m_server->loginSession()) {
+        // Keep only the public frame behind a managed greeter. A replacement
+        // client can take over without leaving the previous prompt on screen.
+        auto* blank = m_server->m_lockBlank;
+        if (blank->node.enabled && m_startupFrame.node->parent != blank->node.parent) {
+          wlr_scene_node_reparent(m_startupFrame.node, blank->node.parent);
+          wlr_scene_node_place_above(m_startupFrame.node, &blank->node);
+        }
+      } else if (std::ranges::any_of(m_server->layerSurfaces(), [this, box = layoutBox()](const auto& layer) {
+                   return layer->output() == this && layer->coversBackground(box);
+                 })) {
+        clearStartupFrame();
+      }
+    }
     // Live inputs are sampled for the target output's frame, not on the
     // producer's clock. Also push a final unavailable state on disconnect.
     if ((stampEffectTime && m_outputEffectsTimed) || (effectFrame && liveUniformsPending())) {
@@ -2355,9 +2583,18 @@ namespace umbriel {
         }
       }
     }
-    if (std::ranges::any_of(config().layerRules, dimsBehind)) {
+    const bool dimLayers = std::ranges::any_of(config().layerRules, dimsBehind);
+    const bool tickBackdrops = stampEffectTime
+        && effects.persistentReferenced()
+        && std::ranges::any_of(config().layerRules,
+                               [](const LayerRule& rule) { return rule.backdropEffect.has_value(); });
+    if (dimLayers || tickBackdrops) {
       for (const auto& layer : m_server->layerSurfaces()) {
-        if (Output* owner = layer->output(); owner == nullptr || owner == this) {
+        Output* owner = layer->output();
+        if (tickBackdrops && owner == this && layer->mapped()) {
+          layer->syncBackdrop(false);
+        }
+        if (dimLayers && (owner == nullptr || owner == this)) {
           layer->updateDimBehind();
         }
       }
@@ -2421,19 +2658,15 @@ namespace umbriel {
       return;
     }
 
-    // Render + commit only if the scene actually changed or a gamma upload or VRR change is pending. All exit paths
-    // below MUST reach the unconditional wlr_scene_output_send_frame_done call at the bottom: mailbox/FIFO clients
-    // (games via DXVK, video players) block on wl_surface.frame before submitting their next buffer. If we skip
-    // frame_done on the "nothing to render" path, they never commit again, damage stays clean, and the output stops
-    // producing frames.
+    // An ordinary frame must dispatch frame callbacks even without damage or after a failed commit:
+    // clients can block on wl_surface.frame before submitting their next buffer. Only a deferred
+    // cursor update has a guaranteed replacement frame and can postpone these callbacks.
     bool commitFailed = false;
-    // Sample the plane before the needs_frame test below: a cursor-only move
-    // damages nothing else, so this frame is the only commit that can carry
-    // the damage. wlroots clears needs_frame on commit, so every mutation
-    // since the last commit is diffed here exactly once; the umbrielfx scene's
-    // own needs_frame listener is what scheduled this frame for them.
-    paceCursorPlaneTransition();
-    const bool sceneChanged = wlr_scene_output_needs_frame(m_sceneOutput);
+    // Capture may turn a hardware plane transition into real scene damage.
+    CursorPlaneState previousPlane;
+    const bool cursorMoved = sampleCursorPlaneMotion(previousPlane);
+    const bool redraw = wlr_scene_output_needs_redraw(m_sceneOutput);
+    const bool sceneChanged = m_output->needs_frame || redraw;
     if (sceneChanged) {
       // Scene motion under a stationary cursor must reach the client before its next press.
       if (Cursor* cursor = m_server->cursor()) {
@@ -2461,7 +2694,35 @@ namespace umbriel {
         m_server->updateOutputManagerConfig();
       }
     }
-    if (!frameApplyPending && (sceneChanged || m_gammaDirty || m_vrrPending)) {
+    // An extra flip just to move the cursor restarts the VRR interval and delays the next game frame.
+    // Leave needs_frame set: scene damage schedules its own frame even with a pending cursor update.
+    // The frame timer flushes the latest position if the client stalls; any earlier frame cancels it.
+    const bool fullscreenVrr =
+        m_fullscreenAboveTopLayer && m_output->adaptive_sync_status == WLR_OUTPUT_ADAPTIVE_SYNC_ENABLED;
+    bool deferCursor = false;
+    if (cursorMoved
+        && fullscreenVrr
+        && sceneChanged
+        && !redraw
+        && !frameApplyPending
+        && !m_gammaDirty
+        && !m_vrrPending
+        && !animationsActive
+        && !effectFrame
+        && !externalLocks
+        && !m_effectCaptureBuilt
+        && !requestTearing
+        && !m_tearingRecovery.regularCommitPending()
+        && m_failedFrameCommits == 0
+        && !m_server->sessionLocked()
+        && m_frameRetryTimer != nullptr) {
+      const int delay = m_vrrCursorPacing.delayMs(nowMsec);
+      deferCursor = delay > 0 && wl_event_source_timer_update(m_frameRetryTimer, delay) == 0;
+    }
+    if (deferCursor) {
+      m_lastCursorPlane = previousPlane;
+    }
+    if (!frameApplyPending && !deferCursor && (sceneChanged || m_gammaDirty || m_vrrPending)) {
       m_inFrame = true;
       if (effectFrame) {
         ++m_effectFrames;
@@ -2482,11 +2743,7 @@ namespace umbriel {
       if (sdrGamutStaged(m_sdrGamutTransform != nullptr, configuredSdrGamut(), hdrActive())) {
         sceneOptions.color_transform = m_sdrGamutTransform.get();
       }
-      sceneOptions.require_animation_success = m_workspaceGroup != nullptr && m_workspaceGroup->revealActive();
-      if (sceneOptions.require_animation_success) {
-        sceneOptions.workspace_from = m_workspaceGroup->revealRoot(false);
-        sceneOptions.workspace_to = m_workspaceGroup->revealRoot(true);
-      }
+      applyWorkspaceReveal(sceneOptions);
       bool built = false;
       {
         UMBRIEL_ZONE("Output::buildState");
@@ -2574,6 +2831,11 @@ namespace umbriel {
           m_gammaDirty = false;
         }
         if (commitOk && hasBuffer) {
+          if (fullscreenVrr) {
+            m_vrrCursorPacing.committed(redraw, nowMsec);
+          } else {
+            m_vrrCursorPacing = {};
+          }
           m_lastCommitTearing = commitTearing;
           m_trackingPresentation = true;
           m_trackedPresentationCommitSeq = m_output->commit_seq;
@@ -2648,16 +2910,22 @@ namespace umbriel {
       disarmEffectFrame();
     }
     m_handlingFrame = false;
+    if (deferCursor) {
+      return;
+    }
 
     if (Ipc* ipc = m_server->ipc()) {
       ipc->notifyOutputFrame(*this);
     }
 
-    // Unconditional: see comment above. Never gate this on commit success.
+    // Never gate this on commit success.
     wlr_scene_output_send_frame_done(m_sceneOutput, &now);
   }
 
   void Output::handleRequestState(void* data) {
+    if (m_server->stopping()) {
+      return;
+    }
     auto* event = static_cast<wlr_output_event_request_state*>(data);
 
     // Parent configure can arrive while we are flushing a frame commit. Applying a
@@ -2692,8 +2960,86 @@ namespace umbriel {
     wlr_output_schedule_frame(m_output);
   }
 
+  bool Output::advanceHandoff() {
+    if (!m_output->enabled || wlr_output_is_wl(m_output) || m_handoffPresented.has_value()) {
+      return true;
+    }
+    if (m_handoffCommit || m_output->frame_pending) {
+      return false;
+    }
+
+    // Never leave a scanned-out client buffer, an effect or a cursor on the final frame.
+    if (!m_softwareCursorLocked) {
+      wlr_output_lock_software_cursors(m_output, true);
+      m_softwareCursorLocked = true;
+    }
+    wlr_output_state state{};
+    wlr_output_state_init(&state);
+    bool submitted = false;
+    const std::unique_ptr<wlr_texture, decltype(&wlr_texture_destroy)> frame(
+        m_server->m_handoff.exitFrame(m_server->renderer(), m_output->name), wlr_texture_destroy
+    );
+    auto* pass = frame ? wlr_scene_output_begin_final_pass(m_sceneOutput, &state) : nullptr;
+    // A failed color pass can still show the public image on SDR. Never send raw SDR pixels to a PQ output.
+    const bool drawWallpaper = frame && (pass || !hdrActive());
+    if (!pass) {
+      pass = wlr_output_begin_render_pass(m_output, &state, nullptr);
+    }
+    if (pass) {
+      const wlr_render_rect_options clear{
+          .box = {0, 0, m_output->width, m_output->height},
+          .color = {0.0F, 0.0F, 0.0F, 1.0F},
+          .clip = nullptr,
+          .blend_mode = WLR_RENDER_BLEND_MODE_NONE,
+      };
+      wlr_render_pass_add_rect(pass, &clear);
+      if (drawWallpaper) {
+        SessionHandoff::draw(pass, frame.get(), *m_output);
+      }
+      if (wlr_render_pass_submit(pass)) {
+        m_handoffCommit = m_output->commit_seq + 1;
+        submitted = wlr_output_commit_state(m_output, &state);
+      }
+    }
+    wlr_output_state_finish(&state);
+    if (!submitted) {
+      m_handoffPresented = false;
+    }
+    return m_handoffPresented.has_value();
+  }
+
+  void Output::finishHandoff() {
+    if (!m_output->enabled || wlr_output_is_wl(m_output) || m_handoffPresented.value_or(false)) {
+      return;
+    }
+    // A missed page flip cannot be treated as confirmation that the old desktop is gone.
+    kLog.warn("output '{}': could not confirm the handoff frame, disabling output", m_output->name);
+    wlr_output_state state{};
+    wlr_output_state_init(&state);
+    wlr_output_state_set_enabled(&state, false);
+    if (!wlr_output_commit_state(m_output, &state)) {
+      kLog.error("output '{}': failed to disable output during shutdown", m_output->name);
+    }
+    wlr_output_state_finish(&state);
+  }
+
   void Output::handlePresent(void* data) {
     const auto* event = static_cast<const wlr_output_event_present*>(data);
+    const bool handoff = m_handoffCommit == event->commit_seq;
+    if (event->presented && (!m_firstPresented || handoff)) {
+      const auto ns = static_cast<int64_t>(event->when.tv_sec) * 1'000'000'000 + event->when.tv_nsec;
+      kLog.info(
+          "output '{}': {} frame presented at {} ns (commit {})", m_output->name, handoff ? "handoff" : "first", ns,
+          event->commit_seq
+      );
+      m_firstPresented = true;
+    }
+    if (handoff) {
+      m_handoffPresented = event->presented;
+    }
+    if (m_server->stopping()) {
+      return;
+    }
 #ifdef TRACY_ENABLE
     if (event->presented) {
       if (m_tracyIntervalPlot == nullptr) {
@@ -2729,6 +3075,9 @@ namespace umbriel {
     m_trackingPresentation = false;
     m_lastPresentationPresented = event->presented;
     if (event->presented) {
+      m_vrrCursorPacing.presented(
+          static_cast<uint64_t>(event->when.tv_sec) * 1000 + static_cast<uint64_t>(event->when.tv_nsec) / 1'000'000
+      );
       m_lastPresentationFlags = event->flags;
     } else {
       m_lastPresentationFlags.reset();

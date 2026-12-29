@@ -8,6 +8,8 @@
 #include "output/hdr_metadata.h"
 #include "output/hdr_transition.h"
 #include "output/page_flip_retry.h"
+#include "output/scanout_surface.h"
+#include "output/session_handoff.h"
 #include "output/vrr_transition.h"
 #include "scene/effect_audio.h"
 #include "scene/effect_selection.h"
@@ -29,6 +31,7 @@ struct wlr_buffer;
 struct wlr_output_layout_output;
 struct wlr_scene_rect;
 struct wlr_scene_output;
+struct wlr_scene_output_state_options;
 struct wlr_scene_optimized_blur;
 struct wlr_scene_tree;
 struct wlr_surface;
@@ -49,6 +52,7 @@ namespace umbriel {
   class View;
   class WorkspaceGroup;
   struct OutputIdentity;
+  struct Config;
   struct OutputRule;
 
   class Output {
@@ -63,10 +67,20 @@ namespace umbriel {
 
     wlr_output* wlr() const { return m_output; }
     OutputIdentity identity() const;
+    // Drive all outputs together under a single shutdown deadline.
+    [[nodiscard]] bool advanceHandoff();
+    void finishHandoff();
+    void placeStartupFrame(const wlr_output_state* pending = nullptr) const;
+    void finishGreeterLayout(bool applied);
     wlr_scene_output* sceneOutput() const { return m_sceneOutput; }
-    // Create an opaque scene mask matching a pending configured state. The
-    // caller owns the returned node and must keep it through the commit.
-    wlr_scene_rect* createConfiguredFrameMask(const wlr_output_state& state) const;
+    struct FrameMaskDeleter {
+      wlr_scene_node* wallpaper = nullptr;
+      wlr_scene_node* backdrop = nullptr;
+      void operator()(wlr_scene_rect* mask) const;
+    };
+    using FrameMask = std::unique_ptr<wlr_scene_rect, FrameMaskDeleter>;
+    // Keep the opaque mask and any public wallpaper above it through the commit.
+    FrameMask createConfiguredFrameMask(const wlr_output_state& state) const;
     wlr_scene_tree* layerTree(uint32_t layer) const;
     // Popups stack above regular surfaces within the same shell layer.
     wlr_scene_tree* layerPopupTree(uint32_t layer) const;
@@ -80,6 +94,7 @@ namespace umbriel {
     wlr_box layoutBox() const;
     wlr_box usableArea() const;
     WorkspaceGroup* workspaceGroup() const { return m_workspaceGroup.get(); }
+    void applyWorkspaceReveal(wlr_scene_output_state_options& options) const;
     // True from the moment any view starts entering fullscreen until its client
     // has committed the exit. Output-wide fullscreen policies such as HDR and
     // VRR must cover both transitions.
@@ -88,6 +103,8 @@ namespace umbriel {
     bool hasFullscreenViewOnAnyWorkspace() const;
     // Fullscreen stacking and top-layer keyboard priority share the same presentation state.
     bool fullscreenAboveTopLayer() const { return m_fullscreenAboveTopLayer; }
+    bool topLayerAboveScratchpad() const { return m_topLayerAboveScratchpad; }
+    void setTopLayerAboveScratchpad(bool above);
 
     void arrangeLayers();
     // Record that something on this output became stale; flushed at the top of the next frame. Schedules that frame, so
@@ -115,6 +132,9 @@ namespace umbriel {
     unsigned effectEligible() const;
     void onGammaChanged(wlr_gamma_control_v1* control);
     [[nodiscard]] bool applyOutputState();
+    void stagePreview(const Config& candidate);
+    void stageRollback();
+    void finishPreview();
     // Adopt a successfully committed wlr-output-management state in two
     // phases. Logical state changes first so callbacks cannot revive a
     // disabled output, then layout membership changes after transient UI has
@@ -129,6 +149,7 @@ namespace umbriel {
     // stays in the logical layout with its workspace and windows intact.
     [[nodiscard]] bool setPowered(bool powered);
     bool dpmsOff() const { return m_dpmsOff; }
+    bool framesStalled() const { return m_failedFrameCommits >= kStalledAfterFailedFrames; }
     bool configuredEnabled() const;
     bool desktopEnabled() const { return m_desktopEnabled; }
     HdrMode hdrMode() const;
@@ -194,6 +215,7 @@ namespace umbriel {
       Output& m_output;
       wlr_buffer* m_buffer = nullptr;
       DirectScanoutState m_state;
+      ScanoutSurface m_surface;
       wl_listener m_commit{};
     };
     bool tearingEligible(View* view) const;
@@ -201,13 +223,6 @@ namespace umbriel {
     void resetTearingState();
     void applyDirectScanoutConfig();
     void applyCursorConfig();
-    // Compare the live hardware cursor against the snapshot and, when it
-    // changed and a cursor-metadata consumer wants it, damage the box it left
-    // and the box it entered, so the transition reaches a delivered frame.
-    // Called once per frame, before the needs_frame test, so the frame already
-    // running commits the damage. Single-threaded, non-blocking, bounded per
-    // output.
-    bool paceCursorPlaneTransition();
 #ifdef UMBRIEL_HARNESS
     // Harness-only: synthesize the plane sample a headless backend cannot produce.
     void setSyntheticPlaneCursorForTest(
@@ -248,11 +263,15 @@ namespace umbriel {
     static void onBackgroundUpdate(wl_listener* listener, void* data);
     static void onBackgroundPopupUpdate(wl_listener* listener, void* data);
     static void onDestroy(wl_listener* listener, void* data);
+    static int onStartupFrameTimeout(void* data);
     static int onFrameRetryTimer(void* data);
     static int onEffectFrameTimer(void* data);
     static int onDirectScanoutTimer(void* data);
 
+    void clearStartupFrame();
     void handleFrame();
+    // Damage transitions needed by cursor-metadata capture. Return true only for deferrable motion.
+    bool sampleCursorPlaneMotion(CursorPlaneState& previous);
     void updateFullscreenStack();
     bool fullscreenCoversOutput() const;
     void handleRequestState(void* data);
@@ -273,7 +292,7 @@ namespace umbriel {
     void updateSceneHdrWhitePoint(wlr_gamma_control_v1* control);
     void armFrameRetry();
     void armScratchRetirementIdle();
-    DirectScanoutState builtDirectScanout() const;
+    DirectScanoutState builtDirectScanout(ScanoutSurface& candidate) const;
     void recordDirectScanout(const DirectScanoutState& state, uint32_t commitSeq);
     void armEffectFrame(uint64_t nowMsec);
     bool liveUniformsPending() const;
@@ -296,6 +315,9 @@ namespace umbriel {
 
     Server* m_server = nullptr;
     wlr_output* m_output = nullptr;
+    struct Preview;
+    std::unique_ptr<Preview> m_preview;
+    const OutputRule* outputRule() const;
     float m_defaultScale = 1.0F;
     std::optional<HdrStaticMetadata> m_hdrStaticMetadata;
     std::optional<float> m_runtimeSdrWhite;
@@ -317,6 +339,9 @@ namespace umbriel {
     std::string m_resolvedColorProfile = "none";
     bool m_sdrGamutResolved = false;
     wlr_scene_output* m_sceneOutput = nullptr;
+    StartupFrame m_startupFrame;
+    wl_event_source* m_startupFrameTimer = nullptr;
+    bool m_pendingGreeterFrame = false;
     wlr_scene_tree* m_layerTrees[kLayerCount]{};
     wlr_scene_tree* m_layerPopupTrees[kLayerCount]{};
     wlr_scene_tree* m_viewRoot = nullptr;
@@ -337,7 +362,9 @@ namespace umbriel {
     bool m_softwareCursorLocked = false;
     bool m_animationRenderLocked = false;
     bool m_fullscreenAboveTopLayer = false;
+    bool m_topLayerAboveScratchpad = false;
     CursorPlaneState m_lastCursorPlane{};
+    VrrCursorPacing m_vrrCursorPacing;
 #ifdef UMBRIEL_HARNESS
     std::optional<CursorPlaneState> m_syntheticPlaneCursor;
 #endif
@@ -353,6 +380,9 @@ namespace umbriel {
     // probes support again. Ordinary SDR frames must not re-advertise it.
     bool m_hdrAvailable = false;
     bool m_lastCommitTearing = false;
+    bool m_firstPresented = false;
+    std::optional<uint32_t> m_handoffCommit;
+    std::optional<bool> m_handoffPresented;
     bool m_trackingPresentation = false;
     // Cadence of the last presented frame, which places this output's animation samples on its vblanks. 0 while
     // unknown, including under adaptive sync, whose refresh varies.
@@ -366,6 +396,7 @@ namespace umbriel {
     bool m_scratchRetirementPending = false;
     wl_event_source* m_scratchRetirementIdle = nullptr;
     DirectScanoutTracker m_directScanout;
+    ScanoutSurface m_scanoutSurface;
     uint64_t m_lastEffectFrameMsec = 0;
     bool m_effectFrameDue = false;
     bool m_effectFrameArmed = false;

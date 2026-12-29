@@ -472,7 +472,7 @@ namespace umbriel {
           grab.sourceWidth = grab.tabGroup.home.width;
         }
       }
-      grab.sourceWorkspace->layoutDetach(grab.view);
+      grab.sourceWorkspace->layoutDetach(grab.view, true);
     }
     grab.view->enterDragPresentation(restoredForMove);
     grab.physics = grab.view->beginDragPhysics(grab.offsetX, grab.offsetY);
@@ -514,7 +514,7 @@ namespace umbriel {
     double sy = 0;
     wlr_surface* surface = nullptr;
     LayerSurface* layer = nullptr;
-    m_server->viewAt(m_cursor->x, m_cursor->y, &surface, &sx, &sy, &layer);
+    m_server->focus().viewAt(m_cursor->x, m_cursor->y, &surface, &sx, &sy, &layer);
     if (layer != nullptr) {
       return;
     }
@@ -583,6 +583,7 @@ namespace umbriel {
       clearDropZonePreview();
       return;
     }
+    // The destination workspace decides, not the drag's saved source-layout flag.
     const Workspace* workspace = dropWorkspace(*m_server, *grab->view, output);
     if (workspace == nullptr || !workspace->layoutConfig().stacking.dropZones || !grab->view->canSetRegion(workspace)) {
       clearDropZonePreview();
@@ -766,7 +767,7 @@ namespace umbriel {
       if (Workspace* workspace = view->workspace()) {
         workspace->markArrange();
       }
-      m_server->focusView(view, FocusReason::DragDrop);
+      m_server->focus().focusView(view, FocusReason::DragDrop);
       return;
     }
     // Commit the final position after any workspace transfer, including drags whose target was deferred until
@@ -777,6 +778,7 @@ namespace umbriel {
 
     resetMode();
     const Workspace* workspace = view->workspace();
+    // Revalidate on release: a reload or layout change under a stationary pointer can leave a stale preview.
     if (region
         && regionOutput == output
         && workspace != nullptr
@@ -797,7 +799,7 @@ namespace umbriel {
         view->setPosition(settled.x, settled.y);
       }
     }
-    m_server->focusView(view, FocusReason::DragDrop);
+    m_server->focus().focusView(view, FocusReason::DragDrop);
   }
 
   void Cursor::toggleDragTarget(uint32_t button) {
@@ -943,7 +945,7 @@ namespace umbriel {
 
   std::optional<Cursor::TiledEdgeHit> Cursor::tiledEdgeAtPointer() const {
     if (!config().input.tiledEdgeResize
-        || m_server->exclusiveKeyboardLayer() != nullptr
+        || m_server->focus().exclusiveKeyboardLayer() != nullptr
         || pointerFocusPinned()
         || m_activeConstraint != nullptr) {
       return std::nullopt;
@@ -952,7 +954,7 @@ namespace umbriel {
     LayerSurface* layer = nullptr;
     double sx = 0;
     double sy = 0;
-    const View* under = m_server->viewAt(m_cursor->x, m_cursor->y, &surface, &sx, &sy, &layer);
+    const View* under = m_server->focus().viewAt(m_cursor->x, m_cursor->y, &surface, &sx, &sy, &layer);
     if (cursor_detail::tabBarHitAt(*m_server, m_cursor->x, m_cursor->y, surface, under, layer)) {
       return std::nullopt;
     }
@@ -1084,69 +1086,11 @@ namespace umbriel {
   }
 
   uint32_t Cursor::hoverResizeEdges(View* view) const {
-    if (view == nullptr) {
-      return 0;
+    // Mod+right on an attached utility resizes the window it belongs to.
+    if (view->attachedUtility()) {
+      view = view->placementRoot();
     }
-    // Only advertise resize when the pointer is near the edge that would be grabbed.
-    constexpr double kHoverSlop = 28.0;
-
-    if (view->floating()) {
-      if (view->sceneTree() == nullptr) {
-        return 0;
-      }
-      const wlr_box& geo = view->geometryBox();
-      const double left = view->layoutX() + geo.x;
-      const double top = view->layoutY() + geo.y;
-      const double right = left + geo.width;
-      const double bottom = top + geo.height;
-      const double distLeft = std::abs(m_cursor->x - left);
-      const double distRight = std::abs(m_cursor->x - right);
-      const double distTop = std::abs(m_cursor->y - top);
-      const double distBottom = std::abs(m_cursor->y - bottom);
-      const double nearestH = std::min(distLeft, distRight);
-      const double nearestV = std::min(distTop, distBottom);
-      if (std::min(nearestH, nearestV) > kHoverSlop) {
-        return 0;
-      }
-      return floatResizeEdges(view);
-    }
-
-    if (view->workspace() == nullptr) {
-      return 0;
-    }
-    Workspace* workspace = view->workspace();
-    const wlr_box box = workspace->presentedTiledBox(view);
-    if (box.width <= 0 || box.height <= 0) {
-      return 0;
-    }
-    wlr_box reachable = box;
-    if (workspace->group() != nullptr && workspace->group()->output() != nullptr) {
-      const wlr_box usable = workspace->usableArea();
-      if (!wlr_box_intersection(&reachable, &box, &usable)) {
-        return 0;
-      }
-    }
-    uint32_t edges =
-        workspace->layout().sanitizeResizeEdges(view, resizeEdgesForPoint(reachable, m_cursor->x, m_cursor->y));
-    // Advertise an edge that extends past the output from the reachable
-    // output boundary, since the pointer cannot approach the real edge.
-    const double left = reachable.x;
-    const double right = reachable.x + reachable.width;
-    const double top = reachable.y;
-    const double bottom = reachable.y + reachable.height;
-    if ((edges & (WLR_EDGE_LEFT | WLR_EDGE_RIGHT)) != 0) {
-      const double dist = (edges & WLR_EDGE_LEFT) != 0 ? std::abs(m_cursor->x - left) : std::abs(m_cursor->x - right);
-      if (dist > kHoverSlop) {
-        edges &= ~(WLR_EDGE_LEFT | WLR_EDGE_RIGHT);
-      }
-    }
-    if ((edges & (WLR_EDGE_TOP | WLR_EDGE_BOTTOM)) != 0) {
-      const double dist = (edges & WLR_EDGE_TOP) != 0 ? std::abs(m_cursor->y - top) : std::abs(m_cursor->y - bottom);
-      if (dist > kHoverSlop) {
-        edges &= ~(WLR_EDGE_TOP | WLR_EDGE_BOTTOM);
-      }
-    }
-    return edges;
+    return view->tiled() ? tiledResizeEdges(view, m_cursor->x, m_cursor->y) : floatResizeEdges(view);
   }
 
 } // namespace umbriel

@@ -140,11 +140,14 @@ int main(int argc, char** argv) {
       || argc > 4
       || (argc == 4
           && command != "activate"
+          && command != "close"
           && command != "minimize"
           && command != "unminimize"
           && command != "state"
           && command != "fullscreen")) {
-    std::println(stderr, "usage: foreign-toplevel-client TITLE OUTPUT [activate|minimize|unminimize|state|fullscreen]");
+    std::println(
+        stderr, "usage: foreign-toplevel-client TITLE OUTPUT [activate|close|minimize|unminimize|state|fullscreen]"
+    );
     return 2;
   }
   const std::string_view wantedTitle = argv[1];
@@ -176,38 +179,41 @@ int main(int argc, char** argv) {
   const auto output = std::ranges::find_if(state.outputs, [wantedOutput](const auto& candidate) {
     return candidate->name == wantedOutput;
   });
-  const bool titleFound = std::ranges::any_of(state.toplevels, [wantedTitle](const auto& toplevel) {
-    return !toplevel->closed && toplevel->title == wantedTitle;
-  });
-  const bool membershipFound =
-      output != state.outputs.end() && std::ranges::any_of(state.toplevels, [&](const auto& toplevel) {
-        return !toplevel->closed
-            && toplevel->title == wantedTitle
-            && std::ranges::find(toplevel->outputs, (*output)->resource) != toplevel->outputs.end();
-      });
-
-  const auto target = std::ranges::find_if(state.toplevels, [wantedTitle](const auto& toplevel) {
-    return !toplevel->closed && toplevel->title == wantedTitle;
-  });
-  if (activate && state.seat != nullptr && target != state.toplevels.end()) {
-    zwlr_foreign_toplevel_handle_v1_activate((*target)->handle, state.seat);
+  const Toplevel* window = nullptr;
+  bool titleFound = false;
+  for (const auto& toplevel : state.toplevels) {
+    if (toplevel->closed || toplevel->title != wantedTitle) {
+      continue;
+    }
+    titleFound = true;
+    if (output != state.outputs.end() && std::ranges::contains(toplevel->outputs, (*output)->resource)) {
+      window = toplevel.get();
+      break;
+    }
+  }
+  if (activate && state.seat != nullptr && window != nullptr) {
+    zwlr_foreign_toplevel_handle_v1_activate(window->handle, state.seat);
     roundtripOk = roundtripOk && wl_display_roundtrip(display) >= 0;
   }
-  if ((command == "minimize" || command == "unminimize") && target != state.toplevels.end()) {
+  if (command == "close" && window != nullptr) {
+    zwlr_foreign_toplevel_handle_v1_close(window->handle);
+    roundtripOk = roundtripOk && wl_display_roundtrip(display) >= 0;
+  }
+  if ((command == "minimize" || command == "unminimize") && window != nullptr) {
     if (command == "minimize") {
-      zwlr_foreign_toplevel_handle_v1_set_minimized((*target)->handle);
+      zwlr_foreign_toplevel_handle_v1_set_minimized(window->handle);
     } else {
-      zwlr_foreign_toplevel_handle_v1_unset_minimized((*target)->handle);
+      zwlr_foreign_toplevel_handle_v1_unset_minimized(window->handle);
     }
     // The request is handled in one dispatch; the state event follows from an idle callback.
     roundtripOk = roundtripOk && wl_display_roundtrip(display) >= 0;
     roundtripOk = roundtripOk && wl_display_roundtrip(display) >= 0;
   }
-  if (reportMinimized && target != state.toplevels.end()) {
-    std::println("minimized={}", (*target)->minimized ? 1 : 0);
+  if (reportMinimized && window != nullptr) {
+    std::println("minimized={}", window->minimized ? 1 : 0);
   }
-  if (command == "fullscreen" && target != state.toplevels.end()) {
-    std::println("fullscreen={}", (*target)->fullscreen ? 1 : 0);
+  if (command == "fullscreen" && window != nullptr) {
+    std::println("fullscreen={}", window->fullscreen ? 1 : 0);
   }
 
   for (const auto& toplevel : state.toplevels) {
@@ -241,7 +247,7 @@ int main(int argc, char** argv) {
     std::println(stderr, "foreign-toplevel-client: required protocol state was unavailable");
     return 2;
   }
-  if (!membershipFound) {
+  if (window == nullptr) {
     std::println(
         stderr, "foreign-toplevel-client: '{}' {} output '{}'", wantedTitle,
         titleFound ? "did not advertise" : "was not advertised on", wantedOutput

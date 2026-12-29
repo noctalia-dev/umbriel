@@ -25,6 +25,8 @@ namespace umbriel {
   using IpcArgs = std::span<const std::string>;
 
   struct IpcCommands {
+    static nlohmann::json lockSnapshot(const Server& server);
+    static nlohmann::json lock(Server& server, IpcArgs args);
     static nlohmann::json keyboardLayouts(Server& server, IpcArgs args);
     static nlohmann::json inputCapturePermissions(Server& server, IpcArgs args);
     static nlohmann::json inputCaptureRevoke(Server& server, IpcArgs args);
@@ -38,11 +40,15 @@ namespace umbriel {
     static nlohmann::json windows(Server& server, IpcArgs args);
     static nlohmann::json focusedWindow(Server& server, IpcArgs args);
     static nlohmann::json workspaces(Server& server, IpcArgs args);
+    static nlohmann::json workspaceActivate(Server& server, IpcArgs args);
+    static nlohmann::json xwaylandSettings(Server& server, IpcArgs args);
     static nlohmann::json submap(Server& server, IpcArgs args);
     static nlohmann::json layers(Server& server, IpcArgs args);
     static nlohmann::json outputs(Server& server, IpcArgs args);
     static nlohmann::json color(Server& server, IpcArgs args);
     static nlohmann::json tearing(Server& server, IpcArgs args);
+    // Every action that binds and `msg` accept, in cheatsheet order.
+    static nlohmann::json actions();
     // Runs a structured action request ({"cmd":"action", ...}); see server/action_request.h.
     static nlohmann::json action(Server& server, const nlohmann::json& request);
     static nlohmann::json outputCreate(Server& server, IpcArgs args);
@@ -51,6 +57,9 @@ namespace umbriel {
     static nlohmann::json configSet(Server& server, IpcArgs args);
     static nlohmann::json configGet(Server& server, IpcArgs args);
     static nlohmann::json configUnset(Server& server, IpcArgs args);
+    static nlohmann::json configDump(Server& server, IpcArgs args);
+    // Applies persistent batch set/unset mutations to the `--overrides` file ({"cmd":"config-overrides", ...}).
+    static nlohmann::json configOverrides(Server& server, const nlohmann::json& request);
 #ifdef UMBRIEL_HARNESS
     // The reply to a settle request. The IPC server holds the request until the compositor is settled.
     static nlohmann::json settle(Server& server, IpcArgs args);

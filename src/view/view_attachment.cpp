@@ -191,6 +191,7 @@ namespace umbriel {
     parent->retargetModalShade();
     notifyOutputScale();
     enterForeignOutput();
+    refreshStateRuleEffects();
     m_server->scheduleIpcWindowsEvent();
     syncMinimizeEligibility();
     // The application waits on a modal dialog, so the window it attaches to shows.
@@ -205,10 +206,10 @@ namespace umbriel {
       overview->onViewAttachmentsChanged(parent);
     }
     if (takesInput) {
-      m_server->focusView(placementRoot(), FocusReason::Directional);
+      m_server->focus().focusView(placementRoot(), FocusReason::Directional);
     } else if (attachedUtility() && focused == this) {
       // Keep the keyboard only if the tool is still visible in its new home.
-      m_server->refocus();
+      m_server->focus().refocus();
     }
   }
 
@@ -260,7 +261,7 @@ namespace umbriel {
     syncOwnedPresentation();
     raiseToTop();
     if (heldInput) {
-      m_server->focusView(this, FocusReason::Directional);
+      m_server->focus().focusView(this, FocusReason::Directional);
     }
     syncMinimizeEligibility();
   }

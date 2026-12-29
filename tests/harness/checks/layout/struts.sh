@@ -331,4 +331,28 @@ if ! grep -q '^configured-size=916x502$' "$BACKGROUND_LOG" || ! grep -q '^ready$
   echo "full-output layer was not rounded outward: $(< "$BACKGROUND_LOG")"
   exit 1
 fi
+
+# The existing top panel and three more exclusive edges must share the background's
+# perimeter, without giving the rounded-up pixels to windows.
+source "$UMBRIEL_HARNESS_LIB"
+for edge in bottom left right; do
+  log="$UMBRIEL_RUNTIME_DIR/$edge.log"
+  "$LAYER_CLIENT" HEADLESS-1 40 "exclusive-edge=$edge" > "$log" 2>&1 &
+  await_lines "$log" ready 1
+done
+for scale in 1.0 1.15; do
+  write_config without-struts horizontal "$scale" 1280x720
+  "$UMBRIEL" msg config-reload > /dev/null
+  "$UMBRIEL" settle > /dev/null
+  "$UMBRIEL" layers --json | jq -e '
+    (map(select(.layer == "background")) | first) as $screen
+    | map(select(.exclusive_zone == 40))
+    | length == 4 and all(.[];
+        if .h == 40 then .y == 0 or .y + .h == $screen.h
+        else .x == 0 or .x + .w == $screen.w end)
+  ' > /dev/null
+  "$UMBRIEL" outputs --json | jq -e '.[0] |
+    .usable_area == {x: 40, y: 40, width: (.logical_size.width - 80), height: (.logical_size.height - 80)}
+  ' > /dev/null
+done
 echo "layout struts and fractional fullscreen and layer edges covered output geometry"

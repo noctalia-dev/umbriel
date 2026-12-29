@@ -113,11 +113,13 @@ namespace umbriel {
     // automatic placement must not send windows or focus to a blank screen.
     bool onPoweredOutput() const;
     void detachFromGroup();
-    void attachToGroup(WorkspaceGroup& group);
+    void attachToGroup(WorkspaceGroup& group, size_t index);
     bool transferred() const { return m_transferred; }
     size_t index() const { return m_index; }
     bool active() const { return m_active; }
     bool scratchpad() const { return m_scratchpad; }
+    bool captureBlocked() const;
+    void rememberCaptureContext();
     const std::shared_ptr<const DisplacedWorkspace>& displacedWorkspace() const { return m_displacedWorkspace; }
     std::shared_ptr<WorkspaceLaunchAnchor> reserveForLaunch() const { return m_launchAnchor; }
     bool launchReserved() const { return m_launchAnchor.use_count() > 1; }
@@ -370,7 +372,8 @@ namespace umbriel {
     std::vector<View*> stackingOrder() const;
     bool hasViews() const { return !m_views.empty(); }
     // Whether the workspace holds a mapped window of its own. Pinned windows belong to the output and only ride along
-    // with its active workspace, so they never make a workspace occupied.
+    // with its active workspace, so they never make a workspace occupied. Pruning must not rely on it, or a workspace
+    // holding a pinned window could be destroyed.
     bool occupied() const;
     // Minimize every floating window here that can be, remembering the focus. When none is left to hide, restore
     // every minimized window here, however it was minimized, and return focus to where it was.
@@ -406,7 +409,7 @@ namespace umbriel {
     void resumeScrollHoverFocus() { m_scrollHoverFocusDeferred = false; }
 
   private:
-    void transferTo(WorkspaceGroup& group);
+    void transferTo(WorkspaceGroup& group, size_t index);
     void syncFloatingLayer();
     bool hasMinimizeFadeAbove(const View& view) const;
     friend class WorkspaceGroup;
@@ -473,6 +476,9 @@ namespace umbriel {
     std::string m_id;
     std::string m_name;
     size_t m_index = 0;
+    // Keep positional privacy tied to the last output while this workspace is detached.
+    std::optional<OwnedOutputIdentity> m_captureOutput;
+    size_t m_captureIndex = 0;
     bool m_named = false;
     WorkspaceOrigin m_origin = WorkspaceOrigin::Anonymous;
     bool m_persistent = false;
@@ -602,6 +608,9 @@ namespace umbriel {
     void activate(Workspace* workspace, bool animate = true);
     void select(Workspace* workspace);
     void deactivate(Workspace* workspace);
+    // Ending a browse makes `previous` the workspace it began on, or leaves it as it was when that one is active again.
+    void beginBrowse();
+    void endBrowse();
     // Dynamic groups reuse their highest empty anonymous workspace before appending. Static groups reject protocol
     // create requests because their configured inventory is exact.
     Workspace* createWorkspace(const char* name);
@@ -647,7 +656,9 @@ namespace umbriel {
     // Where the slide sits between its steps right now. A gesture that starts mid-settle picks the slide up here
     // instead of snapping it to an end first.
     double slideProgress() const { return m_slide.base != nullptr ? m_slide.progress : 0.0; }
-    bool slideBegin(bool includePrev, bool includeNext);
+    bool slideBegin(bool includePrev, bool includeNext, bool skipEmpty = false);
+    Workspace* slidePrevious() const { return m_slide.previous; }
+    Workspace* slideNext() const { return m_slide.next; }
     void slideApply(double progress);
     // Settle onto `delta` steps from the base. `velocity` is what the gesture still had when it was released, in steps
     // per second, and starts the settle from that speed instead of from rest; callers that are not a gesture pass 0.
@@ -707,6 +718,12 @@ namespace umbriel {
     wlr_ext_workspace_group_handle_v1* m_handle = nullptr;
     Workspace* m_active = nullptr;
     Workspace* m_previous = nullptr;
+    // Ids, because browsing can prune either workspace.
+    struct BrowseStart {
+      std::string active;
+      std::string previous;
+    };
+    BrowseStart m_browseStart;
     bool m_dynamic = false;
     bool m_global = false;
     WorkspaceAxis m_workspaceAxis = WorkspaceAxis::Vertical;

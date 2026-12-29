@@ -6,6 +6,7 @@
 #include <cctype>
 #include <cstdint>
 #include <format>
+#include <limits>
 #include <sstream>
 #include <type_traits>
 #include <utility>
@@ -105,6 +106,199 @@ namespace umbriel::configoverrides {
     return root;
   }
 
+  namespace {
+    bool insertJsonValue(toml::table& table, std::string_view key, const nlohmann::json& value, std::string& error);
+
+    bool pushJsonValue(toml::array& array, const nlohmann::json& value, std::string& error) {
+      if (value.is_null()) {
+        error = "null values are not valid in TOML";
+        return false;
+      }
+      if (value.is_boolean()) {
+        array.push_back(value.get<bool>());
+        return true;
+      }
+      if (value.is_number_unsigned()) {
+        const auto unsignedVal = value.get<uint64_t>();
+        if (unsignedVal > static_cast<uint64_t>(std::numeric_limits<int64_t>::max())) {
+          error = "integer out of TOML range";
+          return false;
+        }
+        array.push_back(static_cast<int64_t>(unsignedVal));
+        return true;
+      }
+      if (value.is_number_integer()) {
+        array.push_back(value.get<int64_t>());
+        return true;
+      }
+      if (value.is_number_float()) {
+        array.push_back(value.get<double>());
+        return true;
+      }
+      if (value.is_string()) {
+        array.push_back(value.get<std::string>());
+        return true;
+      }
+      if (value.is_array()) {
+        toml::array child;
+        for (const auto& item : value) {
+          if (!pushJsonValue(child, item, error)) {
+            return false;
+          }
+        }
+        array.push_back(std::move(child));
+        return true;
+      }
+      if (value.is_object()) {
+        toml::table child;
+        for (const auto& [k, v] : value.items()) {
+          if (!insertJsonValue(child, k, v, error)) {
+            return false;
+          }
+        }
+        array.push_back(std::move(child));
+        return true;
+      }
+      error = "unsupported JSON value";
+      return false;
+    }
+
+    bool insertJsonValue(toml::table& table, std::string_view key, const nlohmann::json& value, std::string& error) {
+      if (value.is_null()) {
+        error = "null values are not valid in TOML";
+        return false;
+      }
+      if (value.is_boolean()) {
+        table.insert_or_assign(key, value.get<bool>());
+        return true;
+      }
+      if (value.is_number_unsigned()) {
+        const auto unsignedVal = value.get<uint64_t>();
+        if (unsignedVal > static_cast<uint64_t>(std::numeric_limits<int64_t>::max())) {
+          error = "integer out of TOML range";
+          return false;
+        }
+        table.insert_or_assign(key, static_cast<int64_t>(unsignedVal));
+        return true;
+      }
+      if (value.is_number_integer()) {
+        table.insert_or_assign(key, value.get<int64_t>());
+        return true;
+      }
+      if (value.is_number_float()) {
+        table.insert_or_assign(key, value.get<double>());
+        return true;
+      }
+      if (value.is_string()) {
+        table.insert_or_assign(key, value.get<std::string>());
+        return true;
+      }
+      if (value.is_array()) {
+        toml::array child;
+        for (const auto& item : value) {
+          if (!pushJsonValue(child, item, error)) {
+            return false;
+          }
+        }
+        table.insert_or_assign(key, std::move(child));
+        return true;
+      }
+      if (value.is_object()) {
+        toml::table child;
+        for (const auto& [k, v] : value.items()) {
+          if (!insertJsonValue(child, k, v, error)) {
+            return false;
+          }
+        }
+        table.insert_or_assign(key, std::move(child));
+        return true;
+      }
+      error = "unsupported JSON value";
+      return false;
+    }
+  } // namespace
+
+  std::optional<toml::table>
+  jsonAssignment(std::span<const std::string> key, const nlohmann::json& value, std::string& error) {
+    if (key.empty()) {
+      error = "empty config key";
+      return std::nullopt;
+    }
+    toml::table root;
+    toml::table* parent = &root;
+    for (const std::string& segment : key.first(key.size() - 1)) {
+      parent = parent->insert_or_assign(segment, toml::table{}).first->second.as_table();
+    }
+    if (!insertJsonValue(*parent, key.back(), value, error)) {
+      return std::nullopt;
+    }
+    return root;
+  }
+
+  std::expected<toml::table, std::string>
+  batch(toml::table next, const nlohmann::json& request, const KeyFilter& accept) {
+    if (!request.is_object()) {
+      return std::unexpected("malformed request");
+    }
+    if (const auto it = request.find("unset_all"); it != request.end()) {
+      if (!it->is_boolean()) {
+        return std::unexpected("unset_all must be a boolean");
+      }
+      if (it->get<bool>()) {
+        if (accept) {
+          return std::unexpected("unset_all is unavailable for output previews");
+        }
+        next.clear();
+      }
+    }
+
+    std::string error;
+
+    if (const auto it = request.find("unset"); it != request.end()) {
+      if (!it->is_array()) {
+        return std::unexpected("unset must be an array of key paths");
+      }
+      for (const auto& entry : *it) {
+        if (!entry.is_string()) {
+          return std::unexpected("unset entries must be strings");
+        }
+        const auto key = configoverrides::parseKey(entry.get_ref<const std::string&>(), error);
+        if (!key) {
+          return std::unexpected(error);
+        }
+        if (accept && !accept(*key)) {
+          return std::unexpected("expected an output setting for a connected display");
+        }
+        configoverrides::remove(next, *key);
+      }
+    }
+
+    if (const auto it = request.find("set"); it != request.end()) {
+      if (!it->is_object()) {
+        return std::unexpected("set must be an object mapping key paths to values");
+      }
+      for (const auto& [rawKey, value] : it->items()) {
+        const auto key = configoverrides::parseKey(rawKey, error);
+        if (!key) {
+          return std::unexpected(error);
+        }
+        if (accept && !accept(*key)) {
+          return std::unexpected("expected an output setting for a connected display");
+        }
+        if (key->front() == "include") {
+          return std::unexpected("include cannot be set in overrides");
+        }
+        const auto delta = configoverrides::jsonAssignment(*key, value, error);
+        if (!delta) {
+          return std::unexpected(error);
+        }
+        configoverrides::overlay(next, *delta);
+      }
+    }
+
+    return next;
+  }
+
   void overlay(toml::table& base, const toml::table& overlay) {
     for (const auto& [key, value] : overlay) {
       if (const auto* table = value.as_table()) {
@@ -179,8 +373,8 @@ namespace umbriel::configoverrides {
     return text.str();
   }
 
-  nlohmann::json activeDocument(const toml::table& effective, const Config& config) {
-    nlohmann::json document = toJson(effective);
+  nlohmann::json activeDocument(const toml::table& source, const Config& config) {
+    nlohmann::json document = toJson(source);
     for (const registry::KeyDescription& entry : registry::describeConfig(config)) {
       if (entry.type == "table" || entry.type == "map" || entry.type == "array_of_tables") {
         continue;

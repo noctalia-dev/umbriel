@@ -9,6 +9,7 @@
 #include "scene/effect_registry.h"
 #include "scene/ssd_frame.h"
 #include "scene/surface_blur.h"
+#include "scene/update_batch.h"
 #include "server/color_manager.h"
 #include "server/server.h"
 #include "view/popup.h"
@@ -67,6 +68,10 @@ namespace umbriel {
     return std::clamp(fade * ruleOpacity * m_dragOpacity * m_overviewOpacity, 0.0F, 1.0F);
   }
 
+  float View::xwaylandOpacity() const { return m_xsurface != nullptr ? m_xsurface->opacity : 1.0F; }
+
+  float View::surfaceOpacity() const { return effectiveOpacity() * xwaylandOpacity(); }
+
   bool View::fullscreenOpaque() const {
     wlr_surface* surface = rootSurface();
     if (m_xsurface != nullptr) {
@@ -83,6 +88,9 @@ namespace umbriel {
     if (m_ruleOpacity.current() < 1.0) {
       return false;
     }
+    if (xwaylandOpacity() < 1.0F) {
+      return false;
+    }
     if (const wlr_alpha_modifier_surface_v1_state* clientAlpha = wlr_alpha_modifier_v1_get_surface_state(surface);
         clientAlpha != nullptr && clientAlpha->multiplier < 1.0) {
       return false;
@@ -94,6 +102,7 @@ namespace umbriel {
   void View::setFadeAlpha(float alpha) {
     // Overshooting curves can push this out of range; wlr_scene_buffer_set_opacity asserts opacity is in [0, 1].
     m_fadeAlpha = std::clamp(alpha, 0.0F, 1.0F);
+    const SceneUpdateBatch batch(m_server->scene());
     applyEffectiveOpacity();
     const float effective = effectiveOpacity();
     // A composited fade captures the backdrop with the window; otherwise only surfaces carry the fade.
@@ -128,7 +137,7 @@ namespace umbriel {
     // When a held snapshot masks this view without an active resize crossfade, hide the live surface so
     // semi-transparent surfaces do not double-composite. When a crossfade is bound, its empty output clip hides it
     // while letting frozen history capture the unattenuated pre-resize frame.
-    const float opacity = m_heldSnapshotMasked && !m_resizeCrossfadeSlotBound ? 0.0F : effectiveOpacity();
+    const float opacity = m_heldSnapshotMasked && !m_resizeCrossfadeSlotBound ? 0.0F : surfaceOpacity();
     if (!wlr_scene_node_set_surface_opacity(&m_contentTree->node, opacity)) {
       kLog.error("failed to store compositor surface opacity");
       wl_resource_post_no_memory(rootSurface()->resource);
@@ -785,15 +794,16 @@ namespace umbriel {
     m_openingSlide = 0;
     if (!animation.enabled
         || !open.enabled
-        || (open.style == "none" && effectRegistry().animationEffect(AnimationEvent::WindowsIn) == nullptr)) {
+        || (open.style == WindowAnimationStyle::None
+            && effectRegistry().animationEffect(AnimationEvent::WindowsIn) == nullptr)) {
       m_fade.snap(1.0);
       setFadeAlpha(1.0F);
     } else {
       m_fade.snap(0.0);
       m_fade.retarget(1.0, open.durationMs, open.curve);
       setFadeAlpha(0.0F);
-      if (!m_customFade && (open.style == "popin" || open.style == "zoom")) {
-        m_openingScale = std::clamp(open.style == "zoom" ? 0.5 : open.scale, 0.0, 1.0);
+      if (!m_customFade && (open.style == WindowAnimationStyle::Popin || open.style == WindowAnimationStyle::Zoom)) {
+        m_openingScale = std::clamp(open.style == WindowAnimationStyle::Zoom ? 0.5 : open.scale, 0.0, 1.0);
       }
       scheduleFrame();
     }
@@ -1104,7 +1114,7 @@ namespace umbriel {
     );
     bindAnimationEffect(border, AnimationEvent::Border, m_borderColorAnim, m_borderFocusedState ? 1.0F : -1.0F);
     // Persistent effects. With none configured this costs one string check per slot and never reads the clock.
-    if (m_effects.configured() || effectRegistry().active()) {
+    if (m_effects.configured() || m_effects.needsSurface()) {
       wlr_scene_node* captureSurface = nullptr;
       if (ownTrees && m_effects.needsSurface()) {
         surface = toplevelSurfaceTreeNode(m_contentTree, rootSurface());
@@ -1292,7 +1302,7 @@ namespace umbriel {
       const bool builtInSlide = !m_inScratchpad
           && !m_minimizeFade
           && !m_customFade
-          && config().animation.windowsIn.style == "slide"
+          && config().animation.windowsIn.style == WindowAnimationStyle::Slide
           && effectRegistry().animationEffect(AnimationEvent::WindowsIn) == nullptr;
       // Keep the window visible through more of its travel so slide is clearly distinct from fade.
       setFadeAlpha(builtInSlide ? std::sqrt(rawAlpha) : rawAlpha);
@@ -1608,7 +1618,7 @@ namespace umbriel {
         : ShadowSnapshot{};
     const CloseSnapshotId id = m_server->animateCloseSnapshot(
         output, snap, content, std::move(snapBorders), m_presentedBox,
-        held ? std::optional{Server::CloseSnapshotOverrides{.held = true}} : std::nullopt, shadow, titleBarHeight()
+        held ? std::optional{Server::CloseSnapshotOverrides{.held = true}} : std::nullopt, shadow, chromeFrame()
     );
     // A pad draws its members above its dim rect and blur, so a fading member joins the pad's own tree. The pad
     // workspace then hides and fades it with the pad.
