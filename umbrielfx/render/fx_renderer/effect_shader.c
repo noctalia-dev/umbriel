@@ -370,6 +370,10 @@ bool fx_effect_shader_uses_history(const struct fx_effect_shader* shader) {
   return shader != NULL && shader->uses_history;
 }
 
+bool fx_effect_shader_samples_input(const struct fx_effect_shader* shader) {
+  return shader != NULL && shader->tex >= 0;
+}
+
 bool fx_effect_shader_cacheable(const struct fx_effect_shader* shader) {
   return shader != NULL
       && !fx_effect_shader_uses_history(shader)

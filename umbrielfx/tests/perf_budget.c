@@ -331,6 +331,54 @@ static bool test_persistent_cache_eviction(struct fixture* fixture) {
   return ok;
 }
 
+// A moving border damages its whole box. Its program still fills only what
+// lies outside the client hole, both when it runs and from a kept result.
+static bool test_border_effect_fill(struct fixture* fixture) {
+  const float white[4] = {1, 1, 1, 1};
+  struct fx_effect_shader* program = fx_effect_shader_create(
+      fixture->renderer, FX_EFFECT_BORDER, "vec4 border(vec2 uv) { return vec4(uv, 0.0, 1.0); }", "border-fill"
+  );
+  struct wlr_scene* scene = wlr_scene_create();
+  struct wlr_scene_output* output = wlr_scene_output_create(scene, fixture->output);
+  struct wlr_scene_tree* tree = wlr_scene_tree_create(&scene->tree);
+  struct wlr_scene_border* border = wlr_scene_border_create(tree, white, white);
+  const int size = 12, hole_size = size - 2;
+  const struct clipped_region hole = {.area = {1, 1, hole_size, hole_size}};
+  wlr_scene_border_set_geometry(border, size, size, 1, 0, hole, corner_radii_none(), corner_radii_none());
+  wlr_scene_node_set_animation(&tree->node, FX_SLOT_BORDER_EFFECT, program, NULL);
+  bool ok = check(program != NULL, "border program compiles");
+  for (int step = 0; ok && step < 3; ++step) {
+    wlr_scene_node_set_position(&tree->node, step, 0);
+    fx_renderer_reset_stats_for_test(fixture->renderer);
+    bool rendered = false;
+    render_frame(fixture, output, &rendered);
+    const uint64_t pixels = fx_renderer_get_stats_for_test(fixture->renderer).effect_pixels;
+    ok &= check(rendered && pixels > 0, "moving border runs its program");
+    ok &=
+        check(pixels <= (uint64_t)(size * size - hole_size * hole_size), "a moving border effect fills only its ring");
+  }
+  // Until its inputs repeat there is no result to keep, so a resize allocates no buffer to hold one.
+  const struct clipped_region smaller = {.area = {1, 1, hole_size - 1, hole_size - 1}};
+  wlr_scene_border_set_geometry(border, size - 1, size - 1, 1, 0, smaller, corner_radii_none(), corner_radii_none());
+  fx_renderer_reset_stats_for_test(fixture->renderer);
+  bool resized = false;
+  render_frame(fixture, output, &resized);
+  ok &= check(resized, "resized border rendered");
+  ok &= check(
+      fx_renderer_get_stats_for_test(fixture->renderer).alloc_count == 0,
+      "a changing border effect draws without a result buffer"
+  );
+  // The program never samples the window, so capturing it needs no buffer of its size.
+  ok &= check(
+      fx_renderer_get_stats_for_test(fixture->renderer).live_scratch_bytes < (uint64_t)(size * size),
+      "a border program that reads no input captures nothing"
+  );
+  wlr_scene_output_destroy(output);
+  wlr_scene_node_destroy(&scene->tree.node);
+  fx_effect_shader_unref(program);
+  return ok;
+}
+
 // Two copies of one scene: rects[0] covers the output, the others overlap it.
 struct batch_scene {
   struct wlr_scene* scene;
@@ -479,6 +527,8 @@ int main(int argc, char** argv) {
     ok = test_persistent_cache_eviction(&fixture);
   } else if (strcmp(argv[1], "update-batch") == 0) {
     ok = test_update_batch(&fixture);
+  } else if (strcmp(argv[1], "border-effect-fill") == 0) {
+    ok = test_border_effect_fill(&fixture);
   } else {
     fprintf(stderr, "unknown case: %s\n", argv[1]);
     ok = false;
