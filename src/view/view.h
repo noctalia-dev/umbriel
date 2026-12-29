@@ -982,8 +982,10 @@ namespace umbriel {
     void attach(View* parent);
     // Leave the parent and become an ordinary float where the dialog showed.
     void detach();
+    enum class UnlinkCoords : std::uint8_t { WorkspaceLocal, Presented };
+
     // Remove this view from its parent's attachments, keeping the frame where it shows, and return the old parent.
-    View* unlinkAttachment(bool includeWorkspaceSlide = false);
+    View* unlinkAttachment(UnlinkCoords coords = UnlinkCoords::WorkspaceLocal);
     // This view is going away: hand its attachments to its own parent, or let them go as floats.
     void releaseAttachments();
     // Centre dialogs and preserve client offsets for tools.

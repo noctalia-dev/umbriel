@@ -215,11 +215,12 @@ namespace umbriel {
     }
   }
 
-  View* View::unlinkAttachment(bool includeWorkspaceSlide) {
+  View* View::unlinkAttachment(UnlinkCoords coords) {
     View* parent = m_attachedTo;
-    double x = layoutX();
-    double y = layoutY();
-    if (sceneNodePresentationCoords(&m_sceneTree->node, &x, &y) && !includeWorkspaceSlide) {
+    double x = 0.0;
+    double y = 0.0;
+    static_cast<void>(sceneNodePresentationCoords(&m_sceneTree->node, &x, &y));
+    if (coords == UnlinkCoords::WorkspaceLocal) {
       if (const View* root = placementRoot(); root->m_workspace != nullptr && !root->pinned()) {
         x -= root->m_workspace->slideX();
         y -= root->m_workspace->slideY();

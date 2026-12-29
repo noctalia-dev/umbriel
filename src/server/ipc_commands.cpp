@@ -1023,7 +1023,7 @@ namespace umbriel {
         }
         wlr_box box = view.layoutFullscreen() ? workspace->fullscreenTargetBox(&view, layout)
                                               : workspace->presentedTiledBox(&view, layout);
-        if (layout->mode() == LayoutMode::Scrolling) {
+        if (!view.layoutFullscreen() && layout->mode() == LayoutMode::Scrolling) {
           const int scrollOffset =
               static_cast<int>(std::lround(static_cast<const ScrollingLayout*>(layout)->scrollPresentationOffset()));
           if (workspace->scrollingVertical()) {

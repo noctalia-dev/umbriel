@@ -2230,7 +2230,7 @@ static bool test_composite_window_slide(struct fixture* fixture) {
     const double dy_phys = (double)s / steps;
     const double dy_logical = dy_phys / 1.25;
     const int ty = round(dy_logical * 1.25);
-    ok &= wlr_scene_node_set_fractional_transform(&slide->node, 0.0, dy_logical, 1.0, 1.0);
+    ok &= wlr_scene_node_set_fractional_translation(&slide->node, 0.0, dy_logical);
     struct wlr_output_state state;
     struct wlr_buffer* rendered = render_frame(scene_output, swapchain, &state);
     ok &= check(rendered != NULL, "composite slide frame renders");

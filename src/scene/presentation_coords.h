@@ -2,6 +2,9 @@
 
 #include "wlr.h"
 
+#include <algorithm>
+#include <cmath>
+
 namespace umbriel {
 
   // Returns the node's presented layout origin (including ancestor fractional
@@ -16,6 +19,15 @@ namespace umbriel {
     *lx = presented.x;
     *ly = presented.y;
     return enabled;
+  }
+
+  inline wlr_box roundedBox(const wlr_fbox& box) {
+    return wlr_box{
+        .x = static_cast<int>(std::lround(box.x)),
+        .y = static_cast<int>(std::lround(box.y)),
+        .width = std::max(0, static_cast<int>(std::lround(box.width))),
+        .height = std::max(0, static_cast<int>(std::lround(box.height))),
+    };
   }
 
 } // namespace umbriel

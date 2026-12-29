@@ -155,13 +155,9 @@ fi
 "$UMBRIEL" msg workspace-switch --index 1 > /dev/null
 "$UMBRIEL" settle
 
+sed -i 's/^scale = 1\.5$/scale = 1.25/' "$UMBRIEL_CONFIG"
+sed -i 's/^default_extent_fraction = 0\.4$/default_extent_fraction = 0.5/' "$UMBRIEL_CONFIG"
 cat >> "$UMBRIEL_CONFIG" <<'EOF'
-
-[output."HEADLESS-1"]
-scale = 1.25
-
-[layout.scrolling]
-default_extent_fraction = 0.5
 
 [animation.windows_move]
 enabled = true
@@ -176,18 +172,35 @@ EOF
 "$UMBRIEL" msg config-reload > /dev/null
 "$UMBRIEL" settle
 
+reloaded_scale=$("$UMBRIEL" outputs --json | jq -r '.[0].scale')
+if [[ "$reloaded_scale" != "1.25" ]]; then
+  fail "Phase 3 config-reload did not apply scale 1.25 (got $reloaded_scale)"
+fi
+
 "$UMBRIEL" msg window-set-primary-extent 0.5 > /dev/null
 "$UMBRIEL" settle
 
 "$UMBRIEL" clock-freeze
 "$UMBRIEL" msg window-set-primary-extent 0.70 > /dev/null
+first_blue_x=""
+moved=0
 for step in $(seq 1 20); do
   "$UMBRIEL" clock-advance 25 > /dev/null
   grim "$SHOT"
+  read -r bx by bw bh <<< "$("$UMBRIEL_PIXEL_PROBE" "$SHOT" bbox 'b > 0.8 && r < 0.2 && g < 0.2')"
+  if [[ "$bw" -le 0 ]]; then
+    fail "mixed resize+move step $step missing blue neighbour tile (blue=${bw}x${bh})"
+  fi
+  if [[ -z "$first_blue_x" ]]; then
+    first_blue_x=$bx
+  elif ((bx > first_blue_x)); then
+    moved=1
+  fi
   leaks=$("$UMBRIEL_PIXEL_PROBE" "$SHOT" count 'g > 0.8 && r < 0.2 && b < 0.2')
   if [[ "$leaks" -ne 0 ]]; then
     fail "mixed resize+move step $step leaked $leaks green backdrop pixels"
   fi
 done
-"$UMBRIEL" clock-resume
-"$UMBRIEL" settle
+if [[ "$moved" -eq 0 ]]; then
+  fail "mixed resize+move did not observe neighbour shift from resize (blue_x stayed at $first_blue_x)"
+fi

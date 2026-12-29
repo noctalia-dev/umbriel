@@ -108,8 +108,6 @@ fi
 "$UMBRIEL" clock-advance 16 > /dev/null
 
 close_x=$(green_left)
-"$UMBRIEL" clock-resume
-"$UMBRIEL" settle
 
 delta=$(( close_x - mid_x ))
 if (( delta < 0 )); then

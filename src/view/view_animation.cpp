@@ -7,6 +7,7 @@
 #include "output/output.h"
 #include "overview/overview.h"
 #include "scene/effect_registry.h"
+#include "scene/presentation_coords.h"
 #include "scene/ssd_frame.h"
 #include "scene/surface_blur.h"
 #include "scene/update_batch.h"
@@ -652,14 +653,15 @@ namespace umbriel {
   }
 
   bool View::dragPhysicsOn(const Output* output) const {
-    int x = 0;
-    int y = 0;
-    if (output == nullptr || !wlr_scene_node_coords(&m_contentTree->node, &x, &y)) {
+    double x = 0.0;
+    double y = 0.0;
+    if (output == nullptr || !sceneNodePresentationCoords(&m_contentTree->node, &x, &y)) {
       return false;
     }
     const int expand = dragPhysicsExpand();
     const wlr_box drawn{
-        x + m_dragBounds.x - expand, y + m_dragBounds.y - expand, m_dragBounds.width + 2 * expand,
+        static_cast<int>(std::lround(x)) + m_dragBounds.x - expand,
+        static_cast<int>(std::lround(y)) + m_dragBounds.y - expand, m_dragBounds.width + 2 * expand,
         m_dragBounds.height + 2 * expand
     };
     const wlr_box outputBox = output->layoutBox();

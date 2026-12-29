@@ -11,6 +11,7 @@
 #include "overview/overview.h"
 #include "scene/hint_rect.h"
 #include "scene/node.h"
+#include "scene/presentation_coords.h"
 #include "scene/ssd_frame.h"
 #include "server/server.h"
 #include "view/size_hints.h"
@@ -311,10 +312,10 @@ namespace umbriel {
       view->setMaximizedToEdges(false, false);
     }
 
-    const wlr_box& presented = view->presentedBox();
-    const wlr_box geometry{view->layoutX(), view->layoutY(), presented.width, presented.height};
-    const double borderX = geometry.x + ((edges & WLR_EDGE_RIGHT) != 0 ? geometry.width : 0);
-    const double borderY = geometry.y + ((edges & WLR_EDGE_BOTTOM) != 0 ? geometry.height : 0);
+    const wlr_fbox presented = view->fractionalPresentedBox();
+    const wlr_box geometry = roundedBox(presented);
+    const double borderX = presented.x + ((edges & WLR_EDGE_RIGHT) != 0 ? presented.width : 0.0);
+    const double borderY = presented.y + ((edges & WLR_EDGE_BOTTOM) != 0 ? presented.height : 0.0);
     m_grab = FloatingResizeGrab{
         .view = view,
         .offsetX = m_cursor->x - borderX,
@@ -450,7 +451,8 @@ namespace umbriel {
       restoredForMove = true;
       View* view = grab.view;
       const int width = view->floatingSize()[0];
-      const double fraction = width > 0 ? std::clamp((grab.startX - view->layoutX()) / width, 0.0, 1.0) : 0.5;
+      const double fraction =
+          width > 0 ? std::clamp((grab.startX - view->fractionalPresentedBox().x) / width, 0.0, 1.0) : 0.5;
       view->restoreMaximizedForMove();
       view->clearRegion(false);
       grab.preDragX = view->layoutTargetX();
@@ -935,7 +937,7 @@ namespace umbriel {
         || maximizedTile(view)) {
       return 0;
     }
-    const wlr_box presented = workspace->presentedTiledBox(view);
+    const wlr_box presented = roundedBox(view->fractionalPresentedBox());
     const wlr_box visible = workspace->usableArea();
     wlr_box reachable{};
     if (!wlr_box_intersection(&reachable, &presented, &visible)) {
@@ -1080,8 +1082,9 @@ namespace umbriel {
       return WLR_EDGE_RIGHT | WLR_EDGE_BOTTOM;
     }
     const wlr_box& geo = view->geometryBox();
-    const int x = view->layoutX() + geo.x;
-    const int y = view->layoutY() + geo.y;
+    const wlr_fbox presented = view->fractionalPresentedBox();
+    const int x = static_cast<int>(std::lround(presented.x)) + geo.x;
+    const int y = static_cast<int>(std::lround(presented.y)) + geo.y;
     const wlr_box box{.x = x, .y = y, .width = geo.width, .height = geo.height};
     return resizeEdgesForPoint(box, m_cursor->x, m_cursor->y);
   }

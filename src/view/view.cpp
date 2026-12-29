@@ -1191,8 +1191,12 @@ namespace umbriel {
   }
 
   wlr_fbox View::fractionalPresentedBox() const {
+    int lx = 0;
+    int ly = 0;
+    wlr_scene_node_coords(&m_sceneTree->node, &lx, &ly);
+    const wlr_box base{lx, ly, m_presentedBox.width, m_presentedBox.height};
     wlr_fbox box{};
-    wlr_scene_node_get_presentation_box(&m_sceneTree->node, &m_presentedBox, &box);
+    wlr_scene_node_get_presentation_box(&m_sceneTree->node, &base, &box);
     return box;
   }
 
@@ -1219,8 +1223,9 @@ namespace umbriel {
         : 1.0;
     const bool rigid = (sx == 1.0 && sy == 1.0)
         && (m_rigidPresentation || (m_fractionalX == 0.0 && m_fractionalY == 0.0 && hasScrollOffset));
-    if (!wlr_scene_node_set_fractional_transform_rigid(&m_sceneTree->node, x, y, sx, sy, rigid)
-        || !m_decoration.setShadowFractionalTransform(x, y, sx, sy, rigid)) {
+    const bool nodeOk = rigid ? wlr_scene_node_set_fractional_translation(&m_sceneTree->node, x, y)
+                              : wlr_scene_node_set_fractional_transform(&m_sceneTree->node, x, y, sx, sy);
+    if (!nodeOk || !m_decoration.setShadowFractionalTransform(x, y, sx, sy, rigid)) {
       kLog.error("failed to store fractional presentation");
     }
   }
