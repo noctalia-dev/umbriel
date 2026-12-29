@@ -16,7 +16,7 @@ Every ordinary window opens floating at its preferred size. Oversized automatic 
 
 Enable title bars to move windows without a modifier and use their close and maximize buttons. Dragging updates the window position continuously, so maximize and restore use its current position even while the pointer is held. Region placement animations start where you release the window and keep the normal restore box from before the drag. The configured `appearance.drag_opacity` still applies.
 
-[Directional focus](actions.md#focus) selects the nearest window in the requested direction and stops at the edge. `window-focus-next` and `window-focus-previous` cycle through windows from left to right, then top to bottom, with the window ID breaking position ties. Both wrap around and skip minimized windows. Moving a window can change its place in the cycle. Raising it leaves the order unchanged. Stacking scratchpads use the same cycle.
+[Directional focus](actions.md#focus) selects the nearest floating window in the requested direction and stops when there is no target. `window-focus-next` and `window-focus-previous` cycle through windows in reading order (left to right, then top to bottom, with the window ID breaking position ties). Both wrap around and skip minimized windows. Moving a window can change its place in the cycle. Raising it leaves the order unchanged. Stacking scratchpads use the same cycle.
 
 `window-toggle-floating` is rejected in this layout. Switching to a tiling layout re-tiles windows floated by the layout, while windows explicitly floated by a rule or before entering this layout stay floating. Moving a layout-floated window to a tiling workspace also tiles it there.
 

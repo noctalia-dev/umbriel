@@ -89,7 +89,9 @@ Changing a window stream to an output, or an output stream to a window, is suppo
 | `window-focus-warp <window-id>`  | Focus or reveal a window and warp the cursor to it    |
 | `workspace-focus-last`           | Focus the previously active workspace                 |
 
-In every layout, `window-focus-left`, `window-focus-right`, `window-focus-up`, and `window-focus-down` search a 90-degree sector from the focused window's center. Exact diagonals count as left or right. Among tiled and floating windows with centers in that sector, the nearest center wins by straight-line distance. Workspace order breaks ties. If the sector is empty, focus stays put. Use `window-focus-next` or `window-focus-previous` to cycle through windows, including those with the same center.
+Directional focus follows the layout's navigation when a tiled window has focus. When a floating window has focus, it searches a 90-degree sector from that window's center and picks the nearest eligible floating window by straight-line distance between centers. Exact diagonals count as left or right, and workspace order breaks distance ties. Use `window-focus-switch-floating` to switch between tiled and floating windows.
+
+If there is no target in the requested direction, the plain directional actions leave focus in place. The `window-focus-or-output-*` and `window-focus-or-workspace-*` actions try the same search before moving to another output or workspace.
 
 ## Move & size
 
@@ -330,7 +332,7 @@ See [Layout](layout.md) for geometry, directions, and resizing behavior.
 - Workspace `next`, `previous`, `move-up`, and `move-down` do not wrap.
 - A whole-column move preserves order, proportions, and column extent. Between scrolling workspaces, it also preserves tab groups, their selected tabs, and individual tab-bar visibility overrides.
 - Moving a multi-window column into Dwindle creates separate tiles.
-- Directional focus considers only the active tab of each [tab group](tab-groups.md). `column-focus-tab-next` and `column-focus-tab-previous` wrap unless `layout.tabs.wrap_focus` is off. In the scrolling layout, `window-move-up` and `window-move-down` take a tab out of a group or a window into it. In a tabbed master area they reorder tabs without wrapping.
+- `column-focus-tab-next` and `column-focus-tab-previous` wrap unless `layout.tabs.wrap_focus` is off. In the scrolling layout a tab group is one row of its column: `window-focus-up` and `window-focus-down` step over it, and `window-move-up` and `window-move-down` take a tab out of it or a window into it. In a tabbed master area they step through its tabs without wrapping.
 - Floating and pinned behavior is described in [Layout](layout.md) and [Scratchpads](scratchpad.md).
 - An action unavailable in the active layout does nothing from a keybind and returns an explanatory error through `umbriel msg`.
 - `spawn` supplies an activation token and records the pointer-preferred output and its active workspace. The launched application's first window opens there even if you switch workspaces while it starts. Opening on a workspace you left is silent, and explicit `default_output`, `default_workspace`, and `default_scratchpad` window rules take precedence. `focus_on_activate` controls whether an activation request focuses the window, not the recorded launch destination. Autostart commands do not receive a token or recorded placement. A `spawn` reply says nothing about the launched program, so a program that starts nothing still answers `{"ok": null}`; Umbriel records the launch in its own log, naming the command and the process it created, and [A launched program does not appear](troubleshooting.md#a-launched-program-does-not-appear) describes the queries that find a launch and whatever the program wrote.

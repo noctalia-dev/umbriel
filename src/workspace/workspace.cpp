@@ -2506,6 +2506,9 @@ namespace umbriel {
   }
 
   View* Workspace::focusAdjacent(int direction) {
+    if (m_focusedView != nullptr && m_focusedView->floating()) {
+      return floatingFocusTarget(true, direction);
+    }
     if (m_layoutMode == LayoutMode::Stacking) {
       return cycleFocusTarget(direction);
     }
@@ -2513,17 +2516,19 @@ namespace umbriel {
   }
 
   View* Workspace::focusVertical(int direction) {
+    if (m_focusedView != nullptr && m_focusedView->floating()) {
+      return floatingFocusTarget(false, direction);
+    }
     if (m_layoutMode == LayoutMode::Stacking) {
       return cycleFocusTarget(direction);
     }
     return preferRecentPeer(scrollingVertical() ? focusAlongStrip(direction) : focusWithinLane(direction));
   }
 
-  View* Workspace::directionalFocusTarget(bool horizontal, int direction) {
+  View* Workspace::floatingFocusTarget(bool horizontal, int direction) {
     flushArrange();
-    if (m_focusedView == nullptr) {
-      return nullptr;
-    }
+    const Overview* overview = m_server->overview();
+    const bool hidesPinned = overview != nullptr && overview->interactive() && !overview->spread();
     const auto target = [](View* view) {
       const wlr_box box = view->targetBox();
       return LayoutTarget{.view = view, .x = box.x, .y = box.y, .width = box.width, .height = box.height};
@@ -2532,8 +2537,10 @@ namespace umbriel {
     candidates.reserve(m_views.size());
     for (View* view : m_views) {
       if (view == m_focusedView
+          || !view->floating()
           || !view->mapped()
           || view->minimized()
+          || (hidesPinned && view->pinned())
           || view->attached()
           || view->tabHidden()
           || !view->inputDelegate()->acceptsKeyboardFocus()) {

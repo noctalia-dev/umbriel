@@ -3694,9 +3694,12 @@ namespace umbriel {
     } else {
       workspace->setFocusedView(target);
     }
-    workspace->activateFocusedColumn();
-    scrolling->snapVisible(scrolling->columnOf(target), workspace->scrollViewportExtent());
-    workspace->markArrange(true);
+    const int column = scrolling->columnOf(target);
+    if (column >= 0) {
+      workspace->activateFocusedColumn();
+      scrolling->snapVisible(column, workspace->scrollViewportExtent());
+      workspace->markArrange(true);
+    }
     return true;
   }
 

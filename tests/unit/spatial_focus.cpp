@@ -13,13 +13,13 @@ namespace {
   }
 } // namespace
 
-UMBRIEL_TEST(floatAcrossTwoColumnsReachesTheRowsAboveAndBelow) {
+UMBRIEL_TEST(overlappingBoxesRemainReachableByCenter) {
   const auto source = box(1, 417, 133, 534, 360);
-  const std::array tiles{box(2, 4, 4, 532, 664), box(3, 540, 4, 532, 326), box(4, 540, 340, 532, 326)};
-  CHECK_EQ(umbriel::spatialFocusNeighbor(source, tiles, false, 1), tiles[2].view);
-  CHECK_EQ(umbriel::spatialFocusNeighbor(source, tiles, false, -1), tiles[1].view);
-  CHECK_EQ(umbriel::spatialFocusNeighbor(source, tiles, true, -1), tiles[0].view);
-  CHECK_EQ(umbriel::spatialFocusNeighbor(source, tiles, true, 1), nullptr);
+  const std::array candidates{box(2, 4, 4, 532, 664), box(3, 540, 4, 532, 326), box(4, 540, 340, 532, 326)};
+  CHECK_EQ(umbriel::spatialFocusNeighbor(source, candidates, false, 1), candidates[2].view);
+  CHECK_EQ(umbriel::spatialFocusNeighbor(source, candidates, false, -1), candidates[1].view);
+  CHECK_EQ(umbriel::spatialFocusNeighbor(source, candidates, true, -1), candidates[0].view);
+  CHECK_EQ(umbriel::spatialFocusNeighbor(source, candidates, true, 1), nullptr);
 }
 
 UMBRIEL_TEST(nearestCenterWinsWithinTheSectorAndTiesKeepCandidateOrder) {
