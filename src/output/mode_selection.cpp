@@ -65,6 +65,18 @@ namespace umbriel {
     return selected;
   }
 
+  wlr_output_mode* loginOutputMode(wlr_output* output) {
+    if (output->enabled && output->current_mode != nullptr) {
+      wlr_output_mode* mode = nullptr;
+      wl_list_for_each(mode, &output->modes, link) {
+        if (mode == output->current_mode && mode->width > 0 && mode->height > 0) {
+          return mode;
+        }
+      }
+    }
+    return wlr_output_preferred_mode(output);
+  }
+
   wlr_output_mode* preferredFallbackMode(wlr_output* output, const wlr_output_mode* staged) {
     wlr_output_mode* preferred = wlr_output_preferred_mode(output);
     return preferred == staged ? nullptr : preferred;

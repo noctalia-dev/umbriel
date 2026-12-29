@@ -66,6 +66,39 @@ UMBRIEL_TEST(tabBarGapFollowsTheWorkspaceGapUnlessSet) {
   CHECK_EQ(umbriel::resolveWorkspaceLayout(config, identity("DP-1"), "wide", 0).tabs.barGap, 0);
 }
 
+UMBRIEL_TEST(workspaceCaptureProtectionIsAdditiveAndDistinguishesNamesFromPositions) {
+  Config config;
+  WorkspaceConfig named;
+  named.name = "private";
+  named.blockCapture = true;
+  WorkspaceConfig numericName;
+  numericName.name = "2";
+  numericName.blockCapture = true;
+  WorkspaceConfig publicPosition;
+  publicPosition.index = 1;
+  publicPosition.blockCapture = false;
+  WorkspaceConfig privatePosition;
+  privatePosition.output = "DP-1";
+  privatePosition.index = 3;
+  privatePosition.blockCapture = true;
+  config.workspaceRules = {named, numericName, publicPosition, privatePosition};
+  const auto left = identity("DP-1");
+  const auto right = identity("DP-2");
+  CHECK(umbriel::resolveWorkspaceCaptureBlocked(config, "private", 0, &left));
+  CHECK(umbriel::resolveWorkspaceCaptureBlocked(config, "private", 0));
+  CHECK(!umbriel::resolveWorkspaceCaptureBlocked(config, "Private", 0, &left));
+  CHECK(umbriel::resolveWorkspaceCaptureBlocked(config, "2", 0, &left));
+  CHECK(!umbriel::resolveWorkspaceCaptureBlocked(config, std::nullopt, 1, &left));
+  CHECK(umbriel::resolveWorkspaceCaptureBlocked(config, std::nullopt, 2, &left));
+  CHECK(!umbriel::resolveWorkspaceCaptureBlocked(config, std::nullopt, 2, &right));
+  CHECK(!umbriel::resolveWorkspaceCaptureBlocked(config, std::nullopt, 2));
+  config.workspaceRules.back().output = "Dell Panel serial";
+  const auto panel = identity("DP-2", "Dell", "Panel", "serial");
+  CHECK(umbriel::resolveWorkspaceCaptureBlocked(config, std::nullopt, 2, &panel));
+  config.workspaceRules.back().output.clear();
+  CHECK(umbriel::resolveWorkspaceCaptureBlocked(config, std::nullopt, 2, &right));
+}
+
 UMBRIEL_TEST(workspaceOverridesApplyGlobalThenOutputSpecificRules) {
   Config config;
   config.layout.gap = 8;
@@ -1164,6 +1197,45 @@ UMBRIEL_TEST(windowRulesAcceptSeveralPatternsPerSelector) {
   CHECK(!otherTag.defaultMaximize);
 }
 
+UMBRIEL_TEST(windowRulesMatchSandboxEngineOnlyInsideASecurityContext) {
+  Config config;
+
+  WindowRule exampleSandbox;
+  exampleSandbox.sandboxEnginePatterns.add("^org\\.example\\.sandbox$");
+  exampleSandbox.blockCapture = true;
+  config.windowRules.push_back(std::move(exampleSandbox));
+
+  WindowRule anySandbox;
+  anySandbox.sandboxEnginePatterns.add("flatpak");
+  anySandbox.sandboxEnginePatterns.add("example");
+  anySandbox.opacity = 0.9;
+  config.windowRules.push_back(std::move(anySandbox));
+
+  const auto resolve = [&](std::optional<std::string_view> engine) {
+    return umbriel::resolveWindowRules(
+        config, "foot", std::nullopt, std::nullopt, ContentType::None, {}, 0, nullptr, std::nullopt, engine
+    );
+  };
+
+  const auto inExampleSandbox = resolve("org.example.sandbox");
+  CHECK(inExampleSandbox.blockCapture && *inExampleSandbox.blockCapture);
+  CHECK(inExampleSandbox.opacity && *inExampleSandbox.opacity == 0.9);
+
+  // Like the other window-rule patterns, an unanchored one matches any part of the engine.
+  const auto inFlatpak = resolve("org.flatpak");
+  CHECK(!inFlatpak.blockCapture);
+  CHECK(inFlatpak.opacity && *inFlatpak.opacity == 0.9);
+
+  // A client outside any security context matches no sandbox_engine selector.
+  const auto unsandboxed = resolve(std::nullopt);
+  CHECK(!unsandboxed.blockCapture);
+  CHECK(!unsandboxed.opacity);
+
+  // The other selectors still apply alongside it.
+  config.windowRules[0].appIdPatterns.add("^firefox$");
+  CHECK(!resolve("org.example.sandbox").blockCapture);
+}
+
 UMBRIEL_TEST(windowRulesMatchEmptyIdentityOnlyWhenTheClientSetIt) {
   Config config;
 
@@ -1201,6 +1273,39 @@ UMBRIEL_TEST(windowRulesMatchEmptyIdentityOnlyWhenTheClientSetIt) {
   CHECK(emptyTitleOnly.defaultFloating && *emptyTitleOnly.defaultFloating);
   CHECK(!emptyTitleOnly.opacity);
   CHECK(!emptyTitleOnly.defaultMaximize);
+}
+
+UMBRIEL_TEST(windowRuleInitialTitleIsIndependentOfTheCurrentTitle) {
+  Config config;
+
+  WindowRule popup;
+  popup.initialTitlePatterns.add("^Untitled$");
+  popup.defaultFloating = true;
+  config.windowRules.push_back(std::move(popup));
+
+  WindowRule both;
+  both.initialTitlePatterns.add("^Untitled$");
+  both.titlePatterns.add("^Sign in$");
+  both.opacity = 0.5;
+  config.windowRules.push_back(std::move(both));
+
+  const auto resolve = [&](const char* title, const char* initialTitle) {
+    return umbriel::resolveWindowRules(
+        config, "browser", umbriel::ruleText(title), std::nullopt, ContentType::None, {}, 0, nullptr,
+        umbriel::ruleText(initialTitle)
+    );
+  };
+  const auto opening = resolve("Untitled", "Untitled");
+  CHECK(opening.defaultFloating == true);
+  CHECK(!opening.opacity);
+  const auto retitled = resolve("Sign in", "Untitled");
+  CHECK(retitled.defaultFloating == true);
+  CHECK(retitled.opacity == 0.5);
+  CHECK(!resolve("Untitled", "Sign in").defaultFloating);
+  CHECK(!resolve("Untitled", nullptr).defaultFloating);
+  // Only rules on the current title wait for a late one.
+  config.windowRules.pop_back();
+  CHECK(!umbriel::anyWindowRuleHasTitlePattern(config));
 }
 
 UMBRIEL_TEST(windowRulesMatchLayout) {

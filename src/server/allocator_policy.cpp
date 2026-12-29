@@ -1,5 +1,7 @@
 #include "server/allocator_policy.h"
 
+#include <algorithm>
+
 namespace umbriel {
 
   namespace {
@@ -23,6 +25,10 @@ namespace umbriel {
 
   bool wantsAlignedSoftwareAllocator(int backendDrmFd, int rendererDrmFd) {
     return backendDrmFd < 0 && rendererDrmFd < 0;
+  }
+
+  bool allocatesOnDisplayGpu(std::span<const uint64_t> modifiers, const std::function<bool(uint64_t)>& needsReadback) {
+    return !modifiers.empty() && std::ranges::all_of(modifiers, needsReadback);
   }
 
 } // namespace umbriel

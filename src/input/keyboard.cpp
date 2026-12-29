@@ -306,8 +306,21 @@ namespace umbriel {
     if (Overview* overview = m_server->overview(); overview != nullptr && overview->switching()) {
       overview->switcherModifiers(m_server->keyboardModifiers());
     }
-    m_server->cursor()->refreshInteractiveCursor();
+    if (m_server->screenshots().selecting()) {
+      m_server->cursor()->updateRegionCursor();
+    } else {
+      m_server->cursor()->refreshInteractiveCursor();
+    }
     notifyLayoutIfChanged();
+  }
+
+  bool Keyboard::holdsKeysym(xkb_keysym_t sym) const {
+    if (!m_keyboard->xkb_state) {
+      return false;
+    }
+    return std::ranges::any_of(m_pressedKeycodes, [&](uint32_t code) {
+      return xkb_state_key_get_one_sym(m_keyboard->xkb_state, code + 8) == sym;
+    });
   }
 
   void Keyboard::handleKey(void* data) {
@@ -402,8 +415,20 @@ namespace umbriel {
         return;
       }
     }
+    if (event->state == WL_KEYBOARD_KEY_STATE_RELEASED
+        && m_server->screenshots().selecting()
+        && nsyms > 0
+        && syms[0] == XKB_KEY_space) {
+      m_server->screenshots().spaceReleased();
+    }
     if (event->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
-      if (m_server->selectingRegion()) {
+      if (nsyms > 0 && syms[0] == XKB_KEY_Escape && m_server->screenshots().cancelWaitingSelection()) {
+        cancelRepeat();
+        m_server->cancelModifierTap();
+        m_consumedKeycodes.insert(event->keycode);
+        return;
+      }
+      if (m_server->screenshots().selecting()) {
         cancelRepeat();
         m_server->cancelModifierTap();
         m_consumedKeycodes.insert(event->keycode);
@@ -411,7 +436,7 @@ namespace umbriel {
           if (m_server->handleVtSwitch(syms[0], modifiers)) {
             m_server->keyboards().forgetConsumedKeycodes();
           } else {
-            m_server->regionKey(syms[0], modifiers);
+            m_server->screenshots().key(syms[0], modifiers);
           }
         }
         return;
@@ -442,6 +467,14 @@ namespace umbriel {
           freshPress, m_virtual
       );
       handled = handled || confirmationConsumed;
+      if (!handled && freshPress && seat->drag != nullptr && nsyms > 0 && syms[0] == XKB_KEY_Escape) {
+        // Cancellation can restore keyboard focus synchronously (drag/data_drag_hover_focus).
+        m_consumedKeycodes.insert(event->keycode);
+        if (m_server->seat()->cancelPointerDrag()) {
+          return;
+        }
+        m_consumedKeycodes.erase(event->keycode);
+      }
       // The switcher's navigation wins over desktop shortcuts such as Alt+Escape in a nested session.
       if (Overview* overview = m_server->overview(); !handled
           && overview != nullptr
@@ -454,7 +487,7 @@ namespace umbriel {
             continue;
           }
           m_consumedKeycodes.insert(event->keycode);
-          if (overview->handleFallbackKey(syms[i])) {
+          if (overview->handleFallbackKey(syms[i], modifiers)) {
             return;
           }
           m_consumedKeycodes.erase(event->keycode);
@@ -504,21 +537,17 @@ namespace umbriel {
       // panel) holds the keyboard: its Escape/arrows belong to it, not to the filmstrip.
       if (!handled && seat->keyboard_state.focused_surface == nullptr) {
         Overview* overview = m_server->overview();
-        const uint32_t plain = modifiers & ~(WLR_MODIFIER_CAPS | WLR_MODIFIER_MOD2);
-        if (overview != nullptr && overview->interactive()) {
+        if (overview != nullptr && overview->interactive() && !m_server->sessionLocked() && !modifierOnly) {
           for (int i = 0; i < nsyms && !handled; ++i) {
-            if (overview->switching() ? syms[i] == XKB_KEY_Tab || syms[i] == XKB_KEY_ISO_Left_Tab : plain == 0) {
-              handled = overview->handleFallbackKey(syms[i]);
+            if (!overview->switching() || syms[i] == XKB_KEY_Tab || syms[i] == XKB_KEY_ISO_Left_Tab) {
+              handled = overview->handleFallbackKey(syms[i], modifiers);
             }
           }
         }
       }
-      // Non-modifier presses dismiss the cheatsheet unless a press or pending release action controls it.
       if (!modifierOnly && m_server->overlays().cheatsheetVisible()) {
         const Keybind* release = m_server->pendingReleases().releaseBind(this, event->keycode);
-        const bool cheatsheetBind = (matched.has_value() && isCheatsheetAction(matched->action))
-            || (release != nullptr && isCheatsheetAction(release->action));
-        if (!cheatsheetBind) {
+        if (!(matched && keepsCheatsheet(*matched)) && !(release && keepsCheatsheet(*release))) {
           m_server->overlays().hideCheatsheet();
         }
       }

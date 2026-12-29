@@ -86,6 +86,11 @@ namespace umbriel {
         offset = separator + 1;
       }
 
+      if (const char* desktop = std::getenv("UMBRIEL_DESKTOP_ID"); desktop != nullptr && desktop[0] != '\0') {
+        if (const char* profile = std::getenv("UMBRIEL_DESKTOP_CONFIG"); profile != nullptr && profile[0] == '/') {
+          candidates.emplace_back(profile);
+        }
+      }
       candidates.push_back(std::filesystem::path(kDataDir) / "umbriel/config.toml");
       return candidates;
     }

@@ -99,7 +99,7 @@ namespace umbriel {
     // wlroots emits drop only for an accepted offer; the focus may be a subsurface of the target window. The drop
     // focus, not hover policy, decides which window gets the keyboard.
     if (View* target = View::fromSurface(wlr_surface_get_root_surface(m_seat->drag->focus))) {
-      m_server->focusView(target, FocusReason::DragDrop);
+      m_server->focus().focusView(target, FocusReason::DragDrop);
     }
   }
 
@@ -281,7 +281,7 @@ namespace umbriel {
     }
     wlr_keyboard* keyboard = wlr_seat_get_keyboard(m_seat);
     if (client == nullptr
-        || client == m_seat->keyboard_state.focused_client
+        || (client == m_seat->keyboard_state.focused_client && (clear || pointerDrag(m_seat) == nullptr))
         || (!clear && (keyboard == nullptr || keyboard->keymap == nullptr))) {
       return;
     }
@@ -331,6 +331,23 @@ namespace umbriel {
     wlr_data_source_destroy(event->drag->source);
   }
 
+  bool Seat::cancelPointerDrag() {
+    wlr_drag* drag = pointerDrag(m_seat);
+    if (drag == nullptr || m_server->sessionLocked()) {
+      return false;
+    }
+
+    // Stop carrying a window before drag destruction can place it (drag/toplevel_drag_lifecycle).
+    m_server->cursor()->finishToplevelDrag(false);
+    if (drag->source != nullptr) {
+      // Destroying the source sends cancelled and ends both grabs.
+      wlr_data_source_destroy(drag->source);
+    } else {
+      wlr_seat_pointer_end_grab(m_seat);
+    }
+    return true;
+  }
+
   void Seat::handleStartDrag(void* data) {
     auto* drag = static_cast<wlr_drag*>(data);
     updateDragModifierClient(nullptr);
@@ -375,7 +392,7 @@ namespace umbriel {
     m_dragDestroy.link.prev = nullptr;
     m_toplevelDrags->finish();
     m_server->cursor()->handleDataDragEnded();
-    m_server->restoreActivatedViewKeyboardFocus();
+    m_server->focus().restoreActivatedViewKeyboardFocus();
   }
 
 } // namespace umbriel

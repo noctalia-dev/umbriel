@@ -24,6 +24,7 @@ namespace umbriel {
       struct Row {
         LayoutMemberId member = 0;
         double heightWeight = 1.0;
+        double rememberedExtent = 0.0;
       };
 
       struct SavedColumn {
@@ -65,6 +66,10 @@ namespace umbriel {
       }
     }
 
+    double normalExtent(const Column& column) {
+      return column.savedWidthFrac > 0.0 ? column.savedWidthFrac : column.widthFrac;
+    }
+
     // A column's per-row vectors change together, and its tab selection follows its view through every change.
     struct ErasedRow {
       double heightWeight = 1.0;
@@ -79,6 +84,10 @@ namespace umbriel {
     ) {
       ensureWeightCount(column);
       ensureRememberedExtentCount(column);
+      // A row alone in its column remembers the column's extent from before another row joins it.
+      if (column.views.size() == 1) {
+        column.rememberedScrollingExtents.front() = normalExtent(column);
+      }
       row = std::min(row, column.views.size());
       const auto at = static_cast<std::ptrdiff_t>(row);
       column.views.insert(column.views.begin() + at, view);
@@ -350,6 +359,8 @@ namespace umbriel {
         saved.rows.push_back({
             .member = id,
             .heightWeight = row < column.heightWeights.size() ? column.heightWeights[row] : 1.0,
+            .rememberedExtent =
+                row < column.rememberedScrollingExtents.size() ? column.rememberedScrollingExtents[row] : 0.0,
         });
       }
       snapshot->columns.push_back(std::move(saved));
@@ -400,7 +411,7 @@ namespace umbriel {
         if (view != nullptr) {
           column.views.push_back(view);
           column.heightWeights.push_back(row.heightWeight);
-          column.rememberedScrollingExtents.push_back(0.0);
+          column.rememberedScrollingExtents.push_back(row.rememberedExtent);
         } else {
           // A member that did not come back leaves its row the way a close does.
           column.tabs.rowErased(column.views.size());
@@ -496,7 +507,7 @@ namespace umbriel {
     for (int i = 0; i < columnIndex; ++i) {
       // A full-width column keeps its normal slot, so toggling it does not re-round the columns after it.
       const Column& earlier = m_columns[static_cast<size_t>(i)];
-      slotStart += (earlier.savedWidthFrac > 0.0 ? earlier.savedWidthFrac : earlier.widthFrac) * slotExtent;
+      slotStart += normalExtent(earlier) * slotExtent;
     }
     const double slotEnd = slotStart + column.widthFrac * slotExtent;
     int width = static_cast<int>(std::lround(slotEnd) - std::lround(slotStart)) - gap;
@@ -714,7 +725,7 @@ namespace umbriel {
     Column& source = m_columns[static_cast<size_t>(sourceColumn)];
     Column& destination = m_columns[static_cast<size_t>(destinationColumn)];
     // Remember width for later expel
-    const double rememberedExtent = source.savedWidthFrac > 0 ? source.savedWidthFrac : source.widthFrac;
+    const double rememberedExtent = normalExtent(source);
     const int row = rowOf(view);
     if (row < 0) {
       return false;
@@ -748,7 +759,7 @@ namespace umbriel {
       return false;
     }
     // The row keeps the extent it was pulled from, so a later expel restores the column it came out of.
-    const double rememberedExtent = source.savedWidthFrac > 0 ? source.savedWidthFrac : source.widthFrac;
+    const double rememberedExtent = normalExtent(source);
     const ErasedRow erased = eraseRow(source, static_cast<size_t>(row));
     if (source.views.empty()) {
       m_columns.erase(m_columns.begin() + sourceColumn);
@@ -784,11 +795,12 @@ namespace umbriel {
     if (row < 0) {
       return false;
     }
+    const double sourceExtent = normalExtent(source);
     const ErasedRow erased = eraseRow(source, static_cast<size_t>(row));
-    // A row consumed from its own column expels back to the extent it had there.
+    // A row consumed from its own column expels back to the extent it had there. A row without a remembered extent
+    // keeps the width of the column it splits from.
     Column column;
-    column.widthFrac = erased.rememberedExtent > 0.0 ? erased.rememberedExtent
-                                                     : m_config->scrolling.defaultExtentFraction.value_or(0.5);
+    column.widthFrac = erased.rememberedExtent > 0.0 ? erased.rememberedExtent : sourceExtent;
     insertRow(column, 0, view, 1.0, 0.0);
     if (opensTabbed()) {
       column.tabs.form(0, 1, 0);
@@ -1723,15 +1735,15 @@ namespace umbriel {
     class ScrollingResizeGrab : public ResizeGrab {
     public:
       ScrollingResizeGrab(
-          ScrollingLayout* layout, int column, int row, uint32_t edges, bool vertical, bool soloPrimary,
-          bool clearedFullWidth, double startScroll, int startColumnX, int startPrimaryPx, int startPrevPrimaryPx,
-          int startStripPrimaryPx, int upperRow, int lowerRow, double startUpperWeight, double startLowerWeight
+          ScrollingLayout* layout, int column, int row, uint32_t edges, bool vertical, bool clearedFullWidth,
+          double startScroll, int startColumnX, int startPrimaryPx, int startStripPrimaryPx, int upperRow, int lowerRow,
+          double startUpperWeight, double startLowerWeight
       )
           : m_layout(layout), m_column(column), m_row(row), m_edges(edges), m_vertical(vertical),
-            m_soloPrimary(soloPrimary), m_clearedFullWidth(clearedFullWidth), m_startScroll(startScroll),
+            m_clearedFullWidth(clearedFullWidth), m_startScroll(startScroll),
             m_startCenteredRest(layout->centeredRest()), m_startColumnX(startColumnX), m_startPrimaryPx(startPrimaryPx),
-            m_startPrevPrimaryPx(startPrevPrimaryPx), m_startStripPrimaryPx(startStripPrimaryPx), m_upperRow(upperRow),
-            m_lowerRow(lowerRow), m_startUpperWeight(startUpperWeight), m_startLowerWeight(startLowerWeight) {}
+            m_startStripPrimaryPx(startStripPrimaryPx), m_upperRow(upperRow), m_lowerRow(lowerRow),
+            m_startUpperWeight(startUpperWeight), m_startLowerWeight(startLowerWeight) {}
 
       bool unmaximizeOnBegin() const override { return m_clearedFullWidth; }
 
@@ -1789,12 +1801,7 @@ namespace umbriel {
         };
         auto columnMaxPrimary = [&](int columnIndex) {
           // The ceiling stops growth; a column that started wider keeps its width.
-          int maximum = wideCeiling;
-          if (columnIndex == m_column) {
-            maximum = std::max(maximum, m_startPrimaryPx);
-          } else if (columnIndex == m_column - 1) {
-            maximum = std::max(maximum, m_startPrevPrimaryPx);
-          }
+          int maximum = std::max(wideCeiling, m_startPrimaryPx);
           if (columnIndex < 0 || columnIndex >= static_cast<int>(layout.columns().size())) {
             return maximum;
           }
@@ -1820,8 +1827,10 @@ namespace umbriel {
           const double fraction = static_cast<double>(extent + gap) / static_cast<double>(viewportPrimary + gap);
           layout.setWidthFraction(columnIndex, fraction);
         };
-        const bool centerUnderfullStrip =
-            m_startStripPrimaryPx < viewportPrimary && layout.layoutConfig()->scrolling.centerUnderfullStrip;
+        // A nonzero offset means a column was centered instead of the strip, so the strip's center does not apply.
+        const bool centerUnderfullStrip = m_startScroll == 0.0
+            && m_startStripPrimaryPx < viewportPrimary
+            && layout.layoutConfig()->scrolling.centerUnderfullStrip;
         const double centeredEdgeTravel =
             std::max(0.0, static_cast<double>(viewportPrimary - m_startStripPrimaryPx) / 2.0);
         auto centeredPrimaryDelta = [centeredEdgeTravel](double edgeDelta) {
@@ -1841,52 +1850,28 @@ namespace umbriel {
             layout.setScroll(0.0);
           } else {
             layout.setScroll(
-                m_startScroll + static_cast<double>(layout.columnX(m_column, viewportPrimary) - m_startColumnX)
+                m_startScroll + static_cast<double>(layout.columnX(m_column, viewportPrimary) - m_startColumnX),
+                m_startCenteredRest
             );
           }
         } else if ((m_edges & primaryStartEdge) != 0) {
-          if (m_column > 0 && !m_soloPrimary) {
-            // Shared boundary with the previous lane: keep the pair span fixed.
-            const int pair = m_startPrevPrimaryPx + gap + m_startPrimaryPx;
-            const int minPrev = columnMinPrimary(m_column - 1);
-            const int minCur = columnMinPrimary(m_column);
-            const int maxPrev = columnMaxPrimary(m_column - 1);
-            const int maxCur = columnMaxPrimary(m_column);
-            const int requestedPrev = m_startPrevPrimaryPx + static_cast<int>(std::lround(dPrimary));
-            const int minimumPrev = std::max(minPrev, pair - gap - maxCur);
-            const int maximumPrev = std::min(maxPrev, pair - gap - minCur);
-            const int newPrev = std::clamp(requestedPrev, minimumPrev, maximumPrev);
-            int newCur = pair - gap - newPrev;
-            const bool growsPastPreviousMinimum = requestedPrev < minimumPrev && minimumPrev == minPrev;
-            if (growsPastPreviousMinimum) {
-              newCur = std::min(m_startPrimaryPx - static_cast<int>(std::lround(dPrimary)), maxCur);
-            }
-            setColumnPrimaryPx(m_column - 1, newPrev);
-            setColumnPrimaryPx(m_column, newCur);
-            // Recompute the fixed edge from the grab start, including when the pointer moves back within the pair.
-            const double anchoredScroll = m_startScroll
-                + static_cast<double>(layout.columnX(m_column, viewportPrimary) - m_startColumnX)
-                + static_cast<double>(layout.columnWidth(m_column, viewportPrimary) - m_startPrimaryPx);
-            const bool centeredRest = m_startCenteredRest || growsPastPreviousMinimum;
-            if (layout.scroll() != anchoredScroll || layout.centeredRest() != centeredRest) {
-              layout.setScroll(anchoredScroll, centeredRest);
-            }
+          const double extentDelta = centerUnderfullStrip ? centeredPrimaryDelta(-dPrimary) : -dPrimary;
+          const int newExtent = std::clamp(
+              m_startPrimaryPx + static_cast<int>(std::lround(extentDelta)), columnMinPrimary(m_column),
+              columnMaxPrimary(m_column)
+          );
+          setColumnPrimaryPx(m_column, newExtent);
+          if (centerUnderfullStrip) {
+            // Once the strip outgrows the viewport, its end stays at the viewport's end so the dragged edge keeps
+            // following the pointer.
+            layout.setScroll(layout.maxScroll(viewportPrimary));
           } else {
-            const double extentDelta = centerUnderfullStrip ? centeredPrimaryDelta(-dPrimary) : -dPrimary;
-            const int newExtent = std::clamp(
-                m_startPrimaryPx + static_cast<int>(std::lround(extentDelta)), columnMinPrimary(m_column),
-                columnMaxPrimary(m_column)
+            layout.setScroll(
+                m_startScroll
+                    + static_cast<double>(layout.columnX(m_column, viewportPrimary) - m_startColumnX)
+                    + static_cast<double>(newExtent - m_startPrimaryPx),
+                m_startCenteredRest
             );
-            setColumnPrimaryPx(m_column, newExtent);
-            if (centerUnderfullStrip) {
-              layout.setScroll(0.0);
-            } else {
-              layout.setScroll(
-                  m_startScroll
-                  + static_cast<double>(layout.columnX(m_column, viewportPrimary) - m_startColumnX)
-                  + static_cast<double>(newExtent - m_startPrimaryPx)
-              );
-            }
           }
         }
 
@@ -1971,13 +1956,11 @@ namespace umbriel {
       int m_row;
       uint32_t m_edges;
       bool m_vertical;
-      bool m_soloPrimary;
       bool m_clearedFullWidth;
       double m_startScroll;
       bool m_startCenteredRest;
       int m_startColumnX;
       int m_startPrimaryPx;
-      int m_startPrevPrimaryPx;
       int m_startStripPrimaryPx;
       // First rows of the units either side of the dragged boundary; -1 for the column's edge gap there.
       int m_upperRow;
@@ -2015,11 +1998,9 @@ namespace umbriel {
     const uint32_t crossStartEdge = v ? WLR_EDGE_LEFT : WLR_EDGE_TOP;
     const uint32_t crossEndEdge = v ? WLR_EDGE_RIGHT : WLR_EDGE_BOTTOM;
 
-    bool soloPrimary = false;
     bool clearedFullWidth = false;
     if (isFullWidth(column)) {
       clearFullWidthState(column);
-      soloPrimary = true;
       clearedFullWidth = true;
     }
 
@@ -2028,14 +2009,6 @@ namespace umbriel {
     const int startColumnX = columnX(column, viewportPrimary);
     // The column's own extent, not the window's: a tab group's bar can take part of it.
     const int startPrimaryPx = columnWidth(column, viewportPrimary);
-    // A maximized neighbor retains its extent and restore state during a resize of this column.
-    if (startPrimaryPx >= viewportPrimary || (column > 0 && isFullWidth(column - 1))) {
-      soloPrimary = true;
-    }
-    int startPrevPrimaryPx = 0;
-    if (column > 0 && !soloPrimary) {
-      startPrevPrimaryPx = columnWidth(column - 1, viewportPrimary);
-    }
     const double startScroll = scroll();
 
     // The boundary dragged lies between the unit holding the window, which may be a tab group, and the unit or edge gap
@@ -2062,8 +2035,8 @@ namespace umbriel {
     }
 
     return std::make_unique<ScrollingResizeGrab>(
-        this, column, row, edges, v, soloPrimary, clearedFullWidth, startScroll, startColumnX, startPrimaryPx,
-        startPrevPrimaryPx, rawTotalWidth(viewportPrimary), upperRow, lowerRow, startUpperWeight, startLowerWeight
+        this, column, row, edges, v, clearedFullWidth, startScroll, startColumnX, startPrimaryPx,
+        rawTotalWidth(viewportPrimary), upperRow, lowerRow, startUpperWeight, startLowerWeight
     );
   }
 

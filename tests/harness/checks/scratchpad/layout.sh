@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # harness: outputs=2
 # A [[scratchpad]] with layout.mode tiles its windows with that layout as soon as its layout changes, layout actions on
-# a focused scratchpad window act on the scratchpad's layout, a scrolling strip stays on the scratchpad's output, and
-# dropping layout.mode on reload floats its windows again. Animations stay on so the layout's motion must settle.
+# a focused scratchpad window act on the scratchpad's layout and outlast a color reload, a scrolling strip stays on the
+# scratchpad's output, and dropping layout.mode on reload floats its windows again. Animations stay on so the layout's
+# motion must settle.
 set -euo pipefail
 source "$UMBRIEL_HARNESS_LIB"
 
@@ -47,6 +48,14 @@ if ! windows | jq -e '
     or $p.x + $p.w <= $q.x or $q.x + $q.w <= $p.x or $p.y + $p.h <= $q.y or $q.y + $q.h <= $p.y)
 ' > /dev/null; then
   echo "dwindle scratchpad did not tile its windows: $(windows)"
+  exit 1
+fi
+
+"$UMBRIEL" config set colors.accent_primary '"#33CC66FF"' > /dev/null
+"$UMBRIEL" settle
+if ! windows | jq -e '[.[] | select(.title | startswith("pad-tile-"))]
+  | length == 3 and all(.scratchpad == "tiles" and .floating == false)' > /dev/null; then
+  echo "a color reload dropped the scratchpad's runtime layout: $(windows)"
   exit 1
 fi
 

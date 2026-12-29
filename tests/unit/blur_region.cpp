@@ -1,12 +1,8 @@
-// Blur regions requested by clients through ext_background_effect_v1. The region is surface-local, while the blur node
-// keeps the whole surface box because its transparency mask stretches the surface buffer over that box; the request is
-// therefore applied as a node clip, mapped by the same ratio the mask uses and rounded outward so a fractional
-// animation scale never eats a blurred edge.
+// Client-requested blur uses a filtered region mask while keeping the surface-sized node.
 #include "check.h"
 #include "scene/surface_blur.h"
 
 // clang-format off
-#include <cmath> // IWYU pragma: keep
 #include "wlr.h"
 // clang-format on
 
@@ -18,11 +14,15 @@ namespace {
     return region;
   }
 
-  bool equals(const pixman_region32_t& actual, int x1, int y1, int x2, int y2) {
+  bool hasClip(const wlr_scene_node& node, int x1, int y1, int x2, int y2) {
+    const pixman_region32_t* clip = wlr_scene_node_get_clip_region(&node);
+    if (clip == nullptr) {
+      return false;
+    }
     pixman_region32_t expected = rect(x1, y1, x2, y2);
-    const bool same = pixman_region32_equal(&actual, &expected) != 0;
+    const bool equal = pixman_region32_equal(clip, &expected);
     pixman_region32_fini(&expected);
-    return same;
+    return equal;
   }
 
   wlr_scene_blur* onlyBlurChild(wlr_scene_tree& tree) {
@@ -39,87 +39,9 @@ namespace {
     return wlr_scene_blur_from_node(child);
   }
 
-  const pixman_region32_t* blurClip(wlr_scene_blur* blur) { return wlr_scene_node_get_clip_region(&blur->node); }
-
 } // namespace
 
-UMBRIEL_TEST(blurRegionMapsIdentityWhenNodeMatchesSurface) {
-  pixman_region32_t source = rect(10, 20, 30, 40);
-  pixman_region32_t mapped;
-  pixman_region32_init(&mapped);
-  umbriel::mapBlurRegionToNode(source, wlr_box{0, 0, 100, 100}, 100, 100, &mapped);
-  CHECK(equals(mapped, 10, 20, 30, 40));
-  pixman_region32_fini(&mapped);
-  pixman_region32_fini(&source);
-}
-
-UMBRIEL_TEST(blurRegionFollowsAnimationScale) {
-  pixman_region32_t source = rect(10, 20, 30, 40);
-  pixman_region32_t mapped;
-  pixman_region32_init(&mapped);
-  umbriel::mapBlurRegionToNode(source, wlr_box{0, 0, 100, 100}, 150, 150, &mapped);
-  CHECK(equals(mapped, 15, 30, 45, 60));
-  pixman_region32_fini(&mapped);
-  pixman_region32_fini(&source);
-}
-
-UMBRIEL_TEST(blurRegionRoundsOutwardForFractionalScales) {
-  pixman_region32_t source = rect(1, 1, 2, 2);
-  pixman_region32_t mapped;
-  pixman_region32_init(&mapped);
-  umbriel::mapBlurRegionToNode(source, wlr_box{0, 0, 100, 100}, 133, 133, &mapped);
-  // 1.33..2.66 covers pixels 1 and 2: floor on the near edge, ceil on the far edge.
-  CHECK(equals(mapped, 1, 1, 3, 3));
-  pixman_region32_fini(&mapped);
-  pixman_region32_fini(&source);
-}
-
-UMBRIEL_TEST(blurRegionClampsToNodeBox) {
-  pixman_region32_t source = rect(-20, -20, 200, 200);
-  pixman_region32_t mapped;
-  pixman_region32_init(&mapped);
-  umbriel::mapBlurRegionToNode(source, wlr_box{0, 0, 100, 100}, 100, 100, &mapped);
-  CHECK(equals(mapped, 0, 0, 100, 100));
-  pixman_region32_fini(&mapped);
-  pixman_region32_fini(&source);
-}
-
-UMBRIEL_TEST(blurRegionIgnoresDegenerateSizes) {
-  pixman_region32_t source = rect(0, 0, 10, 10);
-  pixman_region32_t mapped;
-  pixman_region32_init(&mapped);
-  umbriel::mapBlurRegionToNode(source, wlr_box{0, 0, 0, 100}, 100, 100, &mapped);
-  CHECK(pixman_region32_empty(&mapped) != 0);
-  pixman_region32_fini(&mapped);
-  pixman_region32_fini(&source);
-}
-
-// The node stays the whole surface so the mask keeps its alignment; only the clip narrows.
-// Client-side decorations put the surface origin at the geometry origin: the scene helper places the surface tree at
-// the negative of it, so a surface-local request has to subtract it before the ratio applies.
-UMBRIEL_TEST(blurRegionSubtractsSurfaceBoxOrigin) {
-  pixman_region32_t source = rect(10, 10, 60, 110);
-  pixman_region32_t mapped;
-  pixman_region32_init(&mapped);
-  umbriel::mapBlurRegionToNode(source, wlr_box{10, 10, 100, 100}, 100, 100, &mapped);
-  CHECK(equals(mapped, 0, 0, 50, 100));
-  pixman_region32_fini(&mapped);
-  pixman_region32_fini(&source);
-}
-
-// wl_region coordinates are arbitrary int32; clamping before the conversion keeps a wild request inside the node.
-UMBRIEL_TEST(blurRegionClampsOversizedRequests) {
-  pixman_region32_t source;
-  pixman_region32_init_rect(&source, -1000000, -1000000, 4000000, 4000000);
-  pixman_region32_t mapped;
-  pixman_region32_init(&mapped);
-  umbriel::mapBlurRegionToNode(source, wlr_box{0, 0, 100, 100}, 150, 150, &mapped);
-  CHECK(equals(mapped, 0, 0, 150, 150));
-  pixman_region32_fini(&mapped);
-  pixman_region32_fini(&source);
-}
-
-UMBRIEL_TEST(clientBlurRegionClipsTheWholeSurfaceNode) {
+UMBRIEL_TEST(clientBlurRegionKeepsTheWholeSurfaceNode) {
   wlr_scene* scene = wlr_scene_create();
   CHECK(scene != nullptr);
   if (scene == nullptr) {
@@ -140,11 +62,8 @@ UMBRIEL_TEST(clientBlurRegionClipsTheWholeSurfaceNode) {
     CHECK(node->node.enabled);
     CHECK_EQ(node->width, 200);
     CHECK_EQ(node->height, 100);
-    const pixman_region32_t* clip = blurClip(node);
-    CHECK(clip != nullptr);
-    if (clip != nullptr) {
-      CHECK(equals(*clip, 0, 0, 100, 100));
-    }
+    CHECK(hasClip(node->node, 0, 0, 101, 100));
+    CHECK_EQ(node->ignore_alpha, 0.0F);
   }
 
   pixman_region32_fini(&region);
@@ -163,6 +82,7 @@ UMBRIEL_TEST(clientBlurRegionRestrictsRuleBlur) {
   const wlr_box box{0, 0, 200, 100};
   umbriel::SurfaceBlurOptions options;
   options.enabled = true;
+  options.ignoreAlpha = 0.35F;
   pixman_region32_t region = rect(50, 0, 100, 100);
   blur.update(
       &scene->tree, nullptr, box, box, corner_radii_none(), nullptr, options, 1.0F, nullptr,
@@ -172,14 +92,56 @@ UMBRIEL_TEST(clientBlurRegionRestrictsRuleBlur) {
   wlr_scene_blur* node = onlyBlurChild(scene->tree);
   CHECK(node != nullptr);
   if (node != nullptr) {
-    const pixman_region32_t* clip = blurClip(node);
-    CHECK(clip != nullptr);
-    if (clip != nullptr) {
-      CHECK(equals(*clip, 50, 0, 100, 100));
-    }
+    CHECK(hasClip(node->node, 49, 0, 101, 100));
+    CHECK_EQ(node->ignore_alpha, 0.0F);
   }
 
   pixman_region32_fini(&region);
+  wlr_scene_node_destroy(&scene->tree.node);
+}
+
+// A shape clips the client but never the compositor-owned title band, with or without a request.
+UMBRIEL_TEST(blurClipKeepsTheTitleAboveShapedContent) {
+  wlr_scene* scene = wlr_scene_create();
+  CHECK(scene != nullptr);
+  if (scene == nullptr) {
+    return;
+  }
+  wlr_scene_buffer* mask = wlr_scene_buffer_create(&scene->tree, nullptr);
+  CHECK(mask != nullptr);
+  if (mask == nullptr) {
+    wlr_scene_node_destroy(&scene->tree.node);
+    return;
+  }
+  pixman_region32_t shape = rect(10, 0, 90, 60);
+  wlr_scene_node_set_clip_region(&mask->node, &shape);
+  umbriel::SurfaceBlur blur;
+  const wlr_box box{0, 0, 100, 60};
+  umbriel::SurfaceBlurOptions options;
+  options.enabled = true;
+  options.frameTop = 12;
+  pixman_region32_t request = rect(5, 20, 55, 40);
+  for (bool requested : {false, true}) {
+    blur.update(
+        &scene->tree, nullptr, box, box, corner_radii_none(), nullptr, options, 0.5F, mask,
+        {.region = requested ? &request : nullptr, .source = box}
+    );
+    CHECK(blur.node() != nullptr);
+    if (blur.node() == nullptr) {
+      break;
+    }
+    const auto* clip = wlr_scene_node_get_clip_region(&blur.node()->node);
+    pixman_region32_t expected = rect(0, 0, 100, 12);
+    if (requested) {
+      pixman_region32_union_rect(&expected, &expected, 10, 31, 46, 22);
+    } else {
+      pixman_region32_union_rect(&expected, &expected, 10, 12, 80, 60);
+    }
+    CHECK(clip != nullptr && pixman_region32_equal(clip, &expected));
+    pixman_region32_fini(&expected);
+  }
+  pixman_region32_fini(&request);
+  pixman_region32_fini(&shape);
   wlr_scene_node_destroy(&scene->tree.node);
 }
 
@@ -195,6 +157,7 @@ UMBRIEL_TEST(emptyClientRegionSuppressesBlur) {
   const wlr_box box{0, 0, 200, 100};
   umbriel::SurfaceBlurOptions options;
   options.enabled = true;
+  options.ignoreAlpha = 0.35F;
   pixman_region32_t region;
   pixman_region32_init(&region);
   blur.update(

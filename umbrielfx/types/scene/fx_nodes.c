@@ -1,3 +1,4 @@
+#include "render/fx_renderer/corner_shape.h"
 #include "render/fx_renderer/effect.h"
 #include "types/scene/effects.h"
 #include "types/scene/presentation.h"
@@ -61,14 +62,14 @@ void wlr_scene_border_set_geometry(
 static struct wlr_box border_color_interior(struct wlr_scene_border* border, int x, int y) {
   struct wlr_box strip = border->clipped_region.area;
   const struct fx_corner_radii r = border->clipped_region.corners;
-  const int top = MAX(r.top_left, r.top_right);
-  const int bottom = MAX(r.bottom_left, r.bottom_right);
+  const int top = fx_smooth_corner_extent(MAX(r.top_left, r.top_right), strip.width, strip.height);
+  const int bottom = fx_smooth_corner_extent(MAX(r.bottom_left, r.bottom_right), strip.width, strip.height);
   if (strip.height > top + bottom) {
     strip.y += top;
     strip.height -= top + bottom;
   } else {
-    const int left = MAX(r.top_left, r.bottom_left);
-    const int right = MAX(r.top_right, r.bottom_right);
+    const int left = fx_smooth_corner_extent(MAX(r.top_left, r.bottom_left), strip.width, strip.height);
+    const int right = fx_smooth_corner_extent(MAX(r.top_right, r.bottom_right), strip.width, strip.height);
     strip.x += left;
     strip.width -= left + right;
   }
@@ -273,9 +274,7 @@ struct wlr_scene_blur* wlr_scene_blur_create(struct wlr_scene_tree* parent, int 
 
 void wlr_scene_blur_set_shell_material(struct wlr_scene_blur* blur, const struct fx_shell_material* material) {
   blur->has_shell_material = material != NULL;
-  if (material != NULL) {
-    blur->shell = *material;
-  }
+  blur->shell = material != NULL ? *material : (struct fx_shell_material){0};
 }
 
 void wlr_scene_blur_set_size(struct wlr_scene_blur* blur, int width, int height) {
@@ -346,6 +345,15 @@ void wlr_scene_blur_set_alpha(struct wlr_scene_blur* blur, float alpha) {
   }
 
   blur->alpha = alpha;
+  scene_node_update(&blur->node, NULL);
+}
+
+void wlr_scene_blur_set_unmasked_box(struct wlr_scene_blur* blur, const struct wlr_box* box) {
+  const struct wlr_box next = box != NULL ? *box : (struct wlr_box){0};
+  if (wlr_box_equal(&blur->unmasked_box, &next)) {
+    return;
+  }
+  blur->unmasked_box = next;
   scene_node_update(&blur->node, NULL);
 }
 

@@ -60,6 +60,8 @@ private:
 // main thread can turn a per-frame wlroots error into a hard livelock. Libraries that bypass wlr_log (glibc asserts,
 // mesa, dbus) inherit the redirected fds.
 void initLogFile();
+// The login account can lack a writable home. Keep pipes and journal streams intact.
+void redirectGreeterTty();
 void setConsoleLogging(bool enabled);
 
 // Bridges wlroots/scenefx logging into the logger above. Pass to wlr_log_init instead of nullptr: wlroots' built-in

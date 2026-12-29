@@ -271,7 +271,7 @@ namespace umbriel {
   }
 
   bool Gestures::beginPointerScroll(double lx, double ly) {
-    if (m_server->sessionLocked() || m_server->selectingRegion()) {
+    if (m_server->sessionLocked() || m_server->screenshots().selecting()) {
       return false;
     }
     if (m_state != State::Idle) {
@@ -292,10 +292,21 @@ namespace umbriel {
       return true;
     }
     Output* output = m_server->outputFromWlr(m_server->preferredOutput());
-    Workspace* workspace =
-        output != nullptr && output->workspaceGroup() != nullptr ? output->workspaceGroup()->active() : nullptr;
-    m_output = output;
-    if (!beginScroll(workspace, 1.0, ScrollSource::Pointer)) {
+    WorkspaceGroup* group = output != nullptr ? output->workspaceGroup() : nullptr;
+    return beginPointerScroll(group != nullptr ? group->active() : nullptr);
+  }
+
+  bool Gestures::beginPointerScroll(Workspace* workspace) {
+    if (m_server->sessionLocked()) {
+      return false;
+    }
+    if (m_state != State::Idle) {
+      cancelActive();
+    }
+    // updateScroll() cancels once the strip is no longer its output's active workspace, so require that up front.
+    WorkspaceGroup* group = workspace != nullptr ? workspace->group() : nullptr;
+    m_output = group != nullptr && group->active() == workspace ? group->output() : nullptr;
+    if (m_output == nullptr || !beginScroll(workspace, 1.0, ScrollSource::Pointer)) {
       m_output = nullptr;
       return false;
     }
@@ -347,7 +358,7 @@ namespace umbriel {
     auto* event = static_cast<wlr_pointer_swipe_begin_event*>(data);
     m_server->notifyInputActivity();
     m_server->cancelModifierTap();
-    if (m_server->sessionLocked() || m_server->selectingRegion()) {
+    if (m_server->sessionLocked() || m_server->screenshots().selecting()) {
       silentCancel();
       return;
     }
@@ -377,7 +388,7 @@ namespace umbriel {
   void Gestures::handleSwipeUpdate(void* data) {
     auto* event = static_cast<wlr_pointer_swipe_update_event*>(data);
     m_server->notifyInputActivity();
-    if (m_server->sessionLocked() || m_server->selectingRegion()) {
+    if (m_server->sessionLocked() || m_server->screenshots().selecting()) {
       silentCancel();
       return;
     }
@@ -403,6 +414,10 @@ namespace umbriel {
       const SwipeDirection direction = swipeDirection(m_accumX, m_accumY);
       Overview* overview = m_server->overview();
       if (overview != nullptr && overview->active()) {
+        if (overview->cardDragging()) {
+          m_state = State::Idle;
+          return;
+        }
         if (const auto raise = openOverviewDirection(slots, direction, overview->spread())) {
           beginOverviewGesture(*overview, *raise, false, event->time_msec);
         } else if (swipeAction(slots, direction) == SwipeAction::Workspaces) {
@@ -503,6 +518,10 @@ namespace umbriel {
 
     case State::OverviewSelect: {
       Overview* overview = m_server->overview();
+      if (overview != nullptr && overview->cardDragging()) {
+        m_state = State::Idle;
+        return;
+      }
       if (overview == nullptr || !overview->interactive()) {
         // The overview started closing under the fingers; the rest of this swipe belongs to nothing.
         if (overview != nullptr) {
@@ -530,7 +549,7 @@ namespace umbriel {
     auto* event = static_cast<wlr_pointer_swipe_end_event*>(data);
     m_server->notifyIdleActivity();
 
-    if (m_server->sessionLocked() || m_server->selectingRegion()) {
+    if (m_server->sessionLocked() || m_server->screenshots().selecting()) {
       silentCancel();
       return;
     }
@@ -722,7 +741,7 @@ namespace umbriel {
     } else if (!scrolling->columns()[static_cast<size_t>(best)].views.empty()) {
       // A tab group is entered on the tab it shows, as a directional focus move enters it.
       View* target = columnEntry(scrolling->columns()[static_cast<size_t>(best)]);
-      m_server->focusView(target, FocusReason::Gesture);
+      m_server->focus().focusView(target, FocusReason::Gesture);
       // The swipe chose the column, so the centering policy says where it rests, as after a focus move.
       scrolling->activateColumn(best, m_viewportPrimary);
       workspace->markArrange(true);
@@ -751,7 +770,7 @@ namespace umbriel {
     m_switchGroup->slideSettle(delta, velocity);
     if (delta != 0) {
       m_server->cursor()->clearConstraint();
-      m_server->refocus(m_output);
+      m_server->focus().refocus(m_output);
       m_server->cursor()->refocusAfterSceneChange();
     }
     m_switchGroup = nullptr;
@@ -765,7 +784,7 @@ namespace umbriel {
     auto* event = static_cast<wlr_pointer_pinch_begin_event*>(data);
     m_server->notifyInputActivity();
     m_server->cancelModifierTap();
-    if (m_server->sessionLocked() || m_server->selectingRegion()) {
+    if (m_server->sessionLocked() || m_server->screenshots().selecting()) {
       return;
     }
     wlr_pointer_gestures_v1_send_pinch_begin(
@@ -776,7 +795,7 @@ namespace umbriel {
   void Gestures::handlePinchUpdate(void* data) {
     auto* event = static_cast<wlr_pointer_pinch_update_event*>(data);
     m_server->notifyInputActivity();
-    if (m_server->sessionLocked() || m_server->selectingRegion()) {
+    if (m_server->sessionLocked() || m_server->screenshots().selecting()) {
       return;
     }
     wlr_pointer_gestures_v1_send_pinch_update(
@@ -788,7 +807,7 @@ namespace umbriel {
   void Gestures::handlePinchEnd(void* data) {
     auto* event = static_cast<wlr_pointer_pinch_end_event*>(data);
     m_server->notifyIdleActivity();
-    if (m_server->sessionLocked() || m_server->selectingRegion()) {
+    if (m_server->sessionLocked() || m_server->screenshots().selecting()) {
       return;
     }
     wlr_pointer_gestures_v1_send_pinch_end(
@@ -802,7 +821,7 @@ namespace umbriel {
     auto* event = static_cast<wlr_pointer_hold_begin_event*>(data);
     m_server->notifyInputActivity();
     m_server->cancelModifierTap();
-    if (m_server->sessionLocked() || m_server->selectingRegion()) {
+    if (m_server->sessionLocked() || m_server->screenshots().selecting()) {
       return;
     }
     wlr_pointer_gestures_v1_send_hold_begin(
@@ -813,7 +832,7 @@ namespace umbriel {
   void Gestures::handleHoldEnd(void* data) {
     auto* event = static_cast<wlr_pointer_hold_end_event*>(data);
     m_server->notifyIdleActivity();
-    if (m_server->sessionLocked() || m_server->selectingRegion()) {
+    if (m_server->sessionLocked() || m_server->screenshots().selecting()) {
       return;
     }
     wlr_pointer_gestures_v1_send_hold_end(

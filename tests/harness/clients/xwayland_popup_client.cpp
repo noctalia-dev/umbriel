@@ -5,9 +5,11 @@
 
 #include <array>
 #include <cerrno>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <poll.h>
 #include <print>
 #include <string>
@@ -23,6 +25,7 @@ namespace {
     xcb_window_t window = XCB_NONE;
     xcb_window_t sibling = XCB_NONE;
     xcb_window_t parent = XCB_NONE;
+    xcb_window_t submenu = XCB_NONE;
     xcb_gcontext_t gc = XCB_NONE;
     xcb_gcontext_t parentGc = XCB_NONE;
     xcb_atom_t typeProperty = XCB_ATOM_NONE;
@@ -45,6 +48,7 @@ namespace {
     xcb_atom_t fullscreen = XCB_ATOM_NONE;
     xcb_atom_t utf8 = XCB_ATOM_NONE;
     xcb_atom_t netName = XCB_ATOM_NONE;
+    xcb_atom_t netOpacity = XCB_ATOM_NONE;
     uint16_t width = 300;
     uint16_t height = 160;
     uint16_t parentWidth = 640;
@@ -219,6 +223,27 @@ namespace {
       xcb_flush(state.connection);
     } else if (line == "parent-unmap") {
       check(state, xcb_unmap_window_checked(state.connection, state.parent));
+    } else if (line == "parent-focus") {
+      check(
+          state,
+          xcb_set_input_focus_checked(state.connection, XCB_INPUT_FOCUS_POINTER_ROOT, state.parent, XCB_CURRENT_TIME)
+      );
+    } else if (line == "submenu-map normal" || line == "submenu-map popup") {
+      const xcb_atom_t type = line.ends_with("normal") ? state.normal : state.popup;
+      check(
+          state,
+          xcb_change_property_checked(
+              state.connection, XCB_PROP_MODE_REPLACE, state.submenu, state.typeProperty, XCB_ATOM_ATOM, 32, 1, &type
+          )
+      );
+      check(state, xcb_map_window_checked(state.connection, state.submenu));
+    } else if (line == "submenu-unmap") {
+      check(state, xcb_unmap_window_checked(state.connection, state.submenu));
+    } else if (line == "submenu-focus") {
+      check(
+          state,
+          xcb_set_input_focus_checked(state.connection, XCB_INPUT_FOCUS_POINTER_ROOT, state.submenu, XCB_CURRENT_TIME)
+      );
     } else if (line == "fixed-position") {
       xcb_size_hints_t hints{};
       xcb_icccm_size_hints_set_position(&hints, true, 200, 150);
@@ -376,6 +401,26 @@ namespace {
     } else if (line.starts_with("state ")) {
       reportState(state, line.substr(6));
       return;
+    } else if (line == "opacity clear") {
+      check(state, xcb_delete_property_checked(state.connection, state.window, state.netOpacity));
+    } else if (line.starts_with("opacity ")) {
+      const std::string text(line.substr(8));
+      char* end = nullptr;
+      errno = 0;
+      const double value = std::strtod(text.c_str(), &end);
+      if (errno != 0 || end == text.c_str() || *end != '\0' || !std::isfinite(value) || value < 0.0 || value > 1.0) {
+        valid = false;
+      } else {
+        const auto cardinal =
+            static_cast<uint32_t>(std::llround(value * static_cast<double>(std::numeric_limits<uint32_t>::max())));
+        check(
+            state,
+            xcb_change_property_checked(
+                state.connection, XCB_PROP_MODE_REPLACE, state.window, state.netOpacity, XCB_ATOM_CARDINAL, 32, 1,
+                &cardinal
+            )
+        );
+      }
     } else if (line == "quit") {
       state.running = false;
     } else {
@@ -419,6 +464,23 @@ namespace {
           paint(state);
         }
       }
+    } else if (type == XCB_FOCUS_IN || type == XCB_FOCUS_OUT) {
+      // Only the parent selects focus changes.
+      const auto& focus = reinterpret_cast<const xcb_focus_in_event_t&>(generic);
+      if (focus.detail != XCB_NOTIFY_DETAIL_POINTER) {
+        std::println("parent focus-{}", type == XCB_FOCUS_IN ? "in" : "out");
+      }
+    } else if (
+        type == XCB_MAP_NOTIFY && reinterpret_cast<const xcb_map_notify_event_t&>(generic).window == state.submenu
+    ) {
+      const xcb_rectangle_t rectangle{0, 0, 200, 120};
+      xcb_poly_fill_rectangle(state.connection, state.submenu, state.gc, 1, &rectangle);
+      xcb_flush(state.connection);
+      std::println("submenu-mapped");
+    } else if (
+        type == XCB_UNMAP_NOTIFY && reinterpret_cast<const xcb_unmap_notify_event_t&>(generic).window == state.submenu
+    ) {
+      std::println("submenu-unmapped");
     } else if (type == XCB_MAP_NOTIFY) {
       // A remap gets a new Wayland surface, even when X11 retains its pixels.
       paint(state);
@@ -489,6 +551,7 @@ int main(int argc, char** argv) {
   state.fullscreen = internAtom(state, "_NET_WM_STATE_FULLSCREEN");
   state.utf8 = internAtom(state, "UTF8_STRING");
   state.netName = internAtom(state, "_NET_WM_NAME");
+  state.netOpacity = internAtom(state, "_NET_WM_WINDOW_OPACITY");
   if (state.failed || state.screen == nullptr) {
     xcb_disconnect(state.connection);
     return 1;
@@ -544,7 +607,7 @@ int main(int argc, char** argv) {
   // A second top-level gives a fixture a real X11 transient parent. It stays unmapped until a check asks for it.
   state.parent = xcb_generate_id(state.connection);
   constexpr uint32_t parentColor = 0x00C08040;
-  const uint32_t parentValues[]{parentColor, events};
+  const uint32_t parentValues[]{parentColor, events | XCB_EVENT_MASK_FOCUS_CHANGE};
   check(
       state,
       xcb_create_window_checked(
@@ -569,7 +632,20 @@ int main(int argc, char** argv) {
           state.connection, XCB_PROP_MODE_REPLACE, state.parent, state.typeProperty, XCB_ATOM_ATOM, 32, 1, &state.normal
       )
   );
+  // A second override-redirect window in the same client, so a menu can open a submenu.
+  state.submenu = xcb_generate_id(state.connection);
+  const uint32_t submenuValues[]{color, 1, XCB_EVENT_MASK_STRUCTURE_NOTIFY};
+  check(
+      state,
+      xcb_create_window_checked(
+          state.connection, XCB_COPY_FROM_PARENT, state.submenu, state.screen->root, 320, 240, 200, 120, 0,
+          XCB_WINDOW_CLASS_INPUT_OUTPUT, state.screen->root_visual,
+          XCB_CW_BACK_PIXEL | XCB_CW_OVERRIDE_REDIRECT | XCB_CW_EVENT_MASK, submenuValues
+      )
+  );
+  setTitle(state, state.submenu, "xwayland-popup-submenu");
   if (!state.failed) {
+    std::println("submenu={}", state.submenu);
     std::println("ready window={}", state.window);
     std::println("parent={:#x}", state.parent);
   }
@@ -600,6 +676,7 @@ int main(int argc, char** argv) {
   xcb_free_gc(state.connection, state.gc);
   xcb_free_gc(state.connection, state.parentGc);
   xcb_destroy_window(state.connection, state.window);
+  xcb_destroy_window(state.connection, state.submenu);
   xcb_destroy_window(state.connection, state.parent);
   xcb_destroy_window(state.connection, state.sibling);
   xcb_disconnect(state.connection);

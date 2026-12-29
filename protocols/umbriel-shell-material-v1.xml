@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <protocol name="umbriel_shell_material_v1">
-  <interface name="umbriel_shell_material_manager_v1" version="2">
+  <interface name="umbriel_shell_material_manager_v1" version="3">
     <description summary="shell surface decoration">
       A client draws its contents on transparent layer surfaces. The compositor
       draws their common backdrop before drawing any of the joined contents.
@@ -11,7 +11,7 @@
       <arg name="surface" type="object" interface="wl_surface"/>
     </request>
   </interface>
-  <interface name="umbriel_shell_material_v1" version="2">
+  <interface name="umbriel_shell_material_v1" version="3">
     <description summary="decoration state for one shell surface">
       Setters replace pending state on the next wl_surface.commit. Geometry
       is surface-local in logical units, excluding shadows and corner flares.
@@ -83,6 +83,43 @@
         Use the committed buffer's alpha as the blur mask instead of a
         material outline. The client draws the surface. Use clear to stop.
       </description>
+    </request>
+    <request name="set_frame" since="3">
+      <description summary="draw and reserve a frame around the output">
+        The frame follows the output, not the surface bounds. Only one frame
+        can own an output at a time. A frame cannot host a panel. Use clear
+        to remove the frame and its reservation.
+      </description>
+      <arg name="thickness" type="fixed" summary="positive perimeter thickness up to 32 logical pixels"/>
+      <arg name="radius" type="fixed" summary="nonnegative inside corner radius"/>
+      <arg name="tint" type="uint"/>
+      <arg name="border" type="uint"/>
+      <arg name="border_width" type="fixed"/>
+      <arg name="shadow_alpha" type="fixed" summary="multiplier for the configured shadow opacity, from 0 to 1"/>
+      <arg name="blur" type="uint" summary="0 or 1"/>
+    </request>
+    <request name="set_bar_body" since="3">
+      <description summary="draw a bar and join touching bodies">
+        Radii are nonnegative. The compositor determines which corners meet
+        the display edge, a frame or another bar after placing the body.
+        Touching bodies from the same client with compatible capture policy
+        share an outline even when concave corners are disabled.
+      </description>
+      <arg name="edge" type="int" enum="edge"/>
+      <arg name="x" type="fixed"/>
+      <arg name="y" type="fixed"/>
+      <arg name="width" type="fixed"/>
+      <arg name="height" type="fixed"/>
+      <arg name="radius_tl" type="fixed"/>
+      <arg name="radius_tr" type="fixed"/>
+      <arg name="radius_br" type="fixed"/>
+      <arg name="radius_bl" type="fixed"/>
+      <arg name="concave" type="uint" summary="1 to round inward turns, 0 for square joins"/>
+      <arg name="tint" type="uint"/>
+      <arg name="border" type="uint"/>
+      <arg name="border_width" type="fixed"/>
+      <arg name="shadow_alpha" type="fixed" summary="multiplier for the configured shadow opacity, from 0 to 1"/>
+      <arg name="blur" type="uint" summary="0 or 1"/>
     </request>
   </interface>
 </protocol>

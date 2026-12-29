@@ -18,15 +18,25 @@ namespace umbriel {
   namespace {
     // Decorations a card draws around its content box, in logical pixels at full size.
     struct FrameInsets {
-      double side = 0;
+      int inner = 0;
+      int outer = 0;
       double top = 0; // title bar, above the top border
+
+      double side() const { return inner + outer; }
+      double scaledSide(double scale) const {
+        const auto width = [scale](int value) { return value > 0 ? std::max(1.0, std::round(value * scale)) : 0.0; };
+        return width(inner) + width(outer);
+      }
     };
 
     FrameInsets frameInsets(const View& view) {
       // Same rule as layoutCard's border ring: fullscreen and edge-maximized windows draw no border.
-      const int border = view.decorationBorderWidth() + view.decorationOuterBorderWidth();
-      const bool decorated = border > 0 && !view.currentFullscreen() && !view.maximizedToEdges();
-      return {.side = decorated ? static_cast<double>(border) : 0.0, .top = static_cast<double>(view.titleBarHeight())};
+      const bool decorated = !view.currentFullscreen() && !view.maximizedToEdges();
+      return {
+          .inner = decorated ? view.decorationBorderWidth() : 0,
+          .outer = decorated ? view.decorationOuterBorderWidth() : 0,
+          .top = static_cast<double>(view.titleBarHeight()),
+      };
     }
 
     SpreadBox spreadBox(const wlr_box& box) {
@@ -35,26 +45,106 @@ namespace umbriel {
           static_cast<double>(box.height)
       };
     }
+
+    // The frame is laid out at an integer local size before the card transform is applied. Check
+    // both that rounding and the physical edges extending beyond the aligned content rectangle.
+    double frameTravel(
+        const wlr_fbox& from, const wlr_fbox& to, double start, double end, const wlr_box& world,
+        const FrameInsets& insets, const PreviewProjection& output
+    ) {
+      const auto local = [&](double size) { return previewRoundingTravel(size * start, size * end); };
+      const auto edge = [&](double a, double b, double offset, double fromExtent, double toExtent, int size) {
+        const double shift = offset / std::max(1.0, std::round(size * end));
+        return previewRoundingTravel(
+            (a + shift * fromExtent) * output.outputScale, (b + shift * toExtent) * output.outputScale
+        );
+      };
+      const double x = from.x - output.outputBox.x;
+      const double y = from.y - output.outputBox.y;
+      const double tx = to.x - output.outputBox.x;
+      const double ty = to.y - output.outputBox.y;
+      const double side = insets.scaledSide(end);
+      const double top = side + std::round(insets.top * end);
+      return std::max({
+          local(world.width),
+          local(world.height),
+          local(insets.inner),
+          local(insets.outer),
+          local(insets.top),
+          edge(x, tx, -side, from.width, to.width, world.width),
+          edge(x + from.width, tx + to.width, side, from.width, to.width, world.width),
+          edge(y, ty, -top, from.height, to.height, world.height),
+          edge(y + from.height, ty + to.height, side, from.height, to.height, world.height),
+      });
+    }
   } // namespace
+
+  wlr_fbox Overview::projectSpreadBox(
+      SpreadReflow& reflow, const wlr_fbox& desktop, const wlr_fbox& target, double scale, double progress
+  ) {
+    // Fitting and alignment are complete, so both paths are linear in their respective progress values.
+    m_spreadZoomPixels = std::max(m_spreadZoomPixels, previewEdgeTravel(desktop, target, scale));
+    if (reflow.from.width > 0) {
+      m_spreadReflowPixels = std::max(m_spreadReflowPixels, previewEdgeTravel(reflow.from, target, scale));
+    }
+    reflow.current = interpolatePreviewBox(reflow.from, target, progress);
+    return interpolatePreviewBox(desktop, reflow.current, m_progress);
+  }
 
   Overview::CardPose Overview::spreadCardPose(Card& card, const PreviewMetrics& metrics, const wlr_box& world) {
     const SpreadBox origin = spreadCardOrigin(card);
-    const SpreadBox cell = spreadInterpolate(
-        card.spread.landFrom.value_or(card.spread.cellFrom), card.spread.cell, m_spreadReflow.current()
-    );
-    SpreadBox at = card.spread.included ? spreadInterpolate(origin, spreadFit(origin, cell), m_progress) : origin;
+    const SpreadBox fitted = card.spread.included ? spreadFit(origin, card.spread.cell) : origin;
+    const FrameInsets insets = frameInsets(*card.view);
+    const auto content = [&](const SpreadBox& frame) {
+      const double scale = frame.width / origin.width;
+      return wlr_fbox{
+          frame.x + insets.side() * scale, frame.y + (insets.side() + insets.top) * scale,
+          (origin.width - 2 * insets.side()) * scale, (origin.height - 2 * insets.side() - insets.top) * scale
+      };
+    };
+    // Gathered cards leave one pixel grid and land on another. Interpolate in layout coordinates.
+    const PreviewProjection owner = previewProjection(metrics);
+    PreviewProjection landing = owner;
+    if (Output* destination = cardOutput(card); card.spread.included && destination != card.owner->output) {
+      wlr_output_layout_get_box(m_server->outputLayout(), destination->wlr(), &landing.outputBox);
+      landing.outputScale = destination->wlr()->scale;
+      wlr_output_transformed_resolution(destination->wlr(), &landing.outputPixelWidth, &landing.outputPixelHeight);
+    }
+    // Fit and align only the destination. Retargeting must not snap the previous presentation a second time.
+    auto& reflow = card.spread.reflow;
+    const double t =
+        card.spread.included && reflow.from.width > 0 ? std::clamp(m_spreadReflow.current(), 0.0, 1.0) : 1.0;
+    const double fit = fitted.width / origin.width;
+    card.spread.fittedScale = std::lerp(card.spread.scaleFrom, fit, t);
+    const wlr_fbox desktop = alignPreviewBox(owner, content(origin));
+    wlr_fbox presented = desktop;
+    if (card.spread.included) {
+      const wlr_fbox target = alignPreviewBox(landing, content(fitted));
+      presented = projectSpreadBox(reflow, desktop, target, std::max(owner.outputScale, landing.outputScale), t);
+      if (m_zoomAnim.animating()) {
+        const double travel = m_closing ? frameTravel(target, desktop, fit, 1, world, insets, owner)
+                                        : frameTravel(desktop, target, 1, fit, world, insets, landing);
+        m_spreadZoomPixels = std::max(m_spreadZoomPixels, travel);
+      }
+      if (m_spreadReflow.animating() && reflow.from.width > 0) {
+        m_spreadReflowPixels = std::max(
+            m_spreadReflowPixels, frameTravel(reflow.from, target, card.spread.scaleFrom, fit, world, insets, landing)
+        );
+      }
+    } else {
+      reflow.current = desktop;
+    }
     const bool dragged = &card == m_spreadDragCard && card.spread.included;
     if (dragged) {
-      at.x += m_spreadDragX - m_pressX;
-      at.y += m_spreadDragY - m_pressY;
+      presented.x += m_spreadDragX - m_pressX;
+      presented.y += m_spreadDragY - m_pressY;
     }
-    const double z = at.width / origin.width;
+    const double z = std::lerp(1.0, card.spread.fittedScale, std::clamp(m_progress, 0.0, 1.0));
     card.spread.scale = z;
-    const FrameInsets insets = frameInsets(*card.view);
     CardPose pose;
+    pose.presented = presented;
     pose.box = {
-        static_cast<int>(std::lround(at.x + insets.side * z)),
-        static_cast<int>(std::lround(at.y + (insets.side + insets.top) * z)),
+        static_cast<int>(std::lround(presented.x)), static_cast<int>(std::lround(presented.y)),
         std::max(1, static_cast<int>(std::lround(world.width * z))),
         std::max(1, static_cast<int>(std::lround(world.height * z)))
     };
@@ -68,46 +158,36 @@ namespace umbriel {
     // drawn on the neighbouring monitor.
     wlr_box visible = metrics.outputBox;
     if (card.spread.included) {
-      pose.opacity = hiddenOrigin ? static_cast<float>(std::clamp(m_progress * 4.0, 0.0, 1.0)) : 1.0F;
-      if (Output* destination = cardOutput(card); destination != card.owner->output) {
-        wlr_box landing{};
-        wlr_output_layout_get_box(m_server->outputLayout(), destination->wlr(), &landing);
-        const int right = std::max(visible.x + visible.width, landing.x + landing.width);
-        const int bottom = std::max(visible.y + visible.height, landing.y + landing.height);
-        visible.x = std::min(visible.x, landing.x);
-        visible.y = std::min(visible.y, landing.y);
-        visible.width = right - visible.x;
-        visible.height = bottom - visible.y;
-      }
+      pose.opacity = hiddenOrigin ? static_cast<float>(std::clamp(m_progress / kSpreadHiddenFade, 0.0, 1.0)) : 1.0F;
+      const wlr_box& output = landing.outputBox;
+      const int right = std::max(visible.x + visible.width, output.x + output.width);
+      const int bottom = std::max(visible.y + visible.height, output.y + output.height);
+      visible.x = std::min(visible.x, output.x);
+      visible.y = std::min(visible.y, output.y);
+      visible.width = right - visible.x;
+      visible.height = bottom - visible.y;
     } else {
       // Left out of the spread: fades in place.
       pose.opacity = hiddenOrigin ? 0.0F : static_cast<float>(std::clamp(1.0 - m_progress, 0.0, 1.0));
     }
-    pose.clip = wlr_box{visible.x - pose.box.x, visible.y - pose.box.y, visible.width, visible.height};
+    card.spread.clip = visible;
     if (dragged) {
       // Held toward a strip tile, possibly on another output: unclipped, at the drag opacity.
       pose.opacity = static_cast<float>(config().appearance.dragOpacity);
-      pose.clip = std::nullopt;
+      card.spread.clip.reset();
     }
     pose.shadowAlpha = pose.opacity;
     return pose;
   }
 
-  SpreadBox Overview::spreadInsetBox(const OutputState& state, const PreviewMetrics& metrics, double progress) const {
+  SpreadBox Overview::spreadInsetBox(const OutputState& state, const PreviewMetrics& metrics) const {
     std::vector<SpreadBox> windowBounds;
     for (const Card* card : m_spreadOrder) {
       if (cardOutput(*card) == state.output) {
-        windowBounds.push_back(spreadFit(
-            spreadCardOrigin(*card),
-            card->spread.landFrom
-                ? card->spread.cell
-                : spreadInterpolate(card->spread.cellFrom, card->spread.cell, m_spreadReflow.current())
-        ));
+        windowBounds.push_back(spreadFit(spreadCardOrigin(*card), card->spread.cell));
       }
     }
-    return spreadWallpaperBox(
-        spreadBox(metrics.outputBox), spreadStripLayout(state, metrics).remaining, windowBounds, progress
-    );
+    return spreadWallpaperBox(spreadBox(metrics.outputBox), spreadStripLayout(state, metrics).remaining, windowBounds);
   }
 
   SpreadStrip Overview::spreadStripLayout(const OutputState& state, const PreviewMetrics& metrics) const {
@@ -117,19 +197,19 @@ namespace umbriel {
     }
     return spreadStrip(
         spreadBox(metrics.usableBox), static_cast<double>(metrics.outputBox.width) / metrics.outputBox.height,
-        group->workspaceCount(), metrics.axis == WorkspaceAxis::Horizontal
+        group->workspaceCount(), metrics.axis == WorkspaceAxis::Horizontal, config().overview.spread.stripSize
     );
   }
 
-  void Overview::layoutSpreadBackground(OutputState& state, const PreviewMetrics& metrics) const {
-    const SpreadBox inset = spreadInsetBox(state, metrics, m_progress);
-    const wlr_box full{
-        static_cast<int>(std::lround(inset.x)), static_cast<int>(std::lround(inset.y)),
-        static_cast<int>(std::lround(inset.width)), static_cast<int>(std::lround(inset.height))
-    };
-    // Cover the inset without stretching the wallpaper when panel reservations change its aspect ratio; the row clip
-    // and corner box trim the excess.
-    const double z = std::max(inset.width / metrics.outputBox.width, inset.height / metrics.outputBox.height);
+  void Overview::layoutSpreadBackground(OutputState& state, const PreviewMetrics& metrics) {
+    const PreviewProjection projection = previewProjection(metrics);
+    const SpreadBox desktop = spreadBox(metrics.outputBox);
+    const SpreadBox inset = spreadInsetBox(state, metrics);
+    const wlr_fbox target = alignPreviewBox(projection, {inset.x, inset.y, inset.width, inset.height});
+    const wlr_fbox fullOutput = alignPreviewBox(projection, {desktop.x, desktop.y, desktop.width, desktop.height});
+    const double t = state.inset.from.width > 0 ? m_spreadReflow.current() : 1.0;
+    const wlr_fbox presented = projectSpreadBox(state.inset, fullOutput, target, projection.outputScale, t);
+    const wlr_box full = roundedPreviewBox(presented);
     const int radius = workspaceBackgroundRadius();
     for (size_t index = 0; index < state.workspaceBackgrounds.size(); ++index) {
       const WorkspaceBackground& background = state.workspaceBackgrounds[index];
@@ -137,10 +217,7 @@ namespace umbriel {
         wlr_scene_node_set_enabled(&background.tree->node, false);
         continue;
       }
-      layoutBackgroundRow(
-          background, metrics, full, z, (full.width - metrics.outputBox.width * z) / 2,
-          (full.height - metrics.outputBox.height * z) / 2, radius, true
-      );
+      layoutBackgroundRow(background, metrics, full, radius, true, presented);
     }
   }
 
@@ -154,10 +231,10 @@ namespace umbriel {
     // The spread places the whole decorated frame (borders and title bar), so decorations stay inside the grid cell
     // and the wallpaper inset instead of overhanging them. spreadCardPose maps the frame back to the content box.
     const FrameInsets insets = frameInsets(*card.view);
-    const wlr_box& content = card.view->presentedBox();
+    const wlr_fbox content = card.view->fractionalPresentedBox();
     const SpreadBox frame{
-        content.x - insets.side, content.y - insets.side - insets.top, content.width + 2 * insets.side,
-        content.height + 2 * insets.side + insets.top
+        content.x - insets.side(), content.y - insets.side() - insets.top, content.width + 2 * insets.side(),
+        content.height + 2 * insets.side() + insets.top
     };
     return spreadOrigin(
         frame, spreadBox(output), card.view->pinned() ? 0.0 : static_cast<double>(card.workspaceIndex) - active,
@@ -167,11 +244,14 @@ namespace umbriel {
 
   void Overview::refreshSpreadLayout() {
     m_spreadLayoutDirty = false;
+    // Keyboard navigation can refresh the cells before the next presentation measures their travel.
+    m_spreadZoomPixels = m_spreadReflowPixels = std::numeric_limits<double>::infinity();
     m_spreadOrder.clear();
     std::vector<SpreadBox> outputs;
     outputs.reserve(m_outputs.size());
     size_t invoking = m_outputs.size();
     for (const auto& state : m_outputs) {
+      state->inset.from = state->inset.current;
       if (state->output == m_spreadOutput) {
         invoking = outputs.size();
       }
@@ -198,18 +278,11 @@ namespace umbriel {
       }
     }
     const SpreadLayout layout = spreadLayoutOnOutputs(outputs, origins, owners, invoking, settings.allOutputs);
-    const bool landed = m_spreadReflow.current() >= 1.0;
     for (size_t index = 0; index < cards.size() && index < layout.cells.size(); ++index) {
-      std::optional<SpreadBox>& landFrom = cards[index]->spread.landFrom;
-      if (landFrom) {
-        landFrom = landed
-            ? std::nullopt
-            : std::optional(spreadInterpolate(*landFrom, cards[index]->spread.cell, m_spreadReflow.current()));
-      }
-      cards[index]->spread.cellFrom = cards[index]->spread.cell.width > 0
-          ? spreadInterpolate(cards[index]->spread.cellFrom, cards[index]->spread.cell, m_spreadReflow.current())
-          : layout.cells[index];
-      cards[index]->spread.cell = layout.cells[index];
+      auto& spread = cards[index]->spread;
+      spread.reflow.from = spread.reflow.current;
+      spread.scaleFrom = spread.fittedScale;
+      spread.cell = layout.cells[index];
     }
     m_spreadReflow.snap(1.0);
     if (m_progress >= 1.0 && !m_closing && config().animation.enabled && config().animation.overview.enabled) {
@@ -304,12 +377,8 @@ namespace umbriel {
     if (card == nullptr) {
       return;
     }
-    const SpreadBox current = spreadInterpolate(
-        card->spread.landFrom.value_or(card->spread.cellFrom), card->spread.cell, m_spreadReflow.current()
-    );
-    const SpreadBox released{
-        current.x + m_spreadDragX - m_pressX, current.y + m_spreadDragY - m_pressY, current.width, current.height
-    };
+    const wlr_fbox released = card->presentedBox;
+    const double releasedScale = card->spread.scale;
     View* view = card->view;
     if (target != nullptr && view->mapped() && view->workspace() != nullptr && view->workspace() != target) {
       moveViewToWorkspace(*m_server, *view, *target, /*follow=*/false);
@@ -318,7 +387,8 @@ namespace umbriel {
     refreshSpreadLayout();
     // The move can rebuild the card (a window pinned mid-drag is re-carded), so look it up again.
     if (Card* landed = findCard(view); landed != nullptr && landed->spread.included) {
-      landed->spread.landFrom = released;
+      landed->spread.reflow.from = released;
+      landed->spread.scaleFrom = releasedScale;
     }
     applyProgress();
   }

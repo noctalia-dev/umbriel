@@ -1,8 +1,8 @@
 #include "view/decoration.h"
 
 #include "config/config.h"
+#include "core/color.h"
 #include "scene/border_rect.h"
-#include "scene/color.h"
 
 // clang-format off
 #include "wlr.h"
@@ -93,7 +93,7 @@ namespace umbriel {
     return true;
   }
 
-  bool ViewDecoration::applyRule(const ResolvedWindowRule& rule) {
+  bool ViewDecoration::applyRule(const ResolvedWindowRule& rule, const std::string& backdrop) {
     const auto& border = config().colors.border;
     m_borderColors = {
         .focused = rule.borderColorFocused.value_or(border.focused),
@@ -105,8 +105,7 @@ namespace umbriel {
         .enabled = rule.blur.value_or(false),
         .optimized = rule.blurOptimized,
         .clientRequests = rule.blurClientRequests,
-        .requestIgnoreAlpha = static_cast<float>(rule.blurIgnoreAlpha.value_or(0.0)),
-        .backdropEffect = rule.backdropEffect.value_or("") == kEffectOff ? "" : rule.backdropEffect.value_or(""),
+        .backdropEffect = backdrop,
     };
     m_popupBlurOptions = SurfaceBlurOptions{
         .ignoreAlpha = static_cast<float>(rule.blurIgnoreAlpha.value_or(0.4)),
@@ -114,7 +113,6 @@ namespace umbriel {
         // A popup covers its own window, which the cached wallpaper blur never contains.
         .optimized = false,
         .clientRequests = rule.blurClientRequests,
-        .requestIgnoreAlpha = static_cast<float>(rule.blurIgnoreAlpha.value_or(0.0)),
         .backdropEffect = m_blurOptions.backdropEffect,
     };
     const auto& appearance = config().appearance;
