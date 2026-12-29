@@ -41,6 +41,19 @@ namespace umbriel {
     return mix(umbriel_sample_previous(uv), umbriel_sample(uv), umbriel_clamped_progress);
 })";
 
+    // Interpolate the window's two end spans with a flat tangent at each end. Inverse mapping keeps the
+    // window and its decoration on the same curve. Horizontal motion uses transposed coordinates.
+    constexpr const char* kMinimizeTaper = R"(uniform vec4 umbriel_minimize_edges;
+vec4 animation(vec2 uv) {
+  bool side = umbriel_direction < 0.0;
+  vec2 p = side ? uv.yx : uv;
+  vec2 span = mix(umbriel_minimize_edges.xy, umbriel_minimize_edges.zw, smoothstep(0.0, 1.0, p.y));
+  float across = (p.x - span.x) / max(span.y - span.x, 0.00001);
+  float distanceToEdge = min(p.x - span.x, span.y - p.x) * (side ? umbriel_size.y : umbriel_size.x);
+  vec2 source = vec2(clamp(across, 0.0, 1.0), p.y);
+  return umbriel_sample(side ? source.yx : source) * clamp(distanceToEdge + 0.5, 0.0, 1.0);
+})";
+
     // The drag slot's built-in program. uv spans the drawn rectangle (node plus
     // expand); the inverse lookup contracts by DragPhysics::kContraction per step,
     // so 22 steps reach 0.1 px on a 200 px displacement and most fragments stop
@@ -139,6 +152,7 @@ vec4 animation(vec2 uv) {
     m_programs.clear();
     m_builtinFade.reset();
     m_resizeCrossfade.reset();
+    m_minimizeTaper.reset();
     dropDeformation();
     m_persistentReferenced = false;
     m_inPlaceReferenced = false;
@@ -301,6 +315,7 @@ vec4 animation(vec2 uv) {
       m_programs.clear();
       m_builtinFade.reset();
       m_resizeCrossfade.reset();
+      m_minimizeTaper.reset();
       dropDeformation();
       m_renderer = renderer;
     }
@@ -347,6 +362,19 @@ vec4 animation(vec2 uv) {
       }
     } else if (!resizeNeeded) {
       m_resizeCrossfade.reset();
+    }
+    const auto& minimize = settings.animation.windowsMinimize;
+    const bool taperNeeded = settings.animation.enabled && minimize.enabled && minimize.scale < 1.0;
+    if (taperNeeded && m_minimizeTaper == nullptr) {
+      m_minimizeTaper = {
+          fx_effect_shader_create(m_renderer, FX_EFFECT_ANIMATION, kMinimizeTaper, "animation.windows_minimize"),
+          fx_effect_shader_unref
+      };
+      if (m_minimizeTaper != nullptr) {
+        fx_effect_shader_set_bounded(m_minimizeTaper.get(), true);
+      }
+    } else if (!taperNeeded) {
+      m_minimizeTaper.reset();
     }
     if (!settings.animation.enabled || !settings.animation.windowsDrag.physics) {
       dropDeformation();

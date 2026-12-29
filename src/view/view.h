@@ -862,8 +862,11 @@ namespace umbriel {
     // A minimize or restore fade also insets a floating window: its presented box collapses into the rectangle a shell
     // set for it, else toward the bottom center of its usable area, while its layout position stays where it rests.
     bool minimizeInsetActive() const { return m_minimizeFade && !m_tiled && !layoutFullscreen(); }
+    bool usesMinimizeTarget() const;
+    float minimizeAlpha(float progress) const;
+    wlr_fbox minimizeTargetBox(wlr_fbox box, double progress);
     // `box` with that inset applied, else `box` itself. Both extents are at least 1.
-    wlr_fbox openingInsetBox(const wlr_fbox& box) const;
+    wlr_fbox openingInsetBox(const wlr_fbox& box);
     // The output box a fullscreen view rests in, carrying the scrolling column offset its workspace applies.
     wlr_box fullscreenLayoutBox() const;
     // Position the node at `box` with any opening inset applied and adopt that presented size, without refreshing the
@@ -1335,6 +1338,9 @@ namespace umbriel {
     bool m_minimizeFade = false;
     // Where that fade collapses to; resolved once when it starts, so a panel moving meanwhile cannot make it jump.
     std::optional<wlr_box> m_minimizeTarget;
+    bool m_minimizeHorizontally = false;
+    // The two end spans in the current presentation box, transposed for horizontal motion.
+    std::array<float, 4> m_minimizeEdges{};
     // The foreign-toplevel set_rectangle hint, relative to its surface. Null without one.
     wlr_surface* m_minimizeSurface = nullptr;
     wlr_box m_minimizeSurfaceBox{};

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# A minimizing window shrinks into the rectangle a dock set for it (foreign-toplevel set_rectangle) and a restore grows
-# back out of it. Without a rectangle, or once the dock is gone, it goes to the bottom center of the output.
+# A floating window tapers into the rectangle supplied by the shell (foreign-toplevel set_rectangle).
+# Without a rectangle, or once the panel is gone, it shrinks toward the bottom center of the usable area.
 set -euo pipefail
 source "$UMBRIEL_HARNESS_LIB"
 
@@ -61,32 +61,63 @@ expect_drawn() {
     exit 1
   fi
 }
+# At halfway the upper edge still spans much of the original window. The lower edge should already be
+# narrower and closer to the target at (130, 680). A rigid rectangle cannot satisfy both cross sections.
+expect_taper() {
+  local top width bottom neck
+  grim "$SHOT"
+  read -r top _ width _ <<< "$("$UMBRIEL_PIXEL_PROBE" "$SHOT" bbox 'r>0.1&&g<0.08&&b<0.08' 1280x1+0+350)"
+  read -r bottom _ neck _ <<< "$("$UMBRIEL_PIXEL_PROBE" "$SHOT" bbox 'r>0.1&&g<0.08&&b<0.08' 1280x1+0+610)"
+  if (( width < 360 || neck < 60 || neck >= width * 2 / 3 || bottom >= top || bottom + neck / 2 > 300 )); then
+    echo "$1: expected taper toward bottom target, got upper [$top $width], lower [$bottom $neck]"
+    exit 1
+  fi
+}
+expect_side_taper() {
+  local near neck far height
+  grim "$SHOT"
+  read -r _ near _ neck <<< "$("$UMBRIEL_PIXEL_PROBE" "$SHOT" bbox 'r>0.1&&g<0.08&&b<0.08' 1x720+120+0)"
+  read -r _ far _ height <<< "$("$UMBRIEL_PIXEL_PROBE" "$SHOT" bbox 'r>0.1&&g<0.08&&b<0.08' 1x720+640+0)"
+  if (( height < 240 || neck < 40 || neck >= height * 2 / 3 || near >= far || near + neck / 2 > 215 )); then
+    echo "$1: expected taper toward left target, got left [$near $neck], right [$far $height]"
+    exit 1
+  fi
+}
 rectangle() {
   echo "rectangle $1 minimize $2" >&"$layer_fd"
   await_lines "$LAYER_LOG" "done $1" 1
 }
 minimize_and_restore() {
+  local description=$1
+  shift
   "$UMBRIEL" msg window-minimize > /dev/null
   "$UMBRIEL" clock-advance 1000
-  expect_drawn "$1" "$2" "$3" "$4" "$5: minimizing"
+  "$@" "$description: minimizing"
   "$UMBRIEL" clock-advance 2000
   "$UMBRIEL" msg window-restore-minimized > /dev/null
   "$UMBRIEL" clock-advance 1000
-  expect_drawn "$1" "$2" "$3" "$4" "$5: restoring"
+  "$@" "$description: restoring"
   "$UMBRIEL" clock-advance 2000
-  expect_drawn 340 160 600 400 "$5: restored"
+  expect_drawn 340 160 600 400 "$description: restored"
 }
 
 expect_drawn 340 160 600 400 "at rest"
 
-# The icon [100 10 60 60] is [100 650 60 60] on the output. The window fits it at a tenth of its size, centered on
-# (130, 680); halfway from (640, 360) that is 0.55 of its size centered on (385, 520).
+# The target [100 10 60 60] is [100 650 60 60] on the output.
 rectangle set "100 10 60 60"
-minimize_and_restore 220 410 330 220 "rectangle"
+minimize_and_restore "rectangle" expect_taper
+
+# Reversing in flight must preserve the current shape until the clock advances again.
+"$UMBRIEL" msg window-minimize > /dev/null
+"$UMBRIEL" clock-advance 1000
+"$UMBRIEL" msg window-restore-minimized > /dev/null
+expect_taper "reversing"
+"$UMBRIEL" clock-advance 2000
+expect_drawn 340 160 600 400 "reversed"
 
 # An empty rectangle withdraws the hint: halfway to scale 0.5 about the usable area's bottom center (640, 640).
 rectangle unset "0 0 0 0"
-minimize_and_restore 415 280 450 300 "withdrawn"
+minimize_and_restore "withdrawn" expect_drawn 415 280 450 300
 
 # The panel goes mid-fade: this fade keeps its target, the restore has none to use.
 rectangle again "100 10 60 60"
@@ -95,7 +126,7 @@ rectangle again "100 10 60 60"
 kill "$LAYER_PID"
 wait "$LAYER_PID" 2> /dev/null || true
 "$UMBRIEL" clock-advance 500
-expect_drawn 220 410 330 220 "panel gone: minimizing"
+expect_taper "panel gone: minimizing"
 "$UMBRIEL" clock-advance 2000
 "$UMBRIEL" msg window-restore-minimized > /dev/null
 "$UMBRIEL" clock-advance 1000
@@ -103,11 +134,13 @@ expect_drawn 415 300 450 300 "panel gone: restoring"
 "$UMBRIEL" clock-advance 2000
 expect_drawn 340 160 600 400 "panel gone: restored"
 
-# Quit while a panel still holds a rectangle for the window: the window goes first and must leave nothing on the panel's
-# surface. The harness asserts that the compositor exits cleanly.
-LAYER_CONTROL=1 "$LAYER" HEADLESS-1 80 exclusive-edge=bottom < "$UMBRIEL_RUNTIME_DIR/layer.fifo" >> "$LAYER_LOG" 2>&1 &
+# A panel on the left pulls the left edge in first, toward the target at (40, 130).
+LAYER_CONTROL=1 "$LAYER" HEADLESS-1 80 exclusive-edge=left < "$UMBRIEL_RUNTIME_DIR/layer.fifo" >> "$LAYER_LOG" 2>&1 &
 await_lines "$LAYER_LOG" ready 2
-rectangle quit "100 10 60 60"
+rectangle side "10 100 60 60"
+minimize_and_restore "side" expect_side_taper
+
+# Quit while a panel still holds a rectangle for the window. The harness asserts that the compositor exits cleanly.
 # IPC stops before the process exits, so wait for the process: the harness treats one still alive as running.
 compositor_pid=$(< "$UMBRIEL_RUNTIME_DIR/instance.pgid")
 "$UMBRIEL" msg session-quit skip-confirmation > /dev/null 2>&1 || true
