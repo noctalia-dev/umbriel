@@ -13,7 +13,6 @@
 #include "scene/effect_registry.h"
 #include "scene/ssd_frame.h"
 #include "scene/surface_blur.h"
-#include "server/color_manager.h"
 #include "server/keyboards.h"
 #include "server/server.h"
 #include "server/toplevel_icon_protocol.h"
@@ -251,7 +250,7 @@ namespace umbriel {
     m_presentation.createBackdrop(m_contentTree);
     m_attachmentTree = wlr_scene_tree_create(m_sceneTree);
 
-    m_capture = std::make_unique<ViewCapture>(*this, m_server->colorManager());
+    m_capture = std::make_unique<ViewCapture>(*this, m_server->surfaceColors());
     if (m_xsurface != nullptr) {
       // Until the first configure places it, the window is drawn at the scale of the output its X position is on.
       applyXwaylandScale(m_server->xwayland()->outputs().regionAtX(m_xsurface->x, m_xsurface->y).scale);

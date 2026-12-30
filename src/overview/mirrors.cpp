@@ -3,7 +3,7 @@
 #include "overview/overview.h"
 #include "overview/window_mirror.h"
 #include "scene/desktop_output.h"
-#include "server/color_manager.h"
+#include "scene/surface_colors.h"
 #include "server/server.h"
 #include "view/view.h"
 #include "workspace/workspace.h"
@@ -109,7 +109,7 @@ namespace umbriel {
   void Overview::syncDesktopMirrors(const OutputState& state) const {
     // layoutOutput owns the destination geometry; only the color description follows the live node.
     for (const auto& source : state.desktop) {
-      source->mirror->sync(desktopSourceBuffer(*source), m_server->colorManager());
+      source->mirror->sync(desktopSourceBuffer(*source), m_server->surfaceColors());
     }
   }
 
@@ -130,7 +130,7 @@ namespace umbriel {
 
   void Overview::onDesktopSurfaceCommit(void* data) {
     auto* source = static_cast<DesktopSurface*>(data);
-    source->mirror->sync(desktopSourceBuffer(*source), source->overview->m_server->colorManager());
+    source->mirror->sync(desktopSourceBuffer(*source), source->overview->m_server->surfaceColors());
     source->overview->layoutOutput(*source->state);
     wlr_output_schedule_frame(source->state->output->wlr());
   }

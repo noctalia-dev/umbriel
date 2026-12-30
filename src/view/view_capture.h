@@ -13,14 +13,14 @@ struct wlr_scene_tree;
 
 namespace umbriel {
 
-  class ColorManager;
+  class SurfaceColors;
   class View;
 
   // What window capture reads: a scene holding only the client's surfaces, so transparency never reveals the wallpaper,
   // another window, or compositor effects, and the sources clients capture it through.
   class ViewCapture {
   public:
-    ViewCapture(View& view, ColorManager* colors);
+    ViewCapture(View& view, SurfaceColors& colors);
     ~ViewCapture();
 
     ViewCapture(const ViewCapture&) = delete;

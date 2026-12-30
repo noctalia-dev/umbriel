@@ -3,8 +3,8 @@
 #include "check.h"
 #include "cli/ipc_print.h"
 #include "config/action_parse.h"
+#include "scene/color_description.h"
 #include "server/action_request.h"
-#include "server/color_description.h"
 
 #include <algorithm>
 #include <cstdio>

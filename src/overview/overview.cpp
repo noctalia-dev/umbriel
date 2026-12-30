@@ -29,11 +29,11 @@ extern "C" {
 #include "scene/effect_registry.h"
 #include "scene/hint_rect.h"
 #include "scene/ssd_frame.h"
+#include "scene/surface_colors.h"
 #include "scene/surface_shape.h"
 #include "scene/text_buffer.h"
 #include "scene/title_bar_icon.h"
 #include "scene/update_batch.h"
-#include "server/color_manager.h"
 #include "server/server.h"
 #include "view/view.h"
 #include "workspace/drop_target.h"
@@ -1559,7 +1559,7 @@ namespace umbriel {
     m_spreadLayoutDirty = true;
 
     raw->mirror = std::make_unique<WindowMirror>(
-        m_server->colorManager(), *view, raw->surfaceTree, raw->miniContent, [this, raw] { onCardCommit(*raw); }
+        m_server->surfaceColors(), *view, raw->surfaceTree, raw->miniContent, [this, raw] { onCardCommit(*raw); }
     );
 
     // Animation schedules the first output frame. The passive card buffers then
@@ -1700,9 +1700,7 @@ namespace umbriel {
       wlr_scene_buffer_set_opacity(copy, source->opacity);
       wlr_scene_node_set_clip_region(&copy->node, wlr_scene_node_get_clip_region(&source->node));
       wlr_scene_buffer_copy_color(copy, source);
-      if (ColorManager* colorManager = m_server->colorManager()) {
-        colorManager->applySurfaceDescriptionToBuffer(entry->surface, copy);
-      }
+      m_server->surfaceColors().apply(entry->surface, copy);
       wlr_scene_buffer_set_filter_mode(copy, WLR_SCALE_FILTER_BILINEAR);
       wlr_scene_buffer_set_continuous_sampling(copy, true);
       wlr_scene_buffer_set_sampling_reference_size(

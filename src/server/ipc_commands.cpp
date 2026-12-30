@@ -12,12 +12,16 @@
 #include "input/global_shortcuts_controller.h"
 #include "input/input_capture.h"
 #include "layer/layer_surface.h"
+#include "output/color_manager.h"
+#include "output/colorimetry.h"
 #include "output/output.h"
+#include "scene/cheatsheet_rows.h"
+#include "scene/color_description.h"
 #include "scene/effect_registry.h"
 #include "scene/effect_selection.h"
+#include "scene/surface_colors.h"
 #include "server/action_request.h"
 #include "server/actions.h"
-#include "server/color_description.h"
 #include "server/ipc.h"
 #include "server/keyboards.h"
 #include "server/permissions.h"
@@ -1077,9 +1081,9 @@ namespace umbriel {
         continue;
       }
       wlr_surface* surface = view->rootSurface();
-      const ColorDescription* description = server.surfaceTreeHdrDescription(surface);
+      const ColorDescription* description = server.surfaceColors().hdrDescription(surface);
       if (description == nullptr) {
-        description = server.surfaceImageDescription(surface);
+        description = server.surfaceColors().description(surface);
       }
       const wlr_image_description_v1_data* data = description != nullptr ? &description->data : nullptr;
       nlohmann::json entry = {
@@ -1117,7 +1121,7 @@ namespace umbriel {
     return nlohmann::json{
         {"ok",
          {
-             {"color_manager", server.colorManager() != nullptr},
+             {"color_manager", server.colorManager().advertised()},
              {"renderer",
               {
                   {"input_color_transform", server.renderer()->features.input_color_transform},

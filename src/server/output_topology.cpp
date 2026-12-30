@@ -11,6 +11,7 @@
 #include "input/seat.h"
 #include "layer/layer_surface.h"
 #include "lock/session_lock.h"
+#include "output/color_manager.h"
 #include "output/output.h"
 #include "overview/overview.h"
 #include "scene/hint_rect.h"
@@ -482,7 +483,7 @@ namespace umbriel {
         m_server.lock().updateBlank();
       }
       m_server.updateIdleInhibit();
-      m_server.updateColorPreferences();
+      m_server.colorManager().updatePreferredDescriptions();
       m_server.focus().refocus();
       refreshSurfaceScales();
     }

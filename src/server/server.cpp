@@ -24,6 +24,7 @@
 #include "layer/material/shell_material.h"
 #include "lock/locked_hint.h"
 #include "lock/session_lock.h"
+#include "output/color_manager.h"
 #include "output/frame_schedule.h"
 #include "output/output.h"
 #include "overview/overview.h"
@@ -37,7 +38,6 @@
 #include "server/backend_manager.h"
 #include "server/capture_scale_protocol.h"
 #include "server/clipboard_image.h"
-#include "server/color_manager.h"
 #include "server/dmabuf_implicit_barrier.h"
 #include "server/drm_lease.h"
 #include "server/ipc.h"
@@ -339,7 +339,19 @@ namespace umbriel {
   }
 
   Server::Server()
-      : m_effects(*this), m_animations({
+      : m_surfaceColors([this](wlr_surface* surface) {
+          if (m_sessionState.stopping()) {
+            return;
+          }
+          const View* view = View::fromSurface(wlr_surface_get_root_surface(surface));
+          if (view == nullptr || !view->mapped()) {
+            return;
+          }
+          if (DesktopOutput* output = view->currentOutput()) {
+            output->colorChanged();
+          }
+        }),
+        m_effects(*this), m_animations({
                               .ticked = [this] { m_closeSnapshots.reap(); },
                               .requestFrames =
                                   [this] {
@@ -491,11 +503,12 @@ namespace umbriel {
     if (linuxDmabuf != nullptr) {
       wlr_scene_set_linux_dmabuf_v1(m_scene, linuxDmabuf);
     }
-    if (m_renderer->features.input_color_transform) {
-      m_colorManager = std::make_unique<ColorManager>(*this);
-      if (!m_colorManager->valid()) {
-        throw std::runtime_error("failed to create color-management manager");
-      }
+    if (!m_surfaceColors.registerScene(m_scene)) {
+      throw std::runtime_error("failed to register the scene's surface color resolver");
+    }
+    m_colorManager = std::make_unique<ColorManager>(m_display, m_renderer, m_surfaceColors, m_desktopOutputs);
+    if (m_renderer->features.input_color_transform && !m_colorManager->advertised()) {
+      throw std::runtime_error("failed to create color-management manager");
     }
     // Client-requested backdrop blur (ext_background_effect_v1). Created after
     // the compositor so ext-background-effect's surfaces can be looked up, and
@@ -858,15 +871,6 @@ namespace umbriel {
     wl_display_destroy(m_display);
   }
 
-  const ColorDescription* Server::surfaceImageDescription(wlr_surface* surface) const {
-    if (m_colorManager != nullptr) {
-      if (const ColorDescription* description = m_colorManager->surfaceDescription(surface)) {
-        return description;
-      }
-    }
-    return nullptr;
-  }
-
   bool Server::surfaceTreeTearingAsync(wlr_surface* surface) const {
     if (surface == nullptr || m_tearingControlManager == nullptr) {
       return false;
@@ -887,39 +891,6 @@ namespace umbriel {
         &context
     );
     return context.async;
-  }
-
-  const ColorDescription* Server::surfaceTreeHdrDescription(wlr_surface* surface) const {
-    struct Context {
-      const Server* server;
-      const ColorDescription* description = nullptr;
-    } context{.server = this};
-
-    wlr_surface_for_each_surface(
-        surface,
-        [](wlr_surface* candidate, int, int, void* data) {
-          auto* context = static_cast<Context*>(data);
-          if (context->description != nullptr) {
-            return;
-          }
-          const ColorDescription* description = context->server->surfaceImageDescription(candidate);
-          if (description == nullptr) {
-            return;
-          }
-          const ColorManager* colorManager = context->server->colorManager();
-          if (colorManager != nullptr && colorManager->surfaceRequiresHdrOutput(candidate)) {
-            context->description = description;
-          }
-        },
-        &context
-    );
-    return context.description;
-  }
-
-  void Server::updateColorPreferences() {
-    if (m_colorManager != nullptr) {
-      m_colorManager->updatePreferredDescriptions();
-    }
   }
 
   bool Server::startGreeter(const char* executable) {

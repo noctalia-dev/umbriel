@@ -6,7 +6,7 @@
 #include "check.h"
 #include "output/colorimetry_internal.h"
 #include "output/hdr_metadata.h"
-#include "server/color_description.h"
+#include "output/protocol_color_description.h"
 
 #include <algorithm>
 #include <array>

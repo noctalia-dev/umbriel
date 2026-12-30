@@ -1,6 +1,6 @@
 #include "overview/surface_mirror.h"
 
-#include "server/color_manager.h"
+#include "scene/surface_colors.h"
 #include "wlr.h"
 
 namespace umbriel {
@@ -50,7 +50,7 @@ namespace umbriel {
     return buffer;
   }
 
-  void SurfaceMirror::sync(wlr_scene_buffer* live, ColorManager* colorManager) const {
+  void SurfaceMirror::sync(wlr_scene_buffer* live, const SurfaceColors& colors) const {
     wlr_surface* surface = m_surface;
     // A scene buffer may clear its `buffer` pointer after importing a texture and releasing the client buffer. The
     // surface retains the authoritative committed buffer, including for hidden workspaces.
@@ -84,9 +84,7 @@ namespace umbriel {
       }
       // Scene surfaces reset their color state on every commit. This passive copy may take that state before the
       // render boundary repairs it, so apply the authoritative committed description directly.
-      if (colorManager != nullptr) {
-        colorManager->applySurfaceDescriptionToBuffer(surface, copy->buffer);
-      }
+      colors.apply(surface, copy->buffer);
     }
   }
 

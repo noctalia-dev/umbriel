@@ -18,7 +18,7 @@ struct wlr_surface;
 
 namespace umbriel {
 
-  class ColorManager;
+  class SurfaceColors;
   class View;
   struct PreviewProjection;
 
@@ -54,7 +54,7 @@ namespace umbriel {
     // `committed` runs on every surface commit, before any copy changed: call sync() and lay out again.
     // Both trees outlive the mirror; `miniTree` may be null.
     WindowMirror(
-        ColorManager* colors, View& view, wlr_scene_tree* tree, wlr_scene_tree* miniTree,
+        const SurfaceColors& colors, View& view, wlr_scene_tree* tree, wlr_scene_tree* miniTree,
         std::function<void()> committed
     );
     WindowMirror(const WindowMirror&) = delete;
@@ -93,7 +93,7 @@ namespace umbriel {
     void add(wlr_surface* surface, int sx, int sy, View& view);
     void syncBuffer(const Surface& entry) const;
 
-    ColorManager* m_colors = nullptr;
+    const SurfaceColors& m_colors;
     View& m_view;
     wlr_scene_tree* m_tree = nullptr;
     wlr_scene_tree* m_miniTree = nullptr;

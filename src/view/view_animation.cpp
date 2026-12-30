@@ -12,8 +12,8 @@
 #include "scene/presentation_coords.h"
 #include "scene/ssd_frame.h"
 #include "scene/surface_blur.h"
+#include "scene/surface_colors.h"
 #include "scene/update_batch.h"
-#include "server/color_manager.h"
 #include "server/server.h"
 #include "view/foreign_toplevel.h"
 #include "view/popup.h"
@@ -1873,12 +1873,12 @@ namespace umbriel {
     // Copy client surfaces. Chrome snapshots already own their label buffers.
     struct CopyCtx {
       wlr_scene_tree* snap;
-      ColorManager* colorManager;
+      const SurfaceColors& colors;
       int rootX;
       int rootY;
       int buffersCopied;
     };
-    CopyCtx ctx{content, m_server->colorManager(), m_contentTree->node.x, m_contentTree->node.y, 0};
+    CopyCtx ctx{content, m_server->surfaceColors(), m_contentTree->node.x, m_contentTree->node.y, 0};
     wlr_scene_node_for_each_buffer(
         &m_contentTree->node,
         [](wlr_scene_buffer* src, int sx, int sy, void* data) {
@@ -1907,9 +1907,7 @@ namespace umbriel {
           wlr_scene_buffer_set_opacity(copy, src->opacity);
           wlr_scene_node_set_clip_region(&copy->node, wlr_scene_node_get_clip_region(&src->node));
           wlr_scene_buffer_copy_color(copy, src);
-          if (c->colorManager != nullptr) {
-            c->colorManager->applySurfaceDescriptionToBuffer(sceneSurface->surface, copy);
-          }
+          c->colors.apply(sceneSurface->surface, copy);
           ++c->buffersCopied;
         },
         &ctx

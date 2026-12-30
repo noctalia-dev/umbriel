@@ -1,6 +1,6 @@
 #include "layout/scrolling_resize.h"
 
-#include "config/config.h"
+#include "config/layout.h"
 #include "layout/column_stack.h"
 #include "layout/scrolling.h"
 #include "layout/strip_geometry.h"

@@ -1,6 +1,6 @@
 #include "layout/column_stack.h"
 
-#include "config/config.h"
+#include "config/layout.h"
 
 #include <algorithm>
 #include <array>

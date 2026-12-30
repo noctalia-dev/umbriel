@@ -1,24 +1,16 @@
-#include "server/color_description.h"
+#include "output/protocol_color_description.h"
 
-#include "output/colorimetry.h"
-
+#include <array>
 #include <cmath>
 #include <utility>
+
+extern "C" {
+#include <wlr/types/wlr_output.h>
+}
 
 namespace umbriel {
 
   namespace {
-
-    bool primariesEqual(const wlr_color_primaries& left, const wlr_color_primaries& right) {
-      return left.red.x == right.red.x
-          && left.red.y == right.red.y
-          && left.green.x == right.green.x
-          && left.green.y == right.green.y
-          && left.blue.x == right.blue.x
-          && left.blue.y == right.blue.y
-          && left.white.x == right.white.x
-          && left.white.y == right.white.y;
-    }
 
     bool primariesSet(const wlr_color_primaries& primaries) {
       return primaries.red.x != 0.0F
@@ -29,12 +21,6 @@ namespace umbriel {
           || primaries.blue.y != 0.0F
           || primaries.white.x != 0.0F
           || primaries.white.y != 0.0F;
-    }
-
-    // A profile swap with identical colorimetry is still a description change
-    // for the clients reading it through icc_file.
-    bool iccProfilesEqual(const IccProfileStore& left, const IccProfileStore& right) {
-      return left == right || (left != nullptr && right != nullptr && *left == *right);
     }
 
   } // namespace
@@ -59,56 +45,6 @@ namespace umbriel {
       return WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_COMPOUND_POWER_2_4;
     }
     return transferFunction;
-  }
-
-  ColorLuminances defaultColorLuminances(uint32_t transferFunction) {
-    switch (transferFunction) {
-    case WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_ST2084_PQ:
-      return {.min = 0.005F, .max = 10000.0F, .reference = 203.0F};
-    case WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_BT1886:
-      return {.min = 0.01F, .max = 100.0F, .reference = 100.0F};
-    default:
-      return {};
-    }
-  }
-
-  bool colorDescriptionsEqual(const ColorDescription& left, const ColorDescription& right) {
-    const auto& a = left.data;
-    const auto& b = right.data;
-    return a.tf_named == b.tf_named
-        && left.tfPower == right.tfPower
-        && a.primaries_named == b.primaries_named
-        && (a.primaries_named != 0 || primariesEqual(left.customPrimaries, right.customPrimaries))
-        && a.has_mastering_display_primaries == b.has_mastering_display_primaries
-        && (!a.has_mastering_display_primaries
-            || primariesEqual(a.mastering_display_primaries, b.mastering_display_primaries))
-        && a.has_mastering_luminance == b.has_mastering_luminance
-        && (!a.has_mastering_luminance
-            || (a.mastering_luminance.min == b.mastering_luminance.min
-                && a.mastering_luminance.max == b.mastering_luminance.max))
-        && a.max_cll == b.max_cll
-        && a.max_fall == b.max_fall
-        && left.luminances.min == right.luminances.min
-        && left.luminances.max == right.luminances.max
-        && left.luminances.reference == right.luminances.reference
-        && iccProfilesEqual(left.iccProfile, right.iccProfile)
-        && left.decodeTransform == right.decodeTransform
-        && left.iccOnly == right.iccOnly
-        && left.luminanceMultiplier == right.luminanceMultiplier
-        && left.customLuminances == right.customLuminances
-        && left.absoluteLuminance == right.absoluteLuminance
-        && left.requiresHdrOutput == right.requiresHdrOutput;
-  }
-
-  bool colorDescriptionRequestsHdrOutput(const ColorDescription& description) {
-    // Clients can compose SDR into PQ using the advertised preferred encoding.
-    // A declared SDR content peak must not trigger HDR just because of that
-    // encoding. Keep HDR mastering metadata and unknown peaks eligible.
-    return description.requiresHdrOutput
-        && (description.data.max_cll == 0
-            || static_cast<float>(description.data.max_cll) > description.luminances.reference
-            || (description.data.has_mastering_luminance
-                && description.data.mastering_luminance.max > description.luminances.reference));
   }
 
   ColorDescription outputColorDescription(
@@ -277,32 +213,40 @@ namespace umbriel {
     return description.data.tf_named != 0 || description.tfPower > 0.0F;
   }
 
-  wlr_color_transfer_function bufferTransferFunction(const ColorDescription& description) {
-    // Deliberately not wlr_color_manager_v1_transfer_function_to_wlr: that
-    // converter aborts on named values wlroots does not map (including the
-    // deprecated-but-live WP_..._SRGB, which only maps through
-    // compound_power_2_4) and untrusted client descriptions must never reach
-    // an assert.
-    switch (description.data.tf_named) {
-    case WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_BT1886:
-      return WLR_COLOR_TRANSFER_FUNCTION_BT1886;
-    case WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_GAMMA22:
-      return WLR_COLOR_TRANSFER_FUNCTION_GAMMA22;
-    case WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_EXT_LINEAR:
-      return WLR_COLOR_TRANSFER_FUNCTION_EXT_LINEAR;
-    case WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_ST2084_PQ:
-      return WLR_COLOR_TRANSFER_FUNCTION_ST2084_PQ;
-    case WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_SRGB:
-    case WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_COMPOUND_POWER_2_4:
-      // The IEC 61966-2-1 curve under either protocol name.
-      return WLR_COLOR_TRANSFER_FUNCTION_SRGB;
-    default:
-      break;
+  bool renderablePrimaries(const wlr_color_primaries& primaries) {
+    const auto& white = primaries.white;
+    if (white.x <= 0.0F || white.y <= 0.0F || white.x + white.y >= 1.0F) {
+      return false;
     }
-    // An exponent or a sampled table decodes exactly through the scene's power
-    // and LUT stages, which the caller sets alongside this value; a named
-    // curve the setter cannot express stays unspecified (0).
-    return static_cast<wlr_color_transfer_function>(0);
+    std::array<std::array<float, 3>, 3> xyz{};
+    const std::array points{primaries.red, primaries.green, primaries.blue};
+    for (size_t i = 0; i < points.size(); ++i) {
+      if (points[i].y == 0.0F) {
+        return false;
+      }
+      xyz[i] = {points[i].x / points[i].y, 1.0F, (1.0F - points[i].x - points[i].y) / points[i].y};
+    }
+    // Validate the same float XYZ basis the renderer inverts. Reject poorly
+    // conditioned bases before an untrusted description can reach its assert.
+    const auto& r = xyz[0];
+    const auto& g = xyz[1];
+    const auto& b = xyz[2];
+    const std::array terms{r[0] * g[1] * b[2], g[0] * b[1] * r[2], b[0] * r[1] * g[2],
+                           b[0] * g[1] * r[2], g[0] * r[1] * b[2], r[0] * b[1] * g[2]};
+    const float determinant = terms[0] + terms[1] + terms[2] - terms[3] - terms[4] - terms[5];
+    float magnitude = 0.0F;
+    for (const float term : terms) {
+      magnitude += std::abs(term);
+    }
+    if (!std::isfinite(determinant) || std::abs(determinant) <= 0.000001F * magnitude) {
+      return false;
+    }
+    const float x = white.x / white.y;
+    const float z = (1.0F - white.x - white.y) / white.y;
+    // Bradford adaptation divides by these source cone responses.
+    return 0.8951F * x + 0.2664F - 0.1614F * z > 0.000001F
+        && -0.7502F * x + 1.7135F + 0.0367F * z > 0.000001F
+        && 0.0389F * x - 0.0685F + 1.0296F * z > 0.000001F;
   }
 
 } // namespace umbriel

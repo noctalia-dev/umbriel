@@ -10,6 +10,7 @@
 #include "layer/layer_surface.h"
 #include "layer/material/shell_material.h"
 #include "lock/session_lock.h"
+#include "output/color_manager.h"
 #include "output/colorimetry.h"
 #include "output/cursor_plane_pace.h"
 #include "output/format_sequence.h"
@@ -24,7 +25,7 @@
 #include "output/sdr_format.h"
 #include "overview/overview.h"
 #include "scene/node.h"
-#include "server/color_manager.h"
+#include "scene/surface_colors.h"
 #include "server/ipc.h"
 #include "server/overlays.h"
 #include "server/server.h"
@@ -642,7 +643,7 @@ namespace umbriel {
     kLog.info("output '{}': live SDR white {} cd/m2", wlr()->name, nits);
     updateSceneSdrWhite();
     markBlurBackgroundDirty();
-    m_server->updateColorPreferences();
+    m_server->colorManager().updatePreferredDescriptions();
     wlr_output_schedule_frame(wlr());
   }
 
@@ -827,7 +828,7 @@ namespace umbriel {
     // profile's mtime and the EDID fingerprint, so only real changes may
     // re-read and rebuild. Force stays reserved for the mode-change path.
     if (m_panelProfile.update(wlr(), rule, *m_server->renderer(), false)) {
-      m_server->updateColorPreferences();
+      m_server->colorManager().updatePreferredDescriptions();
     }
     const auto sdrTransfer = configuredSdrTransfer() == SdrTransfer::Srgb ? WLR_COLOR_TRANSFER_FUNCTION_SRGB
                                                                           : WLR_COLOR_TRANSFER_FUNCTION_GAMMA22;
@@ -1083,7 +1084,7 @@ namespace umbriel {
       m_pageFlipRetry.defer(stageGeometry);
       updateSceneSdrWhite();
       markBlurBackgroundDirty();
-      m_server->updateColorPreferences();
+      m_server->colorManager().updatePreferredDescriptions();
       kLog.info("output '{}': page flip pending, deferring configured state to the next frame", wlr()->name);
       scheduleFullFrame();
       return true;
@@ -1103,7 +1104,7 @@ namespace umbriel {
       // transfer function. Keep the renderer aligned with the live output.
       updateSceneSdrWhite();
       markBlurBackgroundDirty();
-      m_server->updateColorPreferences();
+      m_server->colorManager().updatePreferredDescriptions();
       kLog.error("output '{}': failed to commit configured state", wlr()->name);
       return false;
     }
@@ -1168,7 +1169,7 @@ namespace umbriel {
     if (vrrRequested && !tryVrrOn) {
       updateVrr();
     }
-    m_server->updateColorPreferences();
+    m_server->colorManager().updatePreferredDescriptions();
     return true;
   }
 
@@ -1330,7 +1331,7 @@ namespace umbriel {
         || (!view->layoutFullscreen() && !view->currentFullscreen())) {
       return false;
     }
-    return m_server->surfaceTreeHdrDescription(view->rootSurface()) != nullptr;
+    return m_server->surfaceColors().hdrDescription(view->rootSurface()) != nullptr;
   }
 
   View* Output::findAutoHdrCandidate() const {
@@ -1357,7 +1358,7 @@ namespace umbriel {
     if (m_hdrTransition.pending(wlr()->enabled, hdrRequested())) {
       scheduleFullFrame();
     }
-    m_server->updateColorPreferences();
+    m_server->colorManager().updatePreferredDescriptions();
   }
 
   void Output::forgetHdrView(const View* view) {
@@ -1370,7 +1371,7 @@ namespace umbriel {
     if (m_hdrTransition.pending(wlr()->enabled, hdrRequested())) {
       scheduleFullFrame();
     }
-    m_server->updateColorPreferences();
+    m_server->colorManager().updatePreferredDescriptions();
   }
 
   void Output::updateVrr() {
@@ -1673,7 +1674,7 @@ namespace umbriel {
     // Mode changes can drop the DRM gamma LUT; re-apply on the next frame.
     m_gammaDirty = true;
     updateHdrAvailability();
-    m_server->updateColorPreferences();
+    m_server->colorManager().updatePreferredDescriptions();
     markDirty(Dirty::LayerArrange);
     wlr_output_schedule_frame(wlr());
   }
@@ -2038,7 +2039,7 @@ namespace umbriel {
       // scene transform is re-established from the current characterization.
       m_panelProfile.update(wlr(), outputRule(), *m_server->renderer(), true);
       updateHdrAvailability();
-      m_server->updateColorPreferences();
+      m_server->colorManager().updatePreferredDescriptions();
     }
     wlr_output_state_finish(&state);
     markDirty(Dirty::LayerArrange | Dirty::Banner | Dirty::Backdrop);
@@ -2267,9 +2268,7 @@ namespace umbriel {
     }
 
     // Keep preferred color descriptions current as output membership and policy change.
-    if (ColorManager* colorManager = m_server->colorManager()) {
-      colorManager->updatePreferredDescriptions();
-    }
+    m_server->colorManager().updatePreferredDescriptions();
 
     const int externalLocks = externalRenderLocks();
     View* tearingView = tearingCandidate();
@@ -2604,7 +2603,7 @@ namespace umbriel {
       m_gammaDirty = true;
       m_vrrTransition.reset();
       updateHdrAvailability();
-      m_server->updateColorPreferences();
+      m_server->colorManager().updatePreferredDescriptions();
       if (SessionLock* lock = m_server->lock().session()) {
         lock->handleOutputStateChanged(*this);
       }

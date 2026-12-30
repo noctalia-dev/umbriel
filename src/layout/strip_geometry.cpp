@@ -1,6 +1,6 @@
 #include "layout/strip_geometry.h"
 
-#include "config/config.h"
+#include "config/layout.h"
 #include "layout/column_stack.h"
 
 #include <algorithm>

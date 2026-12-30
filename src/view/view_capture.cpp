@@ -2,7 +2,7 @@
 
 #include "core/log.h"
 #include "scene/desktop_output.h"
-#include "server/color_manager.h"
+#include "scene/surface_colors.h"
 #include "view/view.h"
 #include "wlr.h"
 
@@ -15,8 +15,8 @@ namespace umbriel {
     constexpr Logger kLog("view");
   } // namespace
 
-  ViewCapture::ViewCapture(View& view, ColorManager* colors) : m_view(view), m_scene(wlr_scene_create()) {
-    if (m_scene != nullptr && colors != nullptr && !colors->registerScene(m_scene)) {
+  ViewCapture::ViewCapture(View& view, SurfaceColors& colors) : m_view(view), m_scene(wlr_scene_create()) {
+    if (m_scene != nullptr && !colors.registerScene(m_scene)) {
       kLog.error("failed to register window capture color resolver");
       wlr_scene_node_destroy(&m_scene->tree.node);
       m_scene = nullptr;

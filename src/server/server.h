@@ -16,6 +16,7 @@
 #include "scene/desktop_outputs.h"
 #include "scene/effect_registry.h"
 #include "scene/scene_roots.h"
+#include "scene/surface_colors.h"
 #include "scene/surface_shadow.h"
 #include "server/application_launcher.h"
 #include "server/bindings.h"
@@ -135,7 +136,6 @@ namespace umbriel {
   class InputMethodRelay;
   class Gestures;
   class ColorManager;
-  struct ColorDescription;
   class DmabufImplicitBarrier;
   class BackgroundEffectManager;
   class ShellMaterial;
@@ -219,12 +219,10 @@ namespace umbriel {
     wlr_tearing_control_manager_v1* tearingControlManager() const { return m_tearingControlManager; }
     // True when any surface in the tree, subsurfaces included, carries the async tearing-control hint.
     bool surfaceTreeTearingAsync(wlr_surface* surface) const;
-    ColorManager* colorManager() const { return m_colorManager.get(); }
+    ColorManager& colorManager() const { return *m_colorManager; }
+    SurfaceColors& surfaceColors() { return m_surfaceColors; }
     BackgroundEffectManager* backgroundEffect() const { return m_backgroundEffect.get(); }
     ShellMaterial& shellMaterial() const { return *m_shellMaterial; }
-    const ColorDescription* surfaceImageDescription(wlr_surface* surface) const;
-    const ColorDescription* surfaceTreeHdrDescription(wlr_surface* surface) const;
-    void updateColorPreferences();
     SceneRoots& sceneRoots() const { return *m_sceneRoots; }
     wlr_scene_rect* backdrop() const { return m_backdrop; }
     SessionHandoff& handoff() { return m_handoff; }
@@ -415,6 +413,7 @@ namespace umbriel {
     wlr_scene* m_scene = nullptr;
     wlr_content_type_manager_v1* m_contentTypeManager = nullptr;
     wlr_security_context_manager_v1* m_securityContextManager = nullptr;
+    SurfaceColors m_surfaceColors;
     std::unique_ptr<ColorManager> m_colorManager;
     std::unique_ptr<CaptureScaleProtocol> m_captureScaleProtocol;
     std::unique_ptr<OutputRegionCaptureProtocol> m_outputRegionCaptureProtocol;

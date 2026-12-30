@@ -419,7 +419,7 @@ namespace umbriel {
             continue;
           }
           tile->mirror = std::make_unique<WindowMirror>(
-              m_server->colorManager(), *view, tile->surfaceTree, nullptr, [this, raw = tile.get()] {
+              m_server->surfaceColors(), *view, tile->surfaceTree, nullptr, [this, raw = tile.get()] {
                 const SceneUpdateBatch batch(m_server->scene());
                 raw->mirror->sync();
                 layoutPreview(*raw);

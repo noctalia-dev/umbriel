@@ -3,8 +3,8 @@
 #include "core/log.h"
 #include "overview/preview_geometry.h"
 #include "scene/border_ring.h"
+#include "scene/surface_colors.h"
 #include "scene/surface_shape.h"
-#include "server/color_manager.h"
 #include "view/view.h"
 #include "wlr.h"
 
@@ -98,7 +98,8 @@ namespace umbriel {
   }
 
   WindowMirror::WindowMirror(
-      ColorManager* colors, View& view, wlr_scene_tree* tree, wlr_scene_tree* miniTree, std::function<void()> committed
+      const SurfaceColors& colors, View& view, wlr_scene_tree* tree, wlr_scene_tree* miniTree,
+      std::function<void()> committed
   )
       : m_colors(colors), m_view(view), m_tree(tree), m_miniTree(miniTree), m_committed(std::move(committed)) {
     sync();
