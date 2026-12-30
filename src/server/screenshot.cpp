@@ -68,8 +68,8 @@ namespace umbriel {
       }
       // A pending lock may still show the desktop. Wait for secure frames on every output
       // (protocol/session_lock_handoff).
-      const auto* lock = server.sessionLock();
-      return server.sessionLocked() ? lock != nullptr && lock->locked() : lock == nullptr;
+      const auto* lock = server.lock().session();
+      return server.lock().active() ? lock != nullptr && lock->locked() : lock == nullptr;
     }
 
     struct Frame {
@@ -883,7 +883,7 @@ namespace umbriel {
     const Mode mode = request ? request->mode : arg->pick ? Mode::PickOutput : Mode::Image;
     const bool region = bind.action == KeybindAction::ScreenshotRegion;
     const bool interactive = region || mode == Mode::PickOutput || mode == Mode::PickColor;
-    const bool locked = server.sessionLocked();
+    const bool locked = server.lock().active();
     if (locked
         && (interactive
             || (bind.action != KeybindAction::ScreenshotOutput && bind.action != KeybindAction::ScreenshotAll))) {
@@ -1085,7 +1085,7 @@ namespace umbriel {
       return;
     }
     const auto input = m_server->cursor()->selectionInput();
-    if (input == Cursor::SelectionInput::Blocked || !captureAvailable(*m_server) || m_server->sessionLocked()) {
+    if (input == Cursor::SelectionInput::Blocked || !captureAvailable(*m_server) || m_server->lock().active()) {
       cancelSelection();
     } else if (input == Cursor::SelectionInput::Ready) {
       m_waitingForRelease = false;
@@ -1116,8 +1116,8 @@ namespace umbriel {
     if (!m_selection || wlr_box_empty(&m_selection->selection.box)) {
       return;
     }
-    if (m_server->sessionLock()
-        || m_server->sessionLocked()
+    if (m_server->lock().session()
+        || m_server->lock().active()
         || !outputFrameAllowed(m_server->stopping(), m_server->session())) {
       cancelSelection();
       return;
@@ -1394,7 +1394,7 @@ namespace umbriel {
       kLog.error("could not save screenshot");
     }
     const bool available = captureAvailable(*m_server);
-    if (available && m_lockScreen == m_server->sessionLocked()) {
+    if (available && m_lockScreen == m_server->lock().active()) {
       if (m_delegated) {
         m_protocol.image(m_resultFd, m_frames, m_pointer, m_action);
       } else if (!m_command.empty()) {
@@ -1414,7 +1414,7 @@ namespace umbriel {
     }
     m_command.clear();
     if (auto next = std::move(m_queued)) {
-      if (available && next->lockScreen == m_server->sessionLocked() && encode(*next)) {
+      if (available && next->lockScreen == m_server->lock().active() && encode(*next)) {
         return;
       }
       if (next->job.raw) {

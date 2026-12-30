@@ -84,7 +84,7 @@ namespace umbriel {
     // A tap in overview activates like a left click.
     if (Overview* overview = m_server->overview(); overview != nullptr
         && overview->active()
-        && !m_server->sessionLocked()
+        && !m_server->lock().active()
         && (overview->switching() || !overviewPassthroughLayer(layer))) {
       if (overview->interactive()) {
         overview->handleButton(BTN_LEFT, true, lx, ly, event->time_msec);
@@ -93,7 +93,7 @@ namespace umbriel {
       return;
     }
 
-    if (!m_server->sessionLocked() && m_server->focus().exclusiveKeyboardLayer() == nullptr) {
+    if (!m_server->lock().active() && m_server->focus().exclusiveKeyboardLayer() == nullptr) {
       // A tap on a tab bar selects that tab, as a left click does.
       if (const std::optional<TabHit> hit = tabBarHitAt(*m_server, lx, ly, surface, view, layer)) {
         if (hit->part != TabBarPart::Tab) {
@@ -127,7 +127,7 @@ namespace umbriel {
 
     if (surface != nullptr) {
       // Focus the touched view (click-to-focus equivalent).
-      if (!m_server->sessionLocked() && m_server->focus().exclusiveKeyboardLayer() == nullptr) {
+      if (!m_server->lock().active() && m_server->focus().exclusiveKeyboardLayer() == nullptr) {
         if (layer != nullptr) {
           if (!isXdgPopupSurface(surface)) {
             layer->focus();

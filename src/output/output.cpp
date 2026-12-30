@@ -327,9 +327,9 @@ namespace umbriel {
     m_directScanoutTimer =
         wl_event_loop_add_timer(wl_display_get_event_loop(m_server->display()), onDirectScanoutTimer, this);
 
-    m_startupFrame = server.m_handoff.startupFrame(&server.scene()->tree, output->name);
+    m_startupFrame = server.handoff().startupFrame(&server.scene()->tree, output->name);
     if (m_startupFrame.node) {
-      wlr_scene_node_place_above(m_startupFrame.node, &server.m_backdrop->node);
+      wlr_scene_node_place_above(m_startupFrame.node, &server.backdrop()->node);
       // The greeter keeps its public background for prompt recovery. A desktop may never start a wallpaper client.
       if (!server.loginSession()) {
         constexpr int kStartupFrameTimeoutMs = 5000;
@@ -398,7 +398,7 @@ namespace umbriel {
   }
 
   void Output::scheduleAudioFrame() {
-    if (m_server->sessionLocked() || !outputFrameAllowed(m_server->stopping(), m_server->session())) {
+    if (m_server->lock().active() || !outputFrameAllowed(m_server->stopping(), m_server->session())) {
       m_effectAudio = {};
       wlr_scene_output_set_effect_audio(m_sceneOutput, m_effectAudio.data());
       return;
@@ -416,7 +416,7 @@ namespace umbriel {
   }
 
   bool Output::liveUniformsPending() const {
-    if (!m_output->enabled || m_server->sessionLocked()) {
+    if (!m_output->enabled || m_server->lock().active()) {
       return false;
     }
     EffectRegistry& registry = m_server->effects();
@@ -1035,10 +1035,10 @@ namespace umbriel {
     auto* wallpaper = m_startupFrame.node;
     if (wallpaper
         && wallpaper->parent == mask->node.parent
-        && (!m_server->sessionLocked() || m_server->loginSession())) {
+        && (!m_server->lock().active() || m_server->loginSession())) {
       m_startupFrame.place(box);
       wlr_scene_node_place_above(wallpaper, &mask->node);
-      return FrameMask(mask, FrameMaskDeleter{wallpaper, &m_server->m_backdrop->node});
+      return FrameMask(mask, FrameMaskDeleter{wallpaper, &m_server->backdrop()->node});
     }
     return FrameMask(mask);
   }
@@ -1420,7 +1420,7 @@ namespace umbriel {
 
     FrameMask secureMask;
     const bool unbound = wlr_output_layout_get(m_server->outputs().layout(), m_output) == nullptr;
-    if (stageGeometry && (m_server->sessionLocked() || unbound)) {
+    if (stageGeometry && (m_server->lock().active() || unbound)) {
       // An unbound scene output still samples the scene origin, and a
       // locked geometry change can outgrow the permanent blank until the
       // layout callback resizes it. Render this configured frame through
@@ -1474,7 +1474,7 @@ namespace umbriel {
       if (recoveringFromFailedCommit && !m_tearingRecovery.regularCommitPending()) {
         m_tearingFallbackReason = "recovered with regular page flip";
       }
-      if (SessionLock* lock = m_server->sessionLock()) {
+      if (SessionLock* lock = m_server->lock().session()) {
         lock->handleOutputCommit(*this, m_output->commit_seq);
       }
     }
@@ -1738,10 +1738,10 @@ namespace umbriel {
     }
     applyOutputEffects();
     markDirty(Dirty::LayerArrange | Dirty::Banner);
-    if (m_server->sessionLocked()) {
-      m_server->updateLockBlank();
+    if (m_server->lock().active()) {
+      m_server->lock().updateBlank();
     }
-    if (SessionLock* lock = m_server->sessionLock()) {
+    if (SessionLock* lock = m_server->lock().session()) {
       lock->handleOutputStateChanged(*this);
     }
     wlr_output_schedule_frame(m_output);
@@ -1774,7 +1774,7 @@ namespace umbriel {
         "output '{}': {} by output management, power {}", m_output->name, desktopEnabled() ? "enabled" : "disabled",
         m_output->enabled ? "on" : "off"
     );
-    if (SessionLock* lock = m_server->sessionLock()) {
+    if (SessionLock* lock = m_server->lock().session()) {
       lock->handleOutputStateChanged(*this);
     }
   }
@@ -1799,13 +1799,13 @@ namespace umbriel {
     if (powered) {
       m_gammaDirty = true;
       markDirty(Dirty::LayerArrange | Dirty::Banner | Dirty::Backdrop);
-      if (m_server->sessionLocked()) {
-        m_server->updateLockBlank();
+      if (m_server->lock().active()) {
+        m_server->lock().updateBlank();
       }
       wlr_output_schedule_frame(m_output);
       m_server->workspaceDisplacement().scheduleRestore();
     }
-    if (SessionLock* lock = m_server->sessionLock()) {
+    if (SessionLock* lock = m_server->lock().session()) {
       lock->handleOutputStateChanged(*this);
     }
     m_server->outputs().publish();
@@ -2327,7 +2327,7 @@ namespace umbriel {
         m_pageFlipRetry.defer(false);
       } else if (m_failedFrameCommits == kStalledAfterFailedFrames) {
         kLog.error("output '{}': still cannot show frames after allowing a modeset", m_output->name);
-        if (SessionLock* lock = m_server->sessionLock(); lock != nullptr && m_server->loginSession()) {
+        if (SessionLock* lock = m_server->lock().session(); lock != nullptr && m_server->loginSession()) {
           lock->handleOutputStateChanged(*this);
         }
       }
@@ -2390,10 +2390,10 @@ namespace umbriel {
     }
     wlr_output_state_finish(&state);
     markDirty(Dirty::LayerArrange | Dirty::Banner | Dirty::Backdrop);
-    if (m_server->sessionLocked()) {
-      m_server->updateLockBlank();
+    if (m_server->lock().active()) {
+      m_server->lock().updateBlank();
     }
-    if (SessionLock* lock = m_server->sessionLock()) {
+    if (SessionLock* lock = m_server->lock().session()) {
       lock->handleOutputStateChanged(*this);
     }
     wlr_output_schedule_frame(m_output);
@@ -2469,7 +2469,7 @@ namespace umbriel {
   }
 
   void Output::updateFullscreenStack() {
-    if (m_server->sessionLocked() || (m_server->overview() != nullptr && m_server->overview()->active())) {
+    if (m_server->lock().active() || (m_server->overview() != nullptr && m_server->overview()->active())) {
       return;
     }
     const bool above = fullscreenCoversOutput();
@@ -2520,7 +2520,7 @@ namespace umbriel {
     if (!outputFrameAllowed(m_server->stopping(), m_server->session())) {
       return;
     }
-    if (m_server->m_handoff.connected() && m_server->runtime().exitRequested()) {
+    if (m_server->handoff().connected() && m_server->runtime().exitRequested()) {
       (void)advanceHandoff();
       return;
     }
@@ -2545,7 +2545,7 @@ namespace umbriel {
     // change is pending and the max_fps interval has elapsed (a delay of 1 ms is the helper's "due now"), whichever
     // timeline scheduled the frame. The output's own timer supplies the frames nothing else asks for.
     const bool effectFrame = m_effectFrameDue
-        || (!m_server->sessionLocked()
+        || (!m_server->lock().active()
             && (effectEligible() > 0 || audioPending() || liveUniformsPending())
             && effectFrameDelayMs(config().effects.maxFps, nowMsec, m_lastEffectFrameMsec) <= 1);
     m_effectFrameDue = false;
@@ -2576,7 +2576,7 @@ namespace umbriel {
       if (m_server->loginSession()) {
         // Keep only the public frame behind a managed greeter. A replacement
         // client can take over without leaving the previous prompt on screen.
-        auto* blank = m_server->m_lockBlank;
+        auto* blank = m_server->lock().blank();
         if (blank->node.enabled && m_startupFrame.node->parent != blank->node.parent) {
           wlr_scene_node_reparent(m_startupFrame.node, blank->node.parent);
           wlr_scene_node_place_above(m_startupFrame.node, &blank->node);
@@ -2630,7 +2630,7 @@ namespace umbriel {
     const bool animationsActive = m_server->animations().activeFor(this);
     // Persistent effects reading time keep an output drawing on their own timer, never through the animation
     // registry: settle, tearing, and the render lock keep their meanings.
-    const bool effectsEligible = !m_server->sessionLocked() && effectEligible() > 0;
+    const bool effectsEligible = !m_server->lock().active() && effectEligible() > 0;
     if (animationsActive != m_animationRenderLocked) {
       wlr_output_lock_attach_render(m_output, animationsActive);
       m_animationRenderLocked = animationsActive;
@@ -2656,7 +2656,7 @@ namespace umbriel {
         !tearingView->resolvedRules().allowTearing && !m_server->surfaceTreeTearingAsync(tearingView->rootSurface())
     ) {
       m_tearingFallbackReason.clear();
-    } else if (m_server->sessionLocked()) {
+    } else if (m_server->lock().active()) {
       tearingFrameEligible = false;
       m_tearingFallbackReason = "session locked";
     } else if (m_server->overview() != nullptr && m_server->overview()->active()) {
@@ -2740,7 +2740,7 @@ namespace umbriel {
         && !requestTearing
         && !m_tearingRecovery.regularCommitPending()
         && m_failedFrameCommits == 0
-        && !m_server->sessionLocked()
+        && !m_server->lock().active()
         && m_frameRetryTimer != nullptr) {
       const int delay = m_vrrCursorPacing.delayMs(nowMsec);
       deferCursor = delay > 0 && wl_event_source_timer_update(m_frameRetryTimer, delay) == 0;
@@ -2874,7 +2874,7 @@ namespace umbriel {
           ) {
             m_tearingFallbackReason = "recovered with regular page flip";
           }
-          if (SessionLock* lock = m_server->sessionLock()) {
+          if (SessionLock* lock = m_server->lock().session()) {
             lock->handleOutputCommit(*this, m_output->commit_seq);
           }
         } else if (commitTearing) {
@@ -2976,11 +2976,11 @@ namespace umbriel {
       m_vrrTransition.reset();
       updateHdrAvailability();
       m_server->updateColorPreferences();
-      if (SessionLock* lock = m_server->sessionLock()) {
+      if (SessionLock* lock = m_server->lock().session()) {
         lock->handleOutputStateChanged(*this);
       }
-      if (m_server->sessionLocked()) {
-        m_server->updateLockBlank();
+      if (m_server->lock().active()) {
+        m_server->lock().updateBlank();
       }
     }
     wlr_output_schedule_frame(m_output);
@@ -3003,7 +3003,7 @@ namespace umbriel {
     wlr_output_state_init(&state);
     bool submitted = false;
     const std::unique_ptr<wlr_texture, decltype(&wlr_texture_destroy)> frame(
-        m_server->m_handoff.exitFrame(m_server->renderer(), m_output->name), wlr_texture_destroy
+        m_server->handoff().exitFrame(m_server->renderer(), m_output->name), wlr_texture_destroy
     );
     auto* pass = frame ? wlr_scene_output_begin_final_pass(m_sceneOutput, &state) : nullptr;
     // A failed color pass can still show the public image on SDR. Never send raw SDR pixels to a PQ output.
@@ -3092,7 +3092,7 @@ namespace umbriel {
           : 0;
       m_refreshNs = fixedRefresh ? static_cast<uint64_t>(event->refresh) : 0;
     }
-    if (SessionLock* lock = m_server->sessionLock()) {
+    if (SessionLock* lock = m_server->lock().session()) {
       lock->handleOutputPresent(*this, event->commit_seq, event->presented);
     }
     if (!m_trackingPresentation || event->commit_seq != m_trackedPresentationCommitSeq) {

@@ -229,7 +229,7 @@ namespace umbriel {
       }
       socket = std::make_unique<EisSocket>(
           wl_display_get_event_loop(server.display()),
-          [this](pid_t pid) { return !locked && !server.sessionLocked() && authenticate && authenticate(pid); },
+          [this](pid_t pid) { return !locked && !server.lock().active() && authenticate && authenticate(pid); },
           [this] { return eis_backend_fd_add_client(context); }
       );
       socketFd = socket->fd();
@@ -254,7 +254,7 @@ namespace umbriel {
     void requestClient(eis_client* handle) {
       const char* name = eis_client_get_name(handle);
       if (locked
-          || server.sessionLocked()
+          || server.lock().active()
           || !eis_client_is_sender(handle)
           || name == nullptr
           || *name == '\0'
@@ -277,7 +277,7 @@ namespace umbriel {
         return;
       }
       Client& client = **found;
-      if (!allowed || locked || server.sessionLocked()) {
+      if (!allowed || locked || server.lock().active()) {
         clients.erase(found);
         return;
       }
@@ -492,7 +492,7 @@ namespace umbriel {
         device->emulating = true;
         return;
       }
-      if (locked || server.sessionLocked()) {
+      if (locked || server.lock().active()) {
         return;
       }
       // An authorized client must not answer another request's confirmation.
@@ -624,7 +624,7 @@ namespace umbriel {
   void EisInput::applyConfig() { m_impl->scheduleUpdate(true, false); }
   void EisInput::updateOutputs() { m_impl->scheduleUpdate(false, true); }
   void EisInput::updateModifiers(const wlr_keyboard_modifiers& modifiers) {
-    if (m_impl->locked || m_impl->server.sessionLocked()) {
+    if (m_impl->locked || m_impl->server.lock().active()) {
       return;
     }
     for (const auto& client : m_impl->clients) {

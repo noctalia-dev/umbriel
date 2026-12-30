@@ -597,7 +597,7 @@ namespace umbriel {
     }
 
     bool actionSessionLock(Server& server, const Keybind& /*bind*/, std::string* error) {
-      return server.requestSessionLock(error);
+      return server.lock().request(error);
     }
 
     bool actionSessionQuit(Server& server, const Keybind& bind, std::string* error) {
@@ -606,7 +606,7 @@ namespace umbriel {
       QuitConfirm* confirm = server.overlays().confirmation();
       // While locked the dialog would be hidden behind the lock surface, so quit
       // directly; the lock client's own UI is the confirmation there.
-      if (!skip && !server.sessionLocked() && confirm != nullptr) {
+      if (!skip && !server.lock().active() && confirm != nullptr) {
         if (!confirm->visible()) {
           confirm->show(QuitConfirm::Kind::SessionQuit);
           return true;

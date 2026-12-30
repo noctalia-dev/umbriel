@@ -558,7 +558,7 @@ namespace umbriel {
             || (!deferredActivation.value_or(false) && rule.defaultFocused.value_or(!protectsFullscreen)));
     const bool hiddenScratchpad = assignedScratchpad && !m_onActiveWorkspace;
     bool warpOnMap = false;
-    if (!m_server->sessionLocked() && focusOnMap && !hiddenScratchpad && !launchPlacementSilent) {
+    if (!m_server->lock().active() && focusOnMap && !hiddenScratchpad && !launchPlacementSilent) {
       if (m_tiled && m_workspace != nullptr) {
         m_workspace->deferFocusChrome();
       }
@@ -753,7 +753,7 @@ namespace umbriel {
         && m_tiled
         && !shellParentRequested()
         && config().input.focus.followsMouseEnabled()
-        && !m_server->sessionLocked()
+        && !m_server->lock().active()
         && m_server->focus().exclusiveKeyboardLayer() == nullptr
         && (overview == nullptr || !overview->active())
         && cursor != nullptr
@@ -829,7 +829,7 @@ namespace umbriel {
         }
         if (m_workspace->active()
             && View::fromSurface(seat->keyboard_state.focused_surface) == this
-            && !m_server->sessionLocked()
+            && !m_server->lock().active()
             && !padTookFocus) {
           m_server->focus().focusView(replacement, m_tiled ? FocusReason::Directional : FocusReason::Refocus);
         } else {

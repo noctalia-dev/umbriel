@@ -5,7 +5,6 @@
 #include "core/dirty.h"
 #include "input/pending_releases.h"
 #include "input/shortcuts_inhibit.h"
-#include "lock/greeter_process.h"
 #include "output/session_handoff.h"
 #include "scene/border_rect.h"
 #include "scene/effect_registry.h"
@@ -16,6 +15,7 @@
 #include "server/close_snapshots.h"
 #include "server/display_gpu_allocators.h"
 #include "server/focus.h"
+#include "server/lock_controller.h"
 #include "server/output_topology.h"
 #include "server/permissions.h"
 #include "server/scene_roots.h"
@@ -148,8 +148,6 @@ namespace umbriel {
   class Output;
   class Overview;
   class Seat;
-  class LockedHint;
-  class SessionLock;
   class View;
   class Workspace;
   class WorkspaceGroup;
@@ -190,7 +188,6 @@ namespace umbriel {
     const std::string& socketName() const { return m_socketName; }
     bool stopping() const { return m_stopping; }
     bool loginSession() const { return m_loginSession; }
-    bool greeterLogin() const { return m_greeter.login(); }
 
     wl_display* display() const { return m_display; }
     wlr_compositor* compositor() const { return m_compositor; }
@@ -225,6 +222,8 @@ namespace umbriel {
     const ColorDescription* surfaceTreeHdrDescription(wlr_surface* surface) const;
     void updateColorPreferences();
     SceneRoots& sceneRoots() const { return *m_sceneRoots; }
+    wlr_scene_rect* backdrop() const { return m_backdrop; }
+    SessionHandoff& handoff() { return m_handoff; }
     ScratchpadManager* scratchpadManager() const { return m_scratchpadManager.get(); }
     Overview* overview() const { return m_overview.get(); }
     Overlays& overlays() const { return *m_overlays; }
@@ -278,13 +277,8 @@ namespace umbriel {
     // Hides the hint, or only when it is on `only`.
     void hideInsertHint(const Output* only = nullptr);
     uint64_t uptimeMs() const;
-    enum class LockState : uint8_t { Unlocked, Pending, Locked };
-    uint64_t lockCycle() const { return m_lockCycle; }
-    LockState lockState() const { return m_lockState; }
-    const char* lockHintOwner() const;
-    [[nodiscard]] bool requestSessionLock(std::string* error);
-    SessionLock* sessionLock() const { return m_sessionLock.get(); }
-    bool sessionLocked() const { return m_sessionLocked; }
+    LockController& lock() { return m_lock; }
+    const LockController& lock() const { return m_lock; }
     const std::string& activeSubmap() const {
       static const std::string empty;
       return m_activeSubmaps.empty() ? empty : m_activeSubmaps.back();
@@ -395,11 +389,8 @@ namespace umbriel {
     WorkspaceDisplacement& workspaceDisplacement() { return *m_displacement; }
     void removeView(View* view);
     void removeLayerSurface(LayerSurface* layerSurface, wlr_output* output);
-    void removeSessionLock(SessionLock* lock);
-    void activateSessionLock(SessionLock* lock);
-    void confirmSessionLock() { setLockState(LockState::Locked); }
-    void unlockSession();
-    void updateLockBlank();
+    // Offers leasable connectors only while the session can show them.
+    void updateDrmLeaseState();
     // Continuations such as releases and repeats still reset the idle timer, but only a new press or motion may wake
     // outputs that were powered off through a DPMS action.
     void notifyIdleActivity();
@@ -410,8 +401,6 @@ namespace umbriel {
     void inputCaptureStateChanged(bool active);
     void updateBackdrop();
     static void onSessionActive(wl_listener* listener, void* data);
-    void updateDrmLeaseState();
-    friend class Output;
 
     static void
     onProtocolMessage(void* data, wl_protocol_logger_type direction, const wl_protocol_logger_message* message);
@@ -425,7 +414,6 @@ namespace umbriel {
     static void onNewXdgDecoration(wl_listener* listener, void* data);
     static void onNewLegacyDecoration(wl_listener* listener, void* data);
     static void onNewLayerSurface(wl_listener* listener, void* data);
-    static void onNewSessionLock(wl_listener* listener, void* data);
     static void onNewPointerConstraint(wl_listener* listener, void* data);
     static void onNewVirtualKeyboard(wl_listener* listener, void* data);
     static void onPendingVirtualKeyboardKeymap(wl_listener* listener, void* data);
@@ -461,12 +449,9 @@ namespace umbriel {
       wl_listener destroy{};
     };
     static void destroyPendingVirtualKeyboard(PendingVirtualKeyboard* pending);
-    void setLockState(LockState state);
-    void beginSessionLock(wlr_session_lock_v1* lock);
     void recreateRenderer();
     bool applyConfig(const ConfigEffects& effects, bool preview = false);
     void showConfigDiagnostics();
-    void setLockBlankEnabled(bool enabled);
     void handleWorkspaceCommit(void* data);
     Workspace* workspaceFromHandle(wlr_ext_workspace_handle_v1* handle) const;
     WorkspaceGroup* workspaceGroupFromHandle(wlr_ext_workspace_group_handle_v1* handle) const;
@@ -536,7 +521,6 @@ namespace umbriel {
     wlr_ext_foreign_toplevel_image_capture_source_manager_v1* m_toplevelCaptureSourceManager = nullptr;
     wlr_tearing_control_manager_v1* m_tearingControlManager = nullptr;
     wlr_ext_workspace_manager_v1* m_workspaceManager = nullptr;
-    wlr_session_lock_manager_v1* m_sessionLockManager = nullptr;
     AnimationClock m_animations{*this};
     CloseSnapshots m_closeSnapshots{*this};
     OutputTopology m_outputs{*this};
@@ -554,17 +538,8 @@ namespace umbriel {
     std::unique_ptr<Activation> m_activation;
     wlr_gamma_control_manager_v1* m_gammaManager = nullptr;
     std::unique_ptr<SceneRoots> m_sceneRoots;
-    wlr_scene_rect* m_lockBlank = nullptr;
     wlr_scene_rect* m_backdrop = nullptr;
-    GreeterProcess m_greeter;
-    uint64_t m_lockCycle = 0;
-    LockState m_lockState = LockState::Unlocked;
-    // Input and scene isolation starts before the presentation barrier confirms the lock.
-    bool m_sessionLocked = false;
-    // Name of the output that held keyboard focus when the session locked, so
-    // unlocking restores focus there instead of wherever the cursor rests.
-    // Empty when no window was focused or that output is gone.
-    std::string m_lockFocusOutput;
+    LockController m_lock{*this};
     struct BindCooldown {
       std::string submap;
       uint32_t modifiers = 0;
@@ -584,8 +559,6 @@ namespace umbriel {
     std::unique_ptr<InputMethodRelay> m_inputMethodRelay;
     std::unique_ptr<Cursor> m_cursor;
     std::unique_ptr<Gestures> m_gestures;
-    std::unique_ptr<LockedHint> m_lockedHint;
-    std::unique_ptr<SessionLock> m_sessionLock;
     std::unique_ptr<Overview> m_overview;
     std::unique_ptr<ScratchpadManager> m_scratchpadManager;
     std::unique_ptr<WorkspaceDisplacement> m_displacement;
@@ -632,7 +605,6 @@ namespace umbriel {
     wl_listener m_newXdgDecoration{};
     wl_listener m_newLegacyDecoration{};
     wl_listener m_newLayerSurface{};
-    wl_listener m_newSessionLock{};
     wl_listener m_newPointerConstraint{};
     wl_listener m_newVirtualKeyboard{};
     wl_listener m_newVirtualPointer{};

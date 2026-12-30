@@ -1774,7 +1774,7 @@ namespace umbriel {
     if (!m_mapped
         || presentationSuppressed()
         || !m_onActiveWorkspace
-        || m_server->sessionLocked()
+        || m_server->lock().active()
         || (m_server->overview() != nullptr && m_server->overview()->active())) {
       return kInvalidCloseSnapshot;
     }
@@ -1793,7 +1793,7 @@ namespace umbriel {
     if (!m_mapped
         || presentationSuppressed()
         || !m_onActiveWorkspace
-        || m_server->sessionLocked()
+        || m_server->lock().active()
         || (m_server->overview() != nullptr && m_server->overview()->active())) {
       return kInvalidCloseSnapshot;
     }

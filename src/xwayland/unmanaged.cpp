@@ -162,7 +162,7 @@ namespace umbriel {
     wlr_scene_node_set_enabled(&m_tree->node, true);
     wlr_scene_node_raise_to_top(&m_tree->node);
     if (!takesKeyboard(m_xsurface)
-        || m_server.sessionLocked()
+        || m_server.lock().active()
         || m_server.focus().exclusiveKeyboardLayer() != nullptr) {
       return;
     }

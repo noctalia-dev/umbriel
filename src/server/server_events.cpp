@@ -139,7 +139,7 @@ namespace umbriel {
     // anything that waits on it, so it goes without callbacks instead of drawing through the night.
     bool pacesUndrawn(const Server& server, const View& view) {
       const Output* output = view.currentOutput();
-      return !server.sessionLocked() && output != nullptr && output->wlr()->enabled && hasUndrawnSurface(view);
+      return !server.lock().active() && output != nullptr && output->wlr()->enabled && hasUndrawnSurface(view);
     }
 
     bool needsBackgroundRender(const Server& server, const View& view) {
@@ -855,7 +855,7 @@ namespace umbriel {
         continue;
       }
 
-      if (m_sessionLocked) {
+      if (m_lock.active()) {
         wlr_session_lock_surface_v1* lockSurface = wlr_session_lock_surface_v1_try_from_wlr_surface(root);
         inhibited =
             lockSurface != nullptr && root->mapped && lockSurface->output != nullptr && lockSurface->output->enabled;

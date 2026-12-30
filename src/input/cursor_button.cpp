@@ -68,7 +68,7 @@ namespace umbriel {
       m_server->notifyIdleActivity();
       if (std::erase(m_switcherPresses, std::pair{source, button}) != 0) {
         if (auto* overview = m_server->overview();
-            overview != nullptr && overview->switching() && !m_server->sessionLocked()) {
+            overview != nullptr && overview->switching() && !m_server->lock().active()) {
           overview->handleButton(button, false, m_cursor->x, m_cursor->y, timeMsec);
         }
         return;
@@ -104,7 +104,7 @@ namespace umbriel {
     if (!pressed) {
       if (auto* grab = std::get_if<ScrollDragGrab>(&m_grab)) {
         if (button == grab->button) {
-          m_server->gestures()->endPointerScroll(m_server->sessionLocked(), timeMsec);
+          m_server->gestures()->endPointerScroll(m_server->lock().active(), timeMsec);
           resetMode();
           // The grab cleared client focus on press and consumed every motion. Restore pointer delivery at the final
           // position without letting this synthetic pass override the column selected by the gesture.
@@ -138,7 +138,7 @@ namespace umbriel {
     LayerSurface* layer = nullptr;
     View* view = m_server->focus().viewAt(m_cursor->x, m_cursor->y, &surface, &sx, &sy, &layer);
 
-    if (m_server->sessionLocked()) {
+    if (m_server->lock().active()) {
       m_server->seat()->notifyPointerModifiers();
       wlr_seat_pointer_notify_button(m_server->seat()->wlr(), timeMsec, button, state);
       if (surface != nullptr) {
@@ -299,7 +299,7 @@ namespace umbriel {
     // Overview owns the pointer while it is up: cards are its own hit-test surface and the desktop underneath is inert.
     // Top/overlay layer surfaces stay interactive except in the modal switcher.
     Overview* overview = m_server->overview();
-    if (overview == nullptr || !overview->active() || m_server->sessionLocked()) {
+    if (overview == nullptr || !overview->active() || m_server->lock().active()) {
       return false;
     }
     const bool pressed = state == WL_POINTER_BUTTON_STATE_PRESSED;

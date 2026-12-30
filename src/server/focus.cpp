@@ -56,7 +56,7 @@ namespace umbriel {
   } // namespace
 
   void FocusManager::focusView(View* view, FocusReason reason) {
-    if (view == nullptr || m_server.sessionLocked()) {
+    if (view == nullptr || m_server.lock().active()) {
       return;
     }
     // Workspace, MRU and reveal follow the placement root. The actual target decides who takes the keyboard.
@@ -294,7 +294,7 @@ namespace umbriel {
   }
 
   void FocusManager::restoreActivatedViewKeyboardFocus() {
-    if (m_server.sessionLocked() || exclusiveKeyboardLayer() != nullptr) {
+    if (m_server.lock().active() || exclusiveKeyboardLayer() != nullptr) {
       return;
     }
     // A pointer drag clears normal pointer focus even when keyboard focus returns to the same activated view. The
@@ -322,7 +322,7 @@ namespace umbriel {
   }
 
   void FocusManager::refreshLayerFocus(Output* output) {
-    if (m_server.sessionLocked() || (m_server.overview() != nullptr && m_server.overview()->active())) {
+    if (m_server.lock().active() || (m_server.overview() != nullptr && m_server.overview()->active())) {
       return;
     }
     LayerSurface* focused = LayerSurface::fromSurface(m_server.seat()->wlr()->keyboard_state.focused_surface);
@@ -414,7 +414,7 @@ namespace umbriel {
   }
 
   void FocusManager::refocus() {
-    if (m_server.sessionLocked()) {
+    if (m_server.lock().active()) {
       return;
     }
     if (LayerSurface* layer = exclusiveKeyboardLayer()) {
@@ -510,7 +510,7 @@ namespace umbriel {
   }
 
   void FocusManager::refocusExplicit(Output* preferred) {
-    if (m_server.sessionLocked()) {
+    if (m_server.lock().active()) {
       return;
     }
     Output* output = preferred != nullptr ? preferred : m_server.outputs().preferred();
@@ -637,7 +637,7 @@ namespace umbriel {
   }
 
   std::optional<SsdFrameHit> FocusManager::ssdFrameAt(const SceneHit& hit) const {
-    if (m_server.sessionLocked()) {
+    if (m_server.lock().active()) {
       return std::nullopt;
     }
     wlr_scene_node* node = hit.node;
@@ -706,7 +706,7 @@ namespace umbriel {
     if (sceneNode->kind == SceneNodeKind::LockSurface) {
       return nullptr;
     }
-    if (m_server.sessionLocked()) {
+    if (m_server.lock().active()) {
       *surface = nullptr;
       return nullptr;
     }

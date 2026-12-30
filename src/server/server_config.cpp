@@ -153,8 +153,8 @@ namespace umbriel {
       // Screen and cursor presets take their palette from [colors] too.
       m_effects.applyOutputEffects();
       markDirty(Dirty::Backdrop);
-      if (m_sessionLocked) {
-        updateLockBlank();
+      if (m_lock.active()) {
+        m_lock.updateBlank();
       }
     }
     if (effects.effects && !effects.viewChrome) {

@@ -625,7 +625,7 @@ namespace umbriel {
           || &connection == m_audio) {
         return R"({"err":"live effect input not allowed on this connection"})";
       }
-      if (m_server->sessionLocked() || !outputFrameAllowed(m_server->stopping(), m_server->session())) {
+      if (m_server->lock().active() || !outputFrameAllowed(m_server->stopping(), m_server->session())) {
         return R"({"err":"live effect input unavailable while locked or inactive"})";
       }
       Output* target = nullptr;
@@ -661,7 +661,7 @@ namespace umbriel {
         error = R"({"err":"audio request sent before the previous reply"})";
       } else if (connection.subscribedEvents != 0 || connection.screenCastActive) {
         error = R"({"err":"audio not allowed on this connection"})";
-      } else if (m_server->sessionLocked() || !outputFrameAllowed(m_server->stopping(), m_server->session())) {
+      } else if (m_server->lock().active() || !outputFrameAllowed(m_server->stopping(), m_server->session())) {
         error = R"({"err":"audio unavailable while the session is locked or inactive"})";
       }
       if (error != nullptr) {

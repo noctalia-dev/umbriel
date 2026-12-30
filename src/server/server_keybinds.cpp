@@ -202,7 +202,7 @@ namespace umbriel {
       if (!bind.modifierOnly) {
         continue;
       }
-      if (m_sessionLocked && !bind.allowWhenLocked) {
+      if (m_lock.active() && !bind.allowWhenLocked) {
         continue;
       }
       if (keyboardShortcutsInhibited() && !bind.allowWhenInhibited) {
@@ -237,7 +237,7 @@ namespace umbriel {
     }
     wlr_seat* seat = m_seat->wlr();
     wlr_surface* focused = seat->keyboard_state.focused_surface;
-    if (!m_sessionLocked && m_manualShortcutsInhibit.enabled(focused)) {
+    if (!m_lock.active() && m_manualShortcutsInhibit.enabled(focused)) {
       return true;
     }
     return focused != nullptr
@@ -266,7 +266,7 @@ namespace umbriel {
   }
 
   bool Server::toggleKeyboardShortcutsInhibit() {
-    if (m_seat == nullptr || m_sessionLocked) {
+    if (m_seat == nullptr || m_lock.active()) {
       return false;
     }
     wlr_seat* seat = m_seat->wlr();
@@ -296,7 +296,7 @@ namespace umbriel {
   }
 
   bool Server::releaseBindAllowed(const Keybind& bind) const {
-    return (!m_sessionLocked || bind.allowWhenLocked)
+    return (!m_lock.active() || bind.allowWhenLocked)
         && (bind.mouseButton != 0 || !keyboardShortcutsInhibited() || bind.allowWhenInhibited);
   }
 
@@ -319,7 +319,7 @@ namespace umbriel {
           continue;
         }
       }
-      if (m_sessionLocked && !bind.allowWhenLocked) {
+      if (m_lock.active() && !bind.allowWhenLocked) {
         continue;
       }
       if (keyboardShortcutsInhibited() && !bind.allowWhenInhibited) {
@@ -391,7 +391,7 @@ namespace umbriel {
       if (bind.submap != currentSubmap) {
         continue;
       }
-      if (m_sessionLocked && !bind.allowWhenLocked) {
+      if (m_lock.active() && !bind.allowWhenLocked) {
         continue;
       }
       if (bind.wheel != direction) {
@@ -415,7 +415,7 @@ namespace umbriel {
       if (bind.submap != currentSubmap) {
         continue;
       }
-      if (m_sessionLocked && !bind.allowWhenLocked) {
+      if (m_lock.active() && !bind.allowWhenLocked) {
         continue;
       }
       // Non-mouse binds carry 0 here, which never equals a BTN_* code.

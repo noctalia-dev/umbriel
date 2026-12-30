@@ -2381,7 +2381,7 @@ namespace umbriel {
     if (m_active) {
       return true;
     }
-    if (m_server->sessionLocked()) {
+    if (m_server->lock().active()) {
       return false;
     }
     // A data-device drag owns wlroots' pointer and keyboard grabs until the initiating button is released. Taking

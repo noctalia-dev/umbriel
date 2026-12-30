@@ -1220,7 +1220,7 @@ namespace umbriel {
     if (name.empty()) {
       return false;
     }
-    if (m_server->sessionLocked()) {
+    if (m_server->lock().active()) {
       return true;
     }
     if (View* view = focused(name)) {

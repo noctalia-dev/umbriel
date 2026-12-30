@@ -1094,7 +1094,7 @@ namespace umbriel {
         && config().animation.enabled
         && config().animation.workspaces.enabled
         && m_active != nullptr
-        && !m_server->sessionLocked()
+        && !m_server->lock().active()
         && !overviewActive;
     if (!doAnimate) {
       if (m_active != nullptr) {

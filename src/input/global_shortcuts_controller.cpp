@@ -39,8 +39,8 @@ namespace umbriel {
     bool allowed() const {
       return configured
           && !server.stopping()
-          && !server.sessionLocked()
-          && server.sessionLock() == nullptr
+          && !server.lock().active()
+          && server.lock().session() == nullptr
           && (server.session() == nullptr || server.session()->active)
           && (server.inputCapture() == nullptr || !server.inputCapture()->active())
           && !server.overlays().confirmationVisible()

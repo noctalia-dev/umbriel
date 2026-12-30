@@ -155,9 +155,9 @@ namespace umbriel {
   nlohmann::json IpcCommands::lockSnapshot(const Server& server) {
     constexpr std::array kStates{"unlocked", "pending", "locked"};
     return {
-        {"id", server.lockCycle()},
-        {"state", kStates[static_cast<size_t>(server.lockState())]},
-        {"logind", server.lockHintOwner()}
+        {"id", server.lock().cycle()},
+        {"state", kStates[static_cast<size_t>(server.lock().state())]},
+        {"logind", server.lock().hintOwner()}
     };
   }
 
@@ -166,7 +166,7 @@ namespace umbriel {
       return {{"err", "usage: lock"}};
     }
     std::string error;
-    if (!server.requestSessionLock(&error)) {
+    if (!server.lock().request(&error)) {
       return {{"err", error}};
     }
     return {{"ok", lockSnapshot(server)}};

@@ -245,7 +245,7 @@ namespace umbriel {
       if (active) {
         m_keyboards->notifyClearFocus();
         m_seat->notifyPointerModifiers(true);
-      } else if (!sessionLocked()) {
+      } else if (!m_lock.active()) {
         m_focus.refocus();
         if (m_eisInput != nullptr) {
           if (wlr_keyboard* keyboard = wlr_seat_get_keyboard(m_seat->wlr()); keyboard != nullptr) {
@@ -291,7 +291,7 @@ namespace umbriel {
   void Server::updateDrmLeaseState() {
     if (m_drmLeaseManager != nullptr) {
       m_drmLeaseManager->setActive(
-          !m_stopping && !m_sessionLocked && m_sessionLock == nullptr && (m_session == nullptr || m_session->active)
+          !m_stopping && !m_lock.active() && m_lock.session() == nullptr && (m_session == nullptr || m_session->active)
       );
     }
   }
@@ -508,9 +508,6 @@ namespace umbriel {
     m_pointers = std::make_unique<PointerDevices>(*this);
     m_switches = std::make_unique<Switches>(*this);
     m_touchDevices = std::make_unique<TouchDevices>(*this);
-    m_lockBlank = wlr_scene_rect_create(m_sceneRoots->tree(SceneRoot::Lock), 0, 0, config().colors.backdrop.data());
-    wlr_scene_rect_set_corner_radius(m_lockBlank, 0);
-    wlr_scene_node_set_enabled(&m_lockBlank->node, false);
     m_effects.syncLightLayer();
 
     m_gammaManager = wlr_gamma_control_manager_v1_create(m_display);
@@ -582,9 +579,8 @@ namespace umbriel {
     m_workspaceCommit.notify = onWorkspaceCommit;
     wl_signal_add(&m_workspaceManager->events.commit, &m_workspaceCommit);
 
-    m_sessionLockManager = wlr_session_lock_manager_v1_create(m_display);
-    m_newSessionLock.notify = onNewSessionLock;
-    wl_signal_add(&m_sessionLockManager->events.new_lock, &m_newSessionLock);
+    wlr_session_lock_manager_v1* lockManager = wlr_session_lock_manager_v1_create(m_display);
+    m_lock.connect(lockManager);
 
     m_relativePointerManager = wlr_relative_pointer_manager_v1_create(m_display);
     m_pointerConstraints = wlr_pointer_constraints_v1_create(m_display);
@@ -715,7 +711,7 @@ namespace umbriel {
 
   Server::~Server() {
     m_runtime.clearEnvironment();
-    m_greeter.stop();
+    m_lock.stopGreeter();
     m_screenshots.cancel();
     m_stopping = true;
     updateDrmLeaseState();
@@ -757,7 +753,7 @@ namespace umbriel {
     wl_list_remove(&m_newXdgDecoration.link);
     wl_list_remove(&m_newLegacyDecoration.link);
     wl_list_remove(&m_newLayerSurface.link);
-    wl_list_remove(&m_newSessionLock.link);
+    m_lock.disconnect();
     wl_list_remove(&m_newPointerConstraint.link);
     wl_list_remove(&m_newVirtualKeyboard.link);
     wl_list_remove(&m_newVirtualPointer.link);
@@ -792,8 +788,7 @@ namespace umbriel {
     // Each snapshot destroys its own scene tree.
     m_closeSnapshots.clear();
     m_overview.reset();
-    m_sessionLock.reset();
-    m_lockedHint.reset();
+    m_lock.clear();
     m_layerSurfaces.clear();
     m_focus.cancelHoverRaise();
     m_registry.clear();
@@ -945,7 +940,7 @@ namespace umbriel {
       return false;
     }
     m_startTime = std::chrono::steady_clock::now();
-    return m_greeter.start(m_display, executable, GreeterProcess::Mode::Login, [this] { stop(); });
+    return m_lock.startLogin(executable);
   }
 
   bool Server::startBackend() {
@@ -1111,7 +1106,7 @@ namespace umbriel {
       return false;
     }
     if (!m_nested && m_session != nullptr && m_backendManager->native()) {
-      m_lockedHint = std::make_unique<LockedHint>(loop);
+      m_lock.createHint(loop);
     }
     applyConfiguredEnvironment();
 
@@ -1209,7 +1204,7 @@ namespace umbriel {
     }
     if (m_handoff.connected()) {
       // Ignore client input while dispatching device releases on the outgoing seat.
-      m_sessionLocked = true;
+      m_lock.isolateForExit();
       m_focus.clearNormalFocus();
       if (!m_runtime.exitRequested()) {
         m_handoff.prepareExit();
@@ -1239,7 +1234,7 @@ namespace umbriel {
 
   void Server::stop() {
     m_stopping = true;
-    m_greeter.stop();
+    m_lock.stopGreeter();
     m_permissions->failGlobalShortcuts();
     if (m_globalShortcuts != nullptr) {
       m_globalShortcuts->suspend();
@@ -1253,7 +1248,7 @@ namespace umbriel {
     if (!m_handoff.connected()) {
       return;
     }
-    m_sessionLocked = true;
+    m_lock.isolateForExit();
     m_focus.clearNormalFocus();
     m_handoff.prepareExit();
     for (const auto& output : m_outputs.all()) {

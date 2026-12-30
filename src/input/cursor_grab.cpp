@@ -243,7 +243,7 @@ namespace umbriel {
     if (!m_toplevelDrag) {
       return;
     }
-    if (place && !m_server->sessionLocked()) {
+    if (place && !m_server->lock().active()) {
       finishMove();
     } else {
       resetMode();
@@ -411,7 +411,7 @@ namespace umbriel {
     if (pending == nullptr) {
       return;
     }
-    if (m_server->sessionLocked()) {
+    if (m_server->lock().active()) {
       resetMode();
       return;
     }

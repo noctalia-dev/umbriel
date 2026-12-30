@@ -446,7 +446,7 @@ namespace umbriel {
 
   void Cheatsheet::show() {
     m_showWhenConfigReady = false;
-    if (m_server.sessionLocked()) {
+    if (m_server.lock().active()) {
       return;
     }
     render();
@@ -486,7 +486,7 @@ namespace umbriel {
         return;
       }
       m_showWhenConfigReady = false;
-      if (config().general.showCheatsheet && !m_server.sessionLocked()) {
+      if (config().general.showCheatsheet && !m_server.lock().active()) {
         render();
       }
       return;

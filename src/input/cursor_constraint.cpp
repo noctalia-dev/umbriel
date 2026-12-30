@@ -244,7 +244,7 @@ namespace umbriel {
   }
 
   void Cursor::updateConstraintForSurface(wlr_surface* surface) {
-    if (m_server->sessionLocked() || !isPassthrough()) {
+    if (m_server->lock().active() || !isPassthrough()) {
       setActiveConstraint(nullptr);
       return;
     }
@@ -293,7 +293,7 @@ namespace umbriel {
   bool Cursor::ruleConstraintEligible(View& view) const {
     return view.mapped()
         && view.onActiveWorkspace()
-        && !m_server->sessionLocked()
+        && !m_server->lock().active()
         && isPassthrough()
         && !m_server->overview()->active()
         && m_server->seat()->wlr()->drag == nullptr
@@ -483,7 +483,7 @@ namespace umbriel {
         || !wlr_seat_client_validate_event_serial(seatClient, serial)) {
       return;
     }
-    if (m_server->sessionLocked()
+    if (m_server->lock().active()
         || m_server->screenshots().selecting()
         || !isPassthrough()
         || m_server->overview()->active()

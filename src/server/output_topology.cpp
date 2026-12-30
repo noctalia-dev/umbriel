@@ -299,8 +299,8 @@ namespace umbriel {
     m_server.workspaceDisplacement().evacuate(*output, fallback);
     m_server.scratchpadManager()->releaseOutput(output);
 
-    if (m_server.sessionLock() != nullptr) {
-      m_server.sessionLock()->forgetOutput(output->wlr());
+    if (m_server.lock().session() != nullptr) {
+      m_server.lock().session()->forgetOutput(output->wlr());
     }
     std::erase_if(m_outputs, [output](const std::unique_ptr<Output>& entry) { return entry.get() == output; });
     // Undocking must leave a reachable prompt even if the saved layout disabled the lid display.
@@ -318,11 +318,11 @@ namespace umbriel {
       m_server.effects().prepare(m_server.renderer());
     }
     m_server.markDirty(Dirty::Banner | Dirty::Cheatsheet | Dirty::QuitConfirm);
-    if (m_server.sessionLocked()) {
-      m_server.updateLockBlank();
+    if (m_server.lock().active()) {
+      m_server.lock().updateBlank();
     }
-    if (m_server.sessionLock() != nullptr) {
-      m_server.sessionLock()->outputsChanged();
+    if (m_server.lock().session() != nullptr) {
+      m_server.lock().session()->outputsChanged();
     }
     publish();
     // Scratchpad and pinned views rehome without going through setWorkspace.
@@ -392,7 +392,7 @@ namespace umbriel {
   void OutputTopology::finishGreeterLayout() {
     const bool applied = applyGreeterLayout(*m_greeterLayout);
     // A partial reconnect can still be followed by the remaining outputs.
-    if (!applied && !m_server.greeterLogin()) {
+    if (!applied && !m_server.lock().login()) {
       m_greeterLayout.reset();
     }
     for (const auto& output : m_outputs) {
@@ -493,7 +493,7 @@ namespace umbriel {
 
     OutputTransaction transaction(
         m_server.backend(), m_layout, config,
-        {.loginSession = m_server.loginSession(), .maskFrames = m_server.sessionLocked()}
+        {.loginSession = m_server.loginSession(), .maskFrames = m_server.lock().active()}
     );
     // Commits can synchronously emit layout changes for mode, scale, and transform updates. Suppress those partial
     // configurations until the logical layout transaction is complete.
@@ -540,8 +540,8 @@ namespace umbriel {
       }
       m_server.workspaceDisplacement().scheduleRestore();
       m_server.markDirty(Dirty::Banner | Dirty::Cheatsheet | Dirty::QuitConfirm);
-      if (m_server.sessionLocked()) {
-        m_server.updateLockBlank();
+      if (m_server.lock().active()) {
+        m_server.lock().updateBlank();
       }
       m_server.updateIdleInhibit();
       m_server.updateColorPreferences();
@@ -573,7 +573,7 @@ namespace umbriel {
     }
     m_outputs.push_back(std::make_unique<Output>(m_server, output));
     // DRM reports resumed connectors one at a time. Validate the whole batch before the first frame.
-    if (m_greeterLayout && m_server.greeterLogin() && !m_greeterLayoutIdle) {
+    if (m_greeterLayout && m_server.lock().login() && !m_greeterLayoutIdle) {
       m_greeterLayoutIdle = wl_event_loop_add_idle(
           wl_display_get_event_loop(m_server.display()),
           [](void* data) {
@@ -592,12 +592,12 @@ namespace umbriel {
     m_server.workspaceInventory().reconcileDeclared();
     m_server.workspaceDisplacement().scheduleRestore();
     m_server.markDirty(Dirty::Backdrop | Dirty::Banner | Dirty::Cheatsheet | Dirty::QuitConfirm);
-    if (m_server.sessionLocked()) {
-      m_server.updateLockBlank();
+    if (m_server.lock().active()) {
+      m_server.lock().updateBlank();
       m_server.sceneRoots().raiseLock();
     }
-    if (m_server.sessionLock() != nullptr) {
-      m_server.sessionLock()->outputsChanged();
+    if (m_server.lock().session() != nullptr) {
+      m_server.lock().session()->outputsChanged();
     }
     publish();
     refreshSurfaceScales();

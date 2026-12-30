@@ -152,7 +152,7 @@ namespace umbriel {
         target != nullptr && target->mapped(), target != nullptr && target->onActiveWorkspace(), targetKeyboardFocused,
         targetPointerFocused, targetWorkspace != nullptr ? targetWorkspace->name() : "",
         targetWorkspace != nullptr && targetWorkspace->active(),
-        targetWorkspace != nullptr && !targetWorkspace->active(), self->sessionLocked()
+        targetWorkspace != nullptr && !targetWorkspace->active(), self->lock().active()
     );
     bool launchStartup = false;
     if (target != nullptr && token != nullptr) {
@@ -168,7 +168,7 @@ namespace umbriel {
       );
       return;
     }
-    if (self->sessionLocked()) {
+    if (self->lock().active()) {
       return;
     }
 

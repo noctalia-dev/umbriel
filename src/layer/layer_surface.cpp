@@ -363,7 +363,7 @@ namespace umbriel {
   }
 
   void LayerSurface::focus() {
-    if (m_server->sessionLocked() || !acceptsKeyboard()) {
+    if (m_server->lock().active() || !acceptsKeyboard()) {
       return;
     }
 
@@ -389,7 +389,7 @@ namespace umbriel {
   }
 
   void LayerSurface::focusForPopupGrab() {
-    if (m_server->sessionLocked() || !acceptsKeyboard() || hasKeyboardFocus()) {
+    if (m_server->lock().active() || !acceptsKeyboard() || hasKeyboardFocus()) {
       return;
     }
     if (const LayerSurface* exclusive = m_server->focus().exclusiveKeyboardLayer();

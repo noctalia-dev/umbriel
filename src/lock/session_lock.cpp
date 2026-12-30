@@ -127,7 +127,7 @@ namespace umbriel {
 
   void LockSurface::handleMap() {
     m_mapped = true;
-    if (SessionLock* lock = m_server->sessionLock()) {
+    if (SessionLock* lock = m_server->lock().session()) {
       lock->surfaceMapped(this);
       if (lock->presenting() || lock->locked()) {
         focus();
@@ -138,7 +138,7 @@ namespace umbriel {
 
   void LockSurface::handleUnmap() {
     m_mapped = false;
-    if (SessionLock* lock = m_server->sessionLock(); lock != nullptr && (lock->presenting() || lock->locked())) {
+    if (SessionLock* lock = m_server->lock().session(); lock != nullptr && (lock->presenting() || lock->locked())) {
       lock->focusMappedSurface();
     }
     m_server->updateIdleInhibit();
@@ -160,7 +160,7 @@ namespace umbriel {
     m_sceneTree = nullptr;
     m_mapped = false;
 
-    if (SessionLock* lock = m_server->sessionLock()) {
+    if (SessionLock* lock = m_server->lock().session()) {
       lock->removeSurface(this);
     }
   }
@@ -356,7 +356,7 @@ namespace umbriel {
   void SessionLock::handleUnlock() {
     m_unlocked = true;
     kLog.info("session unlocked");
-    m_server->unlockSession();
+    m_server->lock().unlock();
     if (m_hint != nullptr) {
       m_hint->setLocked(false);
     }
@@ -378,13 +378,13 @@ namespace umbriel {
     const bool unlocked = m_unlocked;
     Server* server = m_server;
     if (!unlocked) {
-      if (server->sessionLocked()) {
+      if (server->lock().active()) {
         kLog.warn("session lock client destroyed while locked; keeping session locked");
       } else {
         kLog.info("session lock client destroyed before lock confirmation");
       }
     }
-    server->removeSessionLock(this);
+    server->lock().remove(this);
   }
 
   void SessionLock::surfaceMapped(LockSurface* /*surface*/) {
@@ -408,7 +408,7 @@ namespace umbriel {
     if (m_sceneTree != nullptr) {
       wlr_scene_node_set_enabled(&m_sceneTree->node, true);
     }
-    m_server->activateSessionLock(this);
+    m_server->lock().activate(this);
     // Activation can commit an output before the blank covers it. Only later commits prove the lock.
     m_outputPresentations.clear();
     syncOutputPresentations();
@@ -447,7 +447,7 @@ namespace umbriel {
 
     wlr_session_lock_v1_send_locked(m_lock);
     m_phase = Phase::Locked;
-    m_server->confirmSessionLock();
+    m_server->lock().confirm();
     if (m_hint != nullptr) {
       m_hint->setLocked(true);
     }

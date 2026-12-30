@@ -342,7 +342,7 @@ namespace umbriel {
     }
     if (m_focusRecord != nullptr
         && m_focusRecord->surface != nullptr
-        && !m_server.sessionLocked()
+        && !m_server.lock().active()
         && m_server.focus().exclusiveKeyboardLayer() == nullptr
         && m_server.seat()->wlr()->keyboard_state.focused_surface == m_focusRecord->surface) {
       activateSurface(m_focusRecord, true);

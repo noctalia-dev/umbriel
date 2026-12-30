@@ -215,7 +215,7 @@ namespace umbriel {
         || dataDrag->source == nullptr
         || dataDrag->dropped
         || seat->pointer_state.grab_button != button
-        || m_server.sessionLocked()
+        || m_server.lock().active()
         || wl_resource_get_version(m_active->source) < WL_DATA_SOURCE_DND_FINISHED_SINCE_VERSION) {
       return;
     }
@@ -254,7 +254,7 @@ namespace umbriel {
   }
 
   void ToplevelDragManager::move(Drag& drag, bool tileOnDrop) {
-    if (m_active != &drag || drag.ended || m_server.sessionLocked()) {
+    if (m_active != &drag || drag.ended || m_server.lock().active()) {
       return;
     }
     View* view = View::fromSurface(drag.toplevel->base->surface);

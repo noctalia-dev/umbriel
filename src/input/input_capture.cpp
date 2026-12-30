@@ -623,8 +623,8 @@ namespace umbriel {
 
     bool blocked() const {
       return server.stopping()
-          || server.sessionLocked()
-          || server.sessionLock() != nullptr
+          || server.lock().active()
+          || server.lock().session() != nullptr
           || (server.session() != nullptr && !server.session()->active);
     }
 
