@@ -748,7 +748,7 @@ idle_inhibit_client_c = custom_target(
   command: [wayland_scanner, 'private-code', '@INPUT@', '@OUTPUT@'],
 )
 constraint_client_protocols = []
-foreach protocol : ['pointer-constraints', 'relative-pointer']
+foreach protocol : ['pointer-constraints', 'relative-pointer', 'pointer-gestures']
   protocol_xml = wayland_protocols_dep.get_variable(pkgconfig: 'pkgdatadir') / 'unstable' / protocol / (protocol + '-unstable-v1.xml')
   constraint_client_protocols += custom_target(
     protocol + '-unstable-v1-client-protocol.h',

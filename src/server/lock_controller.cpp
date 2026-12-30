@@ -5,6 +5,7 @@
 #include "core/process.h"
 #include "input/cursor.h"
 #include "input/eis.h"
+#include "input/gestures.h"
 #include "input/global_shortcuts_controller.h"
 #include "input/input_capture.h"
 #include "input/seat.h"
@@ -157,6 +158,8 @@ namespace umbriel {
       m_active = true;
       m_server.effects().setSuspended(true);
       m_server.effects().applyOutputEffects();
+      // While the window under the pointer can still hear that its swipe ended.
+      m_server.gestures()->cancelActive();
       m_server.overview()->forceClose();
       m_server.overlays().hideForLock();
       m_server.cursor()->resetMode();

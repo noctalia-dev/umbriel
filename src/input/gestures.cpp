@@ -325,33 +325,6 @@ namespace umbriel {
     }
   }
 
-  // Restore layout/slide state without sending any protocol events.
-  // Used when the session locks mid-gesture.
-  void Gestures::silentCancel() {
-    switch (m_state) {
-    case State::Scroll:
-      finishScroll(true, 0);
-      break;
-    case State::Switch:
-      finishSwitch(true, 0);
-      break;
-    case State::Overview:
-      finishOverview(true, 0);
-      break;
-    case State::OverviewSelect:
-      if (Overview* overview = m_server->overview()) {
-        overview->endNavigation(true, 0, NavigationSource::Swipe);
-      }
-      m_state = State::Idle;
-      break;
-    case State::Forward:
-    case State::Pending:
-    case State::Idle:
-      m_state = State::Idle;
-      break;
-    }
-  }
-
   // ===== Swipe handlers =====
 
   void Gestures::handleSwipeBegin(void* data) {
@@ -359,7 +332,6 @@ namespace umbriel {
     m_server->notifyInputActivity();
     m_server->bindings().cancelModifierTap();
     if (m_server->lock().active() || m_server->screenshots().selecting()) {
-      silentCancel();
       return;
     }
     if (pointerScrollActive()) {
@@ -389,7 +361,6 @@ namespace umbriel {
     auto* event = static_cast<wlr_pointer_swipe_update_event*>(data);
     m_server->notifyInputActivity();
     if (m_server->lock().active() || m_server->screenshots().selecting()) {
-      silentCancel();
       return;
     }
     if (pointerScrollActive()) {
@@ -550,7 +521,6 @@ namespace umbriel {
     m_server->notifyIdleActivity();
 
     if (m_server->lock().active() || m_server->screenshots().selecting()) {
-      silentCancel();
       return;
     }
     if (pointerScrollActive()) {

@@ -83,7 +83,6 @@ namespace umbriel {
     // presents.
     void beginOverviewGesture(Overview& overview, SwipeDirection direction, bool spread, uint32_t timeMsec);
     void updateOverview(double travel, uint32_t timeMsec);
-    void silentCancel();
     [[nodiscard]] bool beginScroll(Workspace* workspace, double scale, ScrollSource source);
     void updateScroll(double delta, uint32_t timeMsec);
     // Travel along the workspace axis, in the pixels libinput reports for it.
