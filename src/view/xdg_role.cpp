@@ -9,7 +9,7 @@
 #include "view/popup.h"
 #include "view/size_hints.h"
 #include "view/view.h"
-#include "view/view_services.h"
+#include "view/view_hooks.h"
 #include "wlr.h"
 
 #include <cerrno>
@@ -24,13 +24,15 @@ namespace umbriel {
     constexpr int kWmCapabilitiesSinceVersion = 5;
   } // namespace
 
-  XdgRole::XdgRole(View& view, const ViewServices& services, wlr_xdg_toplevel* toplevel)
-      : ShellRole(view, services.session.events), m_frames(services.frames), m_pointer(services.pointer),
-        m_toplevel(toplevel) {
+  XdgRole::XdgRole(
+      View& view, StateEvents& events, ClientFrames& frames, const ViewGrabHooks& grab,
+      const std::function<const wlr_security_context_v1_state*(const wl_client*)>& securityContext,
+      wlr_xdg_toplevel* toplevel
+  )
+      : ShellRole(view, events), m_frames(frames), m_grab(grab), m_toplevel(toplevel) {
     // Copied at creation: the context is gone before a disconnecting client's windows unmap, while rules such as
     // block_capture must still cover the close animation. Pinned by rule/sandbox_engine.
-    if (const wlr_security_context_v1_state* context =
-            services.protocols.securityContext(wl_resource_get_client(toplevel->resource));
+    if (const wlr_security_context_v1_state* context = securityContext(wl_resource_get_client(toplevel->resource));
         context != nullptr) {
       m_sandboxEngine = ruleText(context->sandbox_engine);
     }
@@ -277,14 +279,14 @@ namespace umbriel {
     XdgRole* self = wl_container_of(listener, self, m_requestMove); // NOLINT(modernize-use-auto)
     const auto& event = *static_cast<wlr_xdg_toplevel_move_event*>(data);
     if (config().input.clientWindowDrag) {
-      self->m_pointer.moveRequested(self->m_view, event.seat, event.serial);
+      self->m_grab.moveRequested(self->m_view, event.seat, event.serial);
     }
   }
 
   void XdgRole::onRequestResize(wl_listener* listener, void* data) {
     XdgRole* self = wl_container_of(listener, self, m_requestResize); // NOLINT(modernize-use-auto)
     const auto& event = *static_cast<wlr_xdg_toplevel_resize_event*>(data);
-    self->m_pointer.resizeRequested(self->m_view, event.seat, event.serial, event.edges);
+    self->m_grab.resizeRequested(self->m_view, event.seat, event.serial, event.edges);
   }
 
   void XdgRole::onRequestMaximize(wl_listener* listener, void* /*data*/) {

@@ -22,15 +22,17 @@ namespace umbriel {
   class View;
   class Workspace;
   class WorkspaceInventory;
+  struct OpeningDestinations;
   enum class LayoutAttachOrigin;
-  struct ViewServices;
   struct WorkspaceLaunchAnchor;
 
   // Where a window opens: the place its launcher reserved for it, the output and workspace its rules pick, and what it
   // asked for before it mapped.
   class OpeningPlacement {
   public:
-    OpeningPlacement(View& view, const ViewServices& services);
+    OpeningPlacement(
+        View& view, const OpeningDestinations& destinations, const SessionState& session, wl_event_loop* loop
+    );
     ~OpeningPlacement();
 
     OpeningPlacement(const OpeningPlacement&) = delete;

@@ -2,15 +2,13 @@
 
 #include "config/config.h"
 #include "core/log.h"
-#include "core/seat_focus.h"
 #include "focus/focus_manager.h"
-#include "layer/layer_surface.h"
 #include "overview/overview.h"
 #include "scene/desktop_output.h"
 #include "scene/desktop_outputs.h"
 #include "view/foreign_toplevel.h"
 #include "view/view.h"
-#include "view/view_services.h"
+#include "view/view_hooks.h"
 #include "wlr.h"
 #include "workspace/workspace.h"
 #include "workspace/workspace_group.h"
@@ -25,10 +23,12 @@ namespace umbriel {
     constexpr Logger kLog("view");
   } // namespace
 
-  FullscreenState::FullscreenState(View& view, const ViewServices& services)
-      : m_view(view), m_outputs(services.scene.outputs), m_seat(services.session.seat),
-        m_workspaces(services.desktop.workspaces), m_overview(services.desktop.overview), m_focus(services.focus),
-        m_pointer(services.pointer) {}
+  FullscreenState::FullscreenState(
+      View& view, const DesktopOutputs& outputs, WorkspaceInventory& workspaces, Overview& overview,
+      FocusManager& focus, const ViewHoverHooks& hover
+  )
+      : m_view(view), m_outputs(outputs), m_workspaces(workspaces), m_overview(overview), m_focus(focus),
+        m_hover(hover) {}
 
   wlr_box FullscreenState::layoutBox() const {
     if (m_view.ownWorkspace() != nullptr) {
@@ -372,17 +372,14 @@ namespace umbriel {
       }
     }
     if (fullscreen && m_view.mapped() && m_view.ownWorkspaceShown()) {
-      LayerSurface* layer = LayerSurface::fromSurface(m_seat.surface());
-      if (layer != nullptr && layer->output() == m_view.currentOutput() && !layer->acceptsKeyboard()) {
-        m_focus.focusView(&m_view);
-      }
+      m_focus.claimFromCoveredLayer(m_view);
     }
     if (refreshHoverFocus) {
       // A client-side fullscreen exit, such as leaving a browser video, bypasses the compositor action that normally
       // invalidates hover focus. The restored scene may put another tile beneath a stationary pointer, so its next
       // eligible motion must re-run focus selection even without crossing a border.
-      m_pointer.hoverInvalidated();
-      m_pointer.sceneChanged();
+      m_hover.invalidated();
+      m_hover.sceneChanged();
     }
   }
 

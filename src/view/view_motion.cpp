@@ -9,7 +9,6 @@
 #include "view/animation_rules.h"
 #include "view/pointer_hold.h"
 #include "view/view.h"
-#include "view/view_services.h"
 #include "wlr.h"
 #include "workspace/workspace.h"
 
@@ -23,8 +22,8 @@ namespace umbriel {
     constexpr Logger kLog("view");
   } // namespace
 
-  ViewMotion::ViewMotion(View& view, const ViewServices& services)
-      : m_view(view), m_events(services.session.events), m_overview(services.desktop.overview), m_hold(services.hold) {}
+  ViewMotion::ViewMotion(View& view, StateEvents& events, Overview& overview, const PointerHold& hold)
+      : m_view(view), m_events(events), m_overview(overview), m_hold(hold) {}
 
   void ViewMotion::setScenePosition(double x, double y, std::optional<int> anchorX, std::optional<int> anchorY) {
     // An attached dialog's frame offset belongs to its parent's ViewAttachment.

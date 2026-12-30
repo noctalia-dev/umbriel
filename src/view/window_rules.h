@@ -15,7 +15,6 @@ namespace umbriel {
   class DesktopOutput;
   class SessionState;
   class View;
-  struct ViewServices;
 
   // Which window rules apply to a window: the facts they match on, the resolution cached for those facts, and the
   // snapshot its opening settings came from.
@@ -37,7 +36,7 @@ namespace umbriel {
       bool contentTypeSettled = false;
     };
 
-    WindowRules(View& view, const ViewServices& services);
+    WindowRules(View& view, const SessionState& session, const CaptureSessions& captures);
 
     WindowRules(const WindowRules&) = delete;
     WindowRules& operator=(const WindowRules&) = delete;

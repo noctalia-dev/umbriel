@@ -7,17 +7,19 @@ namespace umbriel {
   class FocusManager;
   class Overview;
   class PointerHold;
-  class SeatFocus;
   class SessionState;
   class StateEvents;
   class View;
-  struct ViewPointerHooks;
-  struct ViewServices;
+  struct SessionContext;
+  struct ViewHoverHooks;
 
   // Minimized windows: hidden, but keeping everything else they have.
   class MinimizeState {
   public:
-    MinimizeState(View& view, const ViewServices& services);
+    MinimizeState(
+        View& view, const SessionContext& session, Overview& overview, FocusManager& focus, const PointerHold& hold,
+        const ViewHoverHooks& hover
+    );
 
     MinimizeState(const MinimizeState&) = delete;
     MinimizeState& operator=(const MinimizeState&) = delete;
@@ -44,11 +46,10 @@ namespace umbriel {
     View& m_view;
     const SessionState& m_session;
     StateEvents& m_events;
-    SeatFocus& m_seat;
     Overview& m_overview;
     FocusManager& m_focus;
     const PointerHold& m_hold;
-    const ViewPointerHooks& m_pointer;
+    const ViewHoverHooks& m_hover;
 
     bool m_minimized = false;
     uint64_t m_serial = 0;

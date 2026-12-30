@@ -13,11 +13,9 @@ namespace umbriel {
   class DesktopOutputs;
   class FocusManager;
   class Overview;
-  class SeatFocus;
   class View;
   class WorkspaceInventory;
-  struct ViewPointerHooks;
-  struct ViewServices;
+  struct ViewHoverHooks;
 
   // Whether leaving fullscreen lays the window out again, or leaves that to a caller that goes on to change it.
   enum class FullscreenExitLayout : std::uint8_t {
@@ -28,7 +26,10 @@ namespace umbriel {
   // Fullscreen as the compositor grants it: toggles, client requests and what a window goes back to afterwards.
   class FullscreenState {
   public:
-    FullscreenState(View& view, const ViewServices& services);
+    FullscreenState(
+        View& view, const DesktopOutputs& outputs, WorkspaceInventory& workspaces, Overview& overview,
+        FocusManager& focus, const ViewHoverHooks& hover
+    );
 
     FullscreenState(const FullscreenState&) = delete;
     FullscreenState& operator=(const FullscreenState&) = delete;
@@ -65,11 +66,10 @@ namespace umbriel {
   private:
     View& m_view;
     const DesktopOutputs& m_outputs;
-    SeatFocus& m_seat;
     WorkspaceInventory& m_workspaces;
     Overview& m_overview;
     FocusManager& m_focus;
-    const ViewPointerHooks& m_pointer;
+    const ViewHoverHooks& m_hover;
 
     bool m_restorePinnedAfterFullscreen = false;
     // The toplevel's fullscreen state as of its last commit, so the commit that leaves fullscreen can be detected.

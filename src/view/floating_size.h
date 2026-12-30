@@ -13,13 +13,12 @@ namespace umbriel {
   class PointerHold;
   class View;
   struct ResolvedWindowRule;
-  struct ViewServices;
 
   // The size a float asks its client for: one configure in flight, the latest request behind it, and the edges a
   // pointer resize holds still.
   class FloatingSize {
   public:
-    FloatingSize(View& view, const ViewServices& services);
+    FloatingSize(View& view, const PointerHold& hold);
 
     FloatingSize(const FloatingSize&) = delete;
     FloatingSize& operator=(const FloatingSize&) = delete;

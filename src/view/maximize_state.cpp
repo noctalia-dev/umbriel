@@ -5,7 +5,6 @@
 #include "view/foreign_toplevel.h"
 #include "view/maximize.h"
 #include "view/view.h"
-#include "view/view_services.h"
 #include "wlr.h"
 #include "workspace/workspace.h"
 
@@ -17,8 +16,7 @@ namespace umbriel {
     constexpr Logger kLog("view");
   } // namespace
 
-  MaximizeState::MaximizeState(View& view, const ViewServices& services)
-      : m_view(view), m_loop(services.protocols.loop) {}
+  MaximizeState::MaximizeState(View& view, wl_event_loop* loop) : m_view(view), m_loop(loop) {}
 
   MaximizeState::~MaximizeState() { cancelAcceptIdle(); }
 

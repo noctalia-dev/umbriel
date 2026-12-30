@@ -5,7 +5,6 @@
 #include "view/pointer_hold.h"
 #include "view/registry.h"
 #include "view/view.h"
-#include "view/view_services.h"
 #include "wlr.h"
 #include "workspace/workspace.h"
 
@@ -17,8 +16,8 @@
 
 namespace umbriel {
 
-  SceneStacking::SceneStacking(View& view, const ViewServices& services)
-      : m_view(view), m_roots(services.scene.roots), m_views(services.desktop.views), m_hold(services.hold) {}
+  SceneStacking::SceneStacking(View& view, SceneRoots& roots, ViewRegistry& views, const PointerHold& hold)
+      : m_view(view), m_roots(roots), m_views(views), m_hold(hold) {}
 
   void SceneStacking::raise() {
     View* self = &m_view;
@@ -61,6 +60,10 @@ namespace umbriel {
         home->floating().raiseLayer();
       }
     }
+  }
+
+  void SceneStacking::leaveParentFrame() {
+    wlr_scene_node_reparent(&m_view.sceneTree()->node, m_roots.tree(SceneRoot::Windows));
   }
 
   bool SceneStacking::syncTransientParent() {

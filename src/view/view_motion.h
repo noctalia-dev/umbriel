@@ -16,13 +16,12 @@ namespace umbriel {
   class PointerHold;
   class StateEvents;
   class View;
-  struct ViewServices;
 
   // Where the frame is and where it is going: the authoritative layout position, the animation towards it, and the
   // fraction of a pixel the scene node cannot carry.
   class ViewMotion {
   public:
-    ViewMotion(View& view, const ViewServices& services);
+    ViewMotion(View& view, StateEvents& events, Overview& overview, const PointerHold& hold);
 
     ViewMotion(const ViewMotion&) = delete;
     ViewMotion& operator=(const ViewMotion&) = delete;

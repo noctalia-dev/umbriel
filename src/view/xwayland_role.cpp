@@ -8,7 +8,7 @@
 #include "scene/surface_shape.h"
 #include "view/size_hints.h"
 #include "view/view.h"
-#include "view/view_services.h"
+#include "view/view_hooks.h"
 #include "wlr.h"
 #include "xwayland/window.h"
 #include "xwayland/xwayland.h"
@@ -18,10 +18,12 @@
 
 namespace umbriel {
 
-  XwaylandRole::XwaylandRole(View& view, const ViewServices& services, XwaylandWindow& window)
-      : ShellRole(view, services.session.events), m_window(window), m_geometry(window.geometry()),
-        m_xwayland(window.owner()), m_focus(services.focus), m_overview(services.desktop.overview),
-        m_pointer(services.pointer), m_xsurface(window.xsurface()) {}
+  XwaylandRole::XwaylandRole(
+      View& view, StateEvents& events, FocusManager& focus, Overview& overview, const ViewGrabHooks& grab,
+      XwaylandWindow& window
+  )
+      : ShellRole(view, events), m_window(window), m_geometry(window.geometry()), m_xwayland(window.owner()),
+        m_focus(focus), m_overview(overview), m_grab(grab), m_xsurface(window.xsurface()) {}
 
   void XwaylandRole::connect() {
     ShellRole::connect();
@@ -548,14 +550,14 @@ namespace umbriel {
   void XwaylandRole::onRequestMove(wl_listener* listener, void* /*data*/) {
     XwaylandRole* self = wl_container_of(listener, self, m_requestMove); // NOLINT(modernize-use-auto)
     if (config().input.clientWindowDrag) {
-      self->m_pointer.moveRequested(self->m_view, nullptr, 0);
+      self->m_grab.moveRequested(self->m_view, nullptr, 0);
     }
   }
 
   void XwaylandRole::onRequestResize(wl_listener* listener, void* data) {
     XwaylandRole* self = wl_container_of(listener, self, m_requestResize); // NOLINT(modernize-use-auto)
     if (!self->m_view.attachment().utility()) {
-      self->m_pointer.resizeRequested(self->m_view, nullptr, 0, static_cast<wlr_xwayland_resize_event*>(data)->edges);
+      self->m_grab.resizeRequested(self->m_view, nullptr, 0, static_cast<wlr_xwayland_resize_event*>(data)->edges);
     }
   }
 

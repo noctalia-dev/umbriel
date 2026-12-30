@@ -2,13 +2,10 @@
 
 #include "config/config.h"
 #include "core/log.h"
-#include "focus/focus_manager.h"
 #include "layer/layer_surface.h"
-#include "overview/overview.h"
 #include "scene/desktop_output.h"
 #include "scene/desktop_outputs.h"
 #include "view/view.h"
-#include "view/view_services.h"
 #include "wlr.h"
 #include "workspace/workspace.h"
 #include "workspace/workspace_group.h"
@@ -21,10 +18,11 @@ namespace umbriel {
     constexpr Logger kLog("view");
   } // namespace
 
-  ForeignToplevel::ForeignToplevel(View& view, const ViewServices& services)
-      : m_view(view), m_outputs(services.scene.outputs), m_focus(services.focus), m_overview(services.desktop.overview),
-        m_warpPointer(services.pointer.warpTo), m_manager(services.protocols.foreignToplevels),
-        m_extList(services.protocols.extForeignToplevels) {}
+  ForeignToplevel::ForeignToplevel(
+      View& view, const DesktopOutputs& outputs, wlr_foreign_toplevel_manager_v1* manager,
+      wlr_ext_foreign_toplevel_list_v1* extList
+  )
+      : m_view(view), m_outputs(outputs), m_manager(manager), m_extList(extList) {}
 
   void ForeignToplevel::announce() {
     if (wlr_foreign_toplevel_manager_v1* manager = m_manager) {
@@ -173,10 +171,7 @@ namespace umbriel {
         m_view.role().appId() != nullptr ? m_view.role().appId() : "", m_view.mapped(), m_view.onActiveWorkspace(),
         workspace != nullptr ? workspace->name() : "", workspace != nullptr && !workspace->active()
     );
-    m_focus.focusView(&m_view, FocusReason::ForeignActivation);
-    if (config().input.cursor.followsFocus && (!m_overview.active())) {
-      m_warpPointer(m_view);
-    }
+    m_view.activation().activateForeign();
   }
 
   void ForeignToplevel::onActivate(wl_listener* listener, void* /*data*/) {

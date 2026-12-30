@@ -8,7 +8,6 @@
 #include "view/rule_destination.h"
 #include "view/size_hints.h"
 #include "view/view.h"
-#include "view/view_services.h"
 #include "view/xwayland_role.h"
 #include "wlr.h"
 #include "workspace/scratchpad.h"
@@ -25,9 +24,12 @@
 
 namespace umbriel {
 
-  OpeningConfigure::OpeningConfigure(View& view, const ViewServices& services)
-      : m_view(view), m_outputs(services.scene.outputs), m_workspaces(services.desktop.workspaces),
-        m_scratchpads(services.desktop.scratchpads), m_pointer(services.pointer) {}
+  OpeningConfigure::OpeningConfigure(
+      View& view, const OpeningDestinations& destinations,
+      const std::function<bool(const wlr_xdg_toplevel*)>& dragCarries
+  )
+      : m_view(view), m_outputs(destinations.outputs), m_workspaces(destinations.workspaces),
+        m_scratchpads(destinations.scratchpads), m_dragCarries(dragCarries) {}
 
   std::array<int, 2> OpeningConfigure::takeFloatingSize() { return std::exchange(m_floatingSize, {}); }
 
@@ -38,7 +40,7 @@ namespace umbriel {
     // A pad that has never had an output has no workspace yet, so its window opens floating until the pad arranges
     // it.
     Workspace* padWorkspace = destination.scratchpad ? m_scratchpads.pads().workspaceOf(scratchpad) : nullptr;
-    destination.tiled = !m_pointer.dragCarries(m_view.role().toplevel())
+    destination.tiled = !m_dragCarries(m_view.role().toplevel())
         && !m_view.role().passiveUtility()
         && (!destination.scratchpad || padWorkspace != nullptr)
         && !rule.defaultPinned.value_or(false)

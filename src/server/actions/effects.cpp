@@ -93,7 +93,7 @@ namespace umbriel::actions {
       // Preparation rebinds and schedules outputs, including static-effect removal.
       server.effects().prepare(server.renderer());
       if (view != nullptr) {
-        view->ruleEffects().refreshEffectSelection();
+        view->effectBindings().refreshSelection();
       }
     }
     return true;

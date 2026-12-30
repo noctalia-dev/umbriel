@@ -3,7 +3,6 @@
 #include "overview/overview.h"
 #include "view/toplevel_icon_protocol.h"
 #include "view/view.h"
-#include "view/view_services.h"
 #include "view/xwayland_role.h"
 #include "wlr.h"
 #include "xwayland/wm_icon.h"
@@ -61,8 +60,8 @@ namespace umbriel {
     }
   } // namespace
 
-  ViewIcon::ViewIcon(View& view, const ViewServices& services)
-      : m_view(view), m_overview(services.desktop.overview), m_icons(services.icons) {}
+  ViewIcon::ViewIcon(View& view, Overview& overview, ToplevelIconProtocol& icons)
+      : m_view(view), m_overview(overview), m_icons(icons) {}
 
   ViewIcon::~ViewIcon() {
     for (wlr_xdg_toplevel_icon_v1* icon : {m_xdgIcon, m_pending}) {

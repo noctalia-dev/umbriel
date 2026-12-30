@@ -7,13 +7,13 @@
 #include "overview/overview.h"
 #include "scene/desktop_output.h"
 #include "scene/desktop_outputs.h"
+#include "scene/scene_context.h"
 #include "scene/scene_roots.h"
 #include "view/foreign_toplevel.h"
 #include "view/pointer_hold.h"
 #include "view/popup_constraint.h"
 #include "view/size_hints.h"
 #include "view/view.h"
-#include "view/view_services.h"
 #include "wlr.h"
 #include "workspace/workspace.h"
 #include "workspace/workspace_group.h"
@@ -28,10 +28,12 @@ namespace umbriel {
     constexpr Logger kLog("view");
   } // namespace
 
-  WindowPlacement::WindowPlacement(View& view, const ViewServices& services)
-      : m_view(view), m_outputs(services.scene.outputs), m_roots(services.scene.roots),
-        m_events(services.session.events), m_overview(services.desktop.overview), m_focus(services.focus),
-        m_hold(services.hold) {}
+  WindowPlacement::WindowPlacement(
+      View& view, const SceneContext& scene, StateEvents& events, Overview& overview, FocusManager& focus,
+      const PointerHold& hold
+  )
+      : m_view(view), m_outputs(scene.outputs), m_roots(scene.roots), m_events(events), m_overview(overview),
+        m_focus(focus), m_hold(hold) {}
 
   bool WindowPlacement::pinned() const { return m_view.attachment().root()->placement().ownPinned(); }
 

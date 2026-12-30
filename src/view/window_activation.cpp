@@ -3,16 +3,20 @@
 #include "core/seat_focus.h"
 #include "core/state_events.h"
 #include "focus/focus_manager.h"
+#include "overview/overview.h"
 #include "view/foreign_toplevel.h"
 #include "view/view.h"
-#include "view/view_services.h"
 #include "wlr.h"
 #include "workspace/workspace.h"
 
 namespace umbriel {
 
-  WindowActivation::WindowActivation(View& view, const ViewServices& services)
-      : m_view(view), m_seat(services.session.seat), m_events(services.session.events), m_focus(services.focus) {}
+  WindowActivation::WindowActivation(
+      View& view, SeatFocus& seat, StateEvents& events, FocusManager& focus, const Overview& overview,
+      const std::function<void(View&)>& warpPointer
+  )
+      : m_view(view), m_seat(seat), m_events(events), m_focus(focus), m_overview(overview), m_warpPointer(warpPointer) {
+  }
 
   void WindowActivation::focus(bool withKeyboard, bool raise) {
     if ((!m_view.ownWorkspaceShown() && !m_view.placement().ownPinned()) || !m_view.role().acceptsKeyboardFocus()) {
@@ -56,6 +60,13 @@ namespace umbriel {
       wlr_seat_keyboard_end_grab(seat);
     }
     m_seat.enter(surface);
+  }
+
+  void WindowActivation::activateForeign() {
+    m_focus.focusView(&m_view, FocusReason::ForeignActivation);
+    if (config().input.cursor.followsFocus && !m_overview.active()) {
+      m_warpPointer(m_view);
+    }
   }
 
   void WindowActivation::set(bool activated) {

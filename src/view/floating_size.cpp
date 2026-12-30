@@ -4,7 +4,6 @@
 #include "view/pointer_hold.h"
 #include "view/size_hints.h"
 #include "view/view.h"
-#include "view/view_services.h"
 #include "wlr.h"
 #include "workspace/workspace.h"
 
@@ -15,7 +14,7 @@
 
 namespace umbriel {
 
-  FloatingSize::FloatingSize(View& view, const ViewServices& services) : m_view(view), m_hold(services.hold) {}
+  FloatingSize::FloatingSize(View& view, const PointerHold& hold) : m_view(view), m_hold(hold) {}
 
   std::array<int, 2> FloatingSize::ruleSize(const ResolvedWindowRule& rule, const wlr_box& usable) const {
     const SizeHints hints = m_view.role().sizeHints();

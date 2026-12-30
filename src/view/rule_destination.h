@@ -5,10 +5,18 @@
 namespace umbriel {
 
   class DesktopOutputs;
+  class ScratchpadManager;
   class Workspace;
   class WorkspaceGroup;
   class WorkspaceInventory;
   struct ResolvedWindowRule;
+
+  // Where a window can open.
+  struct OpeningDestinations {
+    const DesktopOutputs& outputs;
+    WorkspaceInventory& workspaces;
+    ScratchpadManager& scratchpads;
+  };
 
   // What to do about a named workspace the rule selects while it is not on any output.
   enum class MissingWorkspace : std::uint8_t { Create, Predict };

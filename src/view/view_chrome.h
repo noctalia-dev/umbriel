@@ -18,13 +18,12 @@ namespace umbriel {
   class StateEvents;
   class View;
   struct ResolvedWindowRule;
-  struct ViewServices;
 
   // Everything drawn around a window's content: borders, shadow, title bar and attached chrome, and the corners the
   // surface itself is rounded by.
   class ViewChrome {
   public:
-    ViewChrome(View& view, const ViewServices& services);
+    ViewChrome(View& view, EffectRegistry& effects, StateEvents& events);
 
     ViewChrome(const ViewChrome&) = delete;
     ViewChrome& operator=(const ViewChrome&) = delete;

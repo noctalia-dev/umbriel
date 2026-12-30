@@ -7,7 +7,6 @@
 #include "scene/desktop_outputs.h"
 #include "view/rule_destination.h"
 #include "view/view.h"
-#include "view/view_services.h"
 #include "wlr.h"
 #include "workspace/scratchpad.h"
 #include "workspace/workspace.h"
@@ -22,10 +21,11 @@
 
 namespace umbriel {
 
-  OpeningPlacement::OpeningPlacement(View& view, const ViewServices& services)
-      : m_view(view), m_outputs(services.scene.outputs), m_session(services.session.state),
-        m_workspaces(services.desktop.workspaces), m_scratchpads(services.desktop.scratchpads),
-        m_loop(services.protocols.loop) {}
+  OpeningPlacement::OpeningPlacement(
+      View& view, const OpeningDestinations& destinations, const SessionState& session, wl_event_loop* loop
+  )
+      : m_view(view), m_outputs(destinations.outputs), m_session(session), m_workspaces(destinations.workspaces),
+        m_scratchpads(destinations.scratchpads), m_loop(loop) {}
 
   OpeningPlacement::~OpeningPlacement() { clear(true, true); }
 

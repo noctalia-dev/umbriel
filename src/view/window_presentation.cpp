@@ -7,7 +7,6 @@
 #include "view/pointer_hold.h"
 #include "view/view.h"
 #include "view/view_capture.h"
-#include "view/view_services.h"
 #include "view/xwayland_role.h"
 #include "wlr.h"
 #include "workspace/workspace.h"
@@ -20,8 +19,8 @@
 
 namespace umbriel {
 
-  WindowPresentation::WindowPresentation(View& view, const ViewServices& services)
-      : m_view(view), m_overview(services.desktop.overview), m_hold(services.hold) {}
+  WindowPresentation::WindowPresentation(View& view, Overview& overview, const PointerHold& hold)
+      : m_view(view), m_overview(overview), m_hold(hold) {}
 
   std::optional<wlr_fbox> WindowPresentation::tiledMotionBox() const {
     if ((!m_view.fade().tiledOpening() && !m_layoutMotion) || m_tiledBox.width <= 0 || m_tiledBox.height <= 0) {

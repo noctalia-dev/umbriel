@@ -16,12 +16,11 @@ namespace umbriel {
   class View;
   struct ResolvedWindowRule;
   struct RuleFade;
-  struct ViewServices;
 
   // The blur behind a window: what its rules and its client ask for, and how far it has faded in.
   class ViewBlur {
   public:
-    ViewBlur(View& view, const ViewServices& services);
+    ViewBlur(View& view, EffectRegistry& effects, BackgroundEffectManager& backgroundEffects);
     ~ViewBlur();
 
     ViewBlur(const ViewBlur&) = delete;

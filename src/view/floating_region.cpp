@@ -6,7 +6,6 @@
 #include "view/pointer_hold.h"
 #include "view/size_hints.h"
 #include "view/view.h"
-#include "view/view_services.h"
 #include "wlr.h"
 #include "workspace/workspace.h"
 
@@ -14,8 +13,8 @@
 
 namespace umbriel {
 
-  FloatingRegion::FloatingRegion(View& view, const ViewServices& services)
-      : m_view(view), m_events(services.session.events), m_hold(services.hold) {}
+  FloatingRegion::FloatingRegion(View& view, StateEvents& events, const PointerHold& hold)
+      : m_view(view), m_events(events), m_hold(hold) {}
 
   bool FloatingRegion::available() const {
     return m_view.mapped()

@@ -13,14 +13,16 @@ namespace umbriel {
   class Overview;
   class Xwayland;
   class XwaylandWindow;
-  struct ViewPointerHooks;
-  struct ViewServices;
+  struct ViewGrabHooks;
 
   // A managed X11 window. The compositor positions it: the X server must know where the window is on screen, because
   // override-redirect menus place themselves relative to it.
   class XwaylandRole final : public ShellRole {
   public:
-    XwaylandRole(View& view, const ViewServices& services, XwaylandWindow& window);
+    XwaylandRole(
+        View& view, StateEvents& events, FocusManager& focus, Overview& overview, const ViewGrabHooks& grab,
+        XwaylandWindow& window
+    );
 
     void connect() override;
     void unlink() override;
@@ -128,7 +130,7 @@ namespace umbriel {
     Xwayland& m_xwayland;
     FocusManager& m_focus;
     Overview& m_overview;
-    const ViewPointerHooks& m_pointer;
+    const ViewGrabHooks& m_grab;
     wlr_xwayland_surface* m_xsurface;
     // The state last sent, which X11 has no configure acknowledgement to read back from.
     struct {

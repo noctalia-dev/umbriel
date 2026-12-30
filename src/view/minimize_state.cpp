@@ -1,7 +1,7 @@
 #include "view/minimize_state.h"
 
 #include "config/config.h"
-#include "core/seat_focus.h"
+#include "core/session_context.h"
 #include "core/session_state.h"
 #include "core/state_events.h"
 #include "focus/focus_manager.h"
@@ -9,7 +9,7 @@
 #include "view/foreign_toplevel.h"
 #include "view/pointer_hold.h"
 #include "view/view.h"
-#include "view/view_services.h"
+#include "view/view_hooks.h"
 #include "workspace/workspace.h"
 #include "workspace/workspace_group.h"
 
@@ -17,10 +17,12 @@
 
 namespace umbriel {
 
-  MinimizeState::MinimizeState(View& view, const ViewServices& services)
-      : m_view(view), m_session(services.session.state), m_events(services.session.events),
-        m_seat(services.session.seat), m_overview(services.desktop.overview), m_focus(services.focus),
-        m_hold(services.hold), m_pointer(services.pointer) {}
+  MinimizeState::MinimizeState(
+      View& view, const SessionContext& session, Overview& overview, FocusManager& focus, const PointerHold& hold,
+      const ViewHoverHooks& hover
+  )
+      : m_view(view), m_session(session.state), m_events(session.events), m_overview(overview), m_focus(focus),
+        m_hold(hold), m_hover(hover) {}
 
   void MinimizeState::handleRequest(bool minimize) {
     if (!m_view.mapped()) {
@@ -61,7 +63,7 @@ namespace umbriel {
     if (m_minimized == minimized) {
       return;
     }
-    const View* keyboardView = View::fromSurface(m_seat.surface());
+    const View* keyboardView = m_focus.seatWindow();
     const bool heldKeyboard = keyboardView != nullptr && keyboardView->attachment().root() == &m_view;
     m_minimized = minimized;
     if (minimized) {
@@ -82,7 +84,7 @@ namespace umbriel {
       overview.onViewPresentationChanged(&m_view);
     }
     m_events.changed(StateEvent::Windows);
-    m_pointer.hoverInvalidated();
+    m_hover.invalidated();
     if (!minimized || m_view.ownWorkspace() == nullptr) {
       return;
     }
@@ -100,12 +102,12 @@ namespace umbriel {
     }
     if (heldKeyboard) {
       // Nothing else on the workspace took the keyboard, so clear it rather than leave it on a hidden window.
-      keyboardView = View::fromSurface(m_seat.surface());
+      keyboardView = m_focus.seatWindow();
       if (keyboardView != nullptr && keyboardView->attachment().root() == &m_view) {
         m_focus.refocus(workspace->group() != nullptr ? workspace->group()->output() : nullptr);
       }
     }
-    m_pointer.sceneChanged();
+    m_hover.sceneChanged();
   }
 
   void MinimizeState::syncEligibility() {

@@ -1,7 +1,6 @@
 #include "view/floating_geometry.h"
 
 #include "config/config.h"
-#include "core/state_events.h"
 #include "focus/hit_test.h"
 #include "overview/overview.h"
 #include "scene/desktop_output.h"
@@ -9,7 +8,6 @@
 #include "view/pointer_hold.h"
 #include "view/size_hints.h"
 #include "view/view.h"
-#include "view/view_services.h"
 #include "view/xwayland_role.h"
 #include "wlr.h"
 #include "workspace/scratchpad.h"
@@ -40,9 +38,12 @@ namespace umbriel {
     }
   } // namespace
 
-  FloatingGeometry::FloatingGeometry(View& view, const ViewServices& services)
-      : m_view(view), m_outputs(services.scene.outputs), m_scratchpads(services.desktop.scratchpads),
-        m_overview(services.desktop.overview), m_hitTest(services.hitTest), m_hold(services.hold) {}
+  FloatingGeometry::FloatingGeometry(
+      View& view, const DesktopOutputs& outputs, ScratchpadManager& scratchpads, Overview& overview,
+      const HitTest& hitTest, const PointerHold& hold
+  )
+      : m_view(view), m_outputs(outputs), m_scratchpads(scratchpads), m_overview(overview), m_hitTest(hitTest),
+        m_hold(hold) {}
 
   std::optional<FloatingPoint>
   FloatingGeometry::placementPointer(const Workspace& workspace, const DesktopOutput& output) const {

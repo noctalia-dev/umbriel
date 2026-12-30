@@ -6,7 +6,6 @@
 #include "view/animation_rules.h"
 #include "view/foreign_toplevel.h"
 #include "view/view.h"
-#include "view/view_services.h"
 #include "wlr.h"
 #include "workspace/workspace.h"
 
@@ -22,8 +21,7 @@ namespace umbriel {
     constexpr int kOpenSlidePx = 60;
   } // namespace
 
-  LifecycleFade::LifecycleFade(View& view, const ViewServices& services)
-      : m_view(view), m_effectRegistry(services.scene.effects) {}
+  LifecycleFade::LifecycleFade(View& view, EffectRegistry& effects) : m_view(view), m_effectRegistry(effects) {}
 
   bool LifecycleFade::composited() const {
     // The taper shader only changes the shape. Minimize opacity stays on the surfaces.

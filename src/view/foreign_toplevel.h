@@ -1,6 +1,5 @@
 #pragma once
 
-#include <functional>
 #include <optional>
 #include <wayland-server-core.h>
 
@@ -19,15 +18,15 @@ namespace umbriel {
 
   class DesktopOutput;
   class DesktopOutputs;
-  class FocusManager;
-  class Overview;
   class View;
-  struct ViewServices;
 
   // How taskbars and window lists see one window, and what they ask of it: its wlr and ext foreign-toplevel handles.
   class ForeignToplevel {
   public:
-    ForeignToplevel(View& view, const ViewServices& services);
+    ForeignToplevel(
+        View& view, const DesktopOutputs& outputs, wlr_foreign_toplevel_manager_v1* manager,
+        wlr_ext_foreign_toplevel_list_v1* extList
+    );
     ~ForeignToplevel() { withdraw(); }
 
     ForeignToplevel(const ForeignToplevel&) = delete;
@@ -69,9 +68,6 @@ namespace umbriel {
 
     View& m_view;
     const DesktopOutputs& m_outputs;
-    FocusManager& m_focus;
-    const Overview& m_overview;
-    const std::function<void(View&)>& m_warpPointer;
     wlr_foreign_toplevel_manager_v1* m_manager;
     wlr_ext_foreign_toplevel_list_v1* m_extList;
     wlr_foreign_toplevel_handle_v1* m_handle = nullptr;

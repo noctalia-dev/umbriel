@@ -15,12 +15,11 @@ namespace umbriel {
   class EffectRegistry;
   class View;
   enum class AnimationEvent : unsigned;
-  struct ViewServices;
 
   // The fade a window appears, minimizes and comes back from a scratchpad with, and the inset it starts from.
   class LifecycleFade {
   public:
-    LifecycleFade(View& view, const ViewServices& services);
+    LifecycleFade(View& view, EffectRegistry& effects);
 
     LifecycleFade(const LifecycleFade&) = delete;
     LifecycleFade& operator=(const LifecycleFade&) = delete;

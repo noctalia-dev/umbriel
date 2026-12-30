@@ -22,6 +22,7 @@
 #include "view/foreign_toplevel.h"
 #include "view/idle_inhibitors.h"
 #include "view/pointer_hold.h"
+#include "view/rule_destination.h"
 #include "view/surface_content.h"
 #include "view/view_capture.h"
 #include "view/view_services.h"
@@ -46,25 +47,88 @@ namespace umbriel {
 
   namespace {
     constexpr Logger kLog("view");
+
+    OpeningDestinations openingDestinations(const ViewServices& services) {
+      return {services.scene.outputs, services.desktop.workspaces, services.desktop.scratchpads};
+    }
   } // namespace
 
   View::View(const ViewServices& services, wlr_xdg_toplevel* toplevel)
-      : View(services, std::make_unique<XdgRole>(*this, services, toplevel)) {}
+      : View(
+            services,
+            std::make_unique<XdgRole>(
+                *this, services.session.events, services.frames, services.pointer.grab,
+                services.protocols.securityContext, toplevel
+            )
+        ) {}
 
   View::View(const ViewServices& services, XwaylandWindow& window)
-      : View(services, std::make_unique<XwaylandRole>(*this, services, window)) {}
+      : View(
+            services,
+            std::make_unique<XwaylandRole>(
+                *this, services.session.events, services.focus, services.desktop.overview, services.pointer.grab, window
+            )
+        ) {}
 
   View::View(const ViewServices& services, std::unique_ptr<ShellRole> role)
-      : SceneNode(SceneNodeKind::View), m_services(services), m_role(std::move(role)), m_rules(*this, services),
-        m_ruleEffects(*this, services), m_alone(*this), m_opening(*this, services), m_openingRules(*this, services),
-        m_floatingGeometry(*this, services), m_floatingSize(*this, services), m_region(*this, services),
-        m_placement(*this, services), m_fullscreen(*this, services), m_maximize(*this, services),
-        m_minimize(*this, services), m_motion(*this, services), m_presentation(*this, services),
-        m_fade(*this, services), m_effectBindings(*this, services), m_drag(*this, services),
-        m_stacking(*this, services), m_chrome(*this, services), m_focusChrome(*this, services), m_blur(*this, services),
-        m_opacity(*this, services), m_attachment(*this, services), m_activation(*this, services),
-        m_icon(*this, services), m_foreign(*this, services), m_content(*this, services), m_snapshots(*this, services),
-        m_openingConfigure(*this, services) {
+      : SceneNode(SceneNodeKind::View), m_services(services), m_role(std::move(role)),
+        m_rules(*this, services.session.state, services.captures),
+        m_ruleEffects(
+            *this, services.scene.outputs, services.scene.clock, services.desktop.overview, services.frames,
+            services.hooks.shortcutsInhibitChanged
+        ),
+        m_alone(*this),
+        m_opening(*this, openingDestinations(services), services.session.state, services.protocols.loop),
+        m_openingRules(
+            *this, openingDestinations(services), services.session.state, services.desktop.overview, services.focus,
+            services.pointer.dragCarries
+        ),
+        m_floatingGeometry(
+            *this, services.scene.outputs, services.desktop.scratchpads, services.desktop.overview, services.hitTest,
+            services.hold
+        ),
+        m_floatingSize(*this, services.hold), m_region(*this, services.session.events, services.hold),
+        m_placement(
+            *this, services.scene, services.session.events, services.desktop.overview, services.focus, services.hold
+        ),
+        m_fullscreen(
+            *this, services.scene.outputs, services.desktop.workspaces, services.desktop.overview, services.focus,
+            services.pointer.hover
+        ),
+        m_maximize(*this, services.protocols.loop),
+        m_minimize(
+            *this, services.session, services.desktop.overview, services.focus, services.hold, services.pointer.hover
+        ),
+        m_motion(*this, services.session.events, services.desktop.overview, services.hold),
+        m_presentation(*this, services.desktop.overview, services.hold), m_fade(*this, services.scene.effects),
+        m_effectBindings(
+            *this, services.scene.clock, services.scene.effects, services.session.events, services.protocols.loop,
+            services.hooks.resolveEffect
+        ),
+        m_drag(*this, services.scene.roots, services.scene.clock, services.scene.effects, services.hold),
+        m_stacking(*this, services.scene.roots, services.desktop.views, services.hold),
+        m_chrome(*this, services.scene.effects, services.session.events),
+        m_focusChrome(*this, services.scene.clock, services.scene.effects),
+        m_blur(*this, services.scene.effects, services.backgroundEffects),
+        m_opacity(*this, services.scene.clock, services.desktop.overview),
+        m_attachment(
+            *this, services.session.events, services.desktop.views, services.desktop.scratchpads,
+            services.desktop.overview, services.focus
+        ),
+        m_activation(
+            *this, services.session.seat, services.session.events, services.focus, services.desktop.overview,
+            services.pointer.warpTo
+        ),
+        m_icon(*this, services.desktop.overview, services.icons),
+        m_foreign(
+            *this, services.scene.outputs, services.protocols.foreignToplevels, services.protocols.extForeignToplevels
+        ),
+        m_content(*this, services.session.events, services.protocols.contentTypes),
+        m_snapshots(
+            *this, services.scene.closeSnapshots, services.session.state, services.desktop.scratchpads,
+            services.desktop.overview, services.colors
+        ),
+        m_openingConfigure(*this, openingDestinations(services), services.pointer.dragCarries) {
     m_services.scene.clock.add(this);
     m_role->connectSurface();
 
@@ -798,7 +862,7 @@ namespace umbriel {
     // reset below covers any deferred or promoted press.
     m_services.pointer.windowUnmapped(*this);
     if (m_onActiveWorkspace) {
-      m_services.pointer.sceneChanged();
+      m_services.pointer.hover.sceneChanged();
     }
     // Detaching a browser's last tab can unmap the origin while a different
     // toplevel is being carried by that same data drag.

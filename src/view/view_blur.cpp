@@ -7,7 +7,6 @@
 #include "scene/ssd_frame.h"
 #include "view/animation_rules.h"
 #include "view/view.h"
-#include "view/view_services.h"
 #include "wlr.h"
 
 extern "C" {
@@ -18,8 +17,8 @@ extern "C" {
 
 namespace umbriel {
 
-  ViewBlur::ViewBlur(View& view, const ViewServices& services)
-      : m_view(view), m_effectRegistry(services.scene.effects), m_backgroundEffects(services.backgroundEffects) {
+  ViewBlur::ViewBlur(View& view, EffectRegistry& effects, BackgroundEffectManager& backgroundEffects)
+      : m_view(view), m_effectRegistry(effects), m_backgroundEffects(backgroundEffects) {
     pixman_region32_init(&m_clientRegion);
   }
 

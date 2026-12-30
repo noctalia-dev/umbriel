@@ -1,17 +1,22 @@
 #pragma once
 
+#include <functional>
+
 namespace umbriel {
 
   class FocusManager;
+  class Overview;
   class SeatFocus;
   class StateEvents;
   class View;
-  struct ViewServices;
 
   // What focus gives a window, and how it asks for it while it has none.
   class WindowActivation {
   public:
-    WindowActivation(View& view, const ViewServices& services);
+    WindowActivation(
+        View& view, SeatFocus& seat, StateEvents& events, FocusManager& focus, const Overview& overview,
+        const std::function<void(View&)>& warpPointer
+    );
 
     WindowActivation(const WindowActivation&) = delete;
     WindowActivation& operator=(const WindowActivation&) = delete;
@@ -22,6 +27,8 @@ namespace umbriel {
     // `raise` lifts the view to the top of its stack; a hover that only focuses passes false so the visual order
     // keeps the window the pointer swept across underneath.
     void focus(bool withKeyboard = true, bool raise = true);
+    // Another client activated the window through its foreign-toplevel handle.
+    void activateForeign();
     // Seat-global activation, tracked independently of the per-workspace focus
     // state the IPC `focused` field reports.
     bool activated() const { return m_activated; }
@@ -36,6 +43,8 @@ namespace umbriel {
     SeatFocus& m_seat;
     StateEvents& m_events;
     FocusManager& m_focus;
+    const Overview& m_overview;
+    const std::function<void(View&)>& m_warpPointer;
 
     bool m_activated = false;
     bool m_urgent = false;

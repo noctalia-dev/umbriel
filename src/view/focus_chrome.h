@@ -12,12 +12,11 @@ namespace umbriel {
   class AnimationClock;
   class EffectRegistry;
   class View;
-  struct ViewServices;
 
   // How focus shows: the border colors and the shade that darkens unfocused content.
   class FocusChrome {
   public:
-    FocusChrome(View& view, const ViewServices& services);
+    FocusChrome(View& view, AnimationClock& clock, EffectRegistry& effects);
 
     FocusChrome(const FocusChrome&) = delete;
     FocusChrome& operator=(const FocusChrome&) = delete;

@@ -123,6 +123,9 @@ namespace umbriel {
     // Reconcile top-layer ownership after fullscreen coverage changes, preserving the viewport.
     void refreshLayerFocus(DesktopOutput* output);
 
+    // `view` covers its output: takes the keyboard from a layer there that no longer accepts it.
+    void claimFromCoveredLayer(View& view);
+
     // The view holding the seat's keyboard focus, if any.
     View* seatWindow() const;
     // The output holding keyboard focus, or nullptr when focus is not on any

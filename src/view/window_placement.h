@@ -15,7 +15,7 @@ namespace umbriel {
   class SceneRoots;
   class StateEvents;
   class View;
-  struct ViewServices;
+  struct SceneContext;
 
   // `Detached` re-tiles without inserting into the layout, for a caller that places the window itself (an interactive
   // drag drops it at its own target).
@@ -31,7 +31,10 @@ namespace umbriel {
   // Whether a window is a tile, a float, or pinned, and how it goes from one to another.
   class WindowPlacement {
   public:
-    WindowPlacement(View& view, const ViewServices& services);
+    WindowPlacement(
+        View& view, const SceneContext& scene, StateEvents& events, Overview& overview, FocusManager& focus,
+        const PointerHold& hold
+    );
 
     WindowPlacement(const WindowPlacement&) = delete;
     WindowPlacement& operator=(const WindowPlacement&) = delete;

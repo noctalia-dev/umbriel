@@ -25,13 +25,15 @@ namespace umbriel {
   class Workspace;
   struct ResolvedLayoutConfig;
   struct ResolvedWindowRule;
-  struct ViewServices;
 
   // Where a float goes and what it goes back to: its remembered place, the box a maximize or fullscreen restores, and
   // the defaults its rules left for the first time it floats.
   class FloatingGeometry {
   public:
-    FloatingGeometry(View& view, const ViewServices& services);
+    FloatingGeometry(
+        View& view, const DesktopOutputs& outputs, ScratchpadManager& scratchpads, Overview& overview,
+        const HitTest& hitTest, const PointerHold& hold
+    );
 
     FloatingGeometry(const FloatingGeometry&) = delete;
     FloatingGeometry& operator=(const FloatingGeometry&) = delete;

@@ -14,7 +14,6 @@ namespace umbriel {
   class Overview;
   class ToplevelIconProtocol;
   class View;
-  struct ViewServices;
 
   // The icon a window carries: a name or pixels its client staged, or the X server's property.
   class ViewIcon {
@@ -33,7 +32,7 @@ namespace umbriel {
       uint32_t format = 0;
     };
 
-    ViewIcon(View& view, const ViewServices& services);
+    ViewIcon(View& view, Overview& overview, ToplevelIconProtocol& icons);
     ~ViewIcon();
 
     ViewIcon(const ViewIcon&) = delete;

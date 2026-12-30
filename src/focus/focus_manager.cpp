@@ -665,6 +665,13 @@ namespace umbriel {
     clearKeyboardFocus();
   }
 
+  void FocusManager::claimFromCoveredLayer(View& view) {
+    const LayerSurface* layer = LayerSurface::fromSurface(m_session.seat.surface());
+    if (layer != nullptr && layer->output() == view.currentOutput() && !layer->acceptsKeyboard()) {
+      focusView(&view);
+    }
+  }
+
   View* FocusManager::seatWindow() const { return View::fromSurface(m_session.seat.surface()); }
 
   DesktopOutput* FocusManager::output() const {

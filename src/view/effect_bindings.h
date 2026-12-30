@@ -3,8 +3,12 @@
 #include "view/effects.h"
 
 #include <cstdint>
+#include <functional>
 #include <optional>
+#include <string>
 
+struct wl_event_loop;
+struct wl_event_source;
 struct wlr_scene_blur;
 struct wlr_scene_node;
 struct wlr_scene_tree;
@@ -14,18 +18,27 @@ namespace umbriel {
   class AnimationClock;
   class DesktopOutput;
   class EffectRegistry;
+  class StateEvents;
   class View;
-  struct ViewServices;
+  struct ResolvedWindowRule;
 
   // Binds shader effects to a window's scene nodes: the animation in each slot, the persistent effects its rules
   // select, and the crossfade that hides a resize's old buffer.
   class EffectBindings {
   public:
-    EffectBindings(View& view, const ViewServices& services);
+    EffectBindings(
+        View& view, AnimationClock& clock, EffectRegistry& effects, StateEvents& events, wl_event_loop* loop,
+        const std::function<void(EffectSlot&, EffectKind, bool active)>& resolveEffect
+    );
+    ~EffectBindings();
 
     EffectBindings(const EffectBindings&) = delete;
     EffectBindings& operator=(const EffectBindings&) = delete;
 
+    // Selects what the window's slots run. A change that turns up while a frame is built waits for an idle source.
+    void followRule(const ResolvedWindowRule& rule);
+    void refreshSelection();
+    bool selectionPending() const { return m_selectionIdle != nullptr; }
     // Refreshes the animation and persistent effect slots on the view's own trees.
     void sync();
     // The same on an overview card's nodes, gated by `gate` and driven by `output`. Null nodes are skipped.
@@ -62,13 +75,20 @@ namespace umbriel {
     bool heldSnapshotMasked() const { return m_heldSnapshotMasked; }
 
   private:
+    static void onSelectionIdle(void* data);
+    void cancelSelection();
+    void select(EffectKind kind, const std::string& fallback, const std::optional<std::string>& selected);
     void bind(const Targets& targets, bool ownTrees);
 
     View& m_view;
     AnimationClock& m_clock;
     EffectRegistry& m_effectRegistry;
+    StateEvents& m_events;
+    wl_event_loop* m_loop;
+    const std::function<void(EffectSlot&, EffectKind, bool active)>& m_resolveEffect;
 
     ViewEffects m_effects;
+    wl_event_source* m_selectionIdle = nullptr;
     bool m_crossfadeBound = false;     // the surface tree carries FX_SLOT_WINDOWS_RESIZE
     bool m_heldSnapshotMasked = false; // live content/chrome hidden while a held snapshot covers this view
     std::optional<double> m_crossfadeStartMsec;

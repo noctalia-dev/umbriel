@@ -3,9 +3,12 @@
 #include "config/rules.h"
 
 #include <array>
+#include <functional>
 #include <optional>
 #include <string>
 #include <utility>
+
+struct wlr_xdg_toplevel;
 
 namespace umbriel {
 
@@ -16,14 +19,16 @@ namespace umbriel {
   class SessionState;
   class View;
   class WorkspaceInventory;
-  struct ViewPointerHooks;
-  struct ViewServices;
+  struct OpeningDestinations;
 
   // The settings a window opens with: applied once when it maps, and again for what a first title or content type
   // selects afterwards. A value that was applied never replays over what the user did since.
   class OpeningRules {
   public:
-    OpeningRules(View& view, const ViewServices& services);
+    OpeningRules(
+        View& view, const OpeningDestinations& destinations, const SessionState& session, const Overview& overview,
+        FocusManager& focus, const std::function<bool(const wlr_xdg_toplevel*)>& dragCarries
+    );
 
     OpeningRules(const OpeningRules&) = delete;
     OpeningRules& operator=(const OpeningRules&) = delete;
@@ -81,7 +86,7 @@ namespace umbriel {
     ScratchpadManager& m_scratchpads;
     const Overview& m_overview;
     FocusManager& m_focus;
-    const ViewPointerHooks& m_pointer;
+    const std::function<bool(const wlr_xdg_toplevel*)>& m_dragCarries;
 
     std::optional<std::string> m_columnName;
     std::optional<int> m_columnOrder;

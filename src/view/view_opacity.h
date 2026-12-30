@@ -11,12 +11,11 @@ namespace umbriel {
   class View;
   struct ResolvedWindowRule;
   struct RuleFade;
-  struct ViewServices;
 
   // Every factor of a window's opacity: its rule or an action's override, the lifecycle fade, a drag and the overview.
   class ViewOpacity {
   public:
-    ViewOpacity(View& view, const ViewServices& services);
+    ViewOpacity(View& view, AnimationClock& clock, Overview& overview);
 
     ViewOpacity(const ViewOpacity&) = delete;
     ViewOpacity& operator=(const ViewOpacity&) = delete;

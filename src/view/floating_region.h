@@ -16,12 +16,11 @@ namespace umbriel {
   class View;
   class Workspace;
   struct ResolvedLayoutConfig;
-  struct ViewServices;
 
   // A float placed in a half or quarter of its output, and the normal box it goes back to.
   class FloatingRegion {
   public:
-    FloatingRegion(View& view, const ViewServices& services);
+    FloatingRegion(View& view, StateEvents& events, const PointerHold& hold);
 
     FloatingRegion(const FloatingRegion&) = delete;
     FloatingRegion& operator=(const FloatingRegion&) = delete;

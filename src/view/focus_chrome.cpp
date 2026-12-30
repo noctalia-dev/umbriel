@@ -7,7 +7,6 @@
 #include "scene/ssd_frame.h"
 #include "view/animation_rules.h"
 #include "view/view.h"
-#include "view/view_services.h"
 #include "wlr.h"
 #include "workspace/workspace.h"
 
@@ -19,8 +18,8 @@
 
 namespace umbriel {
 
-  FocusChrome::FocusChrome(View& view, const ViewServices& services)
-      : m_view(view), m_clock(services.scene.clock), m_effectRegistry(services.scene.effects) {}
+  FocusChrome::FocusChrome(View& view, AnimationClock& clock, EffectRegistry& effects)
+      : m_view(view), m_clock(clock), m_effectRegistry(effects) {}
 
   void FocusChrome::setFocused(bool focused) {
     if (m_view.ownWorkspace() != nullptr && m_view.ownWorkspace()->reflow().defersFocusChrome(&m_view)) {

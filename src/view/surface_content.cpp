@@ -2,7 +2,6 @@
 
 #include "core/state_events.h"
 #include "view/view.h"
-#include "view/view_services.h"
 #include "wlr.h"
 
 #include <algorithm>
@@ -73,8 +72,8 @@ namespace umbriel {
     return nullptr;
   }
 
-  SurfaceContent::SurfaceContent(View& view, const ViewServices& services)
-      : m_view(view), m_events(services.session.events), m_contentTypes(services.protocols.contentTypes) {}
+  SurfaceContent::SurfaceContent(View& view, StateEvents& events, wlr_content_type_manager_v1* contentTypes)
+      : m_view(view), m_events(events), m_contentTypes(contentTypes) {}
 
   SurfaceContent::~SurfaceContent() { clear(); }
 

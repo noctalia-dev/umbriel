@@ -22,12 +22,11 @@ namespace umbriel {
 
   class StateEvents;
   class View;
-  struct ViewServices;
 
   // The content type of a window: the most demanding one any of its surfaces declares.
   class SurfaceContent {
   public:
-    SurfaceContent(View& view, const ViewServices& services);
+    SurfaceContent(View& view, StateEvents& events, wlr_content_type_manager_v1* contentTypes);
     ~SurfaceContent();
 
     SurfaceContent(const SurfaceContent&) = delete;

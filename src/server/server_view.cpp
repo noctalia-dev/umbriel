@@ -125,15 +125,21 @@ namespace umbriel {
                         [this](const wl_client* client) { return m_clientPolicy->securityContext(client); },
                 },
             .pointer = {
-                .sceneChanged = [this] { m_cursor->hover().refocusAfterSceneChange(); },
-                .hoverInvalidated = [this] { m_cursor->hover().invalidate(); },
+                .hover =
+                    {
+                        .sceneChanged = [this] { m_cursor->hover().refocusAfterSceneChange(); },
+                        .invalidated = [this] { m_cursor->hover().invalidate(); },
+                    },
+                .grab =
+                    {
+                        .moveRequested = [this](
+                                             View& view, wlr_seat_client* client, uint32_t serial
+                                         ) { m_cursor->grab().beginClientMove(&view, client, serial); },
+                        .resizeRequested = [this](
+                                               View& view, wlr_seat_client* client, uint32_t serial, uint32_t edges
+                                           ) { m_cursor->grab().beginClientResize(&view, client, serial, edges); },
+                    },
                 .warpTo = [this](View& view) { m_cursor->warpToView(view); },
-                .moveRequested = [this](
-                                     View& view, wlr_seat_client* client, uint32_t serial
-                                 ) { m_cursor->grab().beginClientMove(&view, client, serial); },
-                .resizeRequested = [this](
-                                       View& view, wlr_seat_client* client, uint32_t serial, uint32_t edges
-                                   ) { m_cursor->grab().beginClientResize(&view, client, serial, edges); },
                 .windowUnmapped = [this](const View& view) { m_cursor->forgetView(&view); },
                 .cancelGrab = [this] { m_cursor->grab().reset(); },
                 .dragCarries =

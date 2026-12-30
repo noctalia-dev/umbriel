@@ -18,19 +18,19 @@ namespace umbriel {
 
   class FocusManager;
   class Overview;
-  class SceneRoots;
   class ScratchpadManager;
-  class SeatFocus;
   class StateEvents;
   class View;
   class ViewRegistry;
-  struct ViewServices;
 
   // The windows a window belongs to and carries: the parent its client named, and dialogs and tools that are placed as
   // part of their parent.
   class ViewAttachment {
   public:
-    ViewAttachment(View& view, const ViewServices& services);
+    ViewAttachment(
+        View& view, StateEvents& events, ViewRegistry& views, ScratchpadManager& scratchpads, Overview& overview,
+        FocusManager& focus
+    );
 
     ViewAttachment(const ViewAttachment&) = delete;
     ViewAttachment& operator=(const ViewAttachment&) = delete;
@@ -86,9 +86,7 @@ namespace umbriel {
     void retargetModalShade();
 
     View& m_view;
-    SceneRoots& m_roots;
     StateEvents& m_events;
-    SeatFocus& m_seat;
     ViewRegistry& m_views;
     ScratchpadManager& m_scratchpads;
     Overview& m_overview;

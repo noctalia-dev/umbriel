@@ -13,12 +13,11 @@ namespace umbriel {
   class SceneRoots;
   class View;
   class ViewRegistry;
-  struct ViewServices;
 
   // Which tree a window's frame hangs in and what it draws above. The only code that moves a frame between trees.
   class SceneStacking {
   public:
-    SceneStacking(View& view, const ViewServices& services);
+    SceneStacking(View& view, SceneRoots& roots, ViewRegistry& views, const PointerHold& hold);
 
     SceneStacking(const SceneStacking&) = delete;
     SceneStacking& operator=(const SceneStacking&) = delete;
@@ -33,6 +32,8 @@ namespace umbriel {
     // The only way to move the frame to another tree: a tile's shadow joins the workspace's tile shadow layer, and
     // any other window's shadow stays in the frame.
     void setParent(wlr_scene_tree* parent);
+    // Moves the frame of a dialog that is no longer attached out of its parent's.
+    void leaveParentFrame();
     // Re-homes this node under the tree its transient parent now lives in. Returns true when the move changed the
     // view's presentation tree, so the caller re-homes the subtree and collapses the drag elevation.
     bool syncTransientParent();

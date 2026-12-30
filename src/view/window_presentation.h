@@ -15,13 +15,12 @@ namespace umbriel {
   class Overview;
   class PointerHold;
   class View;
-  struct ViewServices;
 
   // What a window shows now: the box it is drawn in while its position, size and buffer catch up with the layout, and
   // the crop that fits the buffer to it.
   class WindowPresentation {
   public:
-    WindowPresentation(View& view, const ViewServices& services);
+    WindowPresentation(View& view, Overview& overview, const PointerHold& hold);
 
     WindowPresentation(const WindowPresentation&) = delete;
     WindowPresentation& operator=(const WindowPresentation&) = delete;

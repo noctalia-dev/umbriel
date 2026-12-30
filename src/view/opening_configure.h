@@ -1,8 +1,11 @@
 #pragma once
 
 #include <array>
+#include <functional>
 #include <optional>
 #include <string>
+
+struct wlr_xdg_toplevel;
 
 namespace umbriel {
 
@@ -13,16 +16,18 @@ namespace umbriel {
   class Workspace;
   class WorkspaceGroup;
   class WorkspaceInventory;
+  struct OpeningDestinations;
   struct ResolvedWindowRule;
-  struct ViewPointerHooks;
-  struct ViewServices;
   struct WindowRuleState;
 
   // The configure a window draws its first buffer for: the size and state its rules, its layout and its own requests
   // give it before it maps, so that it does not open at one size and jump to another.
   class OpeningConfigure {
   public:
-    OpeningConfigure(View& view, const ViewServices& services);
+    OpeningConfigure(
+        View& view, const OpeningDestinations& destinations,
+        const std::function<bool(const wlr_xdg_toplevel*)>& dragCarries
+    );
 
     OpeningConfigure(const OpeningConfigure&) = delete;
     OpeningConfigure& operator=(const OpeningConfigure&) = delete;
@@ -62,7 +67,7 @@ namespace umbriel {
     const DesktopOutputs& m_outputs;
     WorkspaceInventory& m_workspaces;
     ScratchpadManager& m_scratchpads;
-    const ViewPointerHooks& m_pointer;
+    const std::function<bool(const wlr_xdg_toplevel*)>& m_dragCarries;
 
     std::array<int, 2> m_floatingSize{};
   };

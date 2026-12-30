@@ -2,18 +2,25 @@
 
 #include "view/shell_role.h"
 
+#include <functional>
+
+struct wl_client;
+struct wlr_security_context_v1_state;
 struct wlr_xdg_dialog_v1;
 
 namespace umbriel {
 
   class ClientFrames;
-  struct ViewPointerHooks;
-  struct ViewServices;
+  struct ViewGrabHooks;
 
   // An xdg toplevel: configures and their acknowledgement, and the state its client asks for.
   class XdgRole final : public ShellRole {
   public:
-    XdgRole(View& view, const ViewServices& services, wlr_xdg_toplevel* toplevel);
+    XdgRole(
+        View& view, StateEvents& events, ClientFrames& frames, const ViewGrabHooks& grab,
+        const std::function<const wlr_security_context_v1_state*(const wl_client*)>& securityContext,
+        wlr_xdg_toplevel* toplevel
+    );
 
     void connect() override;
     void unlink() override;
@@ -83,7 +90,7 @@ namespace umbriel {
     static void onSetAppId(wl_listener* listener, void* data);
 
     ClientFrames& m_frames;
-    const ViewPointerHooks& m_pointer;
+    const ViewGrabHooks& m_grab;
     wlr_xdg_toplevel* m_toplevel;
     // Masks older fullscreen configures until the client commits the windowed-fullscreen exit configure.
     std::optional<std::uint32_t> m_windowedExitSerial;

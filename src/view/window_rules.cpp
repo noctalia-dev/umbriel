@@ -6,15 +6,14 @@
 #include "scene/desktop_output.h"
 #include "view/capture_sessions.h"
 #include "view/view.h"
-#include "view/view_services.h"
 #include "workspace/workspace.h"
 
 #include <algorithm>
 
 namespace umbriel {
 
-  WindowRules::WindowRules(View& view, const ViewServices& services)
-      : m_view(view), m_session(services.session.state), m_captures(services.captures) {}
+  WindowRules::WindowRules(View& view, const SessionState& session, const CaptureSessions& captures)
+      : m_view(view), m_session(session), m_captures(captures) {}
 
   std::optional<std::string_view> WindowRules::initialTitle() const {
     return m_view.mapped() ? m_initialTitle : ruleText(m_view.role().title());

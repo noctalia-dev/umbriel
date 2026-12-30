@@ -10,7 +10,6 @@
 #include "view/foreign_toplevel.h"
 #include "view/rule_destination.h"
 #include "view/view.h"
-#include "view/view_services.h"
 #include "wlr.h"
 #include "workspace/scratchpad.h"
 #include "workspace/workspace.h"
@@ -66,10 +65,12 @@ namespace umbriel {
     }
   } // namespace
 
-  OpeningRules::OpeningRules(View& view, const ViewServices& services)
-      : m_view(view), m_outputs(services.scene.outputs), m_session(services.session.state),
-        m_workspaces(services.desktop.workspaces), m_scratchpads(services.desktop.scratchpads),
-        m_overview(services.desktop.overview), m_focus(services.focus), m_pointer(services.pointer) {}
+  OpeningRules::OpeningRules(
+      View& view, const OpeningDestinations& destinations, const SessionState& session, const Overview& overview,
+      FocusManager& focus, const std::function<bool(const wlr_xdg_toplevel*)>& dragCarries
+  )
+      : m_view(view), m_outputs(destinations.outputs), m_session(session), m_workspaces(destinations.workspaces),
+        m_scratchpads(destinations.scratchpads), m_overview(overview), m_focus(focus), m_dragCarries(dragCarries) {}
 
   void OpeningRules::windowUnmapped() {
     m_columnName.reset();
@@ -291,7 +292,7 @@ namespace umbriel {
       placement.setOpening(!*rule.defaultFloating);
     }
     pass.restoreTiled = placement.tiled();
-    pass.dragged = m_pointer.dragCarries(m_view.role().toplevel());
+    pass.dragged = m_dragCarries(m_view.role().toplevel());
     // App-wide tiling rules must not turn a tool into an independent column while its owner maps.
     if (pass.dragged || m_view.role().passiveUtility() || utility) {
       placement.setOpening(false);

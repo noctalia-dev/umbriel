@@ -11,7 +11,6 @@
 #include "scene/tab_label_cache.h"
 #include "view/size_hints.h"
 #include "view/view.h"
-#include "view/view_services.h"
 #include "view/xwayland_role.h"
 #include "wlr.h"
 #include "workspace/workspace.h"
@@ -41,10 +40,9 @@ namespace umbriel {
     }
   } // namespace
 
-  ViewChrome::ViewChrome(View& view, const ViewServices& services)
-      : m_view(view), m_effectRegistry(services.scene.effects), m_events(services.session.events),
-        m_decoration(&services.scene.effects), m_titleBarStyle(config().appearance.titleBar),
-        m_titleBarColors(config().colors.titleBar) {}
+  ViewChrome::ViewChrome(View& view, EffectRegistry& effects, StateEvents& events)
+      : m_view(view), m_effectRegistry(effects), m_events(events), m_decoration(&effects),
+        m_titleBarStyle(config().appearance.titleBar), m_titleBarColors(config().colors.titleBar) {}
 
   int ViewChrome::titleBarHeight() const {
     if (!wantsTitleBar(m_titleBarMode.value_or(config().appearance.titleBar.mode))

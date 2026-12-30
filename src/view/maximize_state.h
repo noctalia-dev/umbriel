@@ -12,12 +12,11 @@ struct wl_event_source;
 namespace umbriel {
 
   class View;
-  struct ViewServices;
 
   // Maximize and maximize-to-edges, by the compositor or by the client once its opening requests have settled.
   class MaximizeState {
   public:
-    MaximizeState(View& view, const ViewServices& services);
+    MaximizeState(View& view, wl_event_loop* loop);
     ~MaximizeState();
 
     MaximizeState(const MaximizeState&) = delete;

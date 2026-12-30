@@ -950,7 +950,7 @@ namespace umbriel {
     // A window whose latest configure is still queued, or not yet acknowledged and committed, has not drawn the state
     // the compositor asked for.
     for (const auto& view : m_registry.all()) {
-      if (view->ruleEffects().effectSelectionPending()) {
+      if (view->effectBindings().selectionPending()) {
         return false;
       }
       if (view->mapped() && view->role().configureOutstanding()) {

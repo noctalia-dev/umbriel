@@ -8,7 +8,6 @@
 #include "scene/surface_colors.h"
 #include "view/animation_rules.h"
 #include "view/view.h"
-#include "view/view_services.h"
 #include "wlr.h"
 #include "workspace/scratchpad.h"
 #include "workspace/workspace.h"
@@ -23,9 +22,12 @@ extern "C" {
 
 namespace umbriel {
 
-  WindowSnapshots::WindowSnapshots(View& view, const ViewServices& services)
-      : m_view(view), m_closeSnapshots(services.scene.closeSnapshots), m_session(services.session.state),
-        m_scratchpads(services.desktop.scratchpads), m_overview(services.desktop.overview), m_colors(services.colors) {}
+  WindowSnapshots::WindowSnapshots(
+      View& view, CloseSnapshots& closeSnapshots, const SessionState& session, ScratchpadManager& scratchpads,
+      Overview& overview, SurfaceColors& colors
+  )
+      : m_view(view), m_closeSnapshots(closeSnapshots), m_session(session), m_scratchpads(scratchpads),
+        m_overview(overview), m_colors(colors) {}
 
   CloseSnapshotId WindowSnapshots::captureClosing(Workspace* resolvedWorkspace) {
     if (!m_view.mapped()

@@ -10,7 +10,6 @@
 #include "scene/update_batch.h"
 #include "view/animation_rules.h"
 #include "view/view.h"
-#include "view/view_services.h"
 #include "wlr.h"
 #include "workspace/workspace.h"
 
@@ -22,8 +21,8 @@ namespace umbriel {
     constexpr Logger kLog("view");
   } // namespace
 
-  ViewOpacity::ViewOpacity(View& view, const ViewServices& services)
-      : m_view(view), m_clock(services.scene.clock), m_overview(services.desktop.overview) {}
+  ViewOpacity::ViewOpacity(View& view, AnimationClock& clock, Overview& overview)
+      : m_view(view), m_clock(clock), m_overview(overview) {}
 
   float ViewOpacity::effective() const {
     // Overshooting curves can push this past [0, 1]; wlr_scene_buffer_set_opacity asserts.

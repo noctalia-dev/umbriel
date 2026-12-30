@@ -3,16 +3,18 @@
 #include "config/config.h"
 #include "core/animation_clock.h"
 #include "core/animation_transition.h"
+#include "core/log.h"
+#include "core/state_events.h"
 #include "scene/desktop_output.h"
 #include "scene/effect_registry.h"
 #include "scene/output_effects.h"
 #include "scene/ssd_frame.h"
 #include "view/animation_rules.h"
 #include "view/popup.h"
+#include "view/rule_effects.h"
 #include "view/surface_content.h"
 #include "view/view.h"
 #include "view/view_capture.h"
-#include "view/view_services.h"
 #include "wlr.h"
 #include "workspace/workspace.h"
 
@@ -24,13 +26,86 @@ extern "C" {
 #include <array>
 #include <span>
 #include <string>
+#include <tuple>
 #include <vector>
 
 namespace umbriel {
 
-  EffectBindings::EffectBindings(View& view, const ViewServices& services)
-      : m_view(view), m_clock(services.scene.clock), m_effectRegistry(services.scene.effects),
-        m_effects(services.scene.effects) {}
+  namespace {
+    constexpr Logger kLog("view");
+  } // namespace
+
+  EffectBindings::EffectBindings(
+      View& view, AnimationClock& clock, EffectRegistry& effects, StateEvents& events, wl_event_loop* loop,
+      const std::function<void(EffectSlot&, EffectKind, bool active)>& resolveEffect
+  )
+      : m_view(view), m_clock(clock), m_effectRegistry(effects), m_events(events), m_loop(loop),
+        m_resolveEffect(resolveEffect), m_effects(effects) {}
+
+  EffectBindings::~EffectBindings() { cancelSelection(); }
+
+  void EffectBindings::cancelSelection() {
+    if (m_selectionIdle != nullptr) {
+      wl_event_source_remove(m_selectionIdle);
+      m_selectionIdle = nullptr;
+    }
+  }
+
+  void EffectBindings::followRule(const ResolvedWindowRule& rule) {
+    if (!m_effectRegistry.buildingFrame()) {
+      cancelSelection();
+    }
+    select(EffectKind::Border, config().effects.border, rule.borderEffect);
+    select(EffectKind::Window, config().effects.window, rule.windowEffect);
+    select(EffectKind::Backdrop, config().effects.backdrop, rule.backdropEffect);
+  }
+
+  void EffectBindings::refreshSelection() {
+    m_view.ruleEffects().apply();
+    m_view.scheduleFrame();
+    m_events.changed(StateEvent::Windows);
+  }
+
+  void EffectBindings::onSelectionIdle(void* data) {
+    auto* self = static_cast<EffectBindings*>(data);
+    self->m_selectionIdle = nullptr;
+    if (self->m_view.mapped()) {
+      self->refreshSelection();
+    }
+  }
+
+  void
+  EffectBindings::select(EffectKind kind, const std::string& fallback, const std::optional<std::string>& selected) {
+    EffectSlot& slot = m_effects.slot(kind);
+    const std::string& selector = selected ? *selected : fallback;
+    const auto source = selected ? EffectSelectorSource::Rule : EffectSelectorSource::Default;
+    const bool frame = m_effectRegistry.buildingFrame();
+    if (frame) {
+      if (slot.configuredSelector == selector && slot.configuredSource == source) {
+        return;
+      }
+      if ((!selector.empty() && selector != kEffectOff) || !slot.name.empty() || !slot.pool.empty()) {
+        if (m_selectionIdle == nullptr) {
+          m_selectionIdle = wl_event_loop_add_idle(m_loop, onSelectionIdle, this);
+          if (m_selectionIdle == nullptr) {
+            kLog.error("failed to defer effect selection after a frame-time rule change");
+          }
+        }
+        return;
+      }
+      // Empty/off selectors need no allocation policy or idle source.
+    }
+    const auto before = std::tuple(slot.name, slot.pool, slot.source(), slot.suppressed);
+    slot.configuredSelector = selector;
+    slot.configuredSource = source;
+    if (!frame) {
+      m_resolveEffect(slot, kind, m_view.mapped());
+    }
+    if (m_view.mapped() && before != std::tuple(slot.name, slot.pool, slot.source(), slot.suppressed)) {
+      m_view.scheduleFrame();
+      m_events.changed(StateEvent::Windows);
+    }
+  }
 
   void EffectBindings::beginResizeCrossfade() {
     m_crossfadeStartMsec.reset();
@@ -79,6 +154,7 @@ namespace umbriel {
     const bool runtime = std::ranges::any_of(kViewEffectKinds, [this](EffectKind kind) {
       return m_effects.slot(kind).runtimeSelector.has_value();
     });
+    cancelSelection();
     m_effects.resetSlots();
     return runtime;
   }

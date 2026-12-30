@@ -20,13 +20,14 @@ namespace umbriel {
   class PointerHold;
   class SceneRoots;
   class View;
-  struct ViewServices;
 
   // What a pointer grab does to a window's looks: the sheet that lags behind the pointer, the drag tree it is lifted
   // into, the way home after the release, and the drag opacity. Where a drop lands is not decided here.
   class DragPresentation {
   public:
-    DragPresentation(View& view, const ViewServices& services);
+    DragPresentation(
+        View& view, SceneRoots& roots, AnimationClock& clock, EffectRegistry& effects, const PointerHold& hold
+    );
 
     DragPresentation(const DragPresentation&) = delete;
     DragPresentation& operator=(const DragPresentation&) = delete;

@@ -1,17 +1,14 @@
 #include "view/view_attachment.h"
 
 #include "config/config.h"
-#include "core/seat_focus.h"
 #include "core/state_events.h"
 #include "focus/focus_manager.h"
 #include "overview/overview.h"
 #include "scene/desktop_output.h"
 #include "scene/presentation_coords.h"
-#include "scene/scene_roots.h"
 #include "view/foreign_toplevel.h"
 #include "view/registry.h"
 #include "view/view.h"
-#include "view/view_services.h"
 #include "view/xwayland_role.h"
 #include "wlr.h"
 #include "workspace/scratchpad.h"
@@ -26,10 +23,12 @@
 
 namespace umbriel {
 
-  ViewAttachment::ViewAttachment(View& view, const ViewServices& services)
-      : m_view(view), m_roots(services.scene.roots), m_events(services.session.events), m_seat(services.session.seat),
-        m_views(services.desktop.views), m_scratchpads(services.desktop.scratchpads),
-        m_overview(services.desktop.overview), m_focus(services.focus) {}
+  ViewAttachment::ViewAttachment(
+      View& view, StateEvents& events, ViewRegistry& views, ScratchpadManager& scratchpads, Overview& overview,
+      FocusManager& focus
+  )
+      : m_view(view), m_events(events), m_views(views), m_scratchpads(scratchpads), m_overview(overview),
+        m_focus(focus) {}
 
   View* ViewAttachment::root() {
     View* root = &m_view;
@@ -197,7 +196,7 @@ namespace umbriel {
 
   void ViewAttachment::attach(View* parent) {
     m_view.drag().resetResizePhysics();
-    const View* focused = View::fromSurface(m_seat.surface());
+    const View* focused = m_focus.seatWindow();
     const bool takesInput = !m_view.role().xwayland()
         && focused != nullptr
         && (focused->attachment().root() == parent->attachment().root() || focused->attachment().root() == root());
@@ -286,7 +285,7 @@ namespace umbriel {
     }
     std::erase(parent->attachment().m_children, &m_view);
     m_parent = nullptr;
-    wlr_scene_node_reparent(&m_view.sceneTree()->node, m_roots.tree(SceneRoot::Windows));
+    m_view.stacking().leaveParentFrame();
     m_view.motion().setLayoutTarget(static_cast<int>(std::lround(x)), static_cast<int>(std::lround(y)));
     m_view.motion().setScenePosition(x, y);
     parent->attachment().layoutChildren();
@@ -299,7 +298,7 @@ namespace umbriel {
     if (m_parent == nullptr) {
       return;
     }
-    const bool heldInput = View::fromSurface(m_seat.surface()) == &m_view;
+    const bool heldInput = m_focus.seatWindow() == &m_view;
     View* top = root();
     unlink();
     ScratchpadManager& scratchpad = m_scratchpads;
@@ -351,7 +350,7 @@ namespace umbriel {
     }
     for (View* attachment : m_children) {
       attachment->attachment().m_parent = nullptr;
-      wlr_scene_node_reparent(&attachment->sceneTree()->node, m_roots.tree(SceneRoot::Windows));
+      attachment->stacking().leaveParentFrame();
     }
     m_children.clear();
   }

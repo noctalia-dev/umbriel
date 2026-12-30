@@ -10,7 +10,6 @@
 #include "scene/ssd_frame.h"
 #include "view/pointer_hold.h"
 #include "view/view.h"
-#include "view/view_services.h"
 #include "wlr.h"
 #include "workspace/workspace.h"
 
@@ -34,9 +33,10 @@ namespace umbriel {
     }
   } // namespace
 
-  DragPresentation::DragPresentation(View& view, const ViewServices& services)
-      : m_view(view), m_roots(services.scene.roots), m_clock(services.scene.clock),
-        m_effectRegistry(services.scene.effects), m_hold(services.hold) {}
+  DragPresentation::DragPresentation(
+      View& view, SceneRoots& roots, AnimationClock& clock, EffectRegistry& effects, const PointerHold& hold
+  )
+      : m_view(view), m_roots(roots), m_clock(clock), m_effectRegistry(effects), m_hold(hold) {}
 
   bool DragPresentation::presented() const {
     if (m_hold.moves(&m_view)) {

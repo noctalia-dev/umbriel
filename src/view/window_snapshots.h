@@ -11,12 +11,14 @@ namespace umbriel {
   class SurfaceColors;
   class View;
   class Workspace;
-  struct ViewServices;
 
   // Frozen copies of a window that outlive it or cover it.
   class WindowSnapshots {
   public:
-    WindowSnapshots(View& view, const ViewServices& services);
+    WindowSnapshots(
+        View& view, CloseSnapshots& closeSnapshots, const SessionState& session, ScratchpadManager& scratchpads,
+        Overview& overview, SurfaceColors& colors
+    );
 
     WindowSnapshots(const WindowSnapshots&) = delete;
     WindowSnapshots& operator=(const WindowSnapshots&) = delete;
