@@ -19,16 +19,18 @@ namespace umbriel {
     constexpr double kStep = 1.25;
     constexpr double kMaxFactor = 16.0;
     constexpr int kDurationMs = 150;
+
+    // Snaps to unzoomed within rounding of it, so a zoom that looks off is off.
+    double limitFactor(double factor) { return factor < 1.0 + 1e-3 ? 1.0 : std::min(factor, kMaxFactor); }
   } // namespace
 
   void OutputZoom::step(int direction, double lx, double ly) {
     const double factor = direction > 0 ? m_factor.target() * kStep : m_factor.target() / kStep;
-    // Snap to unzoomed once a step out lands within rounding of it.
-    retarget(factor < 1.0 + 1e-3 ? 1.0 : std::min(factor, kMaxFactor), lx, ly);
+    retarget(limitFactor(factor), lx, ly);
   }
 
   void OutputZoom::setZoom(double factor, double lx, double ly) {
-    const double target = std::clamp(factor, 1.0, kMaxFactor);
+    const double target = limitFactor(factor);
     if (target == m_factor.target()) {
       return;
     }
