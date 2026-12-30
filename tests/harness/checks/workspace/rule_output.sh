@@ -126,7 +126,12 @@ if [[ $(window_field output-left title_bar) != false ]]; then
   exit 1
 fi
 
-# Working out where a window opens does not create the workspaces it only considered.
+# Working out where a window opens does not create the workspaces it only considered: they reach no subscriber, take
+# no id, and take no room on their output.
+left_workspaces() { "$UMBRIEL" workspaces --json | jq -c '[.[] | select(.output == "HEADLESS-1") | .id] | sort'; }
+latest_id() { "$UMBRIEL" workspaces --json | jq '[.[].id | ltrimstr("ws-") | tonumber] | max'; }
+before_ids=$(left_workspaces)
+before_latest=$(latest_id)
 "$UMBRIEL" subscribe workspaces > "$UMBRIEL_RUNTIME_DIR/workspaces.log" &
 subscriber=$!
 for _ in $(seq 50); do
@@ -144,6 +149,10 @@ if ! grep -q '"SECOND"' "$UMBRIEL_RUNTIME_DIR/workspaces.log"; then
 fi
 if grep -q '"FIRST"' "$UMBRIEL_RUNTIME_DIR/workspaces.log"; then
   echo "resolving the opening rules created a workspace the window did not open on"
+  exit 1
+fi
+if [[ $(left_workspaces) != "$before_ids" || $(latest_id) != $((before_latest + 1)) ]]; then
+  echo "opening one named workspace spent more than one: before=$before_ids/$before_latest $("$UMBRIEL" workspaces --json)"
   exit 1
 fi
 
