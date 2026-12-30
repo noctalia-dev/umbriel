@@ -29,17 +29,6 @@ extern "C" {
 
 namespace umbriel {
 
-  namespace {
-    wlr_xdg_toplevel_decoration_v1_mode
-    resolvedDecorationMode(const wlr_xdg_toplevel_decoration_v1& decoration, TitleBarMode mode) {
-      if (decoration.requested_mode != WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_NONE) {
-        return decoration.requested_mode;
-      }
-      return mode == TitleBarMode::Off ? WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE
-                                       : WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE;
-    }
-  } // namespace
-
   ViewChrome::ViewChrome(View& view, EffectRegistry& effects, StateEvents& events)
       : m_view(view), m_effectRegistry(effects), m_events(events), m_decoration(&effects),
         m_titleBarStyle(config().appearance.titleBar), m_titleBarColors(config().colors.titleBar) {}
@@ -96,28 +85,25 @@ namespace umbriel {
     m_xdgDecoration = decoration;
     std::optional<bool> serverSide;
     if (decoration != nullptr) {
+      // Only connections with prefer_no_csd see the manager. Keep that preference until the client explicitly
+      // requests its own decorations, even with title bars off (rule/decoration_no_preference).
       serverSide = decoration->requested_mode != WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE;
     }
     if (m_xdgPreference != serverSide) {
       m_xdgPreference = serverSide;
       refreshTitleBar();
     }
-    // Every request gets an answer, even an unchanged one. Before the initial commit, the opening configure answers.
-    if (decoration != nullptr && decoration->toplevel->base->initialized) {
-      wlr_xdg_toplevel_decoration_v1_set_mode(
-          decoration, resolvedDecorationMode(*decoration, m_titleBarMode.value_or(config().appearance.titleBar.mode))
-      );
-    }
+    // Every request gets an answer, even an unchanged one. The initial commit answers earlier requests.
+    configureXdgDecoration();
   }
 
-  void ViewChrome::syncXdgDecorationMode(TitleBarMode mode) {
+  void ViewChrome::configureXdgDecoration() {
     if (m_xdgDecoration == nullptr || !m_xdgDecoration->toplevel->base->initialized) {
       return;
     }
-    const auto resolved = resolvedDecorationMode(*m_xdgDecoration, mode);
-    if (resolved != m_xdgDecoration->scheduled_mode) {
-      wlr_xdg_toplevel_decoration_v1_set_mode(m_xdgDecoration, resolved);
-    }
+    const auto mode = *m_xdgPreference ? WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE
+                                       : WLR_XDG_TOPLEVEL_DECORATION_V1_MODE_CLIENT_SIDE;
+    wlr_xdg_toplevel_decoration_v1_set_mode(m_xdgDecoration, mode);
   }
 
   void ViewChrome::setLegacyPreference(std::optional<bool> serverSide) {
@@ -415,7 +401,6 @@ namespace umbriel {
       m_titleBarMode = rule.titleBar;
       refreshTitleBar();
     }
-    syncXdgDecorationMode(rule.titleBar.value_or(config().appearance.titleBar.mode));
     if (m_titleBarButtons != rule.titleBarButtons) {
       m_titleBarButtons = rule.titleBarButtons;
       syncTitleBarButtons();

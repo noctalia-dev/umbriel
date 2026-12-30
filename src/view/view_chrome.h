@@ -66,8 +66,8 @@ namespace umbriel {
     int tuckedSurfaceRadius() const;
     void applyBorderColors();
     bool wantsTitleBar(TitleBarMode mode) const;
-    // Sends the decoration mode when it differs from the last one sent.
-    void syncXdgDecorationMode(TitleBarMode mode);
+    // Sends the client its decoration mode. Does nothing before the initial commit.
+    void configureXdgDecoration();
     void reloadConfig();
     void refreshTitleBar();
     // Hand the frame the configured buttons this window can use now: minimize only while it can minimize.

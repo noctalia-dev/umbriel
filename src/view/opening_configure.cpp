@@ -258,13 +258,15 @@ namespace umbriel {
 
   void OpeningConfigure::send(bool reconfigure) {
     m_floatingSize = {};
+    if (!reconfigure) {
+      m_view.chrome().configureXdgDecoration();
+    }
     // Resolve window rules early to influence initial tiled/float decision and size.
     WindowRuleState state = m_view.rules().state();
     state.focused = false;
     state.floating = !m_view.opening().looksTiled();
     state.alone = false;
     ResolvedWindowRule rule = m_view.opening().resolveRules(state);
-    m_view.chrome().syncXdgDecorationMode(rule.titleBar.value_or(config().appearance.titleBar.mode));
     if (m_view.opening().floating() && !rule.defaultFloating) {
       rule.defaultFloating = true;
     }
