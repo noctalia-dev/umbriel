@@ -302,8 +302,8 @@ static bool acquire_live_source(
   if (backdrop_leased) {
     fx_scratch_release(fbos, backdrop);
   }
-  if (out->fused && out->buffer != NULL) {
-    fx_live_blur_store_level(pass, fx_options, out->buffer);
+  if (fx_options->live_cache == FX_LIVE_BLUR_CACHE_STORE && out->fused && out->buffer != NULL) {
+    *fx_options->live_cache_stored = fx_live_blur_store_level(pass, out->buffer, fx_options->live_cache_store);
   }
   return out->buffer != NULL;
 }
@@ -572,12 +572,14 @@ void fx_render_pass_add_blur(struct fx_gles_render_pass* pass, struct fx_render_
       !backdrop && fx_options->use_optimized_blur && fx_optimized_blur_sampleable(pass, has_strength, &opt_x, &opt_y);
   TRACY_ZONE_TEXT_f("Use Optimized Blur: %d", fx_options->use_optimized_blur);
   TRACY_ZONE_TEXT_f("Fused Composite: %d", source.fused);
-  struct fx_framebuffer* kept_level = !backdrop && !use_optimized ? fx_live_blur_kept_level(pass, fx_options) : NULL;
   bool acquired;
   if (backdrop) {
     acquired = acquire_backdrop_source(pass, fx_options, blur_data_calc_size(&effective_blur), &source);
-  } else if (kept_level != NULL) {
-    acquired = acquire_kept_source(pass, fx_options, &effective_blur, kept_level, &source);
+  } else if (fx_options->live_cache == FX_LIVE_BLUR_CACHE_USE) {
+    // The scene checked while planning the frame that the level fits this pass.
+    fx_offscreen_buffers_use_live_blur(pass->fx_offscreen_buffers);
+    acquired =
+        acquire_kept_source(pass, fx_options, &effective_blur, pass->fx_offscreen_buffers->live_blur_level, &source);
   } else if (!use_optimized || has_strength) {
     acquired = acquire_live_source(pass, fx_options, use_optimized, blur_data_calc_size(&effective_blur), &source);
   } else {

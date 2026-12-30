@@ -6,16 +6,10 @@
 
 struct fx_framebuffer;
 struct fx_gles_render_pass;
-struct fx_render_blur_pass_options;
 
-// The kept live blur level the options ask to composite, marked used by this frame, or NULL when the blur has to be
-// computed.
-struct fx_framebuffer*
-fx_live_blur_kept_level(struct fx_gles_render_pass* pass, const struct fx_render_blur_pass_options* fx_options);
-
-// Keeps the texels the options ask for of a freshly blurred half-resolution level, and reports whether it did.
-void fx_live_blur_store_level(
-    struct fx_gles_render_pass* pass, const struct fx_render_blur_pass_options* fx_options, struct fx_framebuffer* level
+// Keeps `texels` of a freshly blurred half-resolution level for later frames. False when they were not kept.
+bool fx_live_blur_store_level(
+    struct fx_gles_render_pass* pass, struct fx_framebuffer* level, pixman_region32_t* texels
 );
 
 #endif
