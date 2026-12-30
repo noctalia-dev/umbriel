@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Background frame callbacks leave optimized blur idle. Backdrop changes must reach the cache even when
-# an opaque window hides the only blur consumer.
+# Background frame callbacks leave optimized blur idle, while parent pixels, desynchronized child pixels, child
+# placement, and layer geometry still update the cached backdrop seen through a translucent window.
 set -euo pipefail
 
 source "$UMBRIEL_HARNESS_LIB"
@@ -138,7 +138,8 @@ read -r margin_r margin_g margin_b < <(sample)
   exit 1
 }
 
-# Keep the blur visible until the same reload makes the red cover opaque and changes the exposed backdrop to blue.
+# Change the backdrop while an opaque window hides the translucent window.
+# When the blur cache rebuilds, it must capture the new backdrop across the entire output.
 OPAQUE_BUFFER=1 FILL_COLOR=0xFFFF0000 "$UMBRIEL_UNMAP_CLIENT" optimized-blur-cover 900 600 \
   > "$UMBRIEL_RUNTIME_DIR/cover.log" 2>&1 &
 await_lines "$UMBRIEL_RUNTIME_DIR/cover.log" mapped 1
