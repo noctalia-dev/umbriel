@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <nlohmann/json.hpp>
+#include <span>
 #include <utility>
 
 namespace umbriel {
@@ -24,13 +25,18 @@ namespace umbriel {
   static_assert(kIpcEventNames.size() <= 16, "a subscriber keeps one bit per event");
 
   IpcSubscriptions::IpcSubscriptions(wl_event_loop* loop, Hooks hooks)
-      : m_hooks(std::move(hooks)), m_pacers{
-                                       pacer(loop, kPacedEvents[0]), pacer(loop, kPacedEvents[1]),
-                                       pacer(loop, kPacedEvents[2]), pacer(loop, kPacedEvents[3])
-                                   } {}
+      : m_hooks(std::move(hooks)),
+        m_pacers{pacer(loop, kPacedGroups[0]), pacer(loop, kPacedGroups[1]), pacer(loop, kPacedGroups[2])} {}
 
-  EventPacer IpcSubscriptions::pacer(wl_event_loop* loop, IpcEvent event) {
-    return {loop, kSnapshotIntervalMs, [this, event] { publish(event); }};
+  EventPacer IpcSubscriptions::pacer(wl_event_loop* loop, const PacedGroup& group) {
+    return {loop, kSnapshotIntervalMs, [this, &group] {
+              for (const IpcEvent event : std::span(group.events).first(group.count)) {
+                if ((m_pending & bit(event)) != 0) {
+                  m_pending &= static_cast<uint16_t>(~bit(event));
+                  publish(event);
+                }
+              }
+            }};
   }
 
   std::string IpcSubscriptions::subscribe(IpcConnection& connection, const nlohmann::json& request) {
@@ -95,12 +101,15 @@ namespace umbriel {
   }
 
   void IpcSubscriptions::changed(IpcEvent event) {
-    const auto* paced = std::ranges::find(kPacedEvents, event);
-    if (paced != kPacedEvents.end()) {
-      m_pacers[static_cast<size_t>(paced - kPacedEvents.begin())].schedule();
-    } else {
-      publish(event);
+    for (size_t index = 0; index < kPacedGroups.size(); ++index) {
+      const PacedGroup& group = kPacedGroups[index];
+      if (std::ranges::contains(std::span(group.events).first(group.count), event)) {
+        m_pending |= bit(event);
+        m_pacers[index].schedule();
+        return;
+      }
     }
+    publish(event);
   }
 
   void IpcSubscriptions::publish(IpcEvent event) {

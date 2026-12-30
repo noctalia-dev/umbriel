@@ -41,8 +41,16 @@ namespace umbriel {
 #endif
 
   private:
-    static constexpr std::array kPacedEvents{
-        IpcEvent::Windows, IpcEvent::Workspaces, IpcEvent::Layers, IpcEvent::Outputs
+    // Families that share a pacing interval. Outputs name their active workspace, so a change to both goes out
+    // together, outputs first.
+    struct PacedGroup {
+      std::array<IpcEvent, 2> events;
+      size_t count;
+    };
+    static constexpr std::array kPacedGroups{
+        PacedGroup{{IpcEvent::Windows}, 1},
+        PacedGroup{{IpcEvent::Layers}, 1},
+        PacedGroup{{IpcEvent::Outputs, IpcEvent::Workspaces}, 2},
     };
 
     struct Subscriber {
@@ -51,7 +59,7 @@ namespace umbriel {
       uint16_t events;
     };
 
-    EventPacer pacer(wl_event_loop* loop, IpcEvent event);
+    EventPacer pacer(wl_event_loop* loop, const PacedGroup& group);
     void publish(IpcEvent event);
     bool followed(IpcEvent event) const;
 
@@ -60,7 +68,9 @@ namespace umbriel {
     // The last line each family sent, indexed by IpcEvent. Empty when a subscriber was given a newer state than the
     // others have, so the next event goes out whatever it holds.
     std::array<std::string, kIpcEventNames.size()> m_lastSent;
-    std::array<EventPacer, kPacedEvents.size()> m_pacers;
+    // The paced families that changed since they were last published, one bit per IpcEvent.
+    uint16_t m_pending = 0;
+    std::array<EventPacer, kPacedGroups.size()> m_pacers;
   };
 
 } // namespace umbriel
