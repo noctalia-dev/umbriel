@@ -201,8 +201,6 @@ namespace umbriel {
 
     DesktopOutputs& desktopOutputs() { return m_desktopOutputs; }
     const DesktopOutputs& desktopOutputs() const { return m_desktopOutputs; }
-    // Read-only iteration over the registries. These replace the friend list: callers can walk the registry without
-    // reaching into Server's internals or being able to add to and remove from it.
     OutputTopology& outputs() { return *m_outputs; }
     const OutputTopology& outputs() const { return *m_outputs; }
     std::span<const std::unique_ptr<View>> views() const { return m_registry.all(); }
