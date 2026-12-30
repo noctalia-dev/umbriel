@@ -21,12 +21,17 @@ wait_for_windows() {
   echo "expected $want window(s), got $("$UMBRIEL" windows --json | jq 'length'): $("$UMBRIEL" windows --json)"
   return 1
 }
-# The CLI caps a reply line at 1 MiB wherever the newline falls in its reads.
-python3 - "$UMBRIEL_RUNTIME_DIR/reply-cap.sock" "$UMBRIEL" <<'PY'
+# The CLI caps a line at 1 MiB wherever its end falls in the reads, and an event stream only per line.
+python3 - "$UMBRIEL_RUNTIME_DIR/line-cap.sock" "$UMBRIEL" <<'PY'
+import array
+import fcntl
 import os
 import socket
 import subprocess
 import sys
+import tempfile
+import termios
+import time
 
 path, umbriel = sys.argv[1:]
 CAP = 1 << 20
@@ -34,23 +39,61 @@ server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
 server.settimeout(5)
 server.bind(path)
 server.listen()
-for size, accepted in ((CAP, True), (CAP + 1, False)):
+
+
+def drained(peer, client):
+    pending = array.array("i", [1])
+    deadline = time.monotonic() + 5
+    while pending[0] > 0 and client.poll() is None:
+        if time.monotonic() > deadline:
+            raise SystemExit("the CLI stopped reading")
+        fcntl.ioctl(peer, termios.TIOCOUTQ, pending)
+
+
+# Sends each part once the CLI has read the one before, so a part always starts a new read.
+def run(args, parts):
+    output = tempfile.TemporaryFile()
     client = subprocess.Popen(
-        [umbriel, "windows", "--json"],
+        [umbriel, *args],
         env={**os.environ, "UMBRIEL_SOCKET": path},
-        stdout=subprocess.DEVNULL,
+        stdout=output,
         stderr=subprocess.DEVNULL,
     )
     peer, _ = server.accept()
     with peer:
+        peer.settimeout(5)
         peer.recv(4096)
         try:
-            peer.sendall(b'{"ok":[' + b" " * (size - 9) + b"]}\n")
-        except BrokenPipeError:
+            for part in parts:
+                peer.sendall(part)
+                drained(peer, client)
+        except (BrokenPipeError, ConnectionResetError):
             pass
-        status = client.wait(timeout=5)
-    if (status == 0) != accepted:
-        raise SystemExit(f"a {size}-byte reply exited {status}, expected {'success' if accepted else 'failure'}")
+    status = client.wait(timeout=5)
+    output.seek(0)
+    return status == 0, output.read()
+
+
+def line(size):
+    return b'{"ok":[' + b" " * (size - 9) + b"]}\n"
+
+
+for size, accepted in ((CAP, True), (CAP + 1, False)):
+    whole = line(size)
+    for tail in (0, 1, 2, 4096):
+        split = len(whole) - tail
+        for name, args in (("reply", ("windows", "--json")), ("event", ("subscribe", "windows"))):
+            ok, _ = run(args, [part for part in (whole[:split], whole[split:]) if part])
+            if ok != accepted:
+                verdict = "accepted" if ok else "refused"
+                raise SystemExit(f"a {size}-byte {name} with its last {tail} bytes in another read was {verdict}")
+
+event = line(CAP // 2)
+ok, output = run(("subscribe", "windows"), [event] * 5)
+if not ok or output != event * 5:
+    raise SystemExit("a stream longer than the line cap was cut short")
+if run(("subscribe", "windows"), [event, line(CAP + 1)])[0]:
+    raise SystemExit("an oversized event after a valid one was accepted")
 PY
 
 python3 - "$UMBRIEL_SOCKET" "$UMBRIEL" <<'PY'
