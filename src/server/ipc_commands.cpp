@@ -651,7 +651,8 @@ namespace umbriel {
         entry["x"] = box.x;
         entry["y"] = box.y;
       } else if (
-          (view.floating() && server.cursor()->isDraggingView(&view)) || server.cursor()->toplevelDragView() == &view
+          (view.floating() && server.cursor()->grab().isDraggingView(&view))
+          || server.cursor()->grab().toplevelDragView() == &view
       ) {
         // Floating and data-device toplevel drags move the scene node before
         // committing the saved target.

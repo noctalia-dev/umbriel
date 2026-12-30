@@ -133,7 +133,7 @@ namespace umbriel {
       clearRegionState();
       return;
     }
-    if (!canUseRegionGeometry() || scheduledMaximized() || m_server->cursor()->isDraggingView(this)) {
+    if (!canUseRegionGeometry() || scheduledMaximized() || m_server->cursor()->grab().isDraggingView(this)) {
       return;
     }
     const auto box = floatingRegionBox(*m_region, floatingUsableArea());

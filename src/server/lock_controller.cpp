@@ -162,7 +162,7 @@ namespace umbriel {
       m_server.gestures()->cancelActive();
       m_server.overview()->forceClose();
       m_server.overlays().hideForLock();
-      m_server.cursor()->resetMode();
+      m_server.cursor()->grab().reset();
       m_server.cursor()->clearConstraint();
       m_server.focus().clearNormalFocus();
       m_server.updateIdleInhibit();

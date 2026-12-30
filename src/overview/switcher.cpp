@@ -134,7 +134,7 @@ namespace umbriel {
       const Color clear{};
       state->scrim = wlr_scene_rect_create(state->tree, 1, 1, clear.data());
       state->panel = wlr_scene_rect_create(state->tree, 1, 1, clear.data());
-      m_server->cursor()->resetMode();
+      m_server->cursor()->grab().reset();
       m_state = std::move(state);
     }
     auto& s = *m_state;

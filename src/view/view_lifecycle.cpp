@@ -708,7 +708,7 @@ namespace umbriel {
     if (warpOnMap
         && m_workspace != nullptr
         && m_workspace->focusedView() == this
-        && m_server->cursor()->isPassthrough()
+        && m_server->cursor()->grab().isPassthrough()
         && seat->drag == nullptr
         && seat->pointer_state.button_count == 0) {
       m_server->cursor()->warpToView(*this);
@@ -761,7 +761,7 @@ namespace umbriel {
         && m_server->focus().exclusiveKeyboardLayer() == nullptr
         && (overview == nullptr || !overview->active())
         && cursor != nullptr
-        && cursor->isPassthrough()
+        && cursor->grab().isPassthrough()
         && seat->drag == nullptr
         && seat->pointer_state.button_count == 0
         && View::fromSurface(seat->keyboard_state.focused_surface) == this
@@ -955,9 +955,9 @@ namespace umbriel {
     }
     // Detaching a browser's last tab can unmap the origin while a different
     // toplevel is being carried by that same data drag.
-    const View* carried = m_server->cursor()->toplevelDragView();
-    if (!m_server->cursor()->isPassthrough() && (carried == nullptr || carried == this)) {
-      m_server->cursor()->resetMode();
+    const View* carried = m_server->cursor()->grab().toplevelDragView();
+    if (!m_server->cursor()->grab().isPassthrough() && (carried == nullptr || carried == this)) {
+      m_server->cursor()->grab().reset();
     }
     m_opening = {};
     m_openingFloatingRuleSize = {};

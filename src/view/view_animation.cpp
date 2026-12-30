@@ -521,7 +521,7 @@ namespace umbriel {
 
   uint32_t View::edgeDragEndEdges(const wlr_box& target) {
     const Cursor* cursor = m_server->cursor();
-    if (m_toplevel == nullptr || cursor == nullptr || !cursor->isEdgeResizingWorkspace(m_workspace)) {
+    if (m_toplevel == nullptr || cursor == nullptr || !cursor->grab().isEdgeResizingWorkspace(m_workspace)) {
       m_edgeDragStart.reset();
       return 0;
     }
@@ -554,7 +554,7 @@ namespace umbriel {
   void View::applyPresentedSize() {
     // A dragged window is out of the layout's hands, so it derives its own
     // presentation instead of going through the workspace below.
-    if (const Cursor* cursor = m_server->cursor(); cursor != nullptr && cursor->isDraggingView(this)) {
+    if (const Cursor* cursor = m_server->cursor(); cursor != nullptr && cursor->grab().isDraggingView(this)) {
       applyDragPresentation();
       return;
     }
@@ -571,7 +571,7 @@ namespace umbriel {
   }
 
   void View::syncOwnedPresentation() {
-    if (const Cursor* cursor = m_server->cursor(); cursor != nullptr && cursor->isDraggingView(this)) {
+    if (const Cursor* cursor = m_server->cursor(); cursor != nullptr && cursor->grab().isDraggingView(this)) {
       applyDragPresentation();
       return;
     }
@@ -637,12 +637,13 @@ namespace umbriel {
     if (cursor == nullptr) {
       return false;
     }
-    return cursor->isDraggingView(this) || sizeGrabTracksPointer();
+    return cursor->grab().isDraggingView(this) || sizeGrabTracksPointer();
   }
 
   bool View::sizeGrabTracksPointer() const {
     const Cursor* cursor = m_server->cursor();
-    return cursor != nullptr && (cursor->isResizingView(this) || cursor->isResizingWorkspace(m_workspace));
+    return cursor != nullptr
+        && (cursor->grab().isResizingView(this) || cursor->grab().isResizingWorkspace(m_workspace));
   }
 
   bool View::presentsCommittedSize() const { return sizeGrabTracksPointer() || m_pointerResizeSettling; }
@@ -1174,7 +1175,7 @@ namespace umbriel {
     }
     const bool changed = layoutX() != x || layoutY() != y;
     setScenePosition(x, y);
-    if (m_mapped && (!m_tiled || m_server->cursor()->toplevelDragView() == this) && changed) {
+    if (m_mapped && (!m_tiled || m_server->cursor()->grab().toplevelDragView() == this) && changed) {
       m_server->scheduleIpcWindowsEvent();
     }
   }
@@ -1516,7 +1517,7 @@ namespace umbriel {
     // Disable sibling size animations during a tiled resize, so they do not
     // trail the pointer while clients acknowledge successive configures.
     const Cursor* cursor = m_server->cursor();
-    if (cursor != nullptr && cursor->isResizingWorkspace(m_workspace) && sizeAnimating()) {
+    if (cursor != nullptr && cursor->grab().isResizingWorkspace(m_workspace) && sizeAnimating()) {
       cancelSizeAnimation();
     }
 
@@ -1585,7 +1586,7 @@ namespace umbriel {
       }
       if (sizeAnimating()) {
         active = true;
-      } else if (cursor == nullptr || !cursor->isDraggingView(this)) {
+      } else if (cursor == nullptr || !cursor->grab().isDraggingView(this)) {
         // A drag keeps the size it retargeted to: settling on committed
         // geometry here would snap the window back until the client acks.
         finishSizeAnimation();

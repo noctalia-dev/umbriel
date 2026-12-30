@@ -149,7 +149,7 @@ namespace umbriel {
     // Wayland emits resource destroy listeners before wlroots tears down its
     // source and drag. Place a surviving window before clearing the link.
     if (drag->manager->m_active == drag) {
-      drag->manager->m_server.cursor()->finishToplevelDrag(true);
+      drag->manager->m_server.cursor()->grab().finishToplevelDrag(true);
     }
     drag->manager->detach(*drag);
     drag->source = nullptr;
@@ -165,12 +165,12 @@ namespace umbriel {
   void ToplevelDragManager::dropped(wl_listener* listener, void*) {
     Drag* drag = wl_container_of(listener, drag, drop);
     drag->ended = true;
-    drag->manager->m_server.cursor()->finishToplevelDrag(true);
+    drag->manager->m_server.cursor()->grab().finishToplevelDrag(true);
   }
 
   void ToplevelDragManager::detach(Drag& drag) {
     if (m_active == &drag) {
-      m_server.cursor()->finishToplevelDrag(false);
+      m_server.cursor()->grab().finishToplevelDrag(false);
     }
     removeListener(drag.toplevelDestroy);
     drag.toplevel = nullptr;
@@ -201,7 +201,7 @@ namespace umbriel {
     Drag* drag = m_active;
     drag->ended = true;
     removeListener(drag->drop);
-    m_server.cursor()->finishToplevelDrag(true);
+    m_server.cursor()->grab().finishToplevelDrag(true);
     m_active = nullptr;
   }
 
@@ -259,7 +259,7 @@ namespace umbriel {
     }
     View* view = View::fromSurface(drag.toplevel->base->surface);
     if (view != nullptr && view->mapped() && !view->attached()) {
-      m_server.cursor()->beginToplevelDrag(view, drag.x, drag.y, tileOnDrop);
+      m_server.cursor()->grab().beginToplevelDrag(view, drag.x, drag.y, tileOnDrop);
     }
   }
 

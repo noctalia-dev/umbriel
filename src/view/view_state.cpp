@@ -87,11 +87,11 @@ namespace umbriel {
       return;
     }
     if (m_toplevel == nullptr) {
-      m_server->cursor()->beginClientMove(this, nullptr, 0);
+      m_server->cursor()->grab().beginClientMove(this, nullptr, 0);
       return;
     }
     auto* event = static_cast<wlr_xdg_toplevel_move_event*>(data);
-    m_server->cursor()->beginClientMove(this, event->seat, event->serial);
+    m_server->cursor()->grab().beginClientMove(this, event->seat, event->serial);
   }
 
   void View::handleRequestResize(void* data) {
@@ -99,11 +99,13 @@ namespace umbriel {
       return;
     }
     if (m_toplevel == nullptr) {
-      m_server->cursor()->beginClientResize(this, nullptr, 0, static_cast<wlr_xwayland_resize_event*>(data)->edges);
+      m_server->cursor()->grab().beginClientResize(
+          this, nullptr, 0, static_cast<wlr_xwayland_resize_event*>(data)->edges
+      );
       return;
     }
     auto* event = static_cast<wlr_xdg_toplevel_resize_event*>(data);
-    m_server->cursor()->beginClientResize(this, event->seat, event->serial, event->edges);
+    m_server->cursor()->grab().beginClientResize(this, event->seat, event->serial, event->edges);
   }
 
   void View::setMaximized(bool maximized, bool animate) {
@@ -214,7 +216,7 @@ namespace umbriel {
     if (m_tiled || !m_mapped || !m_floatingMaximized || m_workspace == nullptr || scheduledFullscreen()) {
       return;
     }
-    if (m_server->cursor()->isDraggingView(this)) {
+    if (m_server->cursor()->grab().isDraggingView(this)) {
       return;
     }
     const wlr_box box = floatingMaximizedBox(floatingUsableArea());
@@ -303,8 +305,8 @@ namespace umbriel {
     if (!minimizable()
         || scheduledFullscreen()
         || currentFullscreen()
-        || m_server->cursor()->isDraggingView(this)
-        || m_server->cursor()->isResizingView(this)) {
+        || m_server->cursor()->grab().isDraggingView(this)
+        || m_server->cursor()->grab().isResizingView(this)) {
       return false;
     }
     setMinimized(true);

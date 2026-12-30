@@ -1029,7 +1029,7 @@ namespace umbriel {
 
     bool tiledDragActive(Server& server) {
       const Cursor* cursor = server.cursor();
-      return cursor != nullptr && cursor->isDraggingIntoLayout();
+      return cursor != nullptr && cursor->grab().isDraggingIntoLayout();
     }
 
     void invalidateHoverFocusAfterSceneChange(Server& server, bool changed) {
@@ -1918,7 +1918,7 @@ namespace umbriel {
       workspace->overrideLayoutMode(desired);
       // The layout behind an interactive tiled resize is being replaced; drop
       // the stale session, same as the config-reload layout swap.
-      server.cursor()->cancelStaleTiledResize();
+      server.cursor()->grab().cancelStaleTiledResize();
       return true;
     }
 

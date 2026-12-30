@@ -338,7 +338,7 @@ namespace umbriel {
     }
 
     // Stop carrying a window before drag destruction can place it (drag/toplevel_drag_lifecycle).
-    m_server->cursor()->finishToplevelDrag(false);
+    m_server->cursor()->grab().finishToplevelDrag(false);
     if (drag->source != nullptr) {
       // Destroying the source sends cancelled and ends both grabs.
       wlr_data_source_destroy(drag->source);

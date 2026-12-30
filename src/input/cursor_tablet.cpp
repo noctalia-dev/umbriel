@@ -149,7 +149,7 @@ namespace umbriel {
     // bind of tablet-v2 cannot split it.
     const bool emulate = v2tablet == nullptr
         || m_server->overview()->active()
-        || !isPassthrough()
+        || !m_grab.isPassthrough()
         || m_server->lock().active()
         || seat->drag != nullptr
         || (state->emulating && state->tipDown);

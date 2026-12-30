@@ -55,7 +55,7 @@ namespace umbriel {
     if (!onBanner && !confirmationVisible()) {
       return false;
     }
-    if (m_server.cursor()->isPassthrough()) {
+    if (m_server.cursor()->grab().isPassthrough()) {
       const auto modifiers = m_server.bindings().modifiers();
       if (isScreenshotBind(m_server.bindings().matchMouse(button, modifiers))
           || isScreenshotBind(m_server.bindings().matchMouse(button, modifiers, true))) {

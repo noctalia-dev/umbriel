@@ -240,7 +240,7 @@ namespace umbriel {
   }
 
   void Cursor::updateConstraintForSurface(wlr_surface* surface) {
-    if (m_server->lock().active() || !isPassthrough()) {
+    if (m_server->lock().active() || !m_grab.isPassthrough()) {
       setActiveConstraint(nullptr);
       return;
     }
@@ -290,7 +290,7 @@ namespace umbriel {
     return view.mapped()
         && view.onActiveWorkspace()
         && !m_server->lock().active()
-        && isPassthrough()
+        && m_grab.isPassthrough()
         && !m_server->overview()->active()
         && m_server->seat()->wlr()->drag == nullptr
         && View::fromSurface(m_server->seat()->wlr()->keyboard_state.focused_surface) == &view;
@@ -478,7 +478,7 @@ namespace umbriel {
     }
     if (m_server->lock().active()
         || m_server->screenshots().selecting()
-        || !isPassthrough()
+        || !m_grab.isPassthrough()
         || m_server->overview()->active()
         || seat->drag != nullptr) {
       return;

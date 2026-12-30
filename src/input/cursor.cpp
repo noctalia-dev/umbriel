@@ -136,7 +136,7 @@ namespace umbriel {
   using cursor_detail::tabBarHitAt;
 
   Cursor::Cursor(Server& server)
-      : m_server(&server), m_clientCursor(*this, server),
+      : m_server(&server), m_grab(server, *this), m_clientCursor(*this, server),
         m_dragEdgeScroll(wl_display_get_event_loop(server.display()), [this] { return edgeScrollTargets(); }) {
     m_cursor = wlr_cursor_create();
     wlr_cursor_attach_output_layout(m_cursor, m_server->outputs().layout());
@@ -190,9 +190,6 @@ namespace umbriel {
   }
 
   Cursor::~Cursor() {
-    if (m_dropZoneDwellTimer != nullptr) {
-      wl_event_source_remove(m_dropZoneDwellTimer);
-    }
     if (m_hotCornerTimer != nullptr) {
       wl_event_source_remove(m_hotCornerTimer);
     }
@@ -401,7 +398,7 @@ namespace umbriel {
     // over it), so those layers do not block hot zones there. A closing overview follows the desktop rule.
     const bool overviewOpen = m_server->overview() != nullptr && m_server->overview()->interactive();
     const wlr_seat* seat = m_server->seat()->wlr();
-    return !isPassthrough()
+    return !m_grab.isPassthrough()
         || m_server->lock().active()
         || (!overviewOpen && m_server->focus().exclusiveKeyboardLayer() != nullptr)
         || seat->drag != nullptr
@@ -579,11 +576,6 @@ namespace umbriel {
     return 0;
   }
 
-  bool Cursor::tiledMoveDragActive() const {
-    const auto* grab = std::get_if<MoveGrab>(&m_grab);
-    return grab != nullptr && grab->view != nullptr && !grab->pending && grab->target == DragTarget::Tiled;
-  }
-
   DragEdgeScroll::Targets Cursor::edgeScrollTargets() const {
     DragEdgeScroll::Targets targets;
     const Config::Input::DragEdgeScroll& edge = config().input.dragEdgeScroll;
@@ -596,7 +588,7 @@ namespace umbriel {
     // with the live pointer's edge ramp; the machinery stands down until the hold is the card's alone. A card
     // drag measures from the output's edges, the other drags from the usable area's.
     const bool cardDrag = overview != nullptr && overview->cardDragging() && !overview->pointerScrollPressed();
-    const bool tiledMove = tiledMoveDragActive();
+    const bool tiledMove = m_grab.isDraggingIntoLayout();
     if (!edge.enabled
         || m_server->lock().active()
         || (m_server->seat()->wlr()->drag == nullptr && !tiledMove && !cardDrag)
@@ -747,114 +739,6 @@ namespace umbriel {
     }
   }
 
-  void Cursor::resetMode() {
-    clearDropZonePreview();
-    hideMoveHint();
-    m_dragEdgeScroll.cancel();
-    View* view = grabbedView();
-    if (std::holds_alternative<ScrollDragGrab>(m_grab)) {
-      m_server->gestures()->endPointerScroll(true, 0);
-    }
-    const bool restoreDragPresentation = isDraggingView(view);
-    std::optional<MoveGrab> move;
-    if (auto* grab = std::get_if<MoveGrab>(&m_grab); grab != nullptr && grab->view != nullptr) {
-      if (grab->physics) {
-        grab->view->endDragPhysics();
-      }
-      move = std::move(*grab);
-    }
-    const auto* tiledResize = std::get_if<TiledResizeGrab>(&m_grab);
-    Workspace* resizedWorkspace = tiledResize != nullptr ? tiledResize->workspace : nullptr;
-    const auto* floatingResize = std::get_if<FloatingResizeGrab>(&m_grab);
-    const bool restoreResizePresentation = floatingResize != nullptr;
-    if (floatingResize != nullptr && floatingResize->view != nullptr) {
-      floatingResize->view->finishFloatingResize();
-      floatingResize->view->endResizePhysics();
-    }
-    m_toplevelDrag = false;
-    m_grab = PassthroughGrab{};
-    m_grabButton = 0;
-    if (restoreDragPresentation && view != nullptr) {
-      view->restoreHomePresentation();
-      // A drag abandoned outside its drop path (session lock mid-drag, the
-      // toplevel-drag detach endings) never runs finishFloatMove. Settle here
-      // exactly like a drop: nothing else re-clamps where the drag parked the
-      // window, and the margin must hold without waiting for a usable change.
-      if (view->floating()) {
-        view->settleFloatingDrop(view->layoutX(), view->layoutY());
-      }
-    }
-    if (move.has_value()) {
-      Workspace* workspace = view->workspace();
-      // Puts back a tile the drag left out of the layout by ending without a drop, as when the overview cancels it.
-      if (view->mapped()
-          && view->tiled()
-          && move->tabGroup.tabs.empty()
-          && move->sourceColumn >= 0
-          && workspace == move->sourceWorkspace
-          && workspace->layout().columnOf(view) < 0) {
-        returnTile(*workspace, *view, move->sourceColumn, move->sourceRow, move->sourceWidth, move->sourceHeights);
-        workspace->markArrange(true);
-      }
-      if (!move->tabGroup.tabs.empty()) {
-        landTabGroup(*view, move->tabGroup, /*closing=*/!view->mapped());
-      }
-      if (view->mapped() && workspace != nullptr) {
-        restoreColumnHeights(*workspace, *view, move->sourceHeights, /*animate=*/true);
-      }
-    }
-    if (view != nullptr) {
-      view->closeReleaseRehomeWindow();
-    }
-    // Resize scaling belongs to the grab, including every sibling tile it resizes. Clear it before restoring clips:
-    // an unchanged clip otherwise keeps the scaled source/destination until the client commits again.
-    if (resizedWorkspace != nullptr) {
-      for (View* resized : resizedWorkspace->allViews()) {
-        if (resized->mapped() && resized->tiled()) {
-          resized->resetPresentedSurface();
-          resized->syncOwnedPresentation();
-        }
-      }
-    } else if (restoreResizePresentation && view != nullptr && view->mapped()) {
-      view->resetPresentedSurface();
-      view->adoptFloatingClientSize();
-      view->syncOwnedPresentation();
-    }
-    refreshInteractiveCursor();
-  }
-
-  void Cursor::cancelStaleTiledResize() {
-    if (const auto* pending = std::get_if<PendingResizeGrab>(&m_grab); pending != nullptr) {
-      // The deferred press carries press-time edges; a layout swap since then
-      // makes them mean something else.
-      if (pending->view == nullptr
-          || (pending->layout != nullptr
-              && (pending->view->workspace() != pending->workspace
-                  || &pending->workspace->layout() != pending->layout))) {
-        resetMode();
-      }
-      return;
-    }
-    const auto* grab = std::get_if<TiledResizeGrab>(&m_grab);
-    if (grab != nullptr
-        && (grab->workspace == nullptr
-            || grab->session == nullptr
-            || grab->session->ownerLayout() != &grab->workspace->layout())) {
-      resetMode();
-    }
-  }
-
-  void Cursor::cancelLayoutInteraction() {
-    // An axis change keeps the same layout object, so cancelStaleTiledResize()
-    // cannot see it; the session's edges would still mean the old orientation.
-    // A deferred resize press stores the same kind of press-time edges.
-    if (std::holds_alternative<ScrollDragGrab>(m_grab)
-        || std::holds_alternative<TiledResizeGrab>(m_grab)
-        || std::holds_alternative<PendingResizeGrab>(m_grab)) {
-      resetMode();
-    }
-  }
-
   void Cursor::onSceneUpdate(wl_listener* listener, void* /*data*/) {
     Cursor* self;
     self = wl_container_of(listener, self, m_sceneUpdate);
@@ -963,7 +847,7 @@ namespace umbriel {
     const double requestedDx = dx;
     const double requestedDy = dy;
     confineRuleDelta(&dx, &dy);
-    promotePendingResize(m_cursor->x + dx, m_cursor->y + dy);
+    m_grab.promotePendingResize(m_cursor->x + dx, m_cursor->y + dy);
     const double oldX = m_cursor->x;
     const double oldY = m_cursor->y;
     wlr_cursor_move(m_cursor, &event->pointer->base, dx, dy);
@@ -1022,7 +906,7 @@ namespace umbriel {
       return;
     }
     confineRuleDelta(&dx, &dy);
-    promotePendingResize(m_cursor->x + dx, m_cursor->y + dy);
+    m_grab.promotePendingResize(m_cursor->x + dx, m_cursor->y + dy);
     wlr_cursor_move(m_cursor, &event->pointer->base, dx, dy);
     processMotion(event->time_msec, oldX, oldY);
   }
@@ -1046,7 +930,7 @@ namespace umbriel {
   bool Cursor::pointerBusy() const {
     const wlr_seat* seat = m_server->seat()->wlr();
     const auto* overview = m_server->overview();
-    return !isPassthrough()
+    return !m_grab.isPassthrough()
         || m_ssdButtonPress.view != nullptr
         || !m_switcherPresses.empty()
         || seat->pointer_state.button_count != 0
@@ -1269,7 +1153,7 @@ namespace umbriel {
       if (m_server->bindings().handleWheel(direction, modifiers)) {
         // A wheel action can move the strip without pointer motion. Recompute
         // the active target so release drops where the pointer now points.
-        updateDropTarget();
+        m_grab.updateDropTarget();
       }
       acc -= std::copysign(1.0, acc);
     }
@@ -1297,7 +1181,7 @@ namespace umbriel {
 
   View* Cursor::titleBarWheelTarget() const {
     wlr_seat* seat = m_server->seat()->wlr();
-    if (!isPassthrough()
+    if (!m_grab.isPassthrough()
         || m_server->focus().exclusiveKeyboardLayer() != nullptr
         || (m_server->overview() != nullptr && m_server->overview()->active())
         || pointerFocusPinned()
@@ -1347,6 +1231,8 @@ namespace umbriel {
     wlr_seat_pointer_notify_frame(m_server->seat()->wlr());
   }
 
+  void Cursor::replayMotion(uint32_t timeMsec) { processMotion(timeMsec, m_cursor->x, m_cursor->y, false); }
+
   void Cursor::processMotion(uint32_t timeMsec, double oldX, double oldY, bool allowFocusChange, bool allowHotCorner) {
     if (m_server->screenshots().selecting()) {
       setCompositorCursor(m_server->screenshots().motion());
@@ -1362,15 +1248,7 @@ namespace umbriel {
     if (const wlr_drag* drag = m_server->seat()->wlr()->drag; drag != nullptr && drag->dropped) {
       return;
     }
-    if (auto* grab = std::get_if<ScrollDragGrab>(&m_grab)) {
-      if (m_server->lock().active()) {
-        m_server->gestures()->endPointerScroll(true, timeMsec);
-        resetMode();
-      } else {
-        m_server->gestures()->updatePointerScroll(m_cursor->x - grab->lastX, m_cursor->y - grab->lastY, timeMsec);
-        grab->lastX = m_cursor->x;
-        grab->lastY = m_cursor->y;
-      }
+    if (m_grab.scrollMotion(timeMsec)) {
       return;
     }
     // Overview owns motion: cards follow a drag, panels keep passthrough, and
@@ -1400,61 +1278,8 @@ namespace umbriel {
       return;
     }
 
-    if (auto* grab = std::get_if<MoveGrab>(&m_grab)) {
-      if (m_server->lock().active()) {
-        resetMode();
-      } else {
-        if (grab->pending) {
-          const double dx = m_cursor->x - grab->startX;
-          const double dy = m_cursor->y - grab->startY;
-          if (dx * dx + dy * dy < kDragThreshold * kDragThreshold) {
-            return;
-          }
-          if (beginTitleBarScroll(*grab, timeMsec)) {
-            return;
-          }
-          if (grab->moveBlocked) {
-            // The refused drag stays pending until its release, no longer able to pan or arm a double-click.
-            grab->titleBar = false;
-            m_lastTitleBarClick = {};
-            return;
-          }
-          beginDrag(*grab);
-        }
-        processMove();
-        updateDropTarget();
-        updateDropZonePreview();
-        m_dragEdgeScroll.update();
-        // A toplevel drag moves a real window while wlroots keeps delivering
-        // data-device enter and motion to the surfaces underneath it.
-        if (!m_toplevelDrag) {
-          return;
-        }
-      }
-    }
-    if (std::holds_alternative<FloatingResizeGrab>(m_grab)) {
-      if (m_server->lock().active()) {
-        resetMode();
-      } else {
-        processResize();
-        return;
-      }
-    }
-    if (std::holds_alternative<TiledResizeGrab>(m_grab)) {
-      if (m_server->lock().active()) {
-        resetMode();
-      } else {
-        processResizeTile();
-        return;
-      }
-    }
-    if (std::holds_alternative<PendingResizeGrab>(m_grab)) {
-      // Motion inside the slop belongs to the deferred press, not to clients
-      // or focus-follows-mouse.
-      if (!m_server->lock().active()) {
-        return;
-      }
-      resetMode();
+    if (m_grab.motion(timeMsec)) {
+      return;
     }
 
     wlr_seat* seat = m_server->seat()->wlr();
@@ -1684,7 +1509,7 @@ namespace umbriel {
     m_sceneRefocusPending = false;
     // The same gates as hover: grabs, lock, exclusive layers, and the overview keep their focus.
     wlr_seat* seat = m_server->seat()->wlr();
-    if (!isPassthrough()
+    if (!m_grab.isPassthrough()
         || m_server->screenshots().selecting()
         || m_cursorHidden
         || seat->drag != nullptr
@@ -1709,7 +1534,7 @@ namespace umbriel {
   View* Cursor::hoverRaiseTarget() const {
     wlr_seat* seat = m_server->seat()->wlr();
     const InputCapture* capture = m_server->inputCapture();
-    if (!isPassthrough()
+    if (!m_grab.isPassthrough()
         || m_server->screenshots().selecting()
         || m_cursorHidden
         || seat->drag != nullptr
@@ -1845,14 +1670,14 @@ namespace umbriel {
       wlr_seat_pointer_notify_frame(seat);
       return;
     }
-    if (tiledMoveDragActive()) {
+    if (m_grab.isDraggingIntoLayout()) {
       // The compositor owns drop targeting during a window move; client pointer focus stays suspended.
       m_dragEdgeScroll.update();
-      updateDropTarget();
+      m_grab.updateDropTarget();
       return;
     }
     // A held button keeps an implicit grab in the coordinate space of its press.
-    if (!isPassthrough() || seat->pointer_state.button_count != 0) {
+    if (!m_grab.isPassthrough() || seat->pointer_state.button_count != 0) {
       return;
     }
     // Content still in motion would flicker hover state on every frame. The next press resolves it regardless.
@@ -1898,21 +1723,13 @@ namespace umbriel {
       return;
     }
 
-    uint32_t resizeEdges = 0;
-    if (const auto* grab = std::get_if<FloatingResizeGrab>(&m_grab)) {
-      resizeEdges = grab->edges;
-    } else if (const auto* grab = std::get_if<TiledResizeGrab>(&m_grab)) {
-      resizeEdges = grab->edges;
-    } else if (const auto* grab = std::get_if<PendingResizeGrab>(&m_grab)) {
-      resizeEdges = grab->edges;
-    }
-    if (resizeEdges != 0) {
+    if (const uint32_t resizeEdges = m_grab.resizeEdges(); resizeEdges != 0) {
       const char* name = wlr_xcursor_get_resize_name(static_cast<enum wlr_edges>(resizeEdges));
       setCompositorCursor(name != nullptr ? name : "default");
       return;
     }
-    if (const auto* grab = std::get_if<MoveGrab>(&m_grab)) {
-      if (!grab->pending) {
+    if (m_grab.isMove()) {
+      if (m_grab.isDraggingView(m_grab.grabbedView())) {
         setCompositorCursor("grabbing");
       }
       return;
@@ -1957,33 +1774,12 @@ namespace umbriel {
     if (m_server->screenshots().selecting()) {
       return;
     }
-    if (!isPassthrough()) {
-      updateInteractiveCursor(grabbedView());
+    if (!m_grab.isPassthrough()) {
+      updateInteractiveCursor(m_grab.grabbedView());
       return;
     }
     auto [view, surface, sx, sy, layer] = m_server->focus().viewAt(m_cursor->x, m_cursor->y);
     updateInteractiveCursor(view);
-  }
-
-  void Cursor::processResizeTile() {
-    auto* grab = std::get_if<TiledResizeGrab>(&m_grab);
-    if (grab == nullptr
-        || grab->workspace == nullptr
-        || grab->workspace->group() == nullptr
-        || grab->workspace->group()->output() == nullptr
-        || grab->view == nullptr
-        || grab->session == nullptr) {
-      resetMode();
-      return;
-    }
-    if (grab->session->ownerLayout() != &grab->workspace->layout()) {
-      resetMode();
-      return;
-    }
-    const wlr_box usable = grab->workspace->tiledArea();
-    grab->session->applyDelta(m_cursor->x - grab->startX, m_cursor->y - grab->startY, usable);
-    grab->view->setMaximizedState(false);
-    grab->workspace->markArrange(false);
   }
 
 } // namespace umbriel

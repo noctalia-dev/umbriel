@@ -65,7 +65,7 @@ namespace umbriel {
         return;
       }
       if (Cursor* cursor = server.cursor()) {
-        cursor->refreshDropZonePreview();
+        cursor->grab().refreshDropZonePreview();
       }
     }
 
@@ -1537,7 +1537,7 @@ namespace umbriel {
           || view->workspace() != this
           || view->minimized()
           || !view->canSetRegion()
-          || (cursor != nullptr && (cursor->isDraggingView(view) || cursor->isResizingView(view)))) {
+          || (cursor != nullptr && (cursor->grab().isDraggingView(view) || cursor->grab().isResizingView(view)))) {
         continue;
       }
       views.push_back(view);
@@ -1768,7 +1768,7 @@ namespace umbriel {
     }
     // A window under an interactive move spans outputs unclipped; leave it as presentGrabbedViewSpanning set it
     // (re-deriving presentation mid-drag flickers A<->B).
-    if (Cursor* cursor = m_server->cursor(); cursor != nullptr && cursor->isDraggingView(view)) {
+    if (Cursor* cursor = m_server->cursor(); cursor != nullptr && cursor->grab().isDraggingView(view)) {
       return;
     }
     Output* output = m_group->output();
@@ -2050,7 +2050,7 @@ namespace umbriel {
     const auto& move = animation.windowsMove;
     // An interactive resize steps with the pointer: it may hold a step for its clients, but never slides into one.
     const Cursor* cursor = m_server->cursor();
-    const bool pointerResize = cursor != nullptr && cursor->isResizingWorkspace(this);
+    const bool pointerResize = cursor != nullptr && cursor->grab().isResizingWorkspace(this);
     const bool animateMove = animate && !pointerResize && animation.enabled && move.enabled && move.durationMs > 0;
     std::vector<LayoutMotion::ViewEntry> views;
     std::vector<Member> stableViews;
@@ -2862,7 +2862,8 @@ namespace umbriel {
       const Cursor* cursor = m_server->cursor();
       // Match the position and identity order exposed to foreign-toplevel clients, including live floating drags.
       std::ranges::stable_sort(ring, {}, [cursor](const View* view) {
-        const bool dragging = cursor != nullptr && (cursor->isDraggingView(view) || cursor->toplevelDragView() == view);
+        const bool dragging =
+            cursor != nullptr && (cursor->grab().isDraggingView(view) || cursor->grab().toplevelDragView() == view);
         const char* id = view->extForeignIdentifier();
         return std::tuple{
             dragging ? view->layoutX() : view->layoutTargetX(),
@@ -3615,7 +3616,7 @@ namespace umbriel {
     for (View* view : m_views) {
       if (!view->pinned()
           && view->mapped()
-          && (cursor == nullptr || !cursor->isDraggingView(view))
+          && (cursor == nullptr || !cursor->grab().isDraggingView(view))
           && (view->sceneTree()->node.enabled || !m_active)) {
         m_switchViews.push_back(view);
       }

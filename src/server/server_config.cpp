@@ -54,7 +54,7 @@ namespace umbriel {
     // Settle every interaction whose meaning depends on the workspace axis or the
     // layout objects about to be replaced, while those still exist.
     if (effects.workspaceLayout || effects.workspaceInventory || effects.outputState) {
-      m_cursor->cancelLayoutInteraction();
+      m_cursor->grab().cancelLayoutInteraction();
       m_gestures->cancelForLayoutChange();
       for (const auto& output : m_outputs.all()) {
         if (WorkspaceGroup* group = output->workspaceGroup()) {
@@ -136,7 +136,7 @@ namespace umbriel {
           group->refreshLayouts();
         }
       }
-      m_cursor->cancelStaleTiledResize();
+      m_cursor->grab().cancelStaleTiledResize();
       // Privacy also applies to detached workspaces and to dialogs outside their layout membership.
       for (const auto& view : views()) {
         if (view != nullptr) {

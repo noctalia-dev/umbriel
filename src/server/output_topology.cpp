@@ -274,8 +274,8 @@ namespace umbriel {
     const bool hadRuntimeEffect = output->screenEffectSlot().runtimeSelector.has_value();
     m_server.overview()->onOutputRemoved(output);
     m_server.gestures()->cancelForOutput(output);
-    if (!m_server.cursor()->isPassthrough()) {
-      m_server.cursor()->resetMode();
+    if (!m_server.cursor()->grab().isPassthrough()) {
+      m_server.cursor()->grab().reset();
     }
     m_server.effects().removeOutput(output);
     m_server.hideInsertHint(output);
@@ -510,7 +510,7 @@ namespace umbriel {
         entry.output->adoptOutputManagerEnabled(entry.head->state.enabled);
       }
 
-      m_server.cursor()->cancelLayoutInteraction();
+      m_server.cursor()->grab().cancelLayoutInteraction();
       m_server.gestures()->cancelForLayoutChange();
       m_server.overview()->forceClose();
       for (const auto& output : m_outputs) {

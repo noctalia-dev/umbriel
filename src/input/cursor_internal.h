@@ -33,6 +33,15 @@ namespace umbriel {
     bool surfaceLocalCoordinates(
         wlr_scene* scene, wlr_surface* target, double scale, double lx, double ly, double* sx, double* sy
     );
+    // The resize edges a press point proposes on a tile (0 = none): thirds zones over the
+    // presented box intersected with the usable area, minus the edges the
+    // layout cannot resize. Shared with beginResize so a deferred grab and a
+    // live one cannot drift apart.
+    uint32_t tiledResizeEdges(View* view, double x, double y);
+    uint32_t floatResizeEdges(View* view, double lx, double ly);
+    // A Mod+right click that resized nothing still reveals the focused tile,
+    // since a grab focus skips the reveal.
+    void revealClickedTile(View* view);
   } // namespace cursor_detail
 
 } // namespace umbriel

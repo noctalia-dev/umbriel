@@ -2222,7 +2222,7 @@ namespace umbriel {
       kLog.debug("overview open ignored during active client drag");
       return false;
     }
-    m_server->cursor()->resetMode();
+    m_server->cursor()->grab().reset();
     // An in-flight three-finger switch settles on the filmstrip instead of the hidden desktop slide.
     const Gestures::SwitchPick switchPick = m_server->gestures()->pickSwitchForOverview();
     for (const auto& output : m_server->outputs().all()) {

@@ -2,7 +2,7 @@
 # harness: outputs=1
 # A floating drag abandoned outside its drop path must still settle the window
 # into the grabbable margin, exactly like a drop. Here the session locks
-# mid-drag and the next motion resets the grab: the same resetMode ending the
+# mid-drag and the next motion resets the grab: the same PointerGrab::reset ending the
 # toplevel-drag detach and session-lock branches take.
 # The drop settle is the only correction for where a drag parked a window, so
 # losing it leaves the window stranded mostly out of frame with nothing to

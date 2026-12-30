@@ -652,7 +652,7 @@ namespace umbriel {
       wl_list_remove(&m_sessionActive.link);
     }
     if (m_cursor != nullptr) {
-      m_cursor->finishToplevelDrag(false);
+      m_cursor->grab().finishToplevelDrag(false);
     }
     m_runtime.stopWatchingExit();
     if (m_rendererRecoveryIdle != nullptr) {
