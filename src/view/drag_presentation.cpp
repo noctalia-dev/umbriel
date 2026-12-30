@@ -154,7 +154,7 @@ namespace umbriel {
       m_roots.liftDragAbove(SceneRoot::Scratchpads);
     } else if (m_view.placement().ownPinned()) {
       m_roots.liftDragAbove(SceneRoot::Pinned);
-    } else if (m_view.ownWorkspace() != nullptr && m_view.ownWorkspace()->floatingLayerRaised()) {
+    } else if (m_view.ownWorkspace() != nullptr && m_view.ownWorkspace()->floating().layerRaised()) {
       m_roots.liftDragAbove(SceneRoot::Fullscreen);
     }
     m_view.stacking().setParent(m_roots.tree(SceneRoot::Drag));
@@ -385,7 +385,7 @@ namespace umbriel {
     if (m_view.placement().ownPinned()) {
       m_view.placement().restorePinnedSceneParent();
       if (m_view.ownWorkspace() != nullptr) {
-        m_view.ownWorkspace()->syncViewPresentation(&m_view);
+        m_view.ownWorkspace()->projection().sync(&m_view);
       }
       return;
     }
@@ -396,9 +396,9 @@ namespace umbriel {
       return;
     }
     m_view.setNodeEnabled(m_view.mapped() && m_view.ownWorkspaceShown());
-    m_view.ownWorkspace()->restackFloatingViews();
+    m_view.ownWorkspace()->floating().restack();
     if (m_view.mapped()) {
-      m_view.ownWorkspace()->syncViewPresentation(&m_view);
+      m_view.ownWorkspace()->projection().sync(&m_view);
     }
   }
 

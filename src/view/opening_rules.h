@@ -50,9 +50,6 @@ namespace umbriel {
     }
     const std::optional<std::string>& columnName() const { return m_columnName; }
     std::optional<int> columnOrder() const { return m_columnOrder; }
-    // True when this window's extent rule sized its named scrolling column.
-    bool ownsColumnExtent() const { return m_ownsColumnExtent; }
-    void setOwnsColumnExtent(bool owns) { m_ownsColumnExtent = owns; }
     // The display the column this window opens in takes, from its opening rules.
     std::optional<ColumnDisplay> columnDisplay() const { return m_columnDisplay; }
 
@@ -90,7 +87,6 @@ namespace umbriel {
     std::optional<int> m_columnOrder;
     // True for the member that created its current named scrolling column.
     // Its own late width rule still applies after peers have joined.
-    bool m_ownsColumnExtent = false;
     std::optional<ColumnDisplay> m_columnDisplay;
   };
 

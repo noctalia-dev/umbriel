@@ -77,7 +77,7 @@ namespace umbriel {
       // Created bottom to top in window stacking order; restacking then sorts by row and focus.
       for (size_t row = 0; row < group->workspaceCount(); ++row) {
         if (const Workspace* workspace = group->workspaceAt(row)) {
-          for (View* view : workspace->stackingOrder()) {
+          for (View* view : drawOrder(workspace->allViews())) {
             if (view != nullptr) {
               createCard(added, *view, row);
             }

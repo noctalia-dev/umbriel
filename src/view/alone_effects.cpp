@@ -15,11 +15,11 @@ namespace umbriel {
   bool AloneEffects::inLayout() const {
     return m_view.placement().tiled()
         && m_view.ownWorkspace() != nullptr
-        && m_view.ownWorkspace()->isAloneInLayout(&m_view);
+        && m_view.ownWorkspace()->occupancy().aloneInLayout(&m_view);
   }
 
   bool AloneEffects::onlyWindow() const {
-    return m_view.ownWorkspace() != nullptr && m_view.ownWorkspace()->isOnlyVisibleView(&m_view);
+    return m_view.ownWorkspace() != nullptr && m_view.ownWorkspace()->occupancy().onlyWindow(&m_view);
   }
 
   // The difference between the alone and not-alone rules. Only the five size-related fields are kept: the others
@@ -193,7 +193,7 @@ namespace umbriel {
     }
     m_view.ruleEffects().refreshState();
     const bool alone = inLayout();
-    const bool soleTiled = m_view.ownWorkspace()->isOnlyTiledView(&m_view);
+    const bool soleTiled = m_view.ownWorkspace()->occupancy().onlyTile(&m_view);
     if (!alone) {
       if (!m_active) {
         // The window may become alone again with the same rules, so the old answer must not suppress that pass.
@@ -236,7 +236,7 @@ namespace umbriel {
       return;
     }
     const ResolvedWindowRule alone = m_view.rules().resolveWithAlone(true);
-    if (m_view.ownWorkspace()->wouldBeAloneInLayout(
+    if (m_view.ownWorkspace()->occupancy().wouldBeAlone(
             &m_view, alone.defaultScrollingColumn.value_or(""), alone.defaultScrollingColumnOrder
         )) {
       m_view.openingRules().setColumn(alone.defaultScrollingColumn, alone.defaultScrollingColumnOrder);
@@ -253,7 +253,7 @@ namespace umbriel {
     const bool clientRequested = m_openingSeed == Seed::Fullscreen
         ? m_view.role().requestedFullscreen()
         : maximizedSeed && m_view.role().requestedMaximized() && config().general.honorRestoredMaximize;
-    const bool soleTiled = m_view.ownWorkspace() != nullptr && m_view.ownWorkspace()->isOnlyTiledView(&m_view);
+    const bool soleTiled = m_view.ownWorkspace() != nullptr && m_view.ownWorkspace()->occupancy().onlyTile(&m_view);
     if (clientRequested) {
       // The client has asked for the state itself since the opening configure, so it owns it.
       m_openingSeed = Seed::None;

@@ -550,9 +550,9 @@ namespace umbriel {
     if (m_drag.pendingHomeParent() != nullptr && (!m_drag.displaced() || m_services.desktop.overview.active())) {
       m_drag.flushRehome();
       if (m_workspace != nullptr && !m_placement.ownPinned()) {
-        m_workspace->restackFloatingViews();
+        m_workspace->floating().restack();
         if (m_mapped) {
-          m_workspace->syncViewPresentation(this);
+          m_workspace->projection().sync(this);
         }
       }
     }
@@ -733,7 +733,7 @@ namespace umbriel {
     // window normally.
     m_minimize.windowUnmapped();
     if (m_workspace != nullptr) {
-      m_workspace->forgetShowDesktopFocus(this);
+      m_workspace->focusMemory().forget(this);
     }
     m_services.focus.replaceClosing(*this, closing);
     // The closing snapshot must retain any in-flight opening shader first.
@@ -753,7 +753,7 @@ namespace umbriel {
     m_fade.cancel();
     // The workspace owns the snapshot's visibility and its slide translation from here.
     if (snapshot != kInvalidCloseSnapshot && snapshotWorkspace != nullptr) {
-      snapshotWorkspace->trackCloseSnapshot(snapshot, m_presentation.box(), snapshotTiled);
+      snapshotWorkspace->snapshots().track(snapshot, m_presentation.box(), snapshotTiled);
     }
     m_presentation.cancelSizeAnimation();
     m_motion.cancel();
@@ -771,7 +771,7 @@ namespace umbriel {
     m_focusChrome.windowUnmapped();
     m_placement.keepFloating();
     if (m_workspace != nullptr) {
-      m_workspace->syncFloatingStack(this);
+      m_workspace->floating().sync(this);
     }
     if (m_effectBindings.releaseSelections()) {
       m_services.hooks.effectsReleased();
@@ -787,7 +787,7 @@ namespace umbriel {
     m_motion.windowUnmapped();
     if (m_workspace != nullptr) {
       if (m_placement.tiled()) {
-        m_workspace->holdCloseSnapshot(snapshot);
+        m_workspace->snapshots().hold(snapshot);
       }
       m_workspace->layoutDetach(this, m_placement.tiled());
       m_services.focus.focusRevealedTile(*m_workspace, closing);
@@ -846,13 +846,13 @@ namespace umbriel {
     m_floatingSize.commit();
     (void)m_presentation.settleTiledSizeRequest();
     if (m_mapped && m_workspace != nullptr) {
-      m_workspace->releaseAnsweredLayoutHold();
+      m_workspace->reflow().releaseAnswered();
     }
     m_chrome.applyCornerRadius();
     // Re-apply the owner's frame and clip after each client commit. A tiled commit is not a resize request: Chromium
     // can change its geometry without changing configure, but the layout still owns its box.
     if (m_mapped && m_placement.tiled() && m_workspace != nullptr && m_workspace->active()) {
-      m_workspace->syncViewPresentation(this);
+      m_workspace->projection().sync(this);
     } else if (m_mapped && !m_placement.tiled()) {
       if (m_role->scheduledFullscreen() && m_onActiveWorkspace) {
         // Keep fullscreen placement authoritative; the xdg scene helper just

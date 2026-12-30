@@ -136,7 +136,7 @@ namespace umbriel {
     std::vector<wlr_box> boxes;
     boxes.reserve(tiles.size());
     for (const View* view : tiles) {
-      boxes.push_back(workspace->scrolledTileBox(view));
+      boxes.push_back(workspace->projection().scrolledTileBox(view));
     }
     const int spacing = workspace->layoutConfig().totalGap;
     auto hit = tileEdgeAt(boxes, spacing, kTiledEdgeInset, lx, ly);

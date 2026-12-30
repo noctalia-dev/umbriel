@@ -50,7 +50,7 @@ namespace umbriel {
 
     bool moveTileHorizontally(Workspace& workspace, int step) {
       View* focused = workspace.focusedView();
-      workspace.endCovering();
+      workspace.cover().end();
       if (DwindleLayout* dwindle = workspace.dwindleLayout()) {
         if (!dwindle->moveView(focused, true, step)) {
           return false;
@@ -77,7 +77,7 @@ namespace umbriel {
     if (isHorizontal(direction)) {
       return moveTileHorizontally(workspace, step);
     }
-    workspace.endCovering();
+    workspace.cover().end();
     return workspace.scrollingVertical() ? moveLaneAlongStrip(workspace, step) : moveWithinLane(workspace, step);
   }
 
@@ -95,7 +95,7 @@ namespace umbriel {
     if (focused == nullptr) {
       return false;
     }
-    workspace.endCovering();
+    workspace.cover().end();
     const int current = workspace.layout().columnOf(focused);
     const int target = step < 0 ? 0 : static_cast<int>(workspace.layout().columns().size()) - 1;
     if (current < 0 || current == target) {
@@ -144,7 +144,7 @@ namespace umbriel {
 
   bool swapInCycle(Workspace& workspace, int step) {
     View* window = workspace.focusedView();
-    workspace.endCovering();
+    workspace.cover().end();
     std::vector<View*> ring;
     for (const Column& column : workspace.layout().columns()) {
       ring.insert(ring.end(), column.views.begin(), column.views.end());
@@ -170,7 +170,7 @@ namespace umbriel {
 
   bool swapTowards(Workspace& workspace, wlr_direction direction) {
     View* focused = workspace.focusedView();
-    workspace.endCovering();
+    workspace.cover().end();
     workspace.flushArrange();
     // Geometry only: the focus memory directional focus applies could pick a diagonal tile.
     std::vector<LayoutTarget> targets;
@@ -288,8 +288,8 @@ namespace umbriel {
     View* target = focused;
     if (!target->placement().pinned()
         && !target->role().scheduledFullscreen()
-        && !(target->placement().floating() && workspace.floatingLayerRaised())
-        && !workspace.liftedAboveFullscreen(target)
+        && !(target->placement().floating() && workspace.floating().layerRaised())
+        && !workspace.floating().lifts(target)
         && workspace.group() != nullptr
         && workspace.group()->output() != nullptr) {
       const wlr_box outputBox = workspace.group()->output()->layoutBox();

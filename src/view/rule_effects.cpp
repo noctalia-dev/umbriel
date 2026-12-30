@@ -192,7 +192,7 @@ namespace umbriel {
     // The blur update creates the full node box. Re-apply the owning output's clip immediately, because focus, title,
     // and app-id rule refreshes do not necessarily produce a later surface commit or layout pass.
     if (present && m_view.ownWorkspace() != nullptr) {
-      m_view.ownWorkspace()->syncViewPresentation(&m_view);
+      m_view.ownWorkspace()->projection().sync(&m_view);
     }
     if (m_view.mapped()) {
       // Static effects and frozen clocks may never trigger another animation tick.

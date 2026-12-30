@@ -81,13 +81,13 @@ namespace umbriel {
     const bool scrollRefocus = workspace != nullptr && workspace->scrollHoverFocusDeferred();
     if (scrollRefocus) {
       // Keep the refresh through rapid scroll retargets and zero-distance synthetic motion, such as button release.
-      if (workspace->arrangePending() || workspace->layoutMotionActive() || m_gestures.movingContent() || !moved) {
+      if (workspace->arrangePending() || workspace->reflow().active() || m_gestures.movingContent() || !moved) {
         return pointed;
       }
       workspace->resumeScrollHoverFocus();
     }
     const bool always = config().input.focus.followsMouse == FollowsMouse::Always;
-    const bool layoutMoving = (workspace != nullptr && workspace->layoutMotionActive()) || m_gestures.movingContent();
+    const bool layoutMoving = (workspace != nullptr && workspace->reflow().active()) || m_gestures.movingContent();
     // Consume the invalidation only after every hover-focus eligibility gate. PointerHover never arms it, so layout
     // motion caused by this focus cannot turn into another focus on the next input event. Sloppy hover refreshes only
     // when the scene put another window under the pointer: focus given to a window elsewhere stays while the pointer
@@ -184,7 +184,7 @@ namespace umbriel {
     }
     const SurfaceHit hit = m_targets.hitTest.viewAt(x, y);
     if (const Workspace* workspace = hit.view != nullptr ? hit.view->workspace() : nullptr;
-        workspace != nullptr && (workspace->arrangePending() || workspace->layoutMotionActive())) {
+        workspace != nullptr && (workspace->arrangePending() || workspace->reflow().active())) {
       return;
     }
     m_scenePending = false;

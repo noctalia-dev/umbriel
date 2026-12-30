@@ -269,7 +269,7 @@ namespace umbriel {
     const auto span = [horizontal](const wlr_box& box) {
       return horizontal ? std::pair{box.x, box.x + box.width} : std::pair{box.y, box.y + box.height};
     };
-    const auto [start, end] = span(workspace.scrolledTileBox(&view));
+    const auto [start, end] = span(workspace.projection().scrolledTileBox(&view));
     const auto [areaStart, areaEnd] = span(workspace.tiledArea());
     const int pad = workspace.layoutConfig().edgePad;
     const int space = towardsEnd ? areaEnd - pad - end : start - areaStart - pad;

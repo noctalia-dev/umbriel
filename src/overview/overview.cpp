@@ -608,7 +608,7 @@ namespace umbriel {
   // survivor now rather than at zoom-out. Asked before layout detachment so the closing view still identifies its row
   // and column; the replacement is its predecessor, or the next neighbor at the leading edge.
   void Overview::focusSurvivor(Workspace& workspace, View& closing) {
-    View* replacement = workspace.focusReplacementForRemoval(&closing);
+    View* replacement = workspace.focusMemory().successorOf(&closing);
     if (replacement != nullptr) {
       // The layout judges the pair once this column is gone, so the reveal this unblocks may only fit the survivor.
       workspace.noteRemovalOfFocusedColumn(workspace.layout().columnOf(&closing));

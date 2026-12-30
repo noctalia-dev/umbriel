@@ -39,14 +39,14 @@ namespace umbriel {
       }
       for (size_t index = 0; index < group->workspaceCount(); ++index) {
         if (Workspace* workspace = group->workspaceAt(index); workspace != nullptr && workspace->arrangePending()) {
-          workspace->refreshAloneRuleStates();
+          workspace->occupancy().refreshRules();
         }
       }
     }
     if (m_server.scratchpadManager() != nullptr) {
       for (Workspace* workspace : m_server.scratchpadManager()->workspaces()) {
         if (workspace->arrangePending()) {
-          workspace->refreshAloneRuleStates();
+          workspace->occupancy().refreshRules();
         }
       }
     }

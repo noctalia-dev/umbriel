@@ -117,7 +117,7 @@ namespace umbriel {
       const bool revealed = view->tabHidden() && !hidden;
       view->setTabHidden(hidden);
       if (revealed) {
-        m_workspace.syncViewPresentation(view);
+        m_workspace.projection().sync(view);
       }
       // A hidden tab keeps its bar, hidden along with it, for the next time it shows.
       if (hidden) {
@@ -282,7 +282,7 @@ namespace umbriel {
       }
       // Over the middle half of the group's tabs the drop goes where new tabs go, and the whole bar lights up. The
       // quarters at either end are left to the drop beside the group.
-      const wlr_box tabs = m_workspace.scrolledTargetBox(column.views[group.active]);
+      const wlr_box tabs = m_workspace.projection().scrolledBox(column.views[group.active]);
       const int start = stackAlongX ? tabs.x : tabs.y;
       const int extent = stackAlongX ? tabs.width : tabs.height;
       const double along = stackAlongX ? lx : ly;

@@ -110,7 +110,7 @@ namespace umbriel {
     std::vector<View*> order;
     for (size_t row = 0; row < group->workspaceCount(); ++row) {
       if (const Workspace* workspace = group->workspaceAt(row); workspace != nullptr) {
-        std::ranges::copy(workspace->stackingOrder(), std::back_inserter(order));
+        std::ranges::copy(drawOrder(workspace->allViews()), std::back_inserter(order));
       }
     }
     const auto rank = [&order, liveTarget, spread](const std::unique_ptr<OverviewCard>& card) {

@@ -88,9 +88,9 @@ namespace umbriel {
     }
     Workspace* workspace = m_view.ownWorkspace();
     if (workspace->focusedView() == &m_view) {
-      if (View* replacement = workspace->focusReplacementForRemoval(&m_view)) {
+      if (View* replacement = workspace->focusMemory().successorOf(&m_view)) {
         if (workspace->active() && !m_session.hidden()) {
-          workspace->focusAfterMinimize(*replacement);
+          workspace->focusMemory().handOver(*replacement);
         } else {
           workspace->setFocusedView(replacement);
         }

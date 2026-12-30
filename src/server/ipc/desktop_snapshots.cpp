@@ -114,7 +114,7 @@ namespace umbriel {
           {"persistent", workspace.persistent()},
           {"home_output",
            workspace.homeOutput().empty() ? nlohmann::json(nullptr) : nlohmann::json(workspace.homeOutput())},
-          {"occupied", workspace.occupied()},
+          {"occupied", workspace.occupancy().occupied()},
           {"window_count",
            std::ranges::count_if(
                views, [](const View* view) { return view->mapped() && !view->placement().pinned(); }
@@ -219,7 +219,7 @@ namespace umbriel {
             layout = entry->second.get();
           }
         }
-        const wlr_box box = workspace->scrolledTargetBox(&view, layout);
+        const wlr_box box = workspace->projection().scrolledBox(&view, layout);
         entry["x"] = box.x;
         entry["y"] = box.y;
       } else if ((view.placement().floating() && hold.moves(&view)) || hold.toplevelDrag() == &view) {

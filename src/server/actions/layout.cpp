@@ -8,6 +8,7 @@
 #include "server/actions/targets.h"
 #include "server/server.h"
 #include "view/view.h"
+#include "workspace/floating_arrangement.h"
 #include "workspace/scratchpad.h"
 #include "workspace/window_commands.h"
 #include "workspace/window_focus.h"
@@ -243,7 +244,9 @@ namespace umbriel::actions {
     }
     // An empty workspace, or one whose windows are all minimized, pinned, attached, or fullscreen, is a no-op.
     wlr_box focusedTarget{};
-    if (server.navigation().sceneChanged(workspace->arrangeFloatingWithLayout(arg->mode, &focusedTarget))) {
+    const bool placed = arrangeFloatingWithLayout(*workspace, server.pointerHold(), arg->mode, &focusedTarget);
+    if (server.navigation().sceneChanged(placed)) {
+      server.stateEvents().changed(StateEvent::Windows);
       // The box the focused window is heading for: its live box pairs the new origin with the size still presented at
       // the start of the resize animation, which can put the pointer over a neighbouring tile.
       server.navigation().pointerToBox(focusedTarget);

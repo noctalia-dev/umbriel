@@ -74,7 +74,9 @@ namespace umbriel {
   void OpeningRules::windowUnmapped() {
     m_columnName.reset();
     m_columnOrder.reset();
-    m_ownsColumnExtent = false;
+    if (m_view.ownWorkspace() != nullptr) {
+      m_view.ownWorkspace()->namedColumns().forget(&m_view);
+    }
   }
 
   void OpeningRules::applyColumnExtent(const ResolvedWindowRule& rule) {
@@ -90,7 +92,7 @@ namespace umbriel {
       home.pendingNamedScrollingColumnExtent = rule.defaultScrollingExtent;
       m_view.markDisplaced(std::move(home));
     }
-    if (m_view.ownWorkspace() != nullptr && (!m_columnName || m_ownsColumnExtent)) {
+    if (m_view.ownWorkspace() != nullptr && m_view.ownWorkspace()->namedColumns().setsExtent(&m_view)) {
       m_view.ownWorkspace()->setColumnExtent(m_view, rule.defaultScrollingExtentPx, rule.defaultScrollingExtent);
     }
   }
@@ -214,14 +216,14 @@ namespace umbriel {
         && !rule.defaultFullscreen.value_or(false)
         && workspace != nullptr
         && ((previousFocus != nullptr && previousFocus->role().scheduledFullscreen())
-            || workspace->floatingLayerRaised());
+            || workspace->floating().layerRaised());
     pass.focus = !pass.utility
         && (activateOnMap
             || (!deferredActivation.value_or(false) && rule.defaultFocused.value_or(!protectsFullscreen)));
     const bool hiddenScratchpad = pass.inScratchpad && !m_view.ownWorkspaceShown();
     if (!m_session.hidden() && pass.focus && !hiddenScratchpad && !launchSilent) {
       if (m_view.placement().tiled() && workspace != nullptr) {
-        workspace->deferFocusChrome();
+        workspace->reflow().deferFocusChrome();
       }
       m_focus.focusView(&m_view, activateOnMap ? FocusReason::XdgActivation : FocusReason::Startup);
       pass.warpPointer = config().input.cursor.warpOnOpen && !m_overview.active();
@@ -334,7 +336,7 @@ namespace umbriel {
       // Enable + clip the float against its home output now that per-output
       // visibility is resolved data-side (no per-render-pass pass to do it).
       if (workspace != nullptr) {
-        workspace->syncViewPresentation(&m_view);
+        workspace->projection().sync(&m_view);
         // layoutAttach only handles tiled arrivals.
         workspace->exitFullscreenForIncomingView(&m_view);
       }
@@ -407,11 +409,11 @@ namespace umbriel {
         namedScrollingColumnTupleUnseen && rule.defaultScrollingColumn != m_columnName;
     const bool namedScrollingColumnOrderChanged =
         namedScrollingColumnTupleUnseen && rule.defaultScrollingColumn == m_columnName;
-    std::optional<Workspace::NamedScrollingColumnChange> namedScrollingColumnChange;
+    std::optional<NamedColumns::Change> namedScrollingColumnChange;
     if (namedScrollingColumnNameChanged) {
-      namedScrollingColumnChange = Workspace::NamedScrollingColumnChange::Name;
+      namedScrollingColumnChange = NamedColumns::Change::Name;
     } else if (namedScrollingColumnOrderChanged) {
-      namedScrollingColumnChange = Workspace::NamedScrollingColumnChange::Order;
+      namedScrollingColumnChange = NamedColumns::Change::Order;
     }
     if (namedScrollingColumnChange) {
       m_columnName = rule.defaultScrollingColumn;
@@ -466,8 +468,9 @@ namespace umbriel {
     }
 
     if (namedScrollingColumnChange && m_view.ownWorkspace() != nullptr) {
-      m_view.ownWorkspace()->applyNamedScrollingColumnRule(
-          &m_view, rule.defaultScrollingExtent, rule.defaultScrollingExtentPx, *namedScrollingColumnChange
+      m_view.ownWorkspace()->namedColumns().applyRule(
+          &m_view, {.px = rule.defaultScrollingExtentPx, .fraction = rule.defaultScrollingExtent},
+          *namedScrollingColumnChange
       );
     }
 

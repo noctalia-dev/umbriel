@@ -121,16 +121,16 @@ namespace umbriel {
     abandonReveal();
     m_animation.snap(0.0);
     if (m_base != nullptr) {
-      m_base->endSwitchTransition();
+      m_base->transition().end();
     }
     if (m_previous != nullptr) {
-      m_previous->endSwitchTransition();
+      m_previous->transition().end();
     }
     if (m_next != nullptr) {
-      m_next->endSwitchTransition();
+      m_next->transition().end();
     }
-    if (m_group.active() != nullptr && m_group.active()->switchTransitionActive()) {
-      m_group.active()->endSwitchTransition();
+    if (m_group.active() != nullptr && m_group.active()->transition().active()) {
+      m_group.active()->transition().end();
     }
     m_base = nullptr;
     m_previous = nullptr;
@@ -181,15 +181,15 @@ namespace umbriel {
     m_progress = start;
     m_previous = previous;
     m_next = next;
-    m_base->beginSwitchTransition();
+    m_base->transition().begin();
     if (m_previous != nullptr) {
-      m_previous->beginSwitchTransition();
-      m_previous->showSwitchViews();
+      m_previous->transition().begin();
+      m_previous->transition().showViews();
       m_previous->arrange(false);
     }
     if (m_next != nullptr) {
-      m_next->beginSwitchTransition();
-      m_next->showSwitchViews();
+      m_next->transition().begin();
+      m_next->transition().showViews();
       m_next->arrange(false);
     }
     apply(start);
@@ -207,7 +207,7 @@ namespace umbriel {
       if (m_reveal != nullptr && (workspace == m_base || workspace == incoming)) {
         displacement = 0.0;
       }
-      workspace->setSlideOffset(horizontal ? displacement : 0.0, horizontal ? 0.0 : displacement);
+      workspace->transition().setOffset(horizontal ? displacement : 0.0, horizontal ? 0.0 : displacement);
     };
     const SceneUpdateBatch batch(m_group.output()->viewRoot()->node);
     offset(m_base, -progress * extent);
@@ -234,9 +234,9 @@ namespace umbriel {
     if (target != m_group.active()) {
       Workspace* leaving = m_group.active();
       m_group.replaceActive(*target);
-      leaving->showSwitchViews();
+      leaving->transition().showViews();
       if (Workspace* unused = delta > 0 ? m_previous : m_next; unused != nullptr) {
-        unused->endSwitchTransition();
+        unused->transition().end();
       }
     }
     kLog.debug("slide workspace {} → {} on {}", m_base->name(), target->name(), m_group.output()->wlr()->name);
@@ -271,8 +271,8 @@ namespace umbriel {
     m_extent = extent;
     m_progress = 0;
     (sign > 0 ? m_next : m_previous) = &target;
-    m_base->beginSwitchTransition();
-    target.beginSwitchTransition();
+    m_base->transition().begin();
+    target.transition().begin();
     apply(0.0);
     settle(sign);
     return true;

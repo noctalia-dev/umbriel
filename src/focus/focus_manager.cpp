@@ -64,7 +64,7 @@ namespace umbriel {
               || hiddenTab(column, candidate)) {
             continue;
           }
-          const wlr_box target = workspace.presentedTiledBox(candidate);
+          const wlr_box target = workspace.projection().tiledBox(candidate);
           if (target.width > 0 && target.height > 0 && wlr_box_contains_point(&target, lx, ly)) {
             return candidate;
           }
@@ -150,7 +150,7 @@ namespace umbriel {
     // IPC or a taskbar picking a tile under a fullscreen tile shows it. Mapping, refocus, and application activation
     // leave the fullscreen alone.
     if (Workspace* workspace = view->workspace(); workspace != nullptr && reason == FocusReason::ForeignActivation) {
-      workspace->endFullscreenOver(*view);
+      workspace->cover().endFullscreenOver(*view);
     }
 
     // Hover can focus without raising, or defer the raise until the pointer dwells. Refocus has its own raise policy.
@@ -499,7 +499,7 @@ namespace umbriel {
     if (workspace == nullptr || workspace->focusedView() != &view) {
       return;
     }
-    View* replacement = workspace->focusReplacementForRemoval(&view);
+    View* replacement = workspace->focusMemory().successorOf(&view);
     if (replacement == nullptr) {
       workspace->setFocusedView(nullptr);
       return;
@@ -507,7 +507,7 @@ namespace umbriel {
     // The layout judges the pair once this column is gone, so the reveal this unblocks may only fit the survivor.
     workspace->noteRemovalOfFocusedColumn(workspace->layout().columnOf(&view));
     if (view.placement().tiled()) {
-      workspace->deferFocusChrome();
+      workspace->reflow().deferFocusChrome();
     }
     if (workspace->active()
         && View::fromSurface(m_session.seat.surface()) == &view

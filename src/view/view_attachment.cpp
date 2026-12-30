@@ -280,8 +280,8 @@ namespace umbriel {
     static_cast<void>(sceneNodePresentationCoords(&m_view.sceneTree()->node, &x, &y));
     if (coords == Coords::WorkspaceLocal) {
       if (const View* top = root(); top->workspace() != nullptr && !top->placement().pinned()) {
-        x -= top->workspace()->slideX();
-        y -= top->workspace()->slideY();
+        x -= top->workspace()->transition().x();
+        y -= top->workspace()->transition().y();
       }
     }
     std::erase(parent->attachment().m_children, &m_view);

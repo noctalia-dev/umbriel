@@ -82,12 +82,12 @@ namespace umbriel {
     Workspace* target = destination.workspace;
     ResolvedWindowRule alone = m_view.rules().resolveWithAlone(true, m_view.opening().predictedOutput(rule));
     if (target != nullptr
-        && !target->wouldBeAloneInLayout(
+        && !target->occupancy().wouldBeAlone(
             &m_view, alone.defaultScrollingColumn.value_or(""), alone.defaultScrollingColumnOrder
         )) {
       return false;
     }
-    const bool soleTiled = target == nullptr || target->isOnlyTiledView(&m_view);
+    const bool soleTiled = target == nullptr || target->occupancy().onlyTile(&m_view);
     if (!soleTiled) {
       alone.defaultFullscreen.reset();
       alone.defaultMaximizeToEdges.reset();
@@ -138,7 +138,7 @@ namespace umbriel {
     if (destination.tiled
         && target != nullptr
         && !rule.defaultFocused.value_or(true)
-        && target->refusesUnfocusedCover()) {
+        && target->cover().refusesUnfocused()) {
       return states;
     }
     const bool ruleToEdges = rule.defaultMaximizeToEdges.value_or(false);
@@ -196,7 +196,7 @@ namespace umbriel {
     Layout::InitialSize initial;
     const std::optional<Layout::InitialSize> namedScrollingColumnInitial =
         target != nullptr && rule.defaultScrollingColumn
-        ? target->initialNamedScrollingColumnSize(
+        ? target->namedColumns().initialSize(
               &m_view, tiledArea, *rule.defaultScrollingColumn, rule.defaultScrollingColumnOrder, states.maximized
           )
         : std::nullopt;

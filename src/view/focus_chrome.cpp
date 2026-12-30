@@ -23,7 +23,7 @@ namespace umbriel {
       : m_view(view), m_clock(services.scene.clock), m_effectRegistry(services.scene.effects) {}
 
   void FocusChrome::setFocused(bool focused) {
-    if (m_view.ownWorkspace() != nullptr && m_view.ownWorkspace()->defersFocusChrome(&m_view)) {
+    if (m_view.ownWorkspace() != nullptr && m_view.ownWorkspace()->reflow().defersFocusChrome(&m_view)) {
       m_deferredFocus = focused;
       return;
     }

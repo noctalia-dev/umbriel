@@ -182,7 +182,7 @@ namespace umbriel {
       return;
     }
     if (m_view.ownWorkspace() != nullptr) {
-      m_view.ownWorkspace()->syncViewPresentation(&m_view);
+      m_view.ownWorkspace()->projection().sync(&m_view);
     }
   }
 
@@ -226,7 +226,7 @@ namespace umbriel {
     }
     m_layoutHeld = false;
     if (m_layoutMotion) {
-      m_view.ownWorkspace()->releaseLayoutMotion(&m_view);
+      m_view.ownWorkspace()->reflow().release(&m_view);
       m_layoutMotion = false;
     }
     m_view.fade().dropInset();
@@ -464,7 +464,7 @@ namespace umbriel {
     m_layoutHeld = false;
     m_view.effectBindings().dropResizeCrossfade();
     if (m_view.fade().tiledOpening() && m_view.ownWorkspace() != nullptr) {
-      presentTiledBox(m_view.ownWorkspace()->presentedTiledBox(&m_view));
+      presentTiledBox(m_view.ownWorkspace()->projection().tiledBox(&m_view));
     } else {
       m_view.fade().dropInset();
       finishSizeAnimation();
@@ -515,10 +515,10 @@ namespace umbriel {
     // Only a running size animation scales the buffer. At rest, and while a layout motion only moves the window, a
     // tile's buffer is drawn 1:1, centered in the tile when it is smaller.
     const bool layoutWaiting =
-        m_layoutMotion && m_view.ownWorkspace() != nullptr && m_view.ownWorkspace()->layoutMotionWaiting();
+        m_layoutMotion && m_view.ownWorkspace() != nullptr && m_view.ownWorkspace()->reflow().waiting();
     const bool layoutResizing = m_layoutMotion
         && m_view.ownWorkspace() != nullptr
-        && (layoutWaiting || m_view.ownWorkspace()->layoutSizeAnimating());
+        && (layoutWaiting || m_view.ownWorkspace()->reflow().resizing());
     const bool stretch =
         !committedSize && (m_size.animating() || layoutResizing || m_view.fade().insetActive() || sizeGrabActive());
     const wlr_box geometry = m_view.role().geometry();

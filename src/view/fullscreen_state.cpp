@@ -32,7 +32,7 @@ namespace umbriel {
 
   wlr_box FullscreenState::layoutBox() const {
     if (m_view.ownWorkspace() != nullptr) {
-      const wlr_box box = m_view.ownWorkspace()->fullscreenTargetBox(&m_view);
+      const wlr_box box = m_view.ownWorkspace()->projection().fullscreenBox(&m_view);
       if (box.width > 0 && box.height > 0) {
         return box;
       }
@@ -298,7 +298,7 @@ namespace umbriel {
     }
     setState(fullscreen);
     if (m_view.ownWorkspace() != nullptr) {
-      m_view.ownWorkspace()->syncFloatingStack(&m_view);
+      m_view.ownWorkspace()->floating().sync(&m_view);
     }
     m_view.opacity().reapply();
     m_view.presentation().updateFullscreen(0, 0);
@@ -320,7 +320,7 @@ namespace umbriel {
     } else {
       m_view.stacking().setParent(m_view.stacking().homeTree());
       if (!m_view.placement().tiled() && m_view.ownWorkspace() != nullptr) {
-        m_view.ownWorkspace()->restackFloatingViews();
+        m_view.ownWorkspace()->floating().restack();
       } else {
         m_view.stacking().raise();
       }

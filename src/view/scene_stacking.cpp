@@ -58,7 +58,7 @@ namespace umbriel {
     }
     for (View* view : views) {
       if (Workspace* home = view->workspace()) {
-        home->raiseFloatingLayer();
+        home->floating().raiseLayer();
       }
     }
   }
@@ -84,7 +84,7 @@ namespace umbriel {
       DesktopOutput* output = m_view.currentOutput();
       const bool inRaisedFloatingLayer = !m_view.placement().tiled()
           && !m_view.role().scheduledFullscreen()
-          && m_view.ownWorkspace()->floatingLayerRaised();
+          && m_view.ownWorkspace()->floating().layerRaised();
       const bool parentElevated = parentTree == m_roots.tree(SceneRoot::Drag)
           || (parentTree == m_view.ownWorkspace()->fullscreenTree() && !inRaisedFloatingLayer)
           || (output != nullptr && parentTree == output->pinnedRoot());
@@ -101,7 +101,7 @@ namespace umbriel {
     // drawing from the presentation it just left (an unpinned dialog, say).
     if (m_view.sceneTree()->node.parent == homeTree()
         && !m_view.ownWorkspace()->active()
-        && !m_view.ownWorkspace()->switchTransitionActive()
+        && !m_view.ownWorkspace()->transition().active()
         && !m_view.dragPresentationOwnsVisibility()) {
       m_view.setNodeEnabled(false);
     }
@@ -255,7 +255,7 @@ namespace umbriel {
     }
     const bool fs = m_view.role().scheduledFullscreen();
     if (m_view.ownWorkspace() != nullptr) {
-      return fs || m_view.ownWorkspace()->liftedAboveFullscreen(&m_view)
+      return fs || m_view.ownWorkspace()->floating().lifts(&m_view)
           ? m_view.ownWorkspace()->fullscreenTree()
           : m_view.ownWorkspace()->viewLayer(m_view.placement().tiled());
     }

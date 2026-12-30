@@ -212,7 +212,7 @@ namespace umbriel {
     if (m_view.placement().tiled()
         && m_view.ownWorkspace() != nullptr
         && m_view.ownWorkspace()->layout().columnOf(&m_view) >= 0) {
-      const wlr_box slot = m_view.ownWorkspace()->presentedTiledBox(&m_view);
+      const wlr_box slot = m_view.ownWorkspace()->projection().tiledBox(&m_view);
       m_view.motion().setScenePosition(slot.x, slot.y);
     } else if (!m_view.placement().tiled()) {
       const wlr_fbox rest = floatingOpeningBox();
@@ -259,7 +259,7 @@ namespace umbriel {
       m_view.setNodeEnabled(false);
     }
     if (m_view.ownWorkspace() != nullptr) {
-      m_view.ownWorkspace()->finishMinimizeHandoff();
+      m_view.ownWorkspace()->focusMemory().finishHandOver();
     }
     m_fade.snap(1.0);
     m_view.opacity().setFadeAlpha(1.0F);
@@ -446,7 +446,7 @@ namespace umbriel {
       // opener can instead receive intermediate logical boxes from windows_move. Popin/zoom applies its inset to
       // either box, and a custom shader stays composed over the lifecycle presentation.
       if (tiledOpening()) {
-        m_view.presentation().presentTiledBox(workspace->presentedTiledBox(&m_view));
+        m_view.presentation().presentTiledBox(workspace->projection().tiledBox(&m_view));
       } else {
         settle();
       }

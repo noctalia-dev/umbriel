@@ -115,7 +115,7 @@ namespace umbriel {
       // A pad workspace's closing snapshots follow that pad's own visibility fade, so opening another pad on the same
       // output cannot revive them. This also reaps snapshots the server dropped (an output release).
       if (scratchpad.workspace != nullptr) {
-        scratchpad.workspace->syncCloseSnapshots();
+        scratchpad.workspace->snapshots().sync();
       }
     }
 
@@ -675,7 +675,7 @@ namespace umbriel {
           view->opacity().setFadeAlpha(1.0F);
         }
         if (state->workspace != nullptr) {
-          state->workspace->syncViewPresentation(view);
+          state->workspace->projection().sync(view);
         }
       } else {
         view->setOnActiveWorkspace(false);
@@ -782,7 +782,7 @@ namespace umbriel {
         view->fade().cancel();
         view->setNodeEnabled(true);
         if (view != alreadyPositioned && state->workspace != nullptr) {
-          state->workspace->syncViewPresentation(view);
+          state->workspace->projection().sync(view);
         }
       } else if (state->visible) {
         std::erase(m_hidingViews, view);
@@ -916,7 +916,7 @@ namespace umbriel {
         View* view = entry.view;
         remapViewGeometry(view, previousArea, targetArea, false);
         if (scratchpad.workspace != nullptr) {
-          scratchpad.workspace->syncViewPresentation(view);
+          scratchpad.workspace->projection().sync(view);
         }
         movedEntry = true;
       }
@@ -1592,7 +1592,7 @@ namespace umbriel {
     }
     if (workspace != nullptr) {
       workspace->exitFullscreenForIncomingView(view);
-      workspace->syncViewPresentation(view);
+      workspace->projection().sync(view);
     }
 
     // Without its shown window, a pad showing one window hides rather than revealing all the others.
@@ -1829,7 +1829,7 @@ namespace umbriel {
             const FloatingPoint origin = entry.view->floatingGeometry().grabbableOrigin(restored, home->usableArea());
             entry.view->motion().setPosition(origin.x, origin.y);
             if (scratchpad->visible && scratchpad->workspace != nullptr) {
-              scratchpad->workspace->syncViewPresentation(entry.view);
+              scratchpad->workspace->projection().sync(entry.view);
             }
           }
           entry.displacedPosition.reset();

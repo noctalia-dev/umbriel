@@ -116,7 +116,7 @@ namespace umbriel {
     m_events.changed(StateEvent::Windows);
     restorePinnedSceneParent();
     if (m_view.ownWorkspace() != nullptr) {
-      m_view.ownWorkspace()->syncViewPresentation(&m_view);
+      m_view.ownWorkspace()->projection().sync(&m_view);
       if (m_view.ownWorkspace()->group() != nullptr && m_view.ownWorkspace()->group()->output() != nullptr) {
         wlr_output_schedule_frame(m_view.ownWorkspace()->group()->output()->wlr());
       }
@@ -179,8 +179,8 @@ namespace umbriel {
     if (m_view.ownWorkspace() != nullptr) {
       m_view.stacking().setParent(m_view.ownWorkspace()->viewLayer(false));
       m_view.setOnActiveWorkspace(m_view.ownWorkspace()->active());
-      m_view.ownWorkspace()->syncFloatingStack(&m_view);
-      m_view.ownWorkspace()->syncViewPresentation(&m_view);
+      m_view.ownWorkspace()->floating().sync(&m_view);
+      m_view.ownWorkspace()->projection().sync(&m_view);
     }
     m_view.setNodeEnabled(m_view.ownWorkspaceShown());
     if (Overview& overview = m_overview; overview.active()) {
@@ -215,7 +215,7 @@ namespace umbriel {
     m_view.stacking().setParent(
         fullscreen ? m_view.ownWorkspace()->fullscreenTree() : m_view.ownWorkspace()->viewLayer(false)
     );
-    m_view.ownWorkspace()->syncFloatingStack(&m_view);
+    m_view.ownWorkspace()->floating().sync(&m_view);
   }
 
   void WindowPlacement::setFloating(bool floating, bool focus, TilePlacement placement) {
@@ -299,7 +299,7 @@ namespace umbriel {
       m_view.presentation().leaveTile();
       if (m_view.ownWorkspace() != nullptr) {
         m_view.stacking().setParent(m_view.ownWorkspace()->viewLayer(m_tiled));
-        m_view.ownWorkspace()->syncFloatingStack(&m_view);
+        m_view.ownWorkspace()->floating().sync(&m_view);
       }
       const wlr_box usable = m_view.floatingGeometry().usableArea();
       const SizeHints hints = m_view.role().sizeHints();
@@ -378,7 +378,7 @@ namespace umbriel {
     const bool wantFullscreen = fullscreen || refullscreen;
     if (m_view.ownWorkspace() != nullptr) {
       m_view.stacking().setParent(m_view.stacking().homeTree());
-      m_view.ownWorkspace()->syncFloatingStack(&m_view);
+      m_view.ownWorkspace()->floating().sync(&m_view);
     }
     m_view.role().setTiled(WLR_EDGE_TOP | WLR_EDGE_RIGHT | WLR_EDGE_BOTTOM | WLR_EDGE_LEFT);
     m_view.maximize().setState(false);
@@ -403,8 +403,7 @@ namespace umbriel {
     if (!wantFullscreen
         && m_view.ownWorkspace() != nullptr
         && m_view.ownWorkspace()->restoreTileExtent(
-            m_view, m_savedScrollingExtent.px, m_savedScrollingExtent.fraction,
-            !m_view.openingRules().columnName() || m_view.openingRules().ownsColumnExtent()
+            m_view, m_savedScrollingExtent.px, m_savedScrollingExtent.fraction
         )) {
       m_savedScrollingExtent = {};
     }
@@ -427,7 +426,8 @@ namespace umbriel {
     const bool inLayout = m_view.ownWorkspace() != nullptr && m_view.ownWorkspace()->layout().columnOf(&m_view) >= 0;
     if (inLayout) {
       m_view.ownWorkspace()->flushArrange();
-      if (const wlr_box box = m_view.ownWorkspace()->scrolledTargetBox(&m_view); box.width > 0 && box.height > 0) {
+      if (const wlr_box box = m_view.ownWorkspace()->projection().scrolledBox(&m_view);
+          box.width > 0 && box.height > 0) {
         return box;
       }
     }

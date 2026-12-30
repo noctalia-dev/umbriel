@@ -252,7 +252,7 @@ namespace umbriel {
       return;
     }
     const bool maximizingTile = maximized && m_view.placement().tiled() && m_view.ownWorkspace() != nullptr;
-    if (maximizingTile && !m_view.ownWorkspace()->mayCover(m_view)) {
+    if (maximizingTile && !m_view.ownWorkspace()->cover().allows(m_view)) {
       // In Dwindle and Master it would cover the other tiles, and a tile never covers the focused one.
       setState(false);
       return;

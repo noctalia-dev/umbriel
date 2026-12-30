@@ -545,7 +545,7 @@ namespace umbriel {
         view.motion().setPosition(box.x, box.y);
         view.motion().animateTo(targetX, targetY);
       }
-      target.syncViewPresentation(&view);
+      target.projection().sync(&view);
     }
     m_focus.focusView(&view, FocusReason::DragDrop);
   }
@@ -577,7 +577,7 @@ namespace umbriel {
       view.floatingGeometry().rememberPosition();
     }
     // Cards are laid out from the presented box, which setPosition does not refresh.
-    target.syncViewPresentation(&view);
+    target.projection().sync(&view);
   }
 
   void CardDrag::putBack(View& view, const wlr_fbox& released) const {
@@ -590,7 +590,7 @@ namespace umbriel {
     const int y = view.motion().targetY();
     view.motion().setPosition(box.x, box.y);
     view.motion().animateTo(x, y);
-    view.workspace()->syncViewPresentation(&view);
+    view.workspace()->projection().sync(&view);
   }
 
   void CardDrag::animateFromRelease(View& view, const wlr_fbox& released) const {

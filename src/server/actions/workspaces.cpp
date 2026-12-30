@@ -209,7 +209,7 @@ namespace umbriel::actions {
 
   bool toggleShowDesktop(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
     if (Workspace* workspace = server.workspaceInventory().active()) {
-      workspace->toggleShowDesktop();
+      workspace->focusMemory().toggleShowDesktop();
     }
     return true;
   }

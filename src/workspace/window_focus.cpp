@@ -144,7 +144,7 @@ namespace umbriel {
         ring.push_back(unitEntry(column, row));
       }
     }
-    const auto& floatingOrder = stacking ? workspace.allViews() : workspace.floatingStack();
+    const auto& floatingOrder = stacking ? workspace.allViews() : workspace.floating().order();
     std::ranges::copy_if(floatingOrder, std::back_inserter(ring), [](const View* view) {
       return view->mapped() && view->placement().floating() && !view->minimize().minimized();
     });

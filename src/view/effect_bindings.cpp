@@ -157,7 +157,7 @@ namespace umbriel {
       m_effectRegistry.bindAnimation(&target->node, AnimationEvent::WindowsMove, movement, 0.0F, moveEffect);
     } else if (
         const AnimatedValue* motion = m_view.presentation().layoutMotion() && m_view.ownWorkspace() != nullptr
-            ? m_view.ownWorkspace()->layoutMotionValue()
+            ? m_view.ownWorkspace()->reflow().progress()
             : nullptr;
         motion != nullptr
     ) {
@@ -178,10 +178,10 @@ namespace umbriel {
       fx_effect_shader* resizeShader = m_effectRegistry.resizeCrossfadeShader();
       const bool layoutWaiting = m_view.presentation().layoutMotion()
           && m_view.ownWorkspace() != nullptr
-          && m_view.ownWorkspace()->layoutMotionWaiting();
+          && m_view.ownWorkspace()->reflow().waiting();
       const bool layoutResizeActive = m_view.presentation().layoutMotion()
           && m_view.ownWorkspace() != nullptr
-          && (layoutWaiting || m_view.ownWorkspace()->layoutSizeAnimating());
+          && (layoutWaiting || m_view.ownWorkspace()->reflow().resizing());
       const bool floatingResizeActive = m_view.presentation().size().animating() && !m_view.fade().insetActive();
       const bool crossfadeActive = surfaceNode != nullptr
           && resizeShader != nullptr

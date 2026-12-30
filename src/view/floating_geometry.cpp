@@ -581,7 +581,7 @@ namespace umbriel {
       } else {
         int step = floatingCascadeStep(bar, border);
         std::vector<wlr_box> taken;
-        const auto& stack = m_view.ownWorkspace()->floatingStack();
+        const auto& stack = m_view.ownWorkspace()->floating().order();
         for (const View* other : std::views::reverse(stack)) {
           if (other != &m_view
               && other->mapped()

@@ -139,7 +139,7 @@ namespace umbriel {
         view->floatingGeometry().rememberPosition();
       }
       DisplacedHome home = DisplacedHome::at(origin);
-      home.ownsNamedScrollingColumnExtent = view->openingRules().ownsColumnExtent();
+      home.ownsNamedScrollingColumnExtent = workspace.namedColumns().ownsExtent(view.get());
       home.layoutModeOverride = workspace.layoutModeOverride();
       home.configGeneration = configStore().generation();
       home.layoutProtectionOnly = tiledOnly;
@@ -318,7 +318,7 @@ namespace umbriel {
       home.layoutMember = member.id;
       home.layoutModeOverride = workspace.layoutModeOverride();
       home.configGeneration = configStore().generation();
-      home.ownsNamedScrollingColumnExtent = view->openingRules().ownsColumnExtent();
+      home.ownsNamedScrollingColumnExtent = workspace.namedColumns().ownsExtent(view);
       view->markDisplaced(std::move(home));
     }
   }

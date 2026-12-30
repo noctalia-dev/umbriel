@@ -128,7 +128,10 @@ namespace umbriel {
   }
 
   bool WorkspaceGroup::replacesFallback() const {
-    return m_global && m_active != nullptr && m_active->origin() == WorkspaceOrigin::Fallback && !m_active->occupied();
+    return m_global
+        && m_active != nullptr
+        && m_active->origin() == WorkspaceOrigin::Fallback
+        && !m_active->occupancy().occupied();
   }
 
   void WorkspaceGroup::claimGlobalName(Workspace& workspace) {
@@ -139,7 +142,7 @@ namespace umbriel {
     const int number = m_context.desktop.workspaces.lowestFreeNumber();
     workspace.rename(std::to_string(number), workspace.index(), true);
     workspace.updateDeclaration(
-        {.origin = workspace.occupied() ? WorkspaceOrigin::RuntimeNamed : WorkspaceOrigin::Fallback,
+        {.origin = workspace.occupancy().occupied() ? WorkspaceOrigin::RuntimeNamed : WorkspaceOrigin::Fallback,
          .homeOutput = {},
          .order = number}
     );
@@ -195,12 +198,13 @@ namespace umbriel {
       if (direction > 0) {
         const bool targetIsTrailingEmpty = static_cast<size_t>(target) == m_workspaces.size() - 1
             && !m_workspaces[static_cast<size_t>(target)]->named()
-            && !m_workspaces[static_cast<size_t>(target)]->occupied();
+            && !m_workspaces[static_cast<size_t>(target)]->occupancy().occupied();
         if (targetIsTrailingEmpty) {
           return false;
         }
       } else if (config().workspaces.emptyAbove) {
-        const bool targetIsLeadingEmpty = target == 0 && !m_workspaces[0]->named() && !m_workspaces[0]->occupied();
+        const bool targetIsLeadingEmpty =
+            target == 0 && !m_workspaces[0]->named() && !m_workspaces[0]->occupancy().occupied();
         if (targetIsLeadingEmpty) {
           return false;
         }
@@ -535,7 +539,7 @@ namespace umbriel {
       Workspace* ws = m_workspaces[i].get();
       if (!ws->named()
           && !ws->displacedWorkspace()
-          && !ws->occupied()
+          && !ws->occupancy().occupied()
           && ws != m_active
           && !ws->launchReserved()
           && !ws->hasPendingLaunchView()) {
@@ -612,18 +616,18 @@ namespace umbriel {
     bool active = m_slide.tick(nowMsec);
     // After the slide, whose end may have dropped an emptied workspace.
     for (const auto& workspace : m_workspaces) {
-      active = workspace->tickLayoutMotion(nowMsec) || active;
+      active = workspace->reflow().tick(nowMsec) || active;
     }
     for (Workspace* pad : scratchpadWorkspaces()) {
-      active = pad->tickLayoutMotion(nowMsec) || active;
+      active = pad->reflow().tick(nowMsec) || active;
     }
     return active;
   }
 
   bool WorkspaceGroup::hasActiveAnimations() const {
     return m_slide.animating()
-        || std::ranges::any_of(m_workspaces, [](const auto& workspace) { return workspace->layoutMotionActive(); })
-        || std::ranges::any_of(scratchpadWorkspaces(), &Workspace::layoutMotionActive);
+        || std::ranges::any_of(m_workspaces, [](const auto& workspace) { return workspace->reflow().active(); })
+        || std::ranges::any_of(scratchpadWorkspaces(), [](const Workspace* pad) { return pad->reflow().active(); });
   }
 
   void WorkspaceGroup::activate(Workspace* workspace, bool animate) {
@@ -756,7 +760,7 @@ namespace umbriel {
       return nullptr;
     }
     const auto empty = std::ranges::find_if(m_workspaces.rbegin(), m_workspaces.rend(), [](const auto& workspace) {
-      return !workspace->displacedWorkspace() && !workspace->named() && !workspace->occupied();
+      return !workspace->displacedWorkspace() && !workspace->named() && !workspace->occupancy().occupied();
     });
     if (empty != m_workspaces.rend()) {
       kLog.debug("using empty dynamic workspace for create request on {}", m_output->wlr()->name);

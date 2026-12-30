@@ -8,7 +8,7 @@
 
 namespace umbriel {
 
-  bool emptyAnonymous(const Workspace& workspace) { return !workspace.named() && !workspace.occupied(); }
+  bool emptyAnonymous(const Workspace& workspace) { return !workspace.named() && !workspace.occupancy().occupied(); }
 
   size_t workspaceInsertIndex(WorkspaceStrip strip, const Workspace& incoming, bool dynamic, const Workspace* active) {
     if (strip.empty()) {

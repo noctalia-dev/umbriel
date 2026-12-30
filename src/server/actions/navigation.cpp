@@ -16,7 +16,7 @@ namespace umbriel {
 
   void Navigation::focusWindow(View& view) {
     if (Workspace* workspace = view.workspace()) {
-      workspace->endFullscreenOver(view);
+      workspace->cover().endFullscreenOver(view);
     }
     m_focus.focusView(&view, FocusReason::Directional);
     pointerToWindow(&view);

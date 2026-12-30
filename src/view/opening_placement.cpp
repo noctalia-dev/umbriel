@@ -65,7 +65,7 @@ namespace umbriel {
         m_view.floatingGeometry().place(rule.defaultPosition);
       }
       if (m_view.ownWorkspace() != nullptr) {
-        m_view.ownWorkspace()->syncViewPresentation(&m_view);
+        m_view.ownWorkspace()->projection().sync(&m_view);
       }
     }
     return true;
