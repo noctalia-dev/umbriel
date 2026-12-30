@@ -4,8 +4,7 @@
 // renderings.
 
 #include "check.h"
-#include "config/keybind_parse.h"
-#include "scene/cheatsheet_rows.h"
+#include "config/action_specs.h"
 
 #include <algorithm>
 #include <fstream>
@@ -18,11 +17,10 @@
 #error "UMBRIEL_DOCS_ACTIONS_MD must point at docs/user/actions.md"
 #endif
 
+using umbriel::ActionGroup;
+using umbriel::actionGroups;
+using umbriel::actionGroupTitle;
 using umbriel::ActionSpec;
-using umbriel::fixedGroupOrder;
-using umbriel::Group;
-using umbriel::groupForAction;
-using umbriel::groupTitle;
 
 namespace {
 
@@ -119,8 +117,8 @@ namespace {
       parsed.read = true;
 
       std::vector<std::string> groupSections;
-      for (const Group group : fixedGroupOrder()) {
-        groupSections.emplace_back(groupTitle(group));
+      for (const ActionGroup group : actionGroups()) {
+        groupSections.emplace_back(actionGroupTitle(group));
       }
 
       std::string line;
@@ -172,9 +170,9 @@ UMBRIEL_TEST(everyActionSpecHasADocRowWithTheSameTextAndGroup) {
       ::umbriel::test::reportFailure(__FILE__, __LINE__, std::format("{} is missing from actions.md", spec.name));
       continue;
     }
-    CHECK_EQ(row->second.param, std::string(spec.param));
+    CHECK_EQ(row->second.param, std::string(umbriel::actionArgSpec(spec.argKind).usage));
     CHECK_EQ(row->second.summary, std::string(spec.summary));
-    CHECK_EQ(row->second.section, std::string(groupTitle(groupForAction(spec.action))));
+    CHECK_EQ(row->second.section, std::string(actionGroupTitle(spec.group)));
   }
 }
 
@@ -195,8 +193,8 @@ UMBRIEL_TEST(actionsDocListsEveryActionOnceAndNothingElse) {
 
 UMBRIEL_TEST(actionsDocSectionsFollowTheCheatsheetOrder) {
   std::vector<std::string> expected;
-  for (const Group group : fixedGroupOrder()) {
-    expected.emplace_back(groupTitle(group));
+  for (const ActionGroup group : actionGroups()) {
+    expected.emplace_back(actionGroupTitle(group));
   }
   CHECK_EQ(docTables().sectionOrder, expected);
 }

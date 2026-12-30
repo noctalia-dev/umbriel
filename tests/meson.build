@@ -16,6 +16,7 @@ unit_tests = [
   ['xwayland-xsettings', ['unit/xwayland_xsettings.cpp'], []],
   ['xwayland-extents', ['unit/xwayland_extents.cpp'], []],
   ['xwayland-wm-icon', ['unit/xwayland_wm_icon.cpp'], []],
+  ['workspace-displacement', ['unit/workspace_displacement.cpp'], [umbriel_core_dep, wayland_server_dep]],
   ['presentation', ['unit/presentation.cpp'], [umbriel_core_dep]],
   ['animation', ['unit/animation.cpp'], [umbriel_core_dep]],
   ['application-scope', ['unit/application_scope.cpp'], [umbriel_core_dep], [], ['-Wl,--wrap=umbrielCloseRange']],
@@ -273,6 +274,21 @@ layer_client = executable(
     ext_background_effect_client_h, ext_background_effect_client_c,
     xdg_activation_client_h,
     xdg_activation_client_c,
+    layer_shell_client_h,
+    layer_shell_client_c,
+    xdg_shell_client_h,
+    xdg_shell_client_c,
+  ],
+  dependencies: [wayland_client_dep],
+)
+
+# Harness helper that decorates layer surfaces and popups through umbriel_shell_material_v1, driven over stdin.
+shell_material_client = executable(
+  'shell-material-client',
+  [
+    'harness/clients/shell_material_client.cpp',
+    shell_material_client_h,
+    shell_material_server_c,
     layer_shell_client_h,
     layer_shell_client_c,
     xdg_shell_client_h,
@@ -697,6 +713,7 @@ harness_client_targets = [
   input_method_client,
   drag_client,
   layer_client,
+  shell_material_client,
   global_client,
   screenshot_client,
   data_control_client,

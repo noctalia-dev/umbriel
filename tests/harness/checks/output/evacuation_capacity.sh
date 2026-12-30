@@ -102,15 +102,28 @@ EOF
 "$UMBRIEL" output-create HEADLESS-4 > /dev/null
 "$UMBRIEL" msg config-reload > /dev/null
 spawn pad-window 'pad-origin' 5
+readonly PAD_ORIGIN="$(field pad-window workspace)"
 "$UMBRIEL" msg window-focus "$(field pad-window id)" > /dev/null
 "$UMBRIEL" msg window-move-to-scratchpad > /dev/null
 "$UMBRIEL" settle
 "$UMBRIEL" output-destroy HEADLESS-4 > /dev/null
 "$UMBRIEL" settle
-if ! "$UMBRIEL" workspaces --json | jq -e 'any(.[]; .name == "pad-origin" and .output == null)' > /dev/null; then
-  echo "pad-origin did not detach when HEADLESS-1 was at capacity: $("$UMBRIEL" workspaces --json)"
+# The parked workspace is still itself, on no output, and the full output took no 65th.
+pad_origin_stays_parked() {
+  "$UMBRIEL" workspaces --json | jq -e --arg id "$PAD_ORIGIN" '
+    [.[] | select(.name == "pad-origin")] == [.[] | select(.id == $id and .output == null)] and
+    any(.[]; .id == $id) and ([.[] | select(.output == "HEADLESS-1")] | length) == 64
+  ' > /dev/null && return 0
+  echo "pad-origin $1: $("$UMBRIEL" workspaces --json | jq -c '[.[] | select(.occupied or .named)]')"
+  return 1
+}
+pad_origin_stays_parked "did not detach whole when HEADLESS-1 was at capacity"
+# Asking for it by name asks the full output to take it in.
+if reply=$("$UMBRIEL" msg workspace-switch pad-origin 2>&1) || [[ $reply != *"output workspace limit reached"* ]]; then
+  echo "switching to a parked workspace was not refused by the full output: $reply"
   exit 1
 fi
+pad_origin_stays_parked "did not survive a refused adoption"
 "$UMBRIEL" msg window-focus "$(field pad-window id)" > /dev/null
 "$UMBRIEL" msg window-restore-from-scratchpad > /dev/null
 "$UMBRIEL" settle
@@ -120,4 +133,5 @@ if ! "$UMBRIEL" windows --json | jq -e '
   echo "scratchpad restore from a detached named workspace did not land on HEADLESS-1: $("$UMBRIEL" windows --json)"
   exit 1
 fi
+pad_origin_stays_parked "was lost or adopted by the full output"
 echo "full inventories preserved tiled membership and safely restored scratchpads from detached named workspaces"

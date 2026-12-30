@@ -1,6 +1,10 @@
 #include "check.h"
+#include "config/action_specs.h"
+#include "config/effect_actions.h"
 #include "config/overrides.h"
-#include "config/resolve.h"
+#include "config/resolve_layout.h"
+#include "config/resolve_rules.h"
+#include "config/resolve_workspaces.h"
 #include "config/store.h"
 
 #include <algorithm>
@@ -6169,7 +6173,7 @@ title_bar_buttons = ["close"]
   CHECK(store.reload().success);
   CHECK(store.diagnostics().empty());
   const auto resolve = [&](const char* appId) {
-    return umbriel::resolveWindowRules(store.config(), appId, "title", std::nullopt, umbriel::ContentType::None, {}, 0);
+    return umbriel::resolveWindowRules(store.config(), {.appId = appId, .title = "title"}, 0);
   };
   // A later rule without the key leaves the earlier override in place.
   CHECK(resolve("bare").titleBarButtons == none);
@@ -6453,7 +6457,7 @@ dim_behind = 0.0
   umbriel::WindowRuleState state;
   state.focused = true;
   const auto window = [&](const char* appId) {
-    return umbriel::resolveWindowRules(store.config(), appId, "title", std::nullopt, ContentType::None, state, 0);
+    return umbriel::resolveWindowRules(store.config(), {.appId = appId, .title = "title", .state = state}, 0);
   };
   CHECK(window("launcher").dimBehind == 0.5);
   CHECK(!window("other").dimBehind.has_value());

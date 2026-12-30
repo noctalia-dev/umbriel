@@ -113,6 +113,7 @@ struct scene_animation* scene_backdrop_animation(const struct scene_effects* eff
 
 struct scene_animation* effect_over_node(struct wlr_scene_node* node);
 
+bool node_in_drag_animation(struct wlr_scene_node* node);
 void scene_lights_sync(struct scene_effects* effects, struct wlr_scene_node* node);
 
 int scene_subtree_effect_expand(struct wlr_scene_node* node);
@@ -120,6 +121,10 @@ int scene_subtree_effect_expand(struct wlr_scene_node* node);
 int scene_node_effect_expand(struct wlr_scene_node* node);
 
 int scene_effects_max_expand(struct scene_effects* effects);
+
+// Whether every effect on the scene changes what it draws only through damage: border programs without feedback,
+// audio, or light, outside an isolation group, on nodes that hold no blur of their own.
+bool scene_effects_tracked_by_damage(const struct scene_effects* effects);
 
 int scene_node_drawn_expand(struct wlr_scene_node* node);
 

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "config/config.h"
+#include "config/rules.h"
 
 #include <string_view>
 #include <sys/types.h>

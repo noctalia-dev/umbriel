@@ -116,6 +116,7 @@ files = []
 # https://docs.noctalia.dev/umbriel/appearance/
 #
 # [appearance]
+# prefer_no_csd = true # Ask apps to leave window controls to Umbriel even when title bars are off.
 # corner_shape = "smooth" # Or "circular" for plain circular arcs.
 
 # Windows and shell surfaces share shadow settings. Set opacity in colors.shadow.
@@ -271,11 +272,19 @@ numlock_toggle = true
 # map_to_output = "eDP-1"
 
 # Touchpad swipes per finger count and direction: "workspaces", "overview",
-# "overview_spread", or "none". https://docs.noctalia.dev/umbriel/input/#touchpad-gestures
+# "overview_spread", or "none". Pinch per finger count: "zoom", "overview",
+# "overview_spread", or "none"; pinch_multiplier scales the zoom speed.
+# https://docs.noctalia.dev/umbriel/input/#touchpad-gestures
+#
+# [input.touchpad.gestures.three_finger]
+# pinch = "none"
+# pinch_multiplier = 1.0
 #
 # [input.touchpad.gestures.four_finger]
 # up = "overview"
 # down = "overview_spread"
+# pinch = "none"
+# pinch_multiplier = 1.0
 
 # ==============================================================================
 # Global shortcut overrides use exact application and shortcut IDs.

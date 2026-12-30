@@ -1,7 +1,8 @@
 #include "output/output_zoom.h"
 
 #include "config/config.h"
-#include "output/output.h"
+#include "core/easing.h"
+#include "scene/desktop_output.h"
 
 extern "C" {
 #include <umbrielfx/render/effect.h>
@@ -18,13 +19,27 @@ namespace umbriel {
     constexpr double kStep = 1.25;
     constexpr double kMaxFactor = 16.0;
     constexpr int kDurationMs = 150;
+
+    // Snaps to unzoomed within rounding of it, so a zoom that looks off is off.
+    double limitFactor(double factor) { return factor < 1.0 + 1e-3 ? 1.0 : std::min(factor, kMaxFactor); }
   } // namespace
 
   void OutputZoom::step(int direction, double lx, double ly) {
     const double factor = direction > 0 ? m_factor.target() * kStep : m_factor.target() / kStep;
-    // Snap to unzoomed once a step out lands within rounding of it.
-    retarget(factor < 1.0 + 1e-3 ? 1.0 : std::min(factor, kMaxFactor), lx, ly);
+    retarget(limitFactor(factor), lx, ly);
   }
+
+  void OutputZoom::setZoom(double factor, double lx, double ly) {
+    const double target = limitFactor(factor);
+    if (target == m_factor.target()) {
+      return;
+    }
+    centerIfUnzoomed(lx, ly);
+    m_factor.snap(target);
+    apply();
+  }
+
+  bool OutputZoom::animatesOn(const DesktopOutput* output) const { return output == m_output; }
 
   void OutputZoom::reset() {
     if (m_factor.target() > 1.0) {
@@ -36,17 +51,21 @@ namespace umbriel {
     if (factor == m_factor.target()) {
       return;
     }
-    if (m_factor.current() <= 1.0) {
-      // Starting from unzoomed: centre on the pointer when it is here, else on the output.
-      const wlr_box box = m_output->layoutBox();
-      if (wlr_box_contains_point(&box, lx, ly)) {
-        focus(box, lx, ly);
-      } else {
-        m_u = 0.5;
-        m_v = 0.5;
-      }
-    }
+    centerIfUnzoomed(lx, ly);
     animateTo(factor);
+  }
+
+  void OutputZoom::centerIfUnzoomed(double lx, double ly) {
+    if (m_factor.current() > 1.0) {
+      return;
+    }
+    const wlr_box box = m_output->layoutBox();
+    if (wlr_box_contains_point(&box, lx, ly)) {
+      focus(box, lx, ly);
+    } else {
+      m_u = 0.5;
+      m_v = 0.5;
+    }
   }
 
   void OutputZoom::animateTo(double factor) {

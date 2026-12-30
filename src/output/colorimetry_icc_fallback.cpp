@@ -9,7 +9,7 @@
 namespace umbriel {
 
   IccParse parseIccProfile(std::span<const uint8_t> data, IccClassScope) {
-    if (const std::string structureError = color_detail::iccStructureError(data); !structureError.empty()) {
+    if (const std::string structureError = iccStructureError(data); !structureError.empty()) {
       return {.colorimetry = std::nullopt, .calibration = {}, .error = structureError, .warnings = {}};
     }
     return {

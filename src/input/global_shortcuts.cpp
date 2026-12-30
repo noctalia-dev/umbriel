@@ -1,6 +1,5 @@
 #include "input/global_shortcuts.h"
 
-#include "config/keybind_parse.h"
 #include "input/shortcut_keysym.h"
 
 #include <cmath>
@@ -11,36 +10,11 @@ extern "C" {
 #include <algorithm>
 #include <array>
 #include <limits>
-#include <nlohmann/json.hpp>
 #include <set>
 #include <utility>
 
 namespace umbriel {
   namespace {
-    constexpr uint32_t kTriggerModifiers =
-        WLR_MODIFIER_CTRL | WLR_MODIFIER_ALT | WLR_MODIFIER_SHIFT | WLR_MODIFIER_LOGO;
-
-    bool validText(std::string_view value, size_t maxBytes) {
-      if (value.size() > maxBytes || value.contains('\0')) {
-        return false;
-      }
-      try {
-        nlohmann::json(value).dump();
-      } catch (const nlohmann::json::exception&) {
-        return false;
-      }
-      return true;
-    }
-
-    bool validTrigger(const GlobalShortcutTrigger& trigger) {
-      std::array<char, 128> name{};
-      return trigger.keysym != XKB_KEY_NoSymbol
-          && (trigger.modifiers & ~kTriggerModifiers) == 0
-          && trigger.keysym == xkb_keysym_to_lower(trigger.keysym)
-          && (trigger.keysym < XKB_KEY_Shift_L || trigger.keysym > XKB_KEY_Hyper_R)
-          && xkb_keysym_get_name(trigger.keysym, name.data(), name.size()) > 0;
-    }
-
     const GlobalShortcut* approvedShortcut(const std::optional<GlobalShortcutGrant>& grant, std::string_view id) {
       if (grant) {
         const auto found = std::ranges::find(grant->approved, id, &GlobalShortcut::id);
@@ -88,45 +62,10 @@ namespace umbriel {
     }
   } // namespace
 
-  bool validGlobalShortcutId(std::string_view value) { return !value.empty() && validText(value, 256); }
-
-  std::optional<GlobalShortcutTrigger> parseGlobalShortcutOverride(std::string_view chord, uint32_t modKey) {
-    Keybind bind;
-    if (!validText(chord, 256)
-        || (modKey & ~kTriggerModifiers) != 0
-        || !parseChord(chord, bind)
-        || bind.modifierOnly
-        || bind.mouseButton != 0
-        || bind.wheel != WheelDirection::None
-        || !bind.submap.empty()
-        || (bind.useMod && modKey == 0)) {
-      return std::nullopt;
-    }
-    const GlobalShortcutTrigger trigger{bind.modifiers | (bind.useMod ? modKey : 0), bind.keysym};
-    return validTrigger(trigger) ? std::optional{trigger} : std::nullopt;
-  }
-
   bool validGlobalShortcutRequest(const GlobalShortcutRequest& shortcut) {
     return validGlobalShortcutId(shortcut.id)
-        && validText(shortcut.description, 1024)
-        && validText(shortcut.preferredTrigger, 256);
-  }
-
-  bool validGlobalShortcutList(std::span<const GlobalShortcut> shortcuts, bool boundOnly, size_t maxCount) {
-    if (shortcuts.size() > maxCount) {
-      return false;
-    }
-    std::set<std::string_view> ids;
-    for (const auto& shortcut : shortcuts) {
-      if (!validGlobalShortcutId(shortcut.id)
-          || !validText(shortcut.description, 1024)
-          || (boundOnly && !shortcut.trigger)
-          || (shortcut.trigger && !validTrigger(*shortcut.trigger))
-          || !ids.insert(shortcut.id).second) {
-        return false;
-      }
-    }
-    return true;
+        && validGlobalShortcutText(shortcut.description, 1024)
+        && validGlobalShortcutText(shortcut.preferredTrigger, 256);
   }
 
   bool validGlobalShortcutGrant(const GlobalShortcutGrant& grant) {
@@ -395,7 +334,7 @@ namespace umbriel {
   bool GlobalShortcutsRegistry::configure(
       const GlobalShortcutOverrides& overrides, std::span<const GlobalShortcutTrigger> reserved, uint32_t modKey
   ) {
-    if ((modKey & ~kTriggerModifiers) != 0) {
+    if (!validGlobalShortcutModifiers(modKey)) {
       return false;
     }
     decltype(m_overrides) parsed;
@@ -423,7 +362,7 @@ namespace umbriel {
     for (auto trigger : reserved) {
       trigger.modifiers &= ~(WLR_MODIFIER_CAPS | WLR_MODIFIER_MOD2);
       trigger.keysym = xkb_keysym_to_lower(trigger.keysym);
-      if (!validTrigger(trigger)) {
+      if (!validGlobalShortcutTrigger(trigger)) {
         return false;
       }
       reservedTriggers.push_back(trigger);

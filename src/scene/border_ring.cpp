@@ -2,9 +2,8 @@
 
 namespace umbriel {
 
-  BorderRing makeBorderRing(
-      int contentWidth, int contentHeight, int outerRadius, float innerWidth, float outerWidth, int padding
-  ) {
+  BorderRing makeBorderRing(int contentWidth, int contentHeight, const BorderMetrics& border) {
+    const auto& [outerRadius, innerWidth, outerWidth, padding] = border;
     const float thickness = innerWidth + outerWidth;
     // One transparent logical pixel gives fractional outer coverage a fragment
     // to land in instead of clipping it at the scene box.
@@ -33,14 +32,10 @@ namespace umbriel {
     return frame.insideBorder ? corner_radii_all(radius) : seamCorners(radius, frame.extension);
   }
 
-  BorderRing makeFrameRing(
-      int contentWidth, int contentHeight, const ChromeFrame& frame, int outerRadius, float innerWidth,
-      float outerWidth, int padding
-  ) {
+  BorderRing makeFrameRing(int contentWidth, int contentHeight, const ChromeFrame& frame, const BorderMetrics& border) {
     const FrameExtension wrapped = frame.borderExtension();
     BorderRing ring = makeBorderRing(
-        contentWidth + wrapped.left + wrapped.right, contentHeight + wrapped.top + wrapped.bottom, outerRadius,
-        innerWidth, outerWidth, padding
+        contentWidth + wrapped.left + wrapped.right, contentHeight + wrapped.top + wrapped.bottom, border
     );
     ring.box.x -= wrapped.left;
     ring.box.y -= wrapped.top;

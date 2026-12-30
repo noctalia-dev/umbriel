@@ -13,12 +13,14 @@
 // w and W warp the pointer to a quarter and three quarters of the window, z warps to its top-left corner, b does w
 // with a bad serial, and n and N warp past the left and right edges.
 // SHORTCUTS_INHIBIT_CONTROL accepts i/u to create/destroy a shortcut inhibitor.
+// LOG_SWIPES logs the touchpad swipes the pointer focus receives.
 // REDRAW_CONTROL accepts a byte on stdin to commit another frame at the current size.
 // TEXT_INPUT_LATE_STATE (with ENABLE_TEXT_INPUT) sets surrounding text and content type in a
 // commit after the one that enables the text input, as Chromium does.
 
 #include "keyboard-shortcuts-inhibit-unstable-v1-client-protocol.h"
 #include "pointer-constraints-unstable-v1-client-protocol.h"
+#include "pointer-gestures-unstable-v1-client-protocol.h"
 #include "pointer-warp-v1-client-protocol.h"
 #include "relative-pointer-unstable-v1-client-protocol.h"
 #include "text-input-unstable-v3-client-protocol.h"
@@ -69,6 +71,8 @@ namespace {
     wp_pointer_warp_v1* pointerWarp = nullptr;
     zwp_relative_pointer_manager_v1* relativeManager = nullptr;
     zwp_relative_pointer_v1* relative = nullptr;
+    zwp_pointer_gestures_v1* gestures = nullptr;
+    zwp_pointer_gesture_swipe_v1* swipe = nullptr;
     zwp_locked_pointer_v1* locked = nullptr;
     zwp_confined_pointer_v1* confined = nullptr;
     wl_pointer* pointer = nullptr;
@@ -95,6 +99,7 @@ namespace {
     bool lateTextInputState = false;
     bool logModifiers = false;
     bool logPointerInput = false;
+    bool logSwipes = false;
     // Surface-local pointer position from the latest enter or motion.
     double pointerX = 0;
     double pointerY = 0;
@@ -227,6 +232,15 @@ namespace {
                             wl_fixed_t, wl_fixed_t) {
         std::println("relative-motion x={:.0f} y={:.0f}", wl_fixed_to_double(dx), wl_fixed_to_double(dy));
       },
+  };
+
+  constexpr zwp_pointer_gesture_swipe_v1_listener kSwipeListener = {
+      .begin = [](void*, zwp_pointer_gesture_swipe_v1*, uint32_t, uint32_t, wl_surface*,
+                  uint32_t fingers) { std::println("swipe-begin fingers={}", fingers); },
+      .update = [](void*, zwp_pointer_gesture_swipe_v1*, uint32_t, wl_fixed_t,
+                   wl_fixed_t) { std::println("swipe-update"); },
+      .end = [](void*, zwp_pointer_gesture_swipe_v1*, uint32_t, uint32_t,
+                int32_t cancelled) { std::println("swipe-end cancelled={}", cancelled); },
   };
 
   void constraintCommand(State& state, char command) {
@@ -437,10 +451,18 @@ namespace {
         state.relative = zwp_relative_pointer_manager_v1_get_relative_pointer(state.relativeManager, state.pointer);
         zwp_relative_pointer_v1_add_listener(state.relative, &kRelativeListener, nullptr);
       }
+      if (state.gestures != nullptr) {
+        state.swipe = zwp_pointer_gestures_v1_get_swipe_gesture(state.gestures, state.pointer);
+        zwp_pointer_gesture_swipe_v1_add_listener(state.swipe, &kSwipeListener, nullptr);
+      }
     } else if (!hasPointer && state.pointer != nullptr) {
       if (state.relative != nullptr) {
         zwp_relative_pointer_v1_destroy(state.relative);
         state.relative = nullptr;
+      }
+      if (state.swipe != nullptr) {
+        zwp_pointer_gesture_swipe_v1_destroy(state.swipe);
+        state.swipe = nullptr;
       }
       wl_pointer_release(state.pointer);
       state.pointer = nullptr;
@@ -576,6 +598,10 @@ namespace {
       state.relativeManager = static_cast<zwp_relative_pointer_manager_v1*>(
           wl_registry_bind(registry, name, &zwp_relative_pointer_manager_v1_interface, 1)
       );
+    } else if (state.logSwipes && std::strcmp(interface, zwp_pointer_gestures_v1_interface.name) == 0) {
+      state.gestures = static_cast<zwp_pointer_gestures_v1*>(
+          wl_registry_bind(registry, name, &zwp_pointer_gestures_v1_interface, 1)
+      );
     } else if (state.useTextInput && std::strcmp(interface, zwp_text_input_manager_v3_interface.name) == 0) {
       state.textInputManager = static_cast<zwp_text_input_manager_v3*>(
           wl_registry_bind(registry, name, &zwp_text_input_manager_v3_interface, std::min(version, 1U))
@@ -611,6 +637,7 @@ int main(int argc, char** argv) {
   state.lateTextInputState = std::getenv("TEXT_INPUT_LATE_STATE") != nullptr;
   state.logModifiers = std::getenv("LOG_MODIFIERS") != nullptr;
   state.logPointerInput = std::getenv("LOG_POINTER_INPUT") != nullptr;
+  state.logSwipes = std::getenv("LOG_SWIPES") != nullptr;
   if (mode == "move-on-press") {
     state.pressAction = PressAction::Move;
   } else if (mode == "move-on-motion") {

@@ -1,44 +1,43 @@
 #pragma once
 
-#include "input/gesture_physics.h"
+#include "core/gesture_physics.h"
+#include "core/session_context.h"
+#include "core/swipe_tracker.h"
+#include "input/client_gesture.h"
+#include "input/input_path.h"
+#include "input/input_targets.h"
 #include "input/swipe_binding.h"
-#include "input/swipe_tracker.h"
+#include "overview/hooks.h"
 
 #include <cstdint>
 #include <wayland-server-core.h>
 
 namespace umbriel {
 
-  class Output;
-  class Overview;
-  class Server;
+  class DesktopOutput;
+  class Cursor;
   class Workspace;
   class WorkspaceGroup;
   enum class WorkspaceAxis;
 
+  // Recognizes touchpad gestures and runs the ones that belong to the compositor: strip scrolls, workspace switches and
+  // the overview. The rest go to the client under the pointer.
   class Gestures {
   public:
-    explicit Gestures(Server& server);
+    Gestures(Cursor& cursor, SessionContext session, InputTargets targets, InputPath path);
     ~Gestures();
 
     Gestures(const Gestures&) = delete;
     Gestures& operator=(const Gestures&) = delete;
 
+    // Settles whatever runs as a cancelled gesture would, a client's included.
     void cancelActive();
-    void cancelForOutput(Output* output);
+    void cancelForOutput(DesktopOutput* output);
     // Settle every compositor-owned gesture before a layout change replaces the
     // objects and axes it captured. Client-forwarded gestures are left alone.
     void cancelForLayoutChange();
     // Ends an in-flight workspace swipe without settling its slide, for the overview to finish on the filmstrip.
-    // `target` is where a release would land, the starting workspace when it would snap back; `offset` is the swipe's
-    // position relative to it in rows. `group` is null when no swipe was in flight.
-    struct SwitchPick {
-      WorkspaceGroup* group = nullptr;
-      Workspace* target = nullptr;
-      double offset = 0;
-      double velocity = 0; // rows/s
-    };
-    SwitchPick pickSwitchForOverview();
+    SwipePick pickSwitchForOverview();
     // Mouse-button bindings use the same overscroll, velocity projection, and
     // column settling as the three-finger strip gesture, but pointer travel is
     // mapped one-to-one to content travel. The point picks the strip: the active
@@ -79,11 +78,11 @@ namespace umbriel {
     void finishScroll(bool cancelled, uint32_t timeMsec);
     void finishSwitch(bool cancelled, uint32_t timeMsec);
     void finishOverview(bool cancelled, uint32_t timeMsec);
-    // Starts the overview swipe: travel along `direction` raises progress. `spread` picks the mode a closed overview
-    // presents.
-    void beginOverviewGesture(Overview& overview, SwipeDirection direction, bool spread, uint32_t timeMsec);
+    // Takes over the overview from where it is. `spread` picks the mode a closed overview presents.
+    void enterOverviewGesture(bool spread);
+    // Starts the overview swipe: travel along `direction` raises progress.
+    void beginOverviewGesture(SwipeDirection direction, bool spread, uint32_t timeMsec);
     void updateOverview(double travel, uint32_t timeMsec);
-    void silentCancel();
     [[nodiscard]] bool beginScroll(Workspace* workspace, double scale, ScrollSource source);
     void updateScroll(double delta, uint32_t timeMsec);
     // Travel along the workspace axis, in the pixels libinput reports for it.
@@ -98,11 +97,15 @@ namespace umbriel {
           && (m_scrollSource == ScrollSource::Pointer || m_scrollSource == ScrollSource::OverviewPointer);
     }
 
-    Server* m_server = nullptr;
+    Cursor& m_cursor;
+    SessionContext m_session;
+    InputTargets m_targets;
+    InputPath m_path;
+    ClientGesture m_client;
     State m_state = State::Idle;
     double m_accumX = 0;
     double m_accumY = 0;
-    Output* m_output = nullptr;
+    DesktopOutput* m_output = nullptr;
     // Workspace axis of the preferred output, captured when the three-finger
     // gesture locks. An in-flight gesture keeps it even over another output.
     WorkspaceAxis m_workspaceAxis{};
@@ -138,6 +141,12 @@ namespace umbriel {
     bool m_overviewSpread = false;
     SwipeDirection m_overviewDirection{};
     SwipeTracker m_overviewTracker;
+
+    // Pinch state: the compositor consumes the gesture once begun, even after it is cancelled or its output goes.
+    PinchAction m_pinchAction = PinchAction::None;
+    DesktopOutput* m_pinchOutput = nullptr;
+    double m_pinchBase = 1.0;
+    double m_pinchZoomExponent = 1.0;
 
     wl_listener m_swipeBegin{};
     wl_listener m_swipeUpdate{};

@@ -1,6 +1,7 @@
 #include "config/change.h"
 
-#include "output/identity.h"
+#include "config/effect_actions.h"
+#include "core/output_identity.h"
 
 #include <algorithm>
 #include <string_view>
@@ -77,7 +78,7 @@ namespace umbriel {
       });
     }
 
-    bool sameAnimationEffects(const Config::Animation& before, const Config::Animation& after) {
+    bool sameAnimationEffects(const AnimationConfig& before, const AnimationConfig& after) {
       // Overview is the last event.
       for (unsigned slot = 0; slot <= static_cast<unsigned>(AnimationEvent::Overview); ++slot) {
         const auto event = static_cast<AnimationEvent>(slot);
@@ -190,7 +191,7 @@ namespace umbriel {
     }
 
     // Title bar actions are read when a gesture runs one, so changing them redraws and rearranges nothing.
-    Config::Appearance withoutTitleBarActions(Config::Appearance appearance) {
+    AppearanceConfig withoutTitleBarActions(AppearanceConfig appearance) {
       appearance.titleBar.actions = {};
       return appearance;
     }
@@ -273,8 +274,8 @@ namespace umbriel {
         || before.workspaces.emptyAbove != after.workspaces.emptyAbove
         || !sameWorkspaceDeclarations(before, after);
     const bool outputLayout = outputNamesChanged || outputProjectionChanged(before, after, sameOutputLayout);
-    const Config::Appearance beforeAppearance = withoutTitleBarActions(before.appearance);
-    const Config::Appearance afterAppearance = withoutTitleBarActions(after.appearance);
+    const AppearanceConfig beforeAppearance = withoutTitleBarActions(before.appearance);
+    const AppearanceConfig afterAppearance = withoutTitleBarActions(after.appearance);
     const bool sceneBlur = before.appearance.blur != after.appearance.blur
         || before.optimizedBlurNeeded() != after.optimizedBlurNeeded()
         || before.clientBlurAvailable() != after.clientBlurAvailable();

@@ -4,12 +4,13 @@
 
 #include <vector>
 
+struct wl_event_loop;
 struct wl_event_source;
 struct wlr_scene_tree;
 
 namespace umbriel {
   struct ConfigDiagnostic;
-  class Server;
+  class DesktopOutputs;
 
   // Configuration diagnostics panel, drawn with the same chrome as the
   // cheatsheet and the session-quit confirmation: shadow, severity-colored
@@ -17,7 +18,7 @@ namespace umbriel {
   // the panel dismisses either.
   class ConfigBanner {
   public:
-    ConfigBanner(Server& server, wlr_scene_tree* parent);
+    ConfigBanner(const DesktopOutputs& outputs, wl_event_loop* loop, wlr_scene_tree* parent);
     ~ConfigBanner();
 
     ConfigBanner(const ConfigBanner&) = delete;
@@ -33,7 +34,8 @@ namespace umbriel {
   private:
     void render(const std::vector<ConfigDiagnostic>& diagnostics);
 
-    Server& m_server;
+    const DesktopOutputs& m_outputs;
+    wl_event_loop* m_loop;
     wlr_scene_tree* m_parent;
     wlr_scene_tree* m_tree = nullptr;
     SurfaceShadow m_shadow;

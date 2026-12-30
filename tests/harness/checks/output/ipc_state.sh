@@ -64,6 +64,27 @@ fi
 await_outputs ".[] | select(.name == \"HEADLESS-1\") | .active_workspace == \"$second_workspace\"" \
   "switching workspaces"
 
+# A subscriber that hears of a switch in the outputs and the workspaces hears of the outputs first, also when an earlier
+# change to the outputs alone still holds back the next event.
+readonly PAIR_EVENTS="$UMBRIEL_RUNTIME_DIR/output-ipc-pair.jsonl"
+"$UMBRIEL" subscribe outputs,workspaces > "$PAIR_EVENTS" &
+for _ in $(seq 100); do
+  (($(wc -l < "$PAIR_EVENTS") == 2)) && break
+  sleep 0.05
+done
+"$UMBRIEL" event-pacing-hold on > /dev/null
+action workspace-switch --index 1 --output HEADLESS-1
+"$UMBRIEL" event-pacing-hold off > /dev/null
+for _ in $(seq 100); do
+  (($(wc -l < "$PAIR_EVENTS") >= 4)) && break
+  sleep 0.05
+done
+order=$(sed -n '3,4p' "$PAIR_EVENTS" | jq -r .event | tr '\n' ' ')
+if [[ $order != "outputs workspaces " ]]; then
+  echo "one switch was reported as: $order"
+  exit 1
+fi
+
 # An exclusive panel shrinks the usable area.
 "$LAYER_CLIENT" HEADLESS-1 40 > "$UMBRIEL_RUNTIME_DIR/output-ipc-panel.log" 2>&1 &
 await_outputs '

@@ -6,7 +6,7 @@
 #include "check.h"
 #include "output/colorimetry_internal.h"
 #include "output/hdr_metadata.h"
-#include "server/color_description.h"
+#include "output/protocol_color_description.h"
 
 #include <algorithm>
 #include <array>
@@ -684,7 +684,7 @@ UMBRIEL_TEST(incompleteIccLutProfilesAreRejected) {
     return;
   }
   writeU32Be(bytes, tag->entryOffset + 8, 52);
-  CHECK(!umbriel::color_detail::iccStructureError(bytes).empty());
+  CHECK(!umbriel::iccStructureError(bytes).empty());
 #endif
 }
 

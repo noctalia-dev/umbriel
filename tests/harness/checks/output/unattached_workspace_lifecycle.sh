@@ -100,13 +100,21 @@ await_window_closed detached-remap
 "$UMBRIEL" settle
 assert_workspace "$ws_id" null 1 "$keep_id"
 
-# 4. Bring the output back and confirm the detached workspace reattaches with its original ID and survivor.
+# 4. Bring the output back and confirm the detached workspace reattaches with its original ID and survivor. One
+# declared while no output existed must offer clients the same capabilities as one created on an output.
+sed -i 's/workspaces = \["code"\]/workspaces = ["code", "late"]/' "$UMBRIEL_CONFIG"
+"$UMBRIEL" msg config-reload > /dev/null
 "$UMBRIEL" output-create HEADLESS-1 > /dev/null
 "$UMBRIEL" settle
 assert_workspace "$ws_id" HEADLESS-1 1 "$keep_id"
+capabilities=$("$UMBRIEL_WORKSPACE_CLIENT" --capabilities)
+if [[ $(cut -f1 <<< "$capabilities" | sort | paste -sd,) != code,late || $(cut -f2 <<< "$capabilities" | sort -u | wc -l) -ne 1 ]]; then
+  echo "workspaces do not offer the same capabilities: $capabilities"
+  exit 1
+fi
 
 # 5. Detach again and close the last window (setFocusedView(nullptr)), then exit with the workspace still parked
-# so compositor shutdown exercises Server::~Server() tearing down m_unattachedWorkspaces safely.
+# so compositor shutdown exercises Server::~Server() tearing down parked workspaces safely.
 "$UMBRIEL" output-destroy HEADLESS-1 > /dev/null
 "$UMBRIEL" settle
 kill "$keep_pid"

@@ -64,7 +64,7 @@ namespace umbriel {
     return best;
   }
 
-  void FloatingGeometry::rememberPositionFraction(FloatingPoint origin, const wlr_box& usable) {
+  void FloatingMemory::rememberPositionFraction(FloatingPoint origin, const wlr_box& usable) {
     if (usable.width <= 0 || usable.height <= 0) {
       return;
     }
@@ -74,7 +74,7 @@ namespace umbriel {
     }};
   }
 
-  std::optional<FloatingPoint> FloatingGeometry::restoredOrigin(const wlr_box& usable) const {
+  std::optional<FloatingPoint> FloatingMemory::restoredOrigin(const wlr_box& usable) const {
     if (!m_posFrac || usable.width <= 0 || usable.height <= 0) {
       return std::nullopt;
     }
@@ -84,7 +84,7 @@ namespace umbriel {
     };
   }
 
-  bool FloatingGeometry::retireSizeRequestIfSettled(uint32_t committedSerial) {
+  bool FloatingSizeRequest::retireSizeRequestIfSettled(uint32_t committedSerial) {
     if (!m_sizeRequestSerial) {
       return true;
     }
@@ -100,13 +100,14 @@ namespace umbriel {
     return true;
   }
 
-  void FloatingGeometry::beginResize(const wlr_box& anchor, uint32_t edges) {
+  void FloatingSizeRequest::beginResize(const wlr_box& anchor, uint32_t edges, FloatingResizeMode mode) {
+    m_resizeMode = mode;
     m_anchor = anchor;
     m_edges = edges;
     m_resizeActive = true;
   }
 
-  void FloatingGeometry::endResize() {
+  void FloatingSizeRequest::endResize() {
     m_resizeActive = false;
     // Drop the anchor only if nothing is still in flight; otherwise the last
     // configure's commit needs it to place the window.
@@ -115,9 +116,10 @@ namespace umbriel {
     }
   }
 
-  void FloatingGeometry::clearAnchor() {
+  void FloatingSizeRequest::clearAnchor() {
     m_anchor.reset();
     m_edges = 0;
+    m_resizeMode = FloatingResizeMode::Edges;
   }
 
 } // namespace umbriel

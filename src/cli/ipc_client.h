@@ -1,4 +1,7 @@
 #pragma once
+
+#include "core/ipc_commands.h"
+
 #include <chrono>
 #include <nlohmann/json.hpp>
 #include <optional>
@@ -8,8 +11,6 @@
 #include <vector>
 
 namespace umbriel {
-
-  struct IpcCommandSpec;
 
   int runIpcCommand(const IpcCommandSpec& spec, std::span<const std::string> args = {}, bool json = false);
 
@@ -25,6 +26,6 @@ namespace umbriel {
   // send, and reply together. Silent by design: shell completion degrades to the compiled-in vocabulary rather than
   // printing or blocking a keystroke.
   [[nodiscard]] std::optional<nlohmann::json>
-  queryIpcJson(std::string_view command, std::chrono::steady_clock::time_point deadline);
+  queryIpcJson(IpcCommand command, std::chrono::steady_clock::time_point deadline);
 
 } // namespace umbriel
