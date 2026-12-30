@@ -22,6 +22,7 @@ namespace umbriel {
   nlohmann::json clockAdvance(AnimationClock& clock, IpcArgs args);
   nlohmann::json
   swipeForTest(wlr_cursor* cursor, const DesktopOutputs& outputs, const WorkspaceInventory& inventory, IpcArgs args);
+  nlohmann::json pinchForTest(wlr_cursor* cursor, IpcArgs args);
   nlohmann::json animationCaptureFail(wlr_renderer* renderer, IpcArgs args);
   nlohmann::json blurCompositeSplit(wlr_renderer* renderer, const OutputTopology& topology, IpcArgs args);
   nlohmann::json eventPacingHold(IpcSubscriptions& events, IpcArgs args);

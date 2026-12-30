@@ -105,6 +105,53 @@ namespace umbriel {
     });
   }
 
+  nlohmann::json pinchForTest(wlr_cursor* cursor, IpcArgs args) {
+    std::istringstream input{joinArgs(args)};
+    std::string phase;
+    uint32_t time = 0;
+    double scale = 1.0;
+    int cancelled = 0;
+    uint32_t fingers = 3;
+    input >> phase >> time;
+    if (phase == "begin" && !input.eof()) {
+      input >> fingers;
+    } else if (phase == "update") {
+      input >> scale;
+    } else if (phase == "end") {
+      input >> cancelled;
+    }
+    std::string extra;
+    if (input.fail()
+        || (input >> extra)
+        || !std::isfinite(scale)
+        || scale <= 0.0
+        || (phase != "begin" && phase != "update" && phase != "end")
+        || (cancelled != 0 && cancelled != 1)
+        || fingers < 3
+        || fingers > 5) {
+      return ipcError("expected begin <ms> [fingers], update <ms> <scale>, or end <ms> <cancelled:0|1>");
+    }
+    if (phase == "begin") {
+      wlr_pointer_pinch_begin_event event{.pointer = nullptr, .time_msec = time, .fingers = fingers};
+      wl_signal_emit_mutable(&cursor->events.pinch_begin, &event);
+    } else if (phase == "update") {
+      wlr_pointer_pinch_update_event event{
+          .pointer = nullptr,
+          .time_msec = time,
+          .fingers = fingers,
+          .dx = 0.0,
+          .dy = 0.0,
+          .scale = scale,
+          .rotation = 0.0,
+      };
+      wl_signal_emit_mutable(&cursor->events.pinch_update, &event);
+    } else {
+      wlr_pointer_pinch_end_event event{.pointer = nullptr, .time_msec = time, .cancelled = cancelled != 0};
+      wl_signal_emit_mutable(&cursor->events.pinch_end, &event);
+    }
+    return ipcOk();
+  }
+
   nlohmann::json animationCaptureFail(wlr_renderer* renderer, IpcArgs args) {
     if (!onOrOff(args)) {
       return ipcError("expected on or off");

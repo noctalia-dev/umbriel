@@ -10,6 +10,8 @@
 #include "input/cursor.h"
 #include "input/input_activity.h"
 #include "layout/scrolling.h"
+#include "output/output.h"
+#include "output/output_zoom.h"
 #include "overview/overview.h"
 #include "scene/desktop_output.h"
 #include "scene/desktop_outputs.h"
@@ -24,12 +26,16 @@
 #include "workspace/workspace_group.h"
 #include "workspace/workspace_inventory.h"
 
+#include <utility>
+
 namespace umbriel {
 
   namespace {
     // Finger travel for a full overview open or close. One workspace of the three-finger switch travels the same
     // distance, so the hand reads one gesture distance on either side of the overview.
     constexpr double kOverviewDistancePx = 300.0;
+    // Scale change from the pinch start (1.0) for a full overview open or close.
+    constexpr double kPinchOverviewSpan = 0.25;
 
     int touchpadGestureDirection(wlr_pointer* pointer) {
       if (pointer == nullptr || !wlr_input_device_is_libinput(&pointer->base)) {
@@ -119,6 +125,9 @@ namespace umbriel {
   }
 
   void Gestures::cancelForOutput(DesktopOutput* output) {
+    if (m_pinchOutput == output) {
+      m_pinchOutput = nullptr;
+    }
     if (m_output == output
         && (m_state == State::Pending
             || m_state == State::Scroll
@@ -552,14 +561,18 @@ namespace umbriel {
 
   // ===== Overview gesture =====
 
-  void Gestures::beginOverviewGesture(SwipeDirection direction, bool spread, uint32_t timeMsec) {
+  void Gestures::enterOverviewGesture(bool spread) {
     Overview& overview = m_targets.desktop.overview;
     overview.navigation().cancel();
     m_state = State::Overview;
     m_overviewWasOpen = overview.active();
-    m_overviewDirection = direction;
     m_overviewSpread = spread;
     m_overviewTracker.reset();
+  }
+
+  void Gestures::beginOverviewGesture(SwipeDirection direction, bool spread, uint32_t timeMsec) {
+    enterOverviewGesture(spread);
+    m_overviewDirection = direction;
     // The travel that decided the direction is the first reading, so the overview follows the fingers from the start.
     updateOverview(travelAlong(direction, m_accumX, m_accumY), timeMsec);
   }
@@ -728,7 +741,7 @@ namespace umbriel {
     m_state = State::Idle;
   }
 
-  // ===== Pinches and holds always belong to the client =====
+  // ===== Pinch handlers =====
 
   void Gestures::handlePinchBegin(void* data) {
     auto* event = static_cast<wlr_pointer_pinch_begin_event*>(data);
@@ -737,13 +750,54 @@ namespace umbriel {
     if (m_session.state.hidden() || m_path.selection.selecting()) {
       return;
     }
-    m_client.beginPinch(event->time_msec, event->fingers);
+    m_pinchAction = PinchAction::None;
+    m_pinchOutput = nullptr;
+    const SwipeSlots* slots = swipeSlots(config().input.touchpad.gestures, event->fingers);
+    const PinchAction action = slots != nullptr ? slots->pinch : PinchAction::None;
+    if (action == PinchAction::None) {
+      m_client.beginPinch(event->time_msec, event->fingers);
+      return;
+    }
+    m_pinchAction = action;
+    if (action == PinchAction::Zoom) {
+      m_pinchOutput = m_targets.outputs.preferred();
+      m_pinchBase = m_pinchOutput != nullptr ? Output::from(m_pinchOutput)->zoom().target() : 1.0;
+      m_pinchZoomExponent = slots->pinchMultiplier;
+      return;
+    }
+    if (pointerScrollActive()) {
+      return;
+    }
+    if (m_state != State::Idle) {
+      cancelActive();
+    }
+    if (m_targets.desktop.overview.cardDrag().active()) {
+      return;
+    }
+    enterOverviewGesture(action == PinchAction::OverviewSpread);
   }
 
   void Gestures::handlePinchUpdate(void* data) {
     auto* event = static_cast<wlr_pointer_pinch_update_event*>(data);
     m_path.activity.noteStarted();
     if (m_session.state.hidden() || m_path.selection.selecting()) {
+      return;
+    }
+    if (m_pinchAction == PinchAction::Zoom) {
+      if (m_pinchOutput != nullptr) {
+        const wlr_cursor* cursor = m_cursor.wlr();
+        Output::from(m_pinchOutput)
+            ->zoom()
+            .setZoom(m_pinchBase * std::pow(event->scale, m_pinchZoomExponent), cursor->x, cursor->y);
+      }
+      return;
+    }
+    if (m_pinchAction != PinchAction::None) {
+      if (m_state == State::Overview) {
+        // The event scale is absolute from the pinch start; updateOverview consumes travel increments.
+        const double travel = (1.0 - event->scale) / kPinchOverviewSpan * kOverviewDistancePx;
+        updateOverview(travel - m_overviewTracker.pos(), event->time_msec);
+      }
       return;
     }
     m_client.updatePinch(
@@ -754,11 +808,21 @@ namespace umbriel {
   void Gestures::handlePinchEnd(void* data) {
     auto* event = static_cast<wlr_pointer_pinch_end_event*>(data);
     m_path.activity.noteContinued();
+    if (m_pinchAction != PinchAction::None) {
+      const PinchAction action = std::exchange(m_pinchAction, PinchAction::None);
+      m_pinchOutput = nullptr;
+      if (action != PinchAction::Zoom && m_state == State::Overview) {
+        finishOverview(event->cancelled, event->time_msec);
+      }
+      return;
+    }
     if (m_session.state.hidden() || m_path.selection.selecting()) {
       return;
     }
     m_client.endPinch(event->time_msec, event->cancelled);
   }
+
+  // ===== Holds always belong to the client =====
 
   void Gestures::handleHoldBegin(void* data) {
     auto* event = static_cast<wlr_pointer_hold_begin_event*>(data);

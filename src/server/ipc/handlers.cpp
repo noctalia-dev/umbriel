@@ -230,6 +230,8 @@ namespace umbriel {
                server.cursor()->wlr(), server.desktopOutputs(), server.workspaceInventory(), request.args
            );
          }},
+        {IpcCommand::PinchTest,
+         [](Server& server, const IpcRequest& request) { return pinchForTest(server.cursor()->wlr(), request.args); }},
         {IpcCommand::AnimationCaptureFail,
          [](Server& server, const IpcRequest& request) {
            return animationCaptureFail(server.renderer(), request.args);

@@ -55,6 +55,7 @@ namespace umbriel {
     ClockAdvance,
     ClockResume,
     SwipeTest,
+    PinchTest,
     AnimationCaptureFail,
     BlurCompositeSplit,
     EventPacingHold,
@@ -158,7 +159,7 @@ namespace umbriel {
   inline constexpr std::array kIpcUnsetChoices{kUnsetAllWord};
 #ifdef UMBRIEL_HARNESS
   inline constexpr std::array kIpcOnOffChoices{std::string_view{"on"}, std::string_view{"off"}};
-  inline constexpr std::array kIpcSwipePhaseChoices{
+  inline constexpr std::array kIpcGesturePhaseChoices{
       std::string_view{"begin"}, std::string_view{"update"}, std::string_view{"end"}
   };
 #endif
@@ -378,7 +379,14 @@ namespace umbriel {
        .description = "inject touchpad swipe events (harness only)",
        .group = IpcCommandGroup::Harness,
        .arguments = IpcArguments::Words,
-       .completion = {IpcArgCompletion::Kind::Choice, kIpcSwipePhaseChoices, "swipe phase"}},
+       .completion = {IpcArgCompletion::Kind::Choice, kIpcGesturePhaseChoices, "swipe phase"}},
+      {.command = IpcCommand::PinchTest,
+       .name = "pinch-test",
+       .argSpec = "<begin|update|end> <ms> [fingers|scale|cancelled]",
+       .description = "inject touchpad pinch events (harness only)",
+       .group = IpcCommandGroup::Harness,
+       .arguments = IpcArguments::Words,
+       .completion = {IpcArgCompletion::Kind::Choice, kIpcGesturePhaseChoices, "pinch phase"}},
       {.command = IpcCommand::AnimationCaptureFail,
        .name = "animation-capture-fail",
        .argSpec = "<on|off>",
