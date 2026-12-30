@@ -1,5 +1,8 @@
 #pragma once
 
+#include "core/session_context.h"
+#include "focus/desktop.h"
+
 #include <string_view>
 #include <sys/types.h>
 #include <wayland-server-core.h>
@@ -9,14 +12,17 @@ struct wlr_xdg_activation_token_v1;
 struct wlr_xdg_activation_v1;
 
 namespace umbriel {
-  class Server;
+  class DesktopOutputs;
+  class FocusManager;
   class View;
 
   // Owns xdg-activation: which tokens are trusted, where a launched application's first window is placed, and whether
   // an activation request focuses its window or marks it urgent.
   class Activation {
   public:
-    Activation(Server& server, wl_display* display);
+    Activation(
+        wl_display* display, const DesktopOutputs& outputs, SessionContext session, Desktop desktop, FocusManager& focus
+    );
     ~Activation();
 
     Activation(const Activation&) = delete;
@@ -37,12 +43,18 @@ namespace umbriel {
     void completeIpcLaunch(std::string_view tokenName, pid_t pid);
 
   private:
+    struct TokenWatch;
+
     bool claimLaunchOrigin(View& view, wlr_xdg_activation_token_v1* token);
+    void handleRequestActivate(void* data);
     static void onRequestActivate(wl_listener* listener, void* data);
     static void onNewToken(wl_listener* listener, void* data);
     static void onTokenDestroy(wl_listener* listener, void* data);
 
-    Server& m_server;
+    const DesktopOutputs& m_outputs;
+    SessionContext m_session;
+    Desktop m_desktop;
+    FocusManager& m_focus;
     wlr_xdg_activation_v1* m_activation = nullptr;
     wl_listener m_requestActivate{};
     wl_listener m_newToken{};

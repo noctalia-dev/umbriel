@@ -54,7 +54,8 @@ struct wlr_xwayland_surface_configure_event;
 
 namespace umbriel {
 
-  class Server;
+  class Xwayland;
+  struct ViewServices;
   class DesktopOutput;
   class SsdFrame;
   class ScratchpadManager;
@@ -73,8 +74,8 @@ namespace umbriel {
 
   class View : public SceneNode, public Animatable {
   public:
-    View(Server& server, wlr_xdg_toplevel* toplevel);
-    View(Server& server, wlr_xwayland_surface* xsurface);
+    View(const ViewServices& services, wlr_xdg_toplevel* toplevel);
+    View(const ViewServices& services, Xwayland& xwayland, wlr_xwayland_surface* xsurface);
     ~View() override;
 
     View(const View&) = delete;
@@ -225,6 +226,8 @@ namespace umbriel {
     bool urgent() const { return m_urgent; }
     // The mapped window the client named as this one's parent (xdg parent or X11 WM_TRANSIENT_FOR), or null.
     View* shellParent() const;
+    // The client named a parent, mapped or not.
+    bool shellParentRequested() const;
     // Attachments share their parent's placement. X11 attaches tools, xdg-shell attaches modal dialogs.
     bool attached() const { return m_attachedTo != nullptr; }
     bool attachedUtility() const { return attached() && xwayland(); }
@@ -791,7 +794,6 @@ namespace umbriel {
     // Resend the current role state, answering a client request the compositor declined.
     void reassertRoleState();
     void setTiledState(uint32_t edges);
-    bool shellParentRequested() const;
     bool positionedXwaylandUtility() const;
     void updateUtilityOffset(const wlr_xwayland_surface_configure_event* request = nullptr);
     // A window without a parent or dialog-like X11 window type opens tiled unless it has a fixed size and does not
@@ -1217,7 +1219,9 @@ namespace umbriel {
     bool m_ownsNamedScrollingColumnExtent = false;
     std::optional<ColumnDisplay> m_ruleColumnDisplay;
 
-    Server* m_server = nullptr;
+    const ViewServices& m_services;
+    // The server of an X11 window; null for an xdg toplevel.
+    Xwayland* m_xwayland = nullptr;
     wlr_xdg_toplevel* m_toplevel = nullptr;
     wlr_xwayland_surface* m_xsurface = nullptr;
     // The state last sent to an X11 window, which has no configure acknowledgement to read it back from.

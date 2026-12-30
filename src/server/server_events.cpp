@@ -5,7 +5,6 @@
 #include "lock/session_lock.h"
 #include "output/output.h"
 #include "overview/overview.h"
-#include "server/activation.h"
 #include "server/drm_lease.h"
 #include "server/ipc.h"
 #include "server/output_region_capture_protocol.h"
@@ -158,7 +157,7 @@ namespace umbriel {
   void Server::onNewXdgToplevel(wl_listener* listener, void* data) {
     Server* self;
     self = wl_container_of(listener, self, m_newXdgToplevel);
-    View& view = self->adoptView(std::make_unique<View>(*self, static_cast<wlr_xdg_toplevel*>(data)));
+    View& view = self->adoptView(std::make_unique<View>(self->viewServices(), static_cast<wlr_xdg_toplevel*>(data)));
     wlr_server_decoration* decoration = nullptr;
     wl_list_for_each(decoration, &self->m_serverDecorationManager->decorations, link) {
       if (decoration->surface == view.rootSurface()) {
@@ -222,7 +221,7 @@ namespace umbriel {
       return;
     }
     View* owner = View::fromSurface(popup->parent);
-    new Popup(popup, nullptr, owner != nullptr ? owner->captureTree() : nullptr, self);
+    new Popup(popup, nullptr, owner != nullptr ? owner->captureTree() : nullptr, self->popupServices());
   }
 
   void Server::onNewXdgDecoration(wl_listener* listener, void* data) {
@@ -247,26 +246,6 @@ namespace umbriel {
     watch->destroy.notify = onLegacyDecorationDestroy;
     wl_signal_add(&decoration->events.destroy, &watch->destroy);
     applyLegacyDecorationMode(decoration);
-  }
-
-  void Server::onNewIdleInhibitor(wl_listener* listener, void* data) {
-    Server* self;
-    self = wl_container_of(listener, self, m_newIdleInhibitor);
-    auto* inhibitor = static_cast<wlr_idle_inhibitor_v1*>(data);
-    auto* watch = new IdleInhibitorWatch();
-    watch->server = self;
-    watch->destroy.notify = onIdleInhibitorDestroy;
-    wl_signal_add(&inhibitor->events.destroy, &watch->destroy);
-    self->updateIdleInhibit();
-  }
-
-  void Server::onIdleInhibitorDestroy(wl_listener* listener, void* /*data*/) {
-    IdleInhibitorWatch* watch;
-    watch = wl_container_of(listener, watch, destroy);
-    Server* server = watch->server;
-    wl_list_remove(&watch->destroy.link);
-    delete watch;
-    server->updateIdleInhibit();
   }
 
   void Server::onWorkspaceCommit(wl_listener* listener, void* data) {
@@ -339,46 +318,6 @@ namespace umbriel {
       return nullptr;
     }
     return static_cast<WorkspaceGroup*>(handle->data);
-  }
-
-  void Server::updateIdleInhibit() {
-    bool inhibited = false;
-    wlr_idle_inhibitor_v1* inhibitor;
-    wl_list_for_each(inhibitor, &m_idleInhibitManager->inhibitors, link) {
-      wlr_surface* root = wlr_surface_get_root_surface(inhibitor->surface);
-      if (root == nullptr) {
-        continue;
-      }
-
-      if (m_sessionState.hidden()) {
-        wlr_session_lock_surface_v1* lockSurface = wlr_session_lock_surface_v1_try_from_wlr_surface(root);
-        inhibited =
-            lockSurface != nullptr && root->mapped && lockSurface->output != nullptr && lockSurface->output->enabled;
-      } else if (View* view = View::fromSurface(root)) {
-        int x = 0;
-        int y = 0;
-        inhibited = view->mapped() && wlr_scene_node_coords(&view->sceneTree()->node, &x, &y);
-      } else if (wlr_layer_surface_v1* wlrLayer = wlr_layer_surface_v1_try_from_wlr_surface(root)) {
-        auto* layer = static_cast<LayerSurface*>(wlrLayer->data);
-        DesktopOutput* output = layer != nullptr ? layer->output() : nullptr;
-        int x = 0;
-        int y = 0;
-        inhibited = layer != nullptr
-            && layer->mapped()
-            && output != nullptr
-            && output->wlr()->enabled
-            && wlr_scene_node_coords(&layer->scene()->tree->node, &x, &y);
-      }
-
-      if (inhibited) {
-        break;
-      }
-    }
-    if (inhibited != m_idleInhibited) {
-      m_idleInhibited = inhibited;
-      kLog.debug("idle {}", inhibited ? "inhibited" : "no longer inhibited");
-    }
-    wlr_idle_notifier_v1_set_inhibited(m_idleNotifier, inhibited);
   }
 
   void Server::onKeyboardFocusChange(wl_listener* listener, void* /*data*/) {

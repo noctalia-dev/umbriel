@@ -41,8 +41,6 @@
 #include "scene/surface_shadow.h"
 #include "server/action_dispatcher.h"
 #include "server/application_launcher.h"
-#include "server/capture_sessions.h"
-#include "server/client_frames.h"
 #include "server/client_policy.h"
 #include "server/config_reload.h"
 #include "server/late.h"
@@ -51,9 +49,15 @@
 #include "server/screenshot.h"
 #include "server/session_isolation.h"
 #include "server/session_runtime.h"
+#include "view/activation.h"
+#include "view/capture_sessions.h"
+#include "view/client_frames.h"
 #include "view/effect_selections.h"
+#include "view/idle_inhibitors.h"
 #include "view/pointer_hold.h"
 #include "view/registry.h"
+#include "view/toplevel_icon_protocol.h"
+#include "view/view_services.h"
 #include "workspace/scratchpad.h"
 #include "workspace/workspace_displacement.h"
 #include "workspace/workspace_inventory.h"
@@ -82,8 +86,6 @@ struct wlr_image_description_v1_data;
 struct wlr_ext_foreign_toplevel_handle_v1;
 struct wlr_ext_foreign_toplevel_list_v1;
 struct wlr_foreign_toplevel_manager_v1;
-struct wlr_idle_inhibit_manager_v1;
-struct wlr_idle_notifier_v1;
 struct wlr_input_device;
 struct wlr_keyboard;
 struct wlr_keyboard_shortcuts_inhibit_manager_v1;
@@ -127,7 +129,6 @@ struct wlr_virtual_pointer_manager_v1;
 struct wlr_virtual_pointer_v1;
 
 namespace umbriel {
-  enum class ContentType;
 
   // Longest a resizing reflow holds for its clients' redraw before it moves on without them.
   inline constexpr double kRedrawWaitMs = 150.0;
@@ -160,14 +161,13 @@ namespace umbriel {
   struct WorkspaceLaunchAnchor;
   class ScratchpadManager;
   class WorkspaceDisplacement;
+  struct PopupServices;
   class Screenshots;
-  class Activation;
   class Ipc;
   class CaptureScaleProtocol;
   class OutputRegionCaptureProtocol;
   class PointerWarpProtocol;
   class RendererRecovery;
-  class ToplevelIconProtocol;
 
   class Server {
   public:
@@ -201,7 +201,6 @@ namespace umbriel {
     wlr_renderer* renderer() const { return m_renderDevice.renderer(); }
     wlr_allocator* allocator() const { return m_renderDevice.allocator(); }
     wlr_scene* scene() const { return m_scene; }
-    ContentType surfaceContentType(wlr_surface* surface) const;
     const ClientPolicy& clientPolicy() const { return *m_clientPolicy; }
     wlr_tearing_control_manager_v1* tearingControlManager() const { return m_tearingControlManager; }
     ColorManager& colorManager() const { return *m_colorManager; }
@@ -219,7 +218,7 @@ namespace umbriel {
     const Overview* overview() const { return m_overview.alive() ? &*m_overview : nullptr; }
     Overlays& overlays() { return *m_overlays; }
     Permissions& permissions() { return *m_permissions; }
-    Activation& activation() const { return *m_activation; }
+    Activation& activation() { return *m_activation; }
     Keyboards& keyboards() { return *m_keyboards; }
     Seat* seat() { return m_seat.alive() ? &*m_seat : nullptr; }
     const Seat* seat() const { return m_seat.alive() ? &*m_seat : nullptr; }
@@ -250,7 +249,6 @@ namespace umbriel {
     Gestures* gestures() { return m_gestures.alive() ? &*m_gestures : nullptr; }
     bool nested() const { return m_nested; }
     uint32_t modKey() const;
-    ToplevelIconProtocol* toplevelIconProtocol() const { return m_toplevelIconProtocol.get(); }
 
     DesktopOutputs& desktopOutputs() { return m_desktopOutputs; }
     const DesktopOutputs& desktopOutputs() const { return m_desktopOutputs; }
@@ -270,18 +268,17 @@ namespace umbriel {
     ConfigReload& configReload() const { return *m_configReload; }
     ActionTargets& targets() const { return *m_targets; }
     Navigation& navigation() const { return *m_navigation; }
-    // Re-evaluate application idle inhibitors after a surface's presentation
-    // visibility changes.
-    void updateIdleInhibit();
+    const ViewServices& viewServices() const { return *m_viewServices; }
+    PopupServices popupServices();
+    IdleInhibitors& idleInhibitors() { return *m_idleInhibitors; }
     FocusManager& focus() { return *m_focus; }
     PointerHold& pointerHold() { return m_pointerHold; }
     const PointerHold& pointerHold() const { return m_pointerHold; }
     const HitTest& hitTest() const { return *m_hitTest; }
     LayerSurfaces& layers() { return *m_layers; }
     const LayerSurfaces& layers() const { return *m_layers; }
-    ClientFrames& clientFrames() { return m_clientFrames; }
-    CaptureSessions& captureSessions() { return m_captureSessions; }
-    const CaptureSessions& captureSessions() const { return m_captureSessions; }
+    ClientFrames& clientFrames() { return *m_clientFrames; }
+    const CaptureSessions& captureSessions() const { return *m_captureSessions; }
     WorkspaceInventory& workspaceInventory() { return m_workspaceInventory; }
     const WorkspaceInventory& workspaceInventory() const { return m_workspaceInventory; }
     WorkspaceDisplacement& workspaceDisplacement() { return *m_displacement; }
@@ -305,6 +302,8 @@ namespace umbriel {
     // Advertise keyboard and touch to clients when such devices exist.
     void updateSeatCapabilities();
     void destroyInput();
+    void createViewServices(const Desktop& desktop);
+    void refreshScreenCast(wlr_output* captured);
     static void onSessionActive(wl_listener* listener, void* data);
 
     static void
@@ -318,8 +317,6 @@ namespace umbriel {
     static void onNewXdgPopup(wl_listener* listener, void* data);
     static void onNewXdgDecoration(wl_listener* listener, void* data);
     static void onNewLegacyDecoration(wl_listener* listener, void* data);
-    static void onNewIdleInhibitor(wl_listener* listener, void* data);
-    static void onIdleInhibitorDestroy(wl_listener* listener, void* data);
     static void onWorkspaceCommit(wl_listener* listener, void* data);
     static void onSetGamma(wl_listener* listener, void* data);
     static int onStartupRulesTimer(void* data);
@@ -334,11 +331,6 @@ namespace umbriel {
     void handleWorkspaceCommit(void* data);
     Workspace* workspaceFromHandle(wlr_ext_workspace_handle_v1* handle) const;
     WorkspaceGroup* workspaceGroupFromHandle(wlr_ext_workspace_group_handle_v1* handle) const;
-
-    struct IdleInhibitorWatch {
-      Server* server = nullptr;
-      wl_listener destroy{};
-    };
 
     SessionState m_sessionState;
     StateEvents m_stateEvents;
@@ -363,7 +355,7 @@ namespace umbriel {
     std::unique_ptr<CaptureScaleProtocol> m_captureScaleProtocol;
     std::unique_ptr<OutputRegionCaptureProtocol> m_outputRegionCaptureProtocol;
     std::unique_ptr<PointerWarpProtocol> m_pointerWarpProtocol;
-    std::unique_ptr<ToplevelIconProtocol> m_toplevelIconProtocol;
+    Late<ToplevelIconProtocol> m_toplevelIconProtocol;
     std::unique_ptr<DmabufImplicitBarrier> m_dmabufImplicitBarrier;
     std::unique_ptr<BackgroundEffectManager> m_backgroundEffect;
     std::unique_ptr<ShellMaterial> m_shellMaterial;
@@ -384,16 +376,14 @@ namespace umbriel {
     wlr_ext_workspace_manager_v1* m_workspaceManager = nullptr;
     AnimationClock m_animations;
     CloseSnapshots m_closeSnapshots;
-    ClientFrames m_clientFrames{*this};
-    CaptureSessions m_captureSessions{*this};
+    Late<ClientFrames> m_clientFrames;
+    Late<CaptureSessions> m_captureSessions;
     DesktopOutputs m_desktopOutputs;
     WorkspaceInventory m_workspaceInventory;
     std::unique_ptr<DesktopFrame> m_desktopFrame;
     Late<OutputTopology> m_outputs;
-    wlr_idle_inhibit_manager_v1* m_idleInhibitManager = nullptr;
-    wlr_idle_notifier_v1* m_idleNotifier = nullptr;
-    bool m_idleInhibited = false;
-    std::unique_ptr<Activation> m_activation;
+    Late<IdleInhibitors> m_idleInhibitors;
+    Late<Activation> m_activation;
     wlr_gamma_control_manager_v1* m_gammaManager = nullptr;
     Late<SceneRoots> m_sceneRoots;
     std::unique_ptr<ClientPolicy> m_clientPolicy;
@@ -449,7 +439,6 @@ namespace umbriel {
     wl_listener m_newXdgPopup{};
     wl_listener m_newXdgDecoration{};
     wl_listener m_newLegacyDecoration{};
-    wl_listener m_newIdleInhibitor{};
     wl_listener m_workspaceCommit{};
     wl_listener m_setGamma{};
     // Keyboard focus drives the IPC layer listing.
@@ -460,6 +449,8 @@ namespace umbriel {
     Late<HitTest> m_hitTest;
     PointerHold m_pointerHold;
     Late<LayerSurfaces> m_layers;
+    // What every window is built with.
+    Late<ViewServices> m_viewServices;
   };
 
 } // namespace umbriel

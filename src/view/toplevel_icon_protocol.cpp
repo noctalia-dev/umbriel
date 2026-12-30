@@ -1,4 +1,4 @@
-#include "server/toplevel_icon_protocol.h"
+#include "view/toplevel_icon_protocol.h"
 
 #include "view/view.h"
 

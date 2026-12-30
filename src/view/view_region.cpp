@@ -1,10 +1,15 @@
+#include "config/config.h"
 #include "config/resolve_layout.h"
-#include "input/cursor.h"
-#include "server/server.h"
+#include "core/state_events.h"
+#include "view/pointer_hold.h"
 #include "view/size_hints.h"
 #include "view/view.h"
 #include "view/view_internal.h"
+#include "view/view_services.h"
+#include "wlr.h"
 #include "workspace/workspace.h"
+
+#include <optional>
 
 namespace umbriel {
   bool View::canUseRegionGeometry() const {
@@ -86,7 +91,7 @@ namespace umbriel {
     beginResizeAnimation(box->width, box->height);
     animateTo(box->x, box->y);
     syncSsdFrame();
-    m_server->stateEvents().changed(StateEvent::Windows);
+    m_services.session.events.changed(StateEvent::Windows);
     return true;
   }
 
@@ -95,7 +100,7 @@ namespace umbriel {
       resetResizePhysics();
     }
     if (m_region) {
-      m_server->stateEvents().changed(StateEvent::Windows);
+      m_services.session.events.changed(StateEvent::Windows);
     }
     m_region.reset();
     m_regionRestoreBox.reset();
@@ -133,7 +138,7 @@ namespace umbriel {
       clearRegionState();
       return;
     }
-    if (!canUseRegionGeometry() || scheduledMaximized() || m_server->pointerHold().moves(this)) {
+    if (!canUseRegionGeometry() || scheduledMaximized() || m_services.hold.moves(this)) {
       return;
     }
     const auto box = floatingRegionBox(*m_region, floatingUsableArea());

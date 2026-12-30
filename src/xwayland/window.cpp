@@ -210,7 +210,7 @@ namespace umbriel {
     if (isPopup(m_xsurface)) {
       m_unmanaged = m_owner.createPopup(m_xsurface, m_captureBlockedBeforePopup);
     } else {
-      m_view = &m_server.adoptView(std::make_unique<View>(m_server, m_xsurface));
+      m_view = &m_server.adoptView(std::make_unique<View>(m_server.viewServices(), m_owner, m_xsurface));
       // A reclassified window keeps its mapped surface; the replacement view catches up once it is registered.
       if (m_xsurface->surface->mapped && !m_view->mapped()) {
         m_view->handleMap();

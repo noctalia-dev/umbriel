@@ -1,27 +1,37 @@
 #include "config/config.h"
 #include "config/resolve_rules.h"
 #include "config/store.h"
+#include "core/animation_clock.h"
 #include "core/log.h"
 #include "core/output_identity.h"
-#include "input/cursor.h"
-#include "input/seat.h"
-#include "layer/layer_surface.h"
-#include "layout/scrolling.h"
+#include "core/session_state.h"
+#include "core/state_events.h"
+#include "focus/focus_manager.h"
 #include "overview/overview.h"
+#include "scene/close_snapshots.h"
 #include "scene/desktop_output.h"
+#include "scene/desktop_outputs.h"
 #include "scene/effect_registry.h"
-#include "scene/surface_blur.h"
-#include "server/server.h"
+#include "view/capture_sessions.h"
+#include "view/client_frames.h"
 #include "view/popup.h"
-#include "view/size_hints.h"
 #include "view/view.h"
 #include "view/view_internal.h"
-// clang-format off
+#include "view/view_services.h"
 #include "wlr.h"
-// clang-format on
 #include "workspace/scratchpad.h"
 #include "workspace/workspace.h"
-#include "xwayland/xwayland.h"
+#include "workspace/workspace_inventory.h"
+
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <tuple>
+#include <utility>
+#include <vector>
 
 namespace umbriel {
   namespace {
@@ -88,7 +98,7 @@ namespace umbriel {
          .output = identity ? &*identity : nullptr,
          .initialTitle = initialTitle(),
          .sandboxEngine = m_sandboxEngine},
-        m_server->sessionState().uptimeMs()
+        m_services.session.state.uptimeMs()
     );
   }
 
@@ -381,7 +391,7 @@ namespace umbriel {
          .output = openingOutput ? &*openingOutput : nullptr,
          .initialTitle = initialTitle(),
          .sandboxEngine = m_sandboxEngine},
-        m_server->sessionState().uptimeMs()
+        m_services.session.state.uptimeMs()
     );
     // A late title must not apply placement rules to a tool still waiting for its owner.
     if (attached() || (xwayland() && wantsAttach())) {
@@ -390,8 +400,8 @@ namespace umbriel {
       applyDynamicRules();
       return;
     }
-    ScratchpadManager* scratchpadManager = m_server->scratchpadManager();
-    const bool wasInScratchpad = scratchpadManager != nullptr && scratchpadManager->contains(this);
+    ScratchpadManager& scratchpadManager = m_services.desktop.scratchpads;
+    const bool wasInScratchpad = scratchpadManager.contains(this);
     const bool scratchpadChanged =
         unseenInitialRuleValue(rule.defaultScratchpad, m_opening.history, &ResolvedWindowRule::defaultScratchpad);
     const bool defaultFloatingChanged =
@@ -437,8 +447,9 @@ namespace umbriel {
 
     if (!wasInScratchpad && placementChanged && m_workspace != nullptr) {
       const bool wasActivated = m_activated;
-      WorkspaceGroup* targetGroup = windowRuleWorkspaceGroup(*m_server, rule, m_workspace->group());
-      Workspace* target = windowRuleWorkspace(targetGroup, rule);
+      WorkspaceGroup* targetGroup =
+          windowRuleWorkspaceGroup(m_services.desktop.workspaces, m_services.scene.outputs, rule, m_workspace->group());
+      Workspace* target = windowRuleWorkspace(m_services.desktop.workspaces, targetGroup, rule);
       if (target != nullptr && target != m_workspace) {
         setWorkspace(target, false);
         if (m_workspace == target) {
@@ -451,7 +462,7 @@ namespace umbriel {
             }
           }
           if (wasActivated) {
-            m_server->focus().focusView(this);
+            m_services.focus.focusView(this);
           }
         }
       }
@@ -493,28 +504,28 @@ namespace umbriel {
     std::optional<std::string_view> scratchpadTarget;
     if ((!wasInScratchpad || scratchpadChanged)
         && rule.defaultScratchpad
-        && scratchpadManager != nullptr
-        && scratchpadManager->hasScratchpad(*rule.defaultScratchpad)) {
+        && scratchpadManager.hasScratchpad(*rule.defaultScratchpad)) {
       scratchpadTarget = *rule.defaultScratchpad;
     } else if (wasInScratchpad) {
-      scratchpadTarget = scratchpadManager->nameFor(this);
+      scratchpadTarget = scratchpadManager.nameFor(this);
     }
     const bool updateScratchpad =
         scratchpadTarget && (scratchpadChanged || (wasInScratchpad && (placementChanged || defaultFloatingChanged)));
 
-    const bool enteringScratchpad = scratchpadTarget && scratchpadManager->nameFor(this) != *scratchpadTarget;
+    const bool enteringScratchpad = scratchpadTarget && scratchpadManager.nameFor(this) != *scratchpadTarget;
     bool assignedScratchpad = false;
     if (updateScratchpad) {
-      DesktopOutput* savedOutput = wasInScratchpad ? scratchpadManager->restoreOutputFor(this) : nullptr;
+      DesktopOutput* savedOutput = wasInScratchpad ? scratchpadManager.restoreOutputFor(this) : nullptr;
       Workspace* targetWorkspace = !wasInScratchpad ? m_workspace : nullptr;
       DesktopOutput* targetOutput = targetWorkspace != nullptr && targetWorkspace->group() != nullptr
           ? targetWorkspace->group()->output()
           : savedOutput;
       if (placementChanged) {
         WorkspaceGroup* fallbackGroup =
-            targetOutput != nullptr ? m_server->workspaceInventory().groupOn(targetOutput) : nullptr;
-        WorkspaceGroup* targetGroup = windowRuleWorkspaceGroup(*m_server, rule, fallbackGroup);
-        targetWorkspace = windowRuleWorkspace(targetGroup, rule);
+            targetOutput != nullptr ? m_services.desktop.workspaces.groupOn(targetOutput) : nullptr;
+        WorkspaceGroup* targetGroup =
+            windowRuleWorkspaceGroup(m_services.desktop.workspaces, m_services.scene.outputs, rule, fallbackGroup);
+        targetWorkspace = windowRuleWorkspace(m_services.desktop.workspaces, targetGroup, rule);
         targetOutput = targetGroup != nullptr ? targetGroup->output() : targetOutput;
       }
       if (targetOutput == nullptr) {
@@ -529,7 +540,7 @@ namespace umbriel {
       }
       if (targetOutput != nullptr) {
         const bool wasActivated = m_activated;
-        assignedScratchpad = scratchpadManager->assignAutomatic(
+        assignedScratchpad = scratchpadManager.assignAutomatic(
             this, *scratchpadTarget, targetOutput,
             ScratchpadManager::AutomaticAdmission{
                 .restoreOutput = targetOutput,
@@ -542,9 +553,9 @@ namespace umbriel {
         if (assignedScratchpad
             && scratchpadChanged
             && rule.defaultFocused.value_or(false)
-            && scratchpadManager->summon(*scratchpadTarget, targetOutput, this)
+            && scratchpadManager.summon(*scratchpadTarget, targetOutput, this)
             && wasActivated) {
-          m_server->focus().focusView(this);
+          m_services.focus.focusView(this);
         }
       }
     }
@@ -675,7 +686,7 @@ namespace umbriel {
         .alone = isAloneInLayout(),
         .onlyWindow = isOnlyWindowOnWorkspace(),
         .dialog = shellParent() != nullptr,
-        .castTarget = m_server->captureSessions().captures(*this),
+        .castTarget = m_services.captures.captures(*this),
         .layout = m_workspace != nullptr ? std::optional{m_workspace->layoutMode()} : std::nullopt,
         .workspaceName = ruleWorkspace != nullptr && !ruleWorkspace->scratchpad() && ruleWorkspace->named()
             ? std::optional{ruleWorkspace->name()}
@@ -718,7 +729,7 @@ namespace umbriel {
          .output = outputIdentity ? &*outputIdentity : nullptr,
          .initialTitle = ruleInitialTitle,
          .sandboxEngine = m_sandboxEngine},
-        m_server->sessionState().uptimeMs()
+        m_services.session.state.uptimeMs()
     );
     m_rulesGeneration = generation;
     m_rulesState = state;
@@ -868,7 +879,7 @@ namespace umbriel {
   void View::refreshEffectSelection() {
     applyDynamicRules();
     scheduleFrame();
-    m_server->stateEvents().changed(StateEvent::Windows);
+    m_services.session.events.changed(StateEvent::Windows);
   }
 
   void View::onEffectSelectionIdle(void* data) {
@@ -880,7 +891,7 @@ namespace umbriel {
   }
 
   void View::applyDynamicRules(const ResolvedWindowRule* resolved, bool present) {
-    const bool frame = m_server->effects().buildingFrame();
+    const bool frame = m_services.scene.effects.buildingFrame();
     if (!frame && m_effectSelectionIdle != nullptr) {
       wl_event_source_remove(m_effectSelectionIdle);
       m_effectSelectionIdle = nullptr;
@@ -891,7 +902,7 @@ namespace umbriel {
     m_appliedRuleOutput = currentOutput();
     if (const bool allowed = rule.allowShortcutsInhibit.value_or(true); allowed != m_allowShortcutsInhibit) {
       m_allowShortcutsInhibit = allowed;
-      m_server->shortcutsInhibitors().refresh();
+      m_services.hooks.shortcutsInhibitChanged();
     }
     const std::optional<TitleBarMode> titleBarMode = rule.titleBar;
     if (m_titleBarMode != titleBarMode) {
@@ -927,8 +938,7 @@ namespace umbriel {
         }
         if ((!selector.empty() && selector != kEffectOff) || !slot.name.empty() || !slot.pool.empty()) {
           if (m_effectSelectionIdle == nullptr) {
-            m_effectSelectionIdle =
-                wl_event_loop_add_idle(wl_display_get_event_loop(m_server->display()), onEffectSelectionIdle, this);
+            m_effectSelectionIdle = wl_event_loop_add_idle(m_services.protocols.loop, onEffectSelectionIdle, this);
             if (m_effectSelectionIdle == nullptr) {
               kLog.error("failed to defer effect selection after a frame-time rule change");
             }
@@ -941,11 +951,11 @@ namespace umbriel {
       slot.configuredSelector = selector;
       slot.configuredSource = source;
       if (!frame) {
-        m_server->effectSelections().resolve(slot, kind, m_mapped);
+        m_services.hooks.resolveEffect(slot, kind, m_mapped);
       }
       if (m_mapped && before != std::tuple(slot.name, slot.pool, slot.source(), slot.suppressed)) {
         scheduleFrame();
-        m_server->stateEvents().changed(StateEvent::Windows);
+        m_services.session.events.changed(StateEvent::Windows);
       }
     };
     resolve(EffectKind::Border, config().effects.border, rule.borderEffect);
@@ -964,14 +974,14 @@ namespace umbriel {
     }
     if (paddingChanged || backdropChanged) {
       // Overview cards lay out their rings from the padding and their blur node from the backdrop.
-      if (Overview* overview = m_server->overview(); overview != nullptr && overview->active()) {
-        overview->onViewPresentationChanged(this);
+      if (Overview& overview = m_services.desktop.overview; overview.active()) {
+        overview.onViewPresentationChanged(this);
         scheduleFrame();
       }
     }
     const auto& opacityAnimation = windowsOpacityAnimation();
     const bool animateFocus = m_mapped && config().animation.enabled && opacityAnimation.enabled;
-    const auto now = static_cast<double>(m_server->animations().nowMsec());
+    const auto now = static_cast<double>(m_services.scene.clock.nowMsec());
     const auto update = [&](AnimatedValue& value, double target) {
       if (animateFocus && focusChanged && value.target() != target) {
         value.tick(now);
@@ -993,7 +1003,7 @@ namespace umbriel {
     refreshCaptureProtection();
     if (const bool backgroundRender = rule.backgroundRender.value_or(false); backgroundRender != m_backgroundRender) {
       m_backgroundRender = backgroundRender;
-      m_server->clientFrames().scheduleSuspensionSync();
+      m_services.frames.scheduleSuspensionSync();
     }
     m_presentation.setFullscreenOpaque(fullscreenOpaque());
     updateDimBehind();
@@ -1016,7 +1026,7 @@ namespace umbriel {
     if (m_mapped) {
       // Static effects and frozen clocks may never trigger another animation tick.
       syncAnimationEffects();
-      m_server->desktopOutputs().presentationChanged();
+      m_services.scene.outputs.presentationChanged();
     }
   }
 } // namespace umbriel

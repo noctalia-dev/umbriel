@@ -53,6 +53,21 @@ namespace umbriel {
       }
       return "unknown";
     }
+
+    View* tiledViewAtLayoutPoint(Workspace& workspace, double lx, double ly) {
+      for (const Column& column : workspace.layout().columns()) {
+        for (View* candidate : column.views) {
+          if (candidate == nullptr || !candidate->mapped() || !candidate->tiled() || hiddenTab(column, candidate)) {
+            continue;
+          }
+          const wlr_box target = workspace.presentedTiledBox(candidate);
+          if (target.width > 0 && target.height > 0 && wlr_box_contains_point(&target, lx, ly)) {
+            return candidate;
+          }
+        }
+      }
+      return nullptr;
+    }
   } // namespace
 
   FocusManager::FocusManager(
@@ -427,6 +442,83 @@ namespace umbriel {
       return nullptr;
     }
     return candidate;
+  }
+
+  FocusManager::ClosingFocus FocusManager::prepareClose(const View& view) const {
+    const Workspace* workspace = view.workspace();
+    const bool holdsKeyboard = View::fromSurface(m_session.seat.surface()) == &view;
+    const wlr_cursor* pointer = m_outputs.pointer();
+    ClosingFocus closing{.output = view.currentOutput()};
+    if (pointer != nullptr) {
+      closing.pointerX = pointer->x;
+      closing.pointerY = pointer->y;
+    }
+    // A pinned window stacks above a modal scratchpad and focusing it leaves the pad up. Closing it hands focus back
+    // to the pad, not to the workspace behind it, which would dismiss the pad.
+    closing.backToPad = view.pinned()
+        && holdsKeyboard
+        && !m_desktop.scratchpads.contains(&view)
+        && m_desktop.scratchpads.modalOn(closing.output);
+    const wlr_fbox presented = view.fractionalPresentedBox();
+    closing.toRevealedTile = workspace != nullptr
+        && workspace->focusedView() == &view
+        && workspace->active()
+        && view.tiled()
+        && !view.shellParentRequested()
+        && config().input.focus.followsMouseEnabled()
+        && !m_session.state.hidden()
+        && m_desktop.layers.exclusiveKeyboard() == nullptr
+        && !m_desktop.overview.active()
+        && holdsKeyboard
+        && pointer != nullptr
+        && pointer->x >= presented.x
+        && pointer->y >= presented.y
+        && pointer->x < presented.x + presented.width
+        && pointer->y < presented.y + presented.height
+        && m_pointer.restingOn() == &view;
+    return closing;
+  }
+
+  void FocusManager::replaceClosing(View& view, const ClosingFocus& closing) {
+    // A pad that cannot take the keyboard leaves it to the replacement below, as without the pad.
+    const bool padTookFocus = closing.backToPad && m_desktop.scratchpads.focusOn(closing.output);
+    // Choose the layout neighbor while the view still belongs to the layout. Waiting for destroy loses that position.
+    // It remains the fallback when the pointer did not belong to the closing tile or no survivor takes its place.
+    Workspace* workspace = view.workspace();
+    if (workspace == nullptr || workspace->focusedView() != &view) {
+      return;
+    }
+    View* replacement = workspace->focusReplacementForRemoval(&view);
+    if (replacement == nullptr) {
+      workspace->setFocusedView(nullptr);
+      return;
+    }
+    // The layout judges the pair once this column is gone, so the reveal this unblocks may only fit the survivor.
+    workspace->noteRemovalOfFocusedColumn(workspace->layout().columnOf(&view));
+    if (view.tiled()) {
+      workspace->deferFocusChrome();
+    }
+    if (workspace->active()
+        && View::fromSurface(m_session.seat.surface()) == &view
+        && !m_session.state.hidden()
+        && !padTookFocus) {
+      focusView(replacement, view.tiled() ? FocusReason::Directional : FocusReason::Refocus);
+    } else {
+      workspace->setFocusedView(replacement);
+    }
+  }
+
+  void FocusManager::focusRevealedTile(Workspace& workspace, const ClosingFocus& closing) {
+    if (!closing.toRevealedTile) {
+      return;
+    }
+    // The scene may still be animating from its old geometry. Arrange now, then read the authoritative layout targets
+    // once so compositor motion cannot produce a chain of hover focus changes.
+    workspace.flushArrange();
+    View* replacement = tiledViewAtLayoutPoint(workspace, closing.pointerX, closing.pointerY);
+    if (replacement != nullptr && workspace.focusedView() != replacement) {
+      focusView(replacement, FocusReason::PointerHover);
+    }
   }
 
   void FocusManager::forgetView(View* view) {

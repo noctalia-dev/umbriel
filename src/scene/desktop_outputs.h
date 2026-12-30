@@ -30,6 +30,7 @@ namespace umbriel {
 
     wlr_output_layout* layout() const { return m_layout; }
     wlr_scene_output_layout* sceneLayout() const { return m_sceneLayout; }
+    const wlr_cursor* pointer() const { return m_pointer; }
     std::span<DesktopOutput* const> all() const { return m_outputs; }
     // The output under the pointer, else the first enabled one.
     DesktopOutput* preferred() const;

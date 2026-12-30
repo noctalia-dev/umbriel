@@ -1,10 +1,11 @@
-#include "server/client_frames.h"
+#include "view/client_frames.h"
 
 #include "core/log.h"
+#include "core/session_state.h"
 #include "overview/overview.h"
 #include "scene/desktop_output.h"
-#include "server/capture_sessions.h"
-#include "server/server.h"
+#include "view/capture_sessions.h"
+#include "view/registry.h"
 #include "view/view.h"
 #include "wlr.h"
 
@@ -25,8 +26,8 @@ namespace umbriel {
     constexpr int kHiddenIntervalMs = 100;
   } // namespace
 
-  void ClientFrames::start() {
-    wl_event_loop* loop = wl_display_get_event_loop(m_server.display());
+  void ClientFrames::start(wl_event_loop* loop) {
+    m_loop = loop;
     m_hiddenTimer = wl_event_loop_add_timer(loop, onHiddenTimer, this);
     m_undrawnTimer = wl_event_loop_add_timer(loop, onUndrawnTimer, this);
   }
@@ -56,17 +57,6 @@ namespace umbriel {
       return undrawn;
     }
 
-    // Behind a session lock or on a powered-off output, every presented window is undrawn. Nobody can see it or
-    // anything that waits on it, so it goes without callbacks instead of drawing through the night.
-    bool pacesUndrawn(const Server& server, const View& view) {
-      const DesktopOutput* output = view.currentOutput();
-      return !server.sessionState().hidden() && output != nullptr && output->wlr()->enabled && hasUndrawnSurface(view);
-    }
-
-    bool needsBackgroundRender(const Server& server, const View& view) {
-      return view.mapped() && view.backgroundRender() && (!view.presented() || pacesUndrawn(server, view));
-    }
-
     void sendUndrawnFrameDone(const View& view, timespec& now) {
       wlr_scene_node_for_each_buffer(
           &view.sceneTree()->node,
@@ -81,6 +71,17 @@ namespace umbriel {
     }
   } // namespace
 
+  // Behind a session lock or on a powered-off output, every presented window is undrawn. Nobody can see it or
+  // anything that waits on it, so it goes without callbacks instead of drawing through the night.
+  bool ClientFrames::pacesUndrawn(const View& view) const {
+    const DesktopOutput* output = view.currentOutput();
+    return !m_state.hidden() && output != nullptr && output->wlr()->enabled && hasUndrawnSurface(view);
+  }
+
+  bool ClientFrames::needsBackgroundRender(const View& view) const {
+    return view.mapped() && view.backgroundRender() && (!view.presented() || pacesUndrawn(view));
+  }
+
   // Sends frame callbacks to toplevels off the rendered scene that could not be suspended (see
   // kHiddenIntervalMs), and to presented ones no output draws while they owe a configure or are X11.
   int ClientFrames::onHiddenTimer(void* data) {
@@ -89,14 +90,14 @@ namespace umbriel {
     clock_gettime(CLOCK_MONOTONIC, &now);
 
     bool windowWaiting = false;
-    for (const auto& view : self->m_server.registry().all()) {
+    for (const auto& view : self->m_desktop.views.all()) {
       // A presented view gets its callbacks from the outputs that draw it, including the outgoing workspace mid-slide,
       // and a background_render view no output draws from its own faster tick. A suspended one gets them only to commit
       // a configure it still owes, such as a resize while hidden.
       if (!view->mapped() || (view->suspended() && !view->configureOutstanding())) {
         continue;
       }
-      if (needsBackgroundRender(self->m_server, *view)) {
+      if (self->needsBackgroundRender(*view)) {
         continue;
       }
       if (view->presented()) {
@@ -104,7 +105,7 @@ namespace umbriel {
         // configure, or a client that renders on the callback never commits it. Tick an X11 window regardless: it
         // cannot be suspended, and without callbacks Xwayland completes each synchronous Present only on its one-second
         // fallback, stalling clients that pace all their drawing on one window.
-        if (view->configureOutstanding() || (view->xwayland() && pacesUndrawn(self->m_server, *view))) {
+        if (view->configureOutstanding() || (view->xwayland() && self->pacesUndrawn(*view))) {
           windowWaiting = true;
           sendUndrawnFrameDone(*view, now);
         }
@@ -161,8 +162,8 @@ namespace umbriel {
     clock_gettime(CLOCK_MONOTONIC, &now);
     const int64_t nowMsec = now.tv_sec * 1000 + now.tv_nsec / 1'000'000;
     int delay = 0;
-    for (const auto& view : m_server.registry().all()) {
-      if (!needsBackgroundRender(m_server, *view)) {
+    for (const auto& view : m_desktop.views.all()) {
+      if (!needsBackgroundRender(*view)) {
         view->stopBackgroundTick();
         continue;
       }
@@ -188,11 +189,10 @@ namespace umbriel {
   }
 
   void ClientFrames::scheduleSuspensionSync() {
-    if (m_server.sessionState().stopping() || m_suspensionIdle != nullptr) {
+    if (m_state.stopping() || m_suspensionIdle != nullptr) {
       return;
     }
-    m_suspensionIdle =
-        wl_event_loop_add_idle(wl_display_get_event_loop(m_server.display()), onSuspensionSyncIdle, this);
+    m_suspensionIdle = wl_event_loop_add_idle(m_loop, onSuspensionSyncIdle, this);
     if (m_suspensionIdle == nullptr) {
       kLog.error("failed to register suspension sync idle source");
     }
@@ -201,7 +201,7 @@ namespace umbriel {
   void ClientFrames::onSuspensionSyncIdle(void* data) {
     auto* self = static_cast<ClientFrames*>(data);
     self->m_suspensionIdle = nullptr;
-    for (const auto& view : self->m_server.registry().all()) {
+    for (const auto& view : self->m_desktop.views.all()) {
       view->syncSuspendedState();
     }
     self->dispatchBackgroundRender();
@@ -209,10 +209,10 @@ namespace umbriel {
   }
 
   bool ClientFrames::rendersOffscreen(const View& view) const {
-    if (view.backgroundRender() || (m_server.overview() != nullptr && m_server.overview()->presentsLive(&view))) {
+    if (view.backgroundRender() || m_desktop.overview.presentsLive(&view)) {
       return true;
     }
-    return m_server.captureSessions().captures(view);
+    return m_captures.captures(view);
   }
 
 } // namespace umbriel

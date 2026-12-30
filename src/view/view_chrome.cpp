@@ -1,34 +1,34 @@
 #include "config/config.h"
+#include "core/animation_clock.h"
 #include "core/log.h"
+#include "core/state_events.h"
 #include "core/tracy.h"
-#include "input/cursor.h"
-#include "input/seat.h"
-#include "layer/layer_surface.h"
-#include "layout/scrolling.h"
 #include "overview/overview.h"
 #include "scene/background_effect.h"
 #include "scene/desktop_output.h"
 #include "scene/effect_registry.h"
-#include "scene/surface_blur.h"
-#include "server/server.h"
-#include "view/view.h"
-
-#include <algorithm>
-#include <array>
-extern "C" {
-#include <umbrielfx/render/effect.h>
-}
 #include "scene/presentation_coords.h"
 #include "scene/ssd_frame.h"
 #include "scene/tab_label_cache.h"
 #include "view/size_hints.h"
+#include "view/view.h"
 #include "view/view_internal.h"
-// clang-format off
+#include "view/view_services.h"
 #include "wlr.h"
-// clang-format on
-#include "workspace/scratchpad.h"
 #include "workspace/workspace.h"
-#include "xwayland/xwayland.h"
+
+extern "C" {
+#include <umbrielfx/render/effect.h>
+}
+
+#include <algorithm>
+#include <array>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace umbriel {
   namespace {
@@ -151,11 +151,11 @@ namespace umbriel {
     const int previousHeight = m_ssdFrame != nullptr ? m_ssdFrame->titleBarHeight() : 0;
     if (previousHeight != titleBarHeight()) {
       placementFactsChanged();
-      m_server->stateEvents().changed(StateEvent::Windows);
+      m_services.session.events.changed(StateEvent::Windows);
     }
     if ((titleBarHeight() > 0 || !m_tiled) && m_ssdFrame == nullptr) {
       m_ssdFrame =
-          std::make_unique<SsdFrame>(m_server->effects(), chromeParent(), TabLabelCache::shared(), m_sceneTree);
+          std::make_unique<SsdFrame>(m_services.scene.effects, chromeParent(), TabLabelCache::shared(), m_sceneTree);
       // The backdrop node outlives the frame across remaps and mode changes; the new title fill belongs above it.
       if (wlr_scene_blur* backdrop = m_decoration.blurNode(); backdrop != nullptr) {
         wlr_scene_node_lower_to_bottom(&backdrop->node);
@@ -287,12 +287,13 @@ namespace umbriel {
     // A preset on the event plays on every focus change, even one that leaves the shade where it is. A rule's own
     // selection counts too, so `dim = 0` with a rule-selected shader still runs.
     const std::string* dimEffect = animationEffectOverride(AnimationEvent::DimUnfocused);
-    const bool resolvedPreset = m_server->effects().animationEffect(AnimationEvent::DimUnfocused, dimEffect) != nullptr;
+    const bool resolvedPreset =
+        m_services.scene.effects.animationEffect(AnimationEvent::DimUnfocused, dimEffect) != nullptr;
     const bool moves = target != m_focusDim.current() || resolvedPreset;
     if (focusChanged && fades && moves) {
       m_focusDim.retarget(target, dim.durationMs, dim.curve);
       if (const DesktopOutput* out = currentOutput()) {
-        m_focusDim.seedStartMsec(out->latestVblankMsec(m_server->animations()));
+        m_focusDim.seedStartMsec(out->latestVblankMsec(m_services.scene.clock));
       }
       scheduleFrame();
     } else {
@@ -417,7 +418,7 @@ namespace umbriel {
       // A hidden tab can only ask for attention through its slot in the bar.
       m_workspace->tabs().memberChanged(this);
     }
-    m_server->stateEvents().changed(StateEvent::Windows);
+    m_services.session.events.changed(StateEvent::Windows);
   }
 
   View::ClientSize View::chromeContentSize() const {
@@ -489,7 +490,7 @@ namespace umbriel {
       return;
     }
     DesktopOutput* out = currentOutput();
-    const bool overview = m_server->overview() != nullptr && m_server->overview()->active();
+    const bool overview = m_services.desktop.overview.active();
     const float alpha = m_mapped && out != nullptr && !overview
         ? static_cast<float>(resolvedRules().dimBehind.value_or(0.0)) * m_fadeAlpha
         : 0.0F;
@@ -508,14 +509,13 @@ namespace umbriel {
     auto options = m_decoration.blurOptions();
     // A disabled target must keep drawing until its focus transition reaches zero.
     options.enabled = m_ruleBlur.current() > 0.0 || m_ruleBlur.target() > 0.0;
-    const auto* backdrop = m_server->effects().preset(options.backdropEffect, EffectKind::Backdrop);
-    const auto* preset = m_server->effects().presetConfig(options.backdropEffect);
+    const auto* backdrop = m_services.scene.effects.preset(options.backdropEffect, EffectKind::Backdrop);
+    const auto* preset = m_services.scene.effects.presetConfig(options.backdropEffect);
     const bool sharedGlass = preset != nullptr && preset->backdropInput.includeTitleBar && backdrop != nullptr;
     const auto& blur = config().appearance.blur;
     const bool clientRequested = options.clientRequests.value_or(blur.clientRequests)
         && rootSurface() != nullptr
-        && m_server->backgroundEffect() != nullptr
-        && m_server->backgroundEffect()->region(rootSurface()) != nullptr;
+        && m_services.backgroundEffects.region(rootSurface()) != nullptr;
     // Keep client requests on their existing path: they can give the client a
     // different region and fade from the title bar. Cached blur remains separate.
     const bool sharedNative = blur.includeTitleBar
@@ -535,7 +535,7 @@ namespace umbriel {
 
   float View::blurAlpha() const {
     const bool backdrop = !m_effects.backdropName().empty()
-        && m_server->effects().preset(m_effects.backdropName(), EffectKind::Backdrop) != nullptr;
+        && m_services.scene.effects.preset(m_effects.backdropName(), EffectKind::Backdrop) != nullptr;
     return m_fadeAlpha
         * m_overviewOpacity
         * (backdrop ? 1.0F : static_cast<float>(std::clamp(m_ruleBlur.current(), 0.0, 1.0)));
@@ -552,10 +552,10 @@ namespace umbriel {
   }
 
   void View::syncClientBlur(wlr_surface* surface) {
-    if (surface == nullptr || surface != rootSurface() || m_server->backgroundEffect() == nullptr) {
+    if (surface == nullptr || surface != rootSurface()) {
       return;
     }
-    const pixman_region32_t* committed = m_server->backgroundEffect()->region(surface);
+    const pixman_region32_t* committed = m_services.backgroundEffects.region(surface);
     const bool requested = committed != nullptr;
     const bool changed =
         requested != m_clientBlurRequested || (requested && !pixman_region32_equal(committed, &m_clientBlurRegion));
@@ -587,8 +587,7 @@ namespace umbriel {
     const fx_corner_radii corners = options.frameTop > 0 ? corner_radii_all(tuckedSurfaceRadius())
                                                          : seamCorners(surfaceRadius(), chromeFrame().extension);
     // A client request (ext_background_effect_v1) opts the surface in and clips the blur to its region.
-    const pixman_region32_t* clientRegion =
-        m_server->backgroundEffect() != nullptr ? m_server->backgroundEffect()->region(rootSurface()) : nullptr;
+    const pixman_region32_t* clientRegion = m_services.backgroundEffects.region(rootSurface());
     m_clientBlurRequested = clientRegion != nullptr;
     const wlr_box geometry = geometryBox();
     // An owned or grabbed presentation stretches the committed geometry over the node; otherwise the buffer is drawn

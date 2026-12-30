@@ -1,29 +1,26 @@
 #include "config/config.h"
-#include "input/cursor.h"
-#include "input/seat.h"
-#include "layer/layer_surface.h"
+#include "focus/hit_test.h"
 #include "layout/layout.h"
-#include "layout/scrolling.h"
 #include "overview/overview.h"
 #include "scene/desktop_output.h"
-#include "scene/effect_registry.h"
-#include "scene/surface_blur.h"
-#include "server/server.h"
-#include "view/view.h"
-extern "C" {
-#include <umbrielfx/render/effect.h>
-}
+#include "scene/desktop_outputs.h"
+#include "view/pointer_hold.h"
 #include "view/size_hints.h"
+#include "view/view.h"
 #include "view/view_internal.h"
-// clang-format off
-#include <algorithm>
-#include <random>
-#include <ranges>
+#include "view/view_services.h"
 #include "wlr.h"
-// clang-format on
 #include "workspace/scratchpad.h"
 #include "workspace/workspace.h"
-#include "xwayland/xwayland.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <optional>
+#include <random>
+#include <ranges>
+#include <vector>
 
 namespace umbriel {
   std::array<int, 2> View::floatingRuleSize(const ResolvedWindowRule& rule, const wlr_box& usable) const {
@@ -52,12 +49,10 @@ namespace umbriel {
     if (m_workspace != nullptr && m_workspace->group() != nullptr && m_workspace->group()->output() != nullptr) {
       return m_workspace->group()->output()->usableArea();
     }
-    if (m_server != nullptr && m_server->scratchpadManager() != nullptr) {
-      if (DesktopOutput* output = m_server->scratchpadManager()->outputFor(this)) {
-        return output->usableArea();
-      }
+    if (DesktopOutput* output = m_services.desktop.scratchpads.outputFor(this)) {
+      return output->usableArea();
     }
-    return m_server->desktopOutputs().usableAreaAt(layoutX(), layoutY());
+    return m_services.scene.outputs.usableAreaAt(layoutX(), layoutY());
   }
 
   namespace {
@@ -73,16 +68,16 @@ namespace umbriel {
     }
 
     std::optional<FloatingPoint>
-    placementPointer(Server& server, const Workspace& workspace, const DesktopOutput& output) {
-      const auto* pointer = server.cursor() != nullptr ? server.cursor()->wlr() : nullptr;
+    placementPointer(const ViewServices& services, const Workspace& workspace, const DesktopOutput& output) {
+      const wlr_cursor* pointer = services.scene.outputs.pointer();
       if (!workspace.active()
           || pointer == nullptr
           || workspace.holdsFullscreenView()
-          || (server.overview() != nullptr && server.overview()->active())
-          || wlr_output_layout_output_at(server.desktopOutputs().layout(), pointer->x, pointer->y) != output.wlr()) {
+          || services.desktop.overview.active()
+          || wlr_output_layout_output_at(services.scene.outputs.layout(), pointer->x, pointer->y) != output.wlr()) {
         return std::nullopt;
       }
-      auto [view, surface, sx, sy, layer] = server.hitTest().viewAt(pointer->x, pointer->y);
+      auto [view, surface, sx, sy, layer] = services.hitTest.viewAt(pointer->x, pointer->y);
       if (layer != nullptr) {
         return std::nullopt;
       }
@@ -136,16 +131,16 @@ namespace umbriel {
   }
 
   wlr_box View::openingUsableArea(DesktopOutput* targetOutput) const {
-    const wlr_cursor* cursor = m_server->cursor()->wlr();
+    const wlr_cursor* cursor = m_services.scene.outputs.pointer();
     if (targetOutput == nullptr) {
-      return m_server->desktopOutputs().usableAreaAt(cursor->x, cursor->y);
+      return m_services.scene.outputs.usableAreaAt(cursor->x, cursor->y);
     }
     wlr_box usable = targetOutput->usableArea();
     if (usable.width <= 0 || usable.height <= 0) {
-      wlr_output_layout_get_box(m_server->desktopOutputs().layout(), targetOutput->wlr(), &usable);
+      wlr_output_layout_get_box(m_services.scene.outputs.layout(), targetOutput->wlr(), &usable);
     }
     if (usable.width <= 0 || usable.height <= 0) {
-      usable = m_server->desktopOutputs().usableAreaAt(cursor->x, cursor->y);
+      usable = m_services.scene.outputs.usableAreaAt(cursor->x, cursor->y);
     }
     return usable;
   }
@@ -173,7 +168,7 @@ namespace umbriel {
     if (m_tiled || !m_mapped || attached() || scheduledFullscreen() || scheduledMaximized() || sizeGrabActive()) {
       return std::nullopt;
     }
-    if (m_server->pointerHold().moves(this)) {
+    if (m_services.hold.moves(this)) {
       return std::nullopt;
     }
     const wlr_box usable = floatingUsableArea();
@@ -426,7 +421,7 @@ namespace umbriel {
         : std::nullopt;
     std::optional<FloatingPoint> pointer;
     if (placement == NewFloatingPlacement::Cursor) {
-      pointer = placementPointer(*m_server, *m_workspace, *output);
+      pointer = placementPointer(m_services, *m_workspace, *output);
       if (!pointer) {
         placement = NewFloatingPlacement::Center;
       }
@@ -564,7 +559,7 @@ namespace umbriel {
   void View::sendFloatingSize(int width, int height) {
     const wlr_box content = committedContentBox();
     const wlr_surface* surface = rootSurface();
-    const bool pointerResize = !m_tiled && m_server->pointerHold().resizes(this);
+    const bool pointerResize = !m_tiled && m_services.hold.resizes(this);
     m_xwaylandResizeConfigurePending = pointerResize && m_xsurface != nullptr;
     const uint32_t serial = configureSize(width, height);
     m_floating.recordSizeRequest(width, height, serial);

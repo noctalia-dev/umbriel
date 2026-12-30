@@ -1,16 +1,21 @@
-#include "server/activation.h"
+#include "view/activation.h"
 
+#include "config/config.h"
 #include "core/client_pid.h"
 #include "core/log.h"
 #include "core/process.h"
-#include "input/seat.h"
+#include "core/seat_focus.h"
+#include "core/session_state.h"
+#include "focus/focus_manager.h"
 #include "layer/layer_surface.h"
 #include "scene/desktop_output.h"
-#include "server/server.h"
+#include "scene/desktop_outputs.h"
+#include "view/registry.h"
 #include "view/view.h"
 #include "wlr.h"
 #include "workspace/scratchpad.h"
 #include "workspace/workspace.h"
+#include "workspace/workspace_inventory.h"
 
 #include <chrono>
 #include <fstream>
@@ -25,25 +30,7 @@ namespace umbriel {
   namespace {
     constexpr Logger kLog("server");
 
-    struct TokenWatch {
-      Server* server = nullptr;
-      std::chrono::steady_clock::time_point createdAt;
-      bool compositorIssued = false;
-      bool inputBacked = false;
-      bool pointerBacked = false;
-      bool layerShellLaunch = false;
-      bool launchClaimed = false;
-      bool launchFloating = false;
-      pid_t launchPid = 0;
-      std::shared_ptr<WorkspaceLaunchAnchor> launchWorkspace;
-      std::string launchScratchpad;
-      std::string tokenName;
-      std::string launchOutputName;
-      std::string launchWorkspaceId;
-      wl_listener destroy{};
-    };
-
-    View* viewForSurface(Server& server, wlr_surface* surface) {
+    View* viewForSurface(wlr_surface* surface) {
       if (surface == nullptr) {
         return nullptr;
       }
@@ -51,7 +38,7 @@ namespace umbriel {
         return view;
       }
       wlr_surface* root = wlr_surface_get_root_surface(surface);
-      return server.registry().withToplevel(wlr_xdg_toplevel_try_from_wlr_surface(root));
+      return wlr_xdg_toplevel_try_from_wlr_surface(root) != nullptr ? View::fromSurface(root) : nullptr;
     }
 
     bool sameWaylandClient(const wlr_surface* first, const wlr_surface* second) {
@@ -96,8 +83,29 @@ namespace umbriel {
 
   } // namespace
 
-  Activation::Activation(Server& server, wl_display* display)
-      : m_server(server), m_activation(wlr_xdg_activation_v1_create(display)) {
+  struct Activation::TokenWatch {
+    Activation* owner = nullptr;
+    std::chrono::steady_clock::time_point createdAt;
+    bool compositorIssued = false;
+    bool inputBacked = false;
+    bool pointerBacked = false;
+    bool layerShellLaunch = false;
+    bool launchClaimed = false;
+    bool launchFloating = false;
+    pid_t launchPid = 0;
+    std::shared_ptr<WorkspaceLaunchAnchor> launchWorkspace;
+    std::string launchScratchpad;
+    std::string tokenName;
+    std::string launchOutputName;
+    std::string launchWorkspaceId;
+    wl_listener destroy{};
+  };
+
+  Activation::Activation(
+      wl_display* display, const DesktopOutputs& outputs, SessionContext session, Desktop desktop, FocusManager& focus
+  )
+      : m_outputs(outputs), m_session(session), m_desktop(desktop), m_focus(focus),
+        m_activation(wlr_xdg_activation_v1_create(display)) {
     m_newToken.notify = onNewToken;
     wl_signal_add(&m_activation->events.new_token, &m_newToken);
     m_requestActivate.notify = onRequestActivate;
@@ -114,9 +122,11 @@ namespace umbriel {
   }
 
   void Activation::onRequestActivate(wl_listener* listener, void* data) {
-    Activation* owner;
-    owner = wl_container_of(listener, owner, m_requestActivate);
-    Server* self = &owner->m_server;
+    Activation* self = wl_container_of(listener, self, m_requestActivate); // NOLINT(modernize-use-auto)
+    self->handleRequestActivate(data);
+  }
+
+  void Activation::handleRequestActivate(void* data) {
     auto* event = static_cast<wlr_xdg_activation_v1_request_activate_event*>(data);
     wlr_xdg_activation_token_v1* token = event->token;
     const char* tokenName = token != nullptr ? wlr_xdg_activation_token_v1_get_name(token) : nullptr;
@@ -126,15 +136,13 @@ namespace umbriel {
         ? std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - watch->createdAt)
               .count()
         : -1;
-    View* source = token != nullptr ? viewForSurface(*self, token->surface) : nullptr;
-    View* target = viewForSurface(*self, event->surface);
+    View* source = token != nullptr ? viewForSurface(token->surface) : nullptr;
+    View* target = viewForSurface(event->surface);
     Workspace* targetWorkspace = target != nullptr ? target->workspace() : nullptr;
-    const bool targetKeyboardFocused = self->seat() != nullptr
-        && self->seatFocus().surface() != nullptr
-        && wlr_surface_get_root_surface(self->seatFocus().surface()) == wlr_surface_get_root_surface(event->surface);
-    const bool targetPointerFocused = self->seat() != nullptr
-        && self->seat()->wlr()->pointer_state.focused_surface != nullptr
-        && wlr_surface_get_root_surface(self->seat()->wlr()->pointer_state.focused_surface)
+    const bool targetKeyboardFocused = m_session.seat.surface() != nullptr
+        && wlr_surface_get_root_surface(m_session.seat.surface()) == wlr_surface_get_root_surface(event->surface);
+    const bool targetPointerFocused = m_session.seat.seat()->pointer_state.focused_surface != nullptr
+        && wlr_surface_get_root_surface(m_session.seat.seat()->pointer_state.focused_surface)
             == wlr_surface_get_root_surface(event->surface);
     kLog.debug(
         "xdg-activation activate token='{}' age_ms={} serial={} seat={} source_surface={} source_pid={} "
@@ -151,11 +159,11 @@ namespace umbriel {
         target != nullptr && target->mapped(), target != nullptr && target->onActiveWorkspace(), targetKeyboardFocused,
         targetPointerFocused, targetWorkspace != nullptr ? targetWorkspace->name() : "",
         targetWorkspace != nullptr && targetWorkspace->active(),
-        targetWorkspace != nullptr && !targetWorkspace->active(), self->sessionState().hidden()
+        targetWorkspace != nullptr && !targetWorkspace->active(), m_session.state.hidden()
     );
     bool launchStartup = false;
     if (target != nullptr && token != nullptr) {
-      const bool assigned = owner->claimLaunchOrigin(*target, token);
+      const bool assigned = claimLaunchOrigin(*target, token);
       const bool associated = tokenName != nullptr && target->consumeLaunchActivation(tokenName);
       launchStartup = assigned || associated;
     }
@@ -167,7 +175,7 @@ namespace umbriel {
       );
       return;
     }
-    if (self->sessionState().hidden()) {
+    if (m_session.state.hidden()) {
       return;
     }
 
@@ -177,51 +185,46 @@ namespace umbriel {
       return;
     }
 
-    for (const auto& entry : self->registry().all()) {
-      if (entry->toplevel() == toplevel) {
-        const std::optional<bool> rulePolicy = entry->resolvedRules().focusOnActivate;
-        const bool focusOnActivate = rulePolicy.value_or(trusted || config().general.focusOnActivate);
-        DesktopOutput* preferredOutput = self->desktopOutputs().preferred();
-        Workspace* preferredWorkspace =
-            preferredOutput != nullptr && self->workspaceInventory().groupOn(preferredOutput) != nullptr
-            ? self->workspaceInventory().groupOn(preferredOutput)->active()
-            : nullptr;
-        const bool launchAway = launchStartup
-            && (self->scratchpadManager() != nullptr && self->scratchpadManager()->contains(entry.get())
-                    ? self->scratchpadManager()->activeOn(preferredOutput)
-                        != self->scratchpadManager()->nameFor(entry.get())
-                    : entry->workspace() != preferredWorkspace);
-        const bool alreadyFocused = entry->activated();
-        kLog.debug(
-            "xdg-activation policy target_app_id='{}' trusted={} compositor_issued={} input_backed={} mapped={} "
-            "focus_on_activate={} already_focused={} action={}",
-            entry->appId() != nullptr ? entry->appId() : "", trusted, watch != nullptr && watch->compositorIssued,
-            watch != nullptr && watch->inputBacked, entry->mapped(), focusOnActivate, alreadyFocused,
-            alreadyFocused ? "none"
-                           : (entry->mapped() ? (focusOnActivate && !launchAway ? "focus" : "urgent") : "defer")
-        );
-        if (alreadyFocused) {
-          entry->acknowledgeAttention();
-        } else if (!entry->mapped()) {
-          entry->deferActivation(trusted);
-        } else if (focusOnActivate && !launchAway) {
-          self->focus().focusView(entry.get(), FocusReason::XdgActivation);
-        } else {
-          entry->setUrgent(true);
-        }
-        return;
-      }
+    View* entry = View::fromSurface(root);
+    if (entry == nullptr) {
+      return;
+    }
+    const std::optional<bool> rulePolicy = entry->resolvedRules().focusOnActivate;
+    const bool focusOnActivate = rulePolicy.value_or(trusted || config().general.focusOnActivate);
+    DesktopOutput* preferredOutput = m_outputs.preferred();
+    Workspace* preferredWorkspace =
+        preferredOutput != nullptr && m_desktop.workspaces.groupOn(preferredOutput) != nullptr
+        ? m_desktop.workspaces.groupOn(preferredOutput)->active()
+        : nullptr;
+    const bool launchAway = launchStartup
+        && (m_desktop.scratchpads.contains(entry)
+                ? m_desktop.scratchpads.activeOn(preferredOutput) != m_desktop.scratchpads.nameFor(entry)
+                : entry->workspace() != preferredWorkspace);
+    const bool alreadyFocused = entry->activated();
+    kLog.debug(
+        "xdg-activation policy target_app_id='{}' trusted={} compositor_issued={} input_backed={} mapped={} "
+        "focus_on_activate={} already_focused={} action={}",
+        entry->appId() != nullptr ? entry->appId() : "", trusted, watch != nullptr && watch->compositorIssued,
+        watch != nullptr && watch->inputBacked, entry->mapped(), focusOnActivate, alreadyFocused,
+        alreadyFocused ? "none" : (entry->mapped() ? (focusOnActivate && !launchAway ? "focus" : "urgent") : "defer")
+    );
+    if (alreadyFocused) {
+      entry->acknowledgeAttention();
+    } else if (!entry->mapped()) {
+      entry->deferActivation(trusted);
+    } else if (focusOnActivate && !launchAway) {
+      m_focus.focusView(entry, FocusReason::XdgActivation);
+    } else {
+      entry->setUrgent(true);
     }
   }
 
   void Activation::onNewToken(wl_listener* listener, void* data) {
-    Activation* owner;
-    owner = wl_container_of(listener, owner, m_newToken);
-    Server* self = &owner->m_server;
+    Activation* self = wl_container_of(listener, self, m_newToken); // NOLINT(modernize-use-auto)
     auto* token = static_cast<wlr_xdg_activation_token_v1*>(data);
-    owner->track(token, false);
+    self->track(token, false);
 
-    View* source = viewForSurface(*self, token->surface);
+    View* source = viewForSurface(token->surface);
     const char* tokenName = wlr_xdg_activation_token_v1_get_name(token);
     kLog.debug(
         "xdg-activation token token='{}' serial={} seat={} source_surface={} source_pid={} source_app_id='{}' "
@@ -232,14 +235,12 @@ namespace umbriel {
         token->app_id != nullptr ? token->app_id : "", source != nullptr && source->mapped(),
         source != nullptr && source->onActiveWorkspace(),
         source != nullptr
-            && self->seat() != nullptr
-            && self->seatFocus().surface() != nullptr
-            && wlr_surface_get_root_surface(self->seatFocus().surface())
+            && self->m_session.seat.surface() != nullptr
+            && wlr_surface_get_root_surface(self->m_session.seat.surface())
                 == wlr_surface_get_root_surface(token->surface),
         source != nullptr
-            && self->seat() != nullptr
-            && self->seat()->wlr()->pointer_state.focused_surface != nullptr
-            && wlr_surface_get_root_surface(self->seat()->wlr()->pointer_state.focused_surface)
+            && self->m_session.seat.seat()->pointer_state.focused_surface != nullptr
+            && wlr_surface_get_root_surface(self->m_session.seat.seat()->pointer_state.focused_surface)
                 == wlr_surface_get_root_surface(token->surface)
     );
   }
@@ -249,7 +250,7 @@ namespace umbriel {
       std::string_view launchScratchpad
   ) {
     auto* watch = new TokenWatch();
-    watch->server = &m_server;
+    watch->owner = this;
     watch->createdAt = std::chrono::steady_clock::now();
     watch->compositorIssued = compositorIssued;
     watch->launchPid = launchPid;
@@ -262,37 +263,31 @@ namespace umbriel {
 
     Workspace* launchWorkspace = nullptr;
     if (compositorIssued) {
-      if (DesktopOutput* output = m_server.desktopOutputs().preferred();
-          output != nullptr && m_server.workspaceInventory().groupOn(output) != nullptr) {
-        launchWorkspace = m_server.workspaceInventory().groupOn(output)->active();
-        if (const ScratchpadManager* scratchpad = m_server.scratchpadManager()) {
-          watch->launchScratchpad = scratchpad->launchDestination(scratchpad->activeOn(output));
-        }
+      if (DesktopOutput* output = m_outputs.preferred();
+          output != nullptr && m_desktop.workspaces.groupOn(output) != nullptr) {
+        launchWorkspace = m_desktop.workspaces.groupOn(output)->active();
+        watch->launchScratchpad = m_desktop.scratchpads.launchDestination(m_desktop.scratchpads.activeOn(output));
       }
     } else if (watch->inputBacked) {
-      if (View* source = viewForSurface(m_server, token->surface); source != nullptr) {
-        if (const ScratchpadManager* scratchpad = m_server.scratchpadManager()) {
-          watch->launchScratchpad = scratchpad->launchDestination(scratchpad->nameFor(source));
-        }
+      if (View* source = viewForSurface(token->surface); source != nullptr) {
+        watch->launchScratchpad = m_desktop.scratchpads.launchDestination(m_desktop.scratchpads.nameFor(source));
         launchWorkspace = source->workspace();
         // A scratchpad window's launch returns to the workspace under the pad, as its own windows do.
         if (source->pinned() || launchWorkspace == nullptr || launchWorkspace->scratchpad()) {
           if (DesktopOutput* output = source->currentOutput();
-              output != nullptr && m_server.workspaceInventory().groupOn(output) != nullptr) {
-            launchWorkspace = m_server.workspaceInventory().groupOn(output)->active();
+              output != nullptr && m_desktop.workspaces.groupOn(output) != nullptr) {
+            launchWorkspace = m_desktop.workspaces.groupOn(output)->active();
           }
         }
       } else if (
-          LayerSurface* source = LayerSurface::fromSurface(token->surface); source != nullptr
-          && source->output() != nullptr
-          && m_server.workspaceInventory().groupOn(source->output()) != nullptr
+          LayerSurface* source = LayerSurface::fromSurface(token->surface);
+          source != nullptr && source->output() != nullptr && m_desktop.workspaces.groupOn(source->output()) != nullptr
       ) {
         // Keep the origin even if the launcher destroys its surface before the application maps.
         watch->layerShellLaunch = true;
-        launchWorkspace = m_server.workspaceInventory().groupOn(source->output())->active();
-        if (const ScratchpadManager* scratchpad = m_server.scratchpadManager()) {
-          watch->launchScratchpad = scratchpad->launchDestination(scratchpad->activeOn(source->output()));
-        }
+        launchWorkspace = m_desktop.workspaces.groupOn(source->output())->active();
+        watch->launchScratchpad =
+            m_desktop.scratchpads.launchDestination(m_desktop.scratchpads.activeOn(source->output()));
       }
     }
     // A pad that starts its own application names itself, whether or not it captures launches.
@@ -328,9 +323,9 @@ namespace umbriel {
     if (watch->launchScratchpad.empty()
         && watch->pointerBacked
         && sameWaylandClient(token->surface, view.rootSurface())) {
-      DesktopOutput* output = m_server.desktopOutputs().preferred();
-      Workspace* pointerWorkspace = output != nullptr && m_server.workspaceInventory().groupOn(output) != nullptr
-          ? m_server.workspaceInventory().groupOn(output)->active()
+      DesktopOutput* output = m_outputs.preferred();
+      Workspace* pointerWorkspace = output != nullptr && m_desktop.workspaces.groupOn(output) != nullptr
+          ? m_desktop.workspaces.groupOn(output)->active()
           : nullptr;
       if (pointerWorkspace != nullptr
           && pointerWorkspace->group() != nullptr
@@ -358,10 +353,10 @@ namespace umbriel {
             tokenName, std::move(launchWorkspace), timeoutMsec, watch->launchScratchpad, watch->launchFloating
         );
     watch->launchWorkspace.reset();
-    if (sourceGroup != nullptr && !m_server.sessionState().stopping()) {
+    if (sourceGroup != nullptr && !m_session.state.stopping()) {
       sourceGroup->reconcileDynamic();
     }
-    if (targetGroup != nullptr && targetGroup != sourceGroup && !m_server.sessionState().stopping()) {
+    if (targetGroup != nullptr && targetGroup != sourceGroup && !m_session.state.stopping()) {
       targetGroup->reconcileDynamic();
     }
     kLog.debug(
@@ -422,19 +417,19 @@ namespace umbriel {
     watch = wl_container_of(listener, watch, destroy);
     Workspace* workspace = watch->launchWorkspace != nullptr ? watch->launchWorkspace->workspace : nullptr;
     WorkspaceGroup* group = workspace != nullptr ? workspace->group() : nullptr;
-    Server* server = watch->server;
+    Activation* self = watch->owner;
     const std::string tokenName = watch->tokenName;
     watch->launchWorkspace.reset();
     wl_list_remove(&watch->destroy.link);
     delete watch;
-    if (server != nullptr && !tokenName.empty()) {
-      for (const auto& entry : server->registry().all()) {
+    if (!tokenName.empty()) {
+      for (const auto& entry : self->m_desktop.views.all()) {
         if (entry->cancelLaunchOrigin(tokenName)) {
           break;
         }
       }
     }
-    if (group != nullptr && server != nullptr && !server->sessionState().stopping()) {
+    if (group != nullptr && !self->m_session.state.stopping()) {
       group->reconcileDynamic();
     }
   }

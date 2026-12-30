@@ -1,22 +1,27 @@
 #pragma once
 
+#include "focus/desktop.h"
+
+struct wl_event_loop;
 struct wl_event_source;
 
 namespace umbriel {
 
-  class Server;
+  class CaptureSessions;
+  class SessionState;
   class View;
 
   // Keeps clients no output draws going: tells them once they are suspended, and sends frame callbacks to those that
   // still have to draw.
   class ClientFrames {
   public:
-    explicit ClientFrames(Server& server) : m_server(server) {}
+    ClientFrames(const SessionState& state, Desktop desktop, const CaptureSessions& captures)
+        : m_state(state), m_desktop(desktop), m_captures(captures) {}
 
     ClientFrames(const ClientFrames&) = delete;
     ClientFrames& operator=(const ClientFrames&) = delete;
 
-    void start();
+    void start(wl_event_loop* loop);
     void stop();
 
     // Re-derive every toplevel's suspended state once the current dispatch settles, so a transition that hides and
@@ -36,7 +41,13 @@ namespace umbriel {
     // Send due callbacks and arm the shared timer for the earliest remaining deadline.
     void dispatchBackgroundRender();
 
-    Server& m_server;
+    bool pacesUndrawn(const View& view) const;
+    bool needsBackgroundRender(const View& view) const;
+
+    const SessionState& m_state;
+    Desktop m_desktop;
+    const CaptureSessions& m_captures;
+    wl_event_loop* m_loop = nullptr;
     wl_event_source* m_hiddenTimer = nullptr;
     bool m_hiddenArmed = false;
     // Paces `background_render` windows no output draws at their output's refresh rate; disarmed while there is none.

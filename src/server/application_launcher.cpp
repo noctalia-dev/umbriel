@@ -4,7 +4,7 @@
 #include "core/fdlimit.h"
 #include "core/log.h"
 #include "core/process.h"
-#include "server/activation.h"
+#include "view/activation.h"
 #include "wlr.h"
 
 #include <cstdlib>

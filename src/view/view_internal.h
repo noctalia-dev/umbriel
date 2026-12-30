@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstdint>
+
 struct wl_listener;
 struct wlr_scene_node;
 struct wlr_scene_tree;
@@ -7,9 +9,10 @@ struct wlr_surface;
 
 namespace umbriel {
 
-  class Server;
+  class DesktopOutputs;
   class Workspace;
   class WorkspaceGroup;
+  class WorkspaceInventory;
   struct ResolvedWindowRule;
 
   // Helpers shared by the View implementation files.
@@ -20,10 +23,11 @@ namespace umbriel {
     enum class RuleWorkspace : uint8_t { Create, Predict };
     // The group the placement rules open a window in.
     WorkspaceGroup* windowRuleWorkspaceGroup(
-        Server& server, const ResolvedWindowRule& rule, WorkspaceGroup* fallback,
-        RuleWorkspace missing = RuleWorkspace::Create
+        WorkspaceInventory& inventory, const DesktopOutputs& outputs, const ResolvedWindowRule& rule,
+        WorkspaceGroup* fallback, RuleWorkspace missing = RuleWorkspace::Create
     );
-    Workspace* windowRuleWorkspace(WorkspaceGroup* group, const ResolvedWindowRule& rule);
+    Workspace*
+    windowRuleWorkspace(const WorkspaceInventory& inventory, WorkspaceGroup* group, const ResolvedWindowRule& rule);
   } // namespace view_detail
 
 } // namespace umbriel

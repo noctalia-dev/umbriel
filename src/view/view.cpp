@@ -3,52 +3,62 @@
 #include "config/config.h"
 #include "config/resolve_rules.h"
 #include "config/resolve_workspaces.h"
+#include "core/animation_clock.h"
 #include "core/client_pid.h"
 #include "core/log.h"
-#include "input/cursor.h"
-#include "input/keyboards.h"
-#include "input/seat.h"
-#include "layer/layer_surface.h"
+#include "core/seat_focus.h"
+#include "core/session_state.h"
+#include "core/state_events.h"
+#include "focus/focus_manager.h"
 #include "layout/scrolling.h"
 #include "overview/overview.h"
 #include "scene/desktop_output.h"
+#include "scene/desktop_outputs.h"
 #include "scene/effect_registry.h"
+#include "scene/scene_roots.h"
 #include "scene/ssd_frame.h"
-#include "scene/surface_blur.h"
-#include "server/server.h"
-#include "server/toplevel_icon_protocol.h"
+#include "scene/surface_colors.h"
+#include "view/client_frames.h"
 #include "view/foreign_toplevel.h"
-#include "view/view_capture.h"
-extern "C" {
-#include <umbrielfx/render/effect.h>
-}
+#include "view/idle_inhibitors.h"
+#include "view/pointer_hold.h"
 #include "view/popup.h"
 #include "view/popup_constraint.h"
+#include "view/registry.h"
 #include "view/size_hints.h"
+#include "view/toplevel_icon_protocol.h"
+#include "view/view_capture.h"
 #include "view/view_internal.h"
-// clang-format off
-#include <cassert>
-#include <cmath>
-#include <cstdint>
-#include <cstring>
-#include <drm_fourcc.h>
-#include <limits>
-#include <optional>
-#include <ranges>
-#include <span>
-#include <sys/mman.h>
-#include <unistd.h>
-#include <utility>
-#include <variant>
-#include <vector>
+#include "view/view_services.h"
 #include "wlr.h"
-// clang-format on
+#include "workspace/displaced_workspace.h"
 #include "workspace/scratchpad.h"
 #include "workspace/workspace.h"
 #include "workspace/workspace_displacement.h"
 #include "workspace/workspace_inventory.h"
 #include "xwayland/wm_icon.h"
 #include "xwayland/xwayland.h"
+
+#include <algorithm>
+#include <array>
+#include <cassert>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <drm_fourcc.h>
+#include <limits>
+#include <memory>
+#include <optional>
+#include <ranges>
+#include <span>
+#include <string>
+#include <string_view>
+#include <sys/mman.h>
+#include <sys/types.h>
+#include <unistd.h>
+#include <utility>
+#include <variant>
+#include <vector>
 
 namespace umbriel {
   namespace {
@@ -126,32 +136,31 @@ namespace umbriel {
     }
 
     WorkspaceGroup* windowRuleWorkspaceGroup(
-        Server& server, const ResolvedWindowRule& rule, WorkspaceGroup* fallback, RuleWorkspace missing
+        WorkspaceInventory& inventory, const DesktopOutputs& outputs, const ResolvedWindowRule& rule,
+        WorkspaceGroup* fallback, RuleWorkspace missing
     ) {
       if (rule.defaultWorkspace) {
         if (const auto* name = std::get_if<WorkspaceName>(&*rule.defaultWorkspace)) {
-          if (Workspace* existing = server.workspaceInventory().findByName(name->value);
-              existing != nullptr && existing->attached()) {
+          if (Workspace* existing = inventory.findByName(name->value); existing != nullptr && existing->attached()) {
             return existing->onPoweredOutput() ? existing->group() : fallback;
           }
-          DesktopOutput* preferred = fallback != nullptr ? fallback->output() : server.desktopOutputs().preferred();
+          DesktopOutput* preferred = fallback != nullptr ? fallback->output() : outputs.preferred();
           if (rule.defaultOutput) {
-            if (DesktopOutput* explicitOut = server.desktopOutputs().named(*rule.defaultOutput)) {
+            if (DesktopOutput* explicitOut = outputs.named(*rule.defaultOutput)) {
               preferred = explicitOut;
             }
           }
-          if (const auto plan = server.workspaceInventory().planCreation(name->value, false, preferred)) {
+          if (const auto plan = inventory.planCreation(name->value, false, preferred)) {
             if (missing == RuleWorkspace::Predict) {
-              return server.workspaceInventory().groupOn(plan->targetOutput);
+              return inventory.groupOn(plan->targetOutput);
             }
-            if (const auto materialized = server.workspaceInventory().materialize(*plan);
-                materialized && (*materialized)->attached()) {
+            if (const auto materialized = inventory.materialize(*plan); materialized && (*materialized)->attached()) {
               return (*materialized)->group();
             }
           }
           if (rule.defaultOutput) {
-            if (DesktopOutput* output = server.desktopOutputs().named(*rule.defaultOutput); output != nullptr) {
-              return server.workspaceInventory().groupOn(output);
+            if (DesktopOutput* output = outputs.named(*rule.defaultOutput); output != nullptr) {
+              return inventory.groupOn(output);
             }
           }
           return fallback;
@@ -159,21 +168,22 @@ namespace umbriel {
       }
       DesktopOutput* targetOutput = nullptr;
       if (rule.defaultOutput) {
-        targetOutput = server.desktopOutputs().named(*rule.defaultOutput);
+        targetOutput = outputs.named(*rule.defaultOutput);
       } else if (rule.defaultWorkspace) {
         const OutputRule* owner = nullptr;
         if (const auto* position = std::get_if<WorkspaceIndex>(&*rule.defaultWorkspace)) {
           owner = uniqueFixedWorkspaceOwner(config(), position->value - 1);
         }
         if (owner != nullptr) {
-          targetOutput = server.desktopOutputs().named(owner->name);
+          targetOutput = outputs.named(owner->name);
         }
       }
-      WorkspaceGroup* targetGroup = server.workspaceInventory().groupOn(targetOutput);
+      WorkspaceGroup* targetGroup = inventory.groupOn(targetOutput);
       return targetGroup != nullptr ? targetGroup : fallback;
     }
 
-    Workspace* windowRuleWorkspace(WorkspaceGroup* group, const ResolvedWindowRule& rule) {
+    Workspace*
+    windowRuleWorkspace(const WorkspaceInventory& inventory, WorkspaceGroup* group, const ResolvedWindowRule& rule) {
       if (group == nullptr) {
         return nullptr;
       }
@@ -183,7 +193,7 @@ namespace umbriel {
         if (const auto* position = std::get_if<WorkspaceIndex>(&*rule.defaultWorkspace)) {
           ruleTarget = group->workspaceAtClamped(position->value - 1);
         } else if (const auto* name = std::get_if<WorkspaceName>(&*rule.defaultWorkspace)) {
-          if (Workspace* existing = group->server()->workspaceInventory().findByName(name->value);
+          if (Workspace* existing = inventory.findByName(name->value);
               existing != nullptr && existing->group() == group) {
             ruleTarget = existing;
           }
@@ -199,28 +209,28 @@ namespace umbriel {
   using view_detail::windowRuleWorkspace;
   using view_detail::windowRuleWorkspaceGroup;
 
-  View::View(Server& server, wlr_xdg_toplevel* toplevel)
-      : SceneNode(SceneNodeKind::View), m_server(&server), m_toplevel(toplevel), m_decoration(&server.effects()),
-        m_effects(server.effects()) {
+  View::View(const ViewServices& services, wlr_xdg_toplevel* toplevel)
+      : SceneNode(SceneNodeKind::View), m_services(services), m_toplevel(toplevel),
+        m_decoration(&services.scene.effects), m_effects(services.scene.effects) {
     if (const wlr_security_context_v1_state* context =
-            server.clientPolicy().securityContext(wl_resource_get_client(toplevel->resource));
+            services.protocols.securityContext(wl_resource_get_client(toplevel->resource));
         context != nullptr) {
       m_sandboxEngine = ruleText(context->sandbox_engine);
     }
     initCommon();
   }
 
-  View::View(Server& server, wlr_xwayland_surface* xsurface)
-      : SceneNode(SceneNodeKind::View), m_server(&server), m_xsurface(xsurface),
-        m_xRequested{.width = xsurface->width, .height = xsurface->height}, m_decoration(&server.effects()),
-        m_effects(server.effects()) {
+  View::View(const ViewServices& services, Xwayland& xwayland, wlr_xwayland_surface* xsurface)
+      : SceneNode(SceneNodeKind::View), m_services(services), m_xwayland(&xwayland), m_xsurface(xsurface),
+        m_xRequested{.width = xsurface->width, .height = xsurface->height}, m_decoration(&services.scene.effects),
+        m_effects(services.scene.effects) {
     initCommon();
   }
 
   void View::initCommon() {
     pixman_region32_init(&m_clientBlurRegion);
     wlr_surface* surface = rootSurface();
-    m_server->animations().add(this);
+    m_services.scene.clock.add(this);
     // Register map/unmap listeners BEFORE creating the scene tree so our handlers fire before wlroots' internal unmap
     // handler disables the surface subtree (needed for close-animation buffer snapshot).
     m_map.notify = onMap;
@@ -230,7 +240,7 @@ namespace umbriel {
     m_rootSurfaceDestroy.notify = onRootSurfaceDestroy;
     wl_signal_add(&surface->events.destroy, &m_rootSurfaceDestroy);
 
-    m_sceneTree = wlr_scene_tree_create(m_server->sceneRoots().tree(SceneRoot::Windows));
+    m_sceneTree = wlr_scene_tree_create(m_services.scene.roots.tree(SceneRoot::Windows));
     (void)umbrielfx_scene_node_set_capture_excluded(&m_sceneTree->node, false);
     m_decoration.createShadow(m_sceneTree);
     // The content tree's direct child is the root surface's subsurface tree for both roles; the effect and clip paths
@@ -251,10 +261,10 @@ namespace umbriel {
     m_presentation.createBackdrop(m_contentTree);
     m_attachmentTree = wlr_scene_tree_create(m_sceneTree);
 
-    m_capture = std::make_unique<ViewCapture>(*this, m_server->surfaceColors());
+    m_capture = std::make_unique<ViewCapture>(*this, m_services.colors);
     if (m_xsurface != nullptr) {
       // Until the first configure places it, the window is drawn at the scale of the output its X position is on.
-      applyXwaylandScale(m_server->xwayland()->outputs().regionAtX(m_xsurface->x, m_xsurface->y).scale);
+      applyXwaylandScale(m_xwayland->outputs().regionAtX(m_xsurface->x, m_xsurface->y).scale);
     }
     notifyOutputScale();
 
@@ -309,9 +319,9 @@ namespace umbriel {
       m_setDecorations.notify = onSetDecorations;
       wl_signal_add(&m_xsurface->events.set_decorations, &m_setDecorations);
       m_xShapeChanged.notify = onXwaylandShapeChanged;
-      wl_signal_add(m_server->xwayland()->shapeChanged(), &m_xShapeChanged);
+      wl_signal_add(m_xwayland->shapeChanged(), &m_xShapeChanged);
       m_xFrameExtentsChanged.notify = onXwaylandFrameExtentsChanged;
-      wl_signal_add(m_server->xwayland()->frameExtentsChanged(), &m_xFrameExtentsChanged);
+      wl_signal_add(m_xwayland->frameExtentsChanged(), &m_xFrameExtentsChanged);
       syncXwaylandShape();
       m_xSetOpacity.notify = onXwaylandSetOpacity;
       wl_signal_add(&m_xsurface->events.set_opacity, &m_xSetOpacity);
@@ -321,8 +331,8 @@ namespace umbriel {
       syncXwaylandIcon();
     }
 
-    m_foreign = std::make_unique<ForeignToplevel>(*m_server, *this);
-    m_server->stateEvents().changed(StateEvent::Windows);
+    m_foreign = std::make_unique<ForeignToplevel>(m_services, *this);
+    m_services.session.events.changed(StateEvent::Windows);
   }
 
   View::~View() {
@@ -344,7 +354,7 @@ namespace umbriel {
       wl_event_source_remove(m_acceptClientMaximizeIdle);
       m_acceptClientMaximizeIdle = nullptr;
     }
-    m_server->animations().remove(this);
+    m_services.scene.clock.remove(this);
     m_effects.detach();
     clearViewSurfaceWatches();
     releaseDialog();
@@ -354,7 +364,7 @@ namespace umbriel {
     }
     for (View* attachment : m_attachments) {
       attachment->m_attachedTo = nullptr;
-      wlr_scene_node_reparent(&attachment->m_sceneTree->node, m_server->sceneRoots().tree(SceneRoot::Windows));
+      wlr_scene_node_reparent(&attachment->m_sceneTree->node, m_services.scene.roots.tree(SceneRoot::Windows));
     }
     m_attachments.clear();
     setWorkspace(nullptr);
@@ -403,7 +413,7 @@ namespace umbriel {
     m_displacedHome.reset();
     setWorkspace(workspace, attachToLayout, origin);
     if (wasDisplaced) {
-      m_server->workspaceDisplacement().scheduleRestore();
+      m_services.displacement.scheduleRestore();
     }
   }
 
@@ -413,18 +423,14 @@ namespace umbriel {
 
   void View::setWorkspace(Workspace* workspace, bool attachToLayout, LayoutAttachOrigin origin) {
     assert(!attached());
-    if (ScratchpadManager* scratchpad = m_server->scratchpadManager(); workspace != nullptr
-        && scratchpad != nullptr
-        && scratchpad->contains(this)
-        && workspace != scratchpad->workspaceOf(scratchpad->nameFor(this))) {
+    const ScratchpadManager& scratchpad = m_services.desktop.scratchpads;
+    if (workspace != nullptr
+        && scratchpad.contains(this)
+        && workspace != scratchpad.workspaceOf(scratchpad.nameFor(this))) {
       return;
     }
     // Only ScratchpadManager puts a window into a scratchpad's workspace, after recording its membership.
-    assert(
-        workspace == nullptr
-        || !workspace->scratchpad()
-        || (m_server->scratchpadManager() != nullptr && m_server->scratchpadManager()->contains(this))
-    );
+    assert(workspace == nullptr || !workspace->scratchpad() || (m_services.desktop.scratchpads.contains(this)));
     // A pinned window belongs to its output and always joins that output's active workspace. Reconciliation may still
     // name a workspace it is deactivating as the group's active one; only a workspace that is really active qualifies.
     if (m_pinned && workspace != nullptr && !workspace->active() && workspace->group() != nullptr) {
@@ -434,7 +440,7 @@ namespace umbriel {
     }
     if (!m_displacedHome && !m_pinned && workspace != nullptr && workspace->displacedWorkspace()) {
       m_displacedHome = DisplacedHome::at(workspace->displacedWorkspace());
-      m_server->workspaceDisplacement().scheduleRestore();
+      m_services.displacement.scheduleRestore();
     }
     if (m_workspace == workspace) {
       return;
@@ -462,7 +468,7 @@ namespace umbriel {
       // root before the last output is destroyed, then addView() can rehome it when an output returns. Leaving it under
       // the dying output frees nodes that the live View still owns.
       if (m_pinned) {
-        setSceneParent(m_server->sceneRoots().tree(SceneRoot::Pinned));
+        setSceneParent(m_services.scene.roots.tree(SceneRoot::Pinned));
       }
       setOnActiveWorkspace(true);
       refreshStateRuleEffects();
@@ -526,7 +532,7 @@ namespace umbriel {
       }
     }
     if (m_mapped) {
-      m_server->stateEvents().changed(StateEvent::Windows);
+      m_services.session.events.changed(StateEvent::Windows);
       syncMinimizeEligibility();
       if (previousOutput != nullptr) {
         previousOutput->presentationChanged();
@@ -536,8 +542,8 @@ namespace umbriel {
         output->presentationChanged();
       }
     }
-    if (Overview* overview = m_server->overview(); overview != nullptr && overview->active()) {
-      overview->onViewWorkspaceChanged(this);
+    if (Overview& overview = m_services.desktop.overview; overview.active()) {
+      overview.onViewWorkspaceChanged(this);
     }
   }
 
@@ -575,9 +581,10 @@ namespace umbriel {
 
   bool View::attachToAvailableWorkspace(const ResolvedWindowRule& rule, LayoutAttachOrigin origin) {
     DesktopOutput* preferred = preferredOpeningOutput(rule);
-    WorkspaceGroup* preferredGroup = preferred != nullptr ? m_server->workspaceInventory().groupOn(preferred) : nullptr;
-    WorkspaceGroup* targetGroup = windowRuleWorkspaceGroup(*m_server, rule, preferredGroup);
-    Workspace* target = windowRuleWorkspace(targetGroup, rule);
+    WorkspaceGroup* preferredGroup = preferred != nullptr ? m_services.desktop.workspaces.groupOn(preferred) : nullptr;
+    WorkspaceGroup* targetGroup =
+        windowRuleWorkspaceGroup(m_services.desktop.workspaces, m_services.scene.outputs, rule, preferredGroup);
+    Workspace* target = windowRuleWorkspace(m_services.desktop.workspaces, targetGroup, rule);
     if (target == nullptr) {
       return false;
     }
@@ -607,7 +614,7 @@ namespace umbriel {
     }
     wl_event_source* timer = nullptr;
     if (timeoutMsec > 0) {
-      timer = wl_event_loop_add_timer(wl_display_get_event_loop(m_server->display()), onLaunchPlacementTimeout, this);
+      timer = wl_event_loop_add_timer(m_services.protocols.loop, onLaunchPlacementTimeout, this);
       if (timer == nullptr || wl_event_source_timer_update(timer, static_cast<int>(timeoutMsec)) < 0) {
         if (timer != nullptr) {
           wl_event_source_remove(timer);
@@ -667,7 +674,7 @@ namespace umbriel {
     if (clearToken) {
       m_launchToken.reset();
     }
-    if (reconcile && group != nullptr && !m_server->sessionState().stopping()) {
+    if (reconcile && group != nullptr && !m_services.session.state.stopping()) {
       group->reconcileDynamic();
     }
   }
@@ -707,12 +714,12 @@ namespace umbriel {
       }
       m_decoration.setShadowEnabled(shown);
     }
-    m_server->clientFrames().scheduleSuspensionSync();
+    m_services.frames.scheduleSuspensionSync();
     if (!m_mapped) {
       return;
     }
     // The IPC window listing reports visibility.
-    m_server->stateEvents().changed(StateEvent::Windows);
+    m_services.session.events.changed(StateEvent::Windows);
     if (active) {
       enterForeignOutput();
     } else {
@@ -740,10 +747,10 @@ namespace umbriel {
       // A revealed tab shows exactly when its workspace does.
       setNodeEnabled(!hidden && m_mapped && m_onActiveWorkspace);
     }
-    if (Overview* overview = m_server->overview(); overview != nullptr && overview->active()) {
-      overview->onViewPresentationChanged(this);
+    if (Overview& overview = m_services.desktop.overview; overview.active()) {
+      overview.onViewPresentationChanged(this);
     }
-    m_server->stateEvents().changed(StateEvent::Windows);
+    m_services.session.events.changed(StateEvent::Windows);
   }
 
   void View::setLayoutCovered(bool covered) {
@@ -751,20 +758,20 @@ namespace umbriel {
       return;
     }
     m_layoutCovered = covered;
-    if (Overview* overview = m_server->overview(); overview != nullptr && overview->active()) {
-      overview->onViewPresentationChanged(this);
+    if (Overview& overview = m_services.desktop.overview; overview.active()) {
+      overview.onViewPresentationChanged(this);
     }
-    m_server->stateEvents().changed(StateEvent::Windows);
+    m_services.session.events.changed(StateEvent::Windows);
   }
 
   bool View::dragPresented() const {
-    if (m_server->pointerHold().moves(this)) {
+    if (m_services.hold.moves(this)) {
       return true;
     }
     // A released sheet is presented here only while its spring is displaced: a
     // settled node that has not been re-homed yet is resting, not presented.
     return m_sceneTree != nullptr
-        && m_sceneTree->node.parent == m_server->sceneRoots().tree(SceneRoot::Drag)
+        && m_sceneTree->node.parent == m_services.scene.roots.tree(SceneRoot::Drag)
         && dragSheetDisplaced();
   }
 
@@ -786,8 +793,8 @@ namespace umbriel {
     enabled = enabled && (!presentationSuppressed() || m_minimizeFade);
     wlr_scene_node_set_enabled(&m_sceneTree->node, enabled);
     m_decoration.setShadowEnabled(enabled);
-    m_server->updateIdleInhibit();
-    m_server->clientFrames().scheduleSuspensionSync();
+    m_services.idle.refresh();
+    m_services.frames.scheduleSuspensionSync();
   }
 
   void View::raiseToTop() {
@@ -885,19 +892,18 @@ namespace umbriel {
     if (m_workspace != nullptr && parent->m_workspace == m_workspace) {
       return parent;
     }
-    ScratchpadManager* scratchpad = m_server->scratchpadManager();
-    if (scratchpad == nullptr || !scratchpad->contains(this) || !scratchpad->contains(parent)) {
+    ScratchpadManager& scratchpad = m_services.desktop.scratchpads;
+    if (!scratchpad.contains(this) || !scratchpad.contains(parent)) {
       return nullptr;
     }
-    const std::string_view name = scratchpad->nameFor(this);
-    return !name.empty() && scratchpad->nameFor(parent) == name ? parent : nullptr;
+    const std::string_view name = scratchpad.nameFor(this);
+    return !name.empty() && scratchpad.nameFor(parent) == name ? parent : nullptr;
   }
 
   bool View::inheritScratchpadFromParent(bool restoreTiled) {
-    ScratchpadManager* scratchpad = m_server->scratchpadManager();
+    ScratchpadManager& scratchpad = m_services.desktop.scratchpads;
     if (!m_mapped
-        || scratchpad == nullptr
-        || scratchpad->contains(this)
+        || scratchpad.contains(this)
         || m_opening.rules.defaultScratchpad
         || m_opening.rules.defaultWorkspace
         || m_opening.rules.defaultPinned.value_or(false)) {
@@ -911,12 +917,12 @@ namespace umbriel {
     DesktopOutput* restoreOutput = restoreWorkspace != nullptr && restoreWorkspace->group() != nullptr
         ? restoreWorkspace->group()->output()
         : currentOutput();
-    return scratchpad->assignFromParent(
+    return scratchpad.assignFromParent(
         this, parent,
         ScratchpadManager::AutomaticAdmission{
             .restoreOutput = restoreOutput,
             .restoreWorkspace = restoreWorkspace,
-            .focusOrigin = scratchpad->outputFor(parent),
+            .focusOrigin = scratchpad.outputFor(parent),
             .restoreTiled = restoreTiled,
             .updateRestoreLocation = true,
         }
@@ -924,13 +930,13 @@ namespace umbriel {
   }
 
   bool View::syncTransientSceneParent() {
-    if (!m_mapped || m_workspace == nullptr || m_pinned || m_server->pointerHold().moves(this)) {
+    if (!m_mapped || m_workspace == nullptr || m_pinned || m_services.hold.moves(this)) {
       return false;
     }
     // A view the live drag presents stays where the drag put it. A focus change re-syncs the previous focus, which
     // would otherwise pull a riding dialog out of the drag tree and into the workspace it was carried out of, where a
     // switch clips it away mid-settle. Once the spring settles the subtree belongs to its home tree again.
-    if (m_sceneTree->node.parent == m_server->sceneRoots().tree(SceneRoot::Drag) && dragPresentationOwnsVisibility()) {
+    if (m_sceneTree->node.parent == m_services.scene.roots.tree(SceneRoot::Drag) && dragPresentationOwnsVisibility()) {
       return false;
     }
 
@@ -940,7 +946,7 @@ namespace umbriel {
       wlr_scene_tree* parentTree = parent->m_sceneTree->node.parent;
       DesktopOutput* output = currentOutput();
       const bool inRaisedFloatingLayer = !m_tiled && !scheduledFullscreen() && m_workspace->floatingLayerRaised();
-      const bool parentElevated = parentTree == m_server->sceneRoots().tree(SceneRoot::Drag)
+      const bool parentElevated = parentTree == m_services.scene.roots.tree(SceneRoot::Drag)
           || (parentTree == m_workspace->fullscreenTree() && !inRaisedFloatingLayer)
           || (output != nullptr && parentTree == output->pinnedRoot());
       if (parentElevated) {
@@ -983,7 +989,7 @@ namespace umbriel {
       frames->push_back(&m_sceneTree->node);
     }
 
-    const auto views = m_server->registry().all();
+    const auto views = m_services.desktop.views.all();
     for (const auto& view : std::views::reverse(views)) {
       View* child = view.get();
       // Shutdown can restack while views are destroyed, leaving cleared registry entries behind.
@@ -1005,12 +1011,12 @@ namespace umbriel {
   bool View::dragSheetDisplaced() const { return m_dragPhysics.active() || m_dragPhysics.grabbed(); }
 
   bool View::underPinnedRoot() const {
-    if (m_sceneTree == nullptr || m_server->sceneRoots().tree(SceneRoot::Pinned) == nullptr) {
+    if (m_sceneTree == nullptr || m_services.scene.roots.tree(SceneRoot::Pinned) == nullptr) {
       return false;
     }
     for (const wlr_scene_node* node = &m_sceneTree->node; node != nullptr;
          node = node->parent != nullptr ? &node->parent->node : nullptr) {
-      if (node == &m_server->sceneRoots().tree(SceneRoot::Pinned)->node) {
+      if (node == &m_services.scene.roots.tree(SceneRoot::Pinned)->node) {
         return true;
       }
     }
@@ -1029,7 +1035,7 @@ namespace umbriel {
     if (m_sceneTree == nullptr) {
       return nullptr;
     }
-    const bool presented = m_sceneTree->node.parent == m_server->sceneRoots().tree(SceneRoot::Drag);
+    const bool presented = m_sceneTree->node.parent == m_services.scene.roots.tree(SceneRoot::Drag);
     return presented ? shellParent() : nullptr;
   }
 
@@ -1052,8 +1058,8 @@ namespace umbriel {
     // at once instead, so floating windows stay above it while it settles (drag/tiled_release_stacking).
     const bool returningToTiles = m_workspace != nullptr && parent == m_workspace->viewLayer(true);
     const bool waitingForThisTree = m_pendingHomeParent != nullptr && m_pendingHomeParent == parent;
-    const bool displacedInDragTree = parent != m_server->sceneRoots().tree(SceneRoot::Drag)
-        && m_sceneTree->node.parent == m_server->sceneRoots().tree(SceneRoot::Drag)
+    const bool displacedInDragTree = parent != m_services.scene.roots.tree(SceneRoot::Drag)
+        && m_sceneTree->node.parent == m_services.scene.roots.tree(SceneRoot::Drag)
         && dragSheetDisplaced();
     if (!returningToTiles && displacedInDragTree && (m_releaseRehomeArmed || waitingForThisTree)) {
       if (m_releaseRehomeArmed) {
@@ -1062,7 +1068,7 @@ namespace umbriel {
       return false;
     }
     const wlr_scene_tree* oldParent = m_sceneTree->node.parent;
-    const bool wasPresented = oldParent == m_server->sceneRoots().tree(SceneRoot::Drag) || underPinnedRoot();
+    const bool wasPresented = oldParent == m_services.scene.roots.tree(SceneRoot::Drag) || underPinnedRoot();
     m_pendingHomeParent = nullptr;
     m_releaseRehomeArmed = false;
 
@@ -1073,7 +1079,7 @@ namespace umbriel {
       syncXwaylandConfigure();
     }
     const wlr_scene_tree* newParent = m_sceneTree->node.parent;
-    const bool isPresented = newParent == m_server->sceneRoots().tree(SceneRoot::Drag) || underPinnedRoot();
+    const bool isPresented = newParent == m_services.scene.roots.tree(SceneRoot::Drag) || underPinnedRoot();
     // A different presentation tree (the drag tree to a pinned root, say) is a move too, even though the view stays
     // presented; the caller must re-home the subtree.
     return newParent != oldParent && (wasPresented || isPresented);
@@ -1094,18 +1100,18 @@ namespace umbriel {
   void View::demoteDragTreeIfIdle() {
     // Entering the presentation calls this while the view still rests in the drag tree; its own occupancy is excluded
     // below, so demoting here would undo the raise the drag just applied.
-    if (m_sceneTree->node.parent == m_server->sceneRoots().tree(SceneRoot::Drag)) {
+    if (m_sceneTree->node.parent == m_services.scene.roots.tree(SceneRoot::Drag)) {
       return;
     }
     // The elevation serves the whole drag presentation, not just the departing view: a settling release or an
     // unmapping rider must not demote a drag still in progress. It drops when the last drag-presented view leaves.
     if (!dragTreeOccupied()) {
-      m_server->sceneRoots().settleDrag();
+      m_services.scene.roots.settleDrag();
     }
   }
 
   bool View::dragTreeOccupied() const {
-    const auto views = m_server->registry().all();
+    const auto views = m_services.desktop.views.all();
     return std::ranges::any_of(std::views::reverse(views), [this](const auto& view) {
       View* other = view.get();
       // Registry removal precedes node teardown on every path; assert it so a
@@ -1114,7 +1120,7 @@ namespace umbriel {
       return other != nullptr
           && other != this
           && other->m_sceneTree != nullptr
-          && other->m_sceneTree->node.parent == m_server->sceneRoots().tree(SceneRoot::Drag);
+          && other->m_sceneTree->node.parent == m_services.scene.roots.tree(SceneRoot::Drag);
     });
   }
 
@@ -1158,7 +1164,7 @@ namespace umbriel {
     double x = attached() ? 0.0 : m_fractionalX;
     double y = attached() ? 0.0 : m_fractionalY;
     bool hasScrollOffset = false;
-    if (m_tiled && m_workspace != nullptr && !m_server->pointerHold().moves(this)) {
+    if (m_tiled && m_workspace != nullptr && !m_services.hold.moves(this)) {
       if (const ScrollingLayout* scrolling = m_workspace->scrollingLayout()) {
         const double remainder = scrolling->scrollPresentationOffset();
         if (remainder != 0.0 && scrolling->columnOf(this) >= 0) {
@@ -1208,11 +1214,11 @@ namespace umbriel {
       return;
     }
 
-    wlr_seat* seat = m_server->seat()->wlr();
+    wlr_seat* seat = m_services.session.seat.seat();
     wlr_surface* surface = rootSurface();
     // Always clear other views first: the previous seat surface may be a layer, so
     // deactivating only that surface can leave another window's focus border on.
-    m_server->focus().deactivateViews(this);
+    m_services.focus.deactivateViews(this);
 
     if (raise) {
       raiseToTop();
@@ -1244,7 +1250,7 @@ namespace umbriel {
     if (seat->drag == nullptr && wlr_seat_keyboard_has_grab(seat)) {
       wlr_seat_keyboard_end_grab(seat);
     }
-    m_server->seatFocus().enter(surface);
+    m_services.session.seat.enter(surface);
   }
 
   void View::scheduleFrame() {
@@ -1306,22 +1312,20 @@ namespace umbriel {
     if (m_workspace != nullptr && m_workspace->group() != nullptr && m_workspace->group()->output() != nullptr) {
       return m_workspace->group()->output();
     }
-    if (m_server != nullptr && m_server->scratchpadManager() != nullptr) {
-      if (DesktopOutput* output = m_server->scratchpadManager()->outputFor(this)) {
-        return output;
-      }
+    if (DesktopOutput* output = m_services.desktop.scratchpads.outputFor(this)) {
+      return output;
     }
     // Other floating views with no workspace use their scene coordinates.
-    if (m_sceneTree != nullptr && m_server != nullptr && m_server->desktopOutputs().layout() != nullptr) {
+    if (m_sceneTree != nullptr && m_services.scene.outputs.layout() != nullptr) {
       wlr_output* wlrOut = wlr_output_layout_output_at(
-          m_server->desktopOutputs().layout(), layoutX() + (currentSize().width / 2),
+          m_services.scene.outputs.layout(), layoutX() + (currentSize().width / 2),
           layoutY() + (currentSize().height / 2)
       );
       if (wlrOut != nullptr) {
         return DesktopOutput::from(wlrOut);
       }
     }
-    return m_server->desktopOutputs().preferred();
+    return m_services.scene.outputs.preferred();
   }
 
   void View::notifyOutputScale() {
@@ -1346,7 +1350,7 @@ namespace umbriel {
     }
 
     wlr_box outputBox{};
-    wlr_output_layout_get_box(m_server->desktopOutputs().layout(), output->wlr(), &outputBox);
+    wlr_output_layout_get_box(m_services.scene.outputs.layout(), output->wlr(), &outputBox);
     if (outputBox.width <= 0 || outputBox.height <= 0) {
       return;
     }
@@ -1365,7 +1369,7 @@ namespace umbriel {
       winY = fullBox.y;
     } else {
       // Prefer the layout target over scene coordinates, which lag behind while the window animates or rearranges.
-      const bool isDragging = m_server->pointerHold().moves(this);
+      const bool isDragging = m_services.hold.moves(this);
       const wlr_box winBox = !isDragging && m_workspace != nullptr ? targetBox() : wlr_box{};
       if (winBox.width > 0 && winBox.height > 0) {
         winX = winBox.x;
@@ -1429,7 +1433,7 @@ namespace umbriel {
       return fs || m_workspace->liftedAboveFullscreen(this) ? m_workspace->fullscreenTree()
                                                             : m_workspace->viewLayer(m_tiled);
     }
-    return fs ? m_server->sceneRoots().tree(SceneRoot::Fullscreen) : m_server->sceneRoots().tree(SceneRoot::Windows);
+    return fs ? m_services.scene.roots.tree(SceneRoot::Fullscreen) : m_services.scene.roots.tree(SceneRoot::Windows);
   }
 
   void View::deferActivation(bool trusted) {
@@ -1503,7 +1507,7 @@ namespace umbriel {
 
   void View::syncXwaylandIcon() {
     // Only the size is kept. The pixels stay with the X server until an observer requests them.
-    const Xwayland::WmIconProperty property = m_server->xwayland()->readWmIcon(m_xsurface);
+    const Xwayland::WmIconProperty property = m_xwayland->readWmIcon(m_xsurface);
     const std::vector<WmIconImage> images = parseWmIcon(property.values);
     std::optional<WmIconSize> size;
     if (const WmIconImage* image = largestWmIconImage(images); image != nullptr) {
@@ -1520,12 +1524,8 @@ namespace umbriel {
   void View::notifyIconChanged() {
     static uint64_t nextSerial = 0;
     m_iconSerial = ++nextSerial;
-    if (Overview* overview = m_server->overview()) {
-      overview->refreshAppIcons(this);
-    }
-    if (ToplevelIconProtocol* protocol = m_server->toplevelIconProtocol(); protocol != nullptr) {
-      protocol->notifyViewIconChanged(*this);
-    }
+    m_services.desktop.overview.refreshAppIcons(this);
+    m_services.icons.notifyViewIconChanged(*this);
   }
 
   std::optional<View::IconBufferInfo> View::iconBufferInfo() const {
@@ -1567,7 +1567,7 @@ namespace umbriel {
   std::optional<View::ExportedIconShm> View::exportIconShm() const {
     if (m_xwaylandIconSize.has_value()) {
       // Read again rather than kept: a request costs one bounded round trip, an icon change none beyond its size.
-      const Xwayland::WmIconProperty property = m_server->xwayland()->readWmIcon(m_xsurface);
+      const Xwayland::WmIconProperty property = m_xwayland->readWmIcon(m_xsurface);
       const std::vector<WmIconImage> images = parseWmIcon(property.values);
       const WmIconImage* image = largestWmIconImage(images);
       if (image == nullptr) {
@@ -1613,7 +1613,7 @@ namespace umbriel {
       return;
     }
     m_xdgTag = std::string(tag);
-    m_server->stateEvents().changed(StateEvent::Windows);
+    m_services.session.events.changed(StateEvent::Windows);
     if (m_mapped) {
       applyDynamicRules();
     }

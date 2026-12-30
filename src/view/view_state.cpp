@@ -1,29 +1,33 @@
 #include "config/config.h"
 #include "core/log.h"
-#include "input/cursor.h"
-#include "input/seat.h"
+#include "core/seat_focus.h"
+#include "core/session_state.h"
+#include "core/state_events.h"
+#include "focus/focus_manager.h"
 #include "layer/layer_surface.h"
 #include "layout/scrolling.h"
 #include "overview/overview.h"
 #include "scene/desktop_output.h"
-#include "scene/effect_registry.h"
-#include "scene/surface_blur.h"
-#include "server/server.h"
+#include "scene/desktop_outputs.h"
+#include "scene/scene_roots.h"
 #include "view/foreign_toplevel.h"
-#include "view/view.h"
-extern "C" {
-#include <umbrielfx/render/effect.h>
-}
 #include "view/maximize.h"
+#include "view/pointer_hold.h"
 #include "view/size_hints.h"
+#include "view/view.h"
 #include "view/view_internal.h"
-// clang-format off
-#include <algorithm>
-#include <cassert>
+#include "view/view_services.h"
 #include "wlr.h"
-// clang-format on
 #include "workspace/workspace.h"
+#include "workspace/workspace_inventory.h"
 #include "xwayland/xwayland.h"
+
+#include <algorithm>
+#include <array>
+#include <cassert>
+#include <cstdint>
+#include <optional>
+#include <utility>
 
 namespace umbriel {
   namespace {
@@ -87,11 +91,11 @@ namespace umbriel {
       return;
     }
     if (m_toplevel == nullptr) {
-      m_server->cursor()->grab().beginClientMove(this, nullptr, 0);
+      m_services.pointer.moveRequested(*this, nullptr, 0);
       return;
     }
     auto* event = static_cast<wlr_xdg_toplevel_move_event*>(data);
-    m_server->cursor()->grab().beginClientMove(this, event->seat, event->serial);
+    m_services.pointer.moveRequested(*this, event->seat, event->serial);
   }
 
   void View::handleRequestResize(void* data) {
@@ -99,13 +103,11 @@ namespace umbriel {
       return;
     }
     if (m_toplevel == nullptr) {
-      m_server->cursor()->grab().beginClientResize(
-          this, nullptr, 0, static_cast<wlr_xwayland_resize_event*>(data)->edges
-      );
+      m_services.pointer.resizeRequested(*this, nullptr, 0, static_cast<wlr_xwayland_resize_event*>(data)->edges);
       return;
     }
     auto* event = static_cast<wlr_xdg_toplevel_resize_event*>(data);
-    m_server->cursor()->grab().beginClientResize(this, event->seat, event->serial, event->edges);
+    m_services.pointer.resizeRequested(*this, event->seat, event->serial, event->edges);
   }
 
   void View::setMaximized(bool maximized, bool animate) {
@@ -216,7 +218,7 @@ namespace umbriel {
     if (m_tiled || !m_mapped || !m_floatingMaximized || m_workspace == nullptr || scheduledFullscreen()) {
       return;
     }
-    if (m_server->pointerHold().moves(this)) {
+    if (m_services.hold.moves(this)) {
       return;
     }
     const wlr_box box = floatingMaximizedBox(floatingUsableArea());
@@ -305,8 +307,8 @@ namespace umbriel {
     if (!minimizable()
         || scheduledFullscreen()
         || currentFullscreen()
-        || m_server->pointerHold().moves(this)
-        || m_server->pointerHold().resizes(this)) {
+        || m_services.hold.moves(this)
+        || m_services.hold.resizes(this)) {
       return false;
     }
     setMinimized(true);
@@ -323,7 +325,7 @@ namespace umbriel {
     if (m_minimized == minimized) {
       return;
     }
-    const View* keyboardView = View::fromSurface(m_server->seatFocus().surface());
+    const View* keyboardView = View::fromSurface(m_services.session.seat.surface());
     const bool heldKeyboard = keyboardView != nullptr && keyboardView->placementRoot() == this;
     m_minimized = minimized;
     if (minimized) {
@@ -344,18 +346,18 @@ namespace umbriel {
     if (m_xsurface != nullptr) {
       wlr_xwayland_surface_set_minimized(m_xsurface, minimized);
     }
-    if (Overview* overview = m_server->overview(); overview != nullptr && overview->active()) {
-      overview->onViewPresentationChanged(this);
+    if (Overview& overview = m_services.desktop.overview; overview.active()) {
+      overview.onViewPresentationChanged(this);
     }
-    m_server->stateEvents().changed(StateEvent::Windows);
-    m_server->cursor()->hover().invalidate();
+    m_services.session.events.changed(StateEvent::Windows);
+    m_services.pointer.hoverInvalidated();
     if (!minimized || m_workspace == nullptr) {
       return;
     }
     Workspace* workspace = m_workspace;
     if (workspace->focusedView() == this) {
       if (View* replacement = workspace->focusReplacementForRemoval(this)) {
-        if (workspace->active() && !m_server->sessionState().hidden()) {
+        if (workspace->active() && !m_services.session.state.hidden()) {
           workspace->focusAfterMinimize(*replacement);
         } else {
           workspace->setFocusedView(replacement);
@@ -366,12 +368,12 @@ namespace umbriel {
     }
     if (heldKeyboard) {
       // Nothing else on the workspace took the keyboard, so clear it rather than leave it on a hidden window.
-      keyboardView = View::fromSurface(m_server->seatFocus().surface());
+      keyboardView = View::fromSurface(m_services.session.seat.surface());
       if (keyboardView != nullptr && keyboardView->placementRoot() == this) {
-        m_server->focus().refocus(workspace->group() != nullptr ? workspace->group()->output() : nullptr);
+        m_services.focus.refocus(workspace->group() != nullptr ? workspace->group()->output() : nullptr);
       }
     }
-    m_server->cursor()->hover().refocusAfterSceneChange();
+    m_services.pointer.sceneChanged();
   }
 
   void View::syncMinimizeEligibility() {
@@ -520,7 +522,7 @@ namespace umbriel {
       return nullptr;
     }
     DesktopOutput* output = DesktopOutput::from(m_toplevel->requested.fullscreen_output);
-    if (output == nullptr || wlr_output_layout_get(m_server->desktopOutputs().layout(), output->wlr()) == nullptr) {
+    if (output == nullptr || wlr_output_layout_get(m_services.scene.outputs.layout(), output->wlr()) == nullptr) {
       return nullptr;
     }
     return output;
@@ -560,14 +562,14 @@ namespace umbriel {
     }
     bool movedOutput = false;
     if (DesktopOutput* output = requestedFullscreenOutput(); output != nullptr && !m_inScratchpad) {
-      WorkspaceGroup* group = m_server->workspaceInventory().groupOn(output);
+      WorkspaceGroup* group = m_services.desktop.workspaces.groupOn(output);
       Workspace* destination = group != nullptr ? group->active() : nullptr;
       if (destination != nullptr && destination != m_workspace) {
         const bool activated = scheduledActivated();
         moveToWorkspace(destination);
         movedOutput = m_workspace == destination;
         if (movedOutput && activated) {
-          m_server->focus().focusView(this, FocusReason::Directional);
+          m_services.focus.focusView(this, FocusReason::Directional);
         }
       }
     }
@@ -598,7 +600,7 @@ namespace umbriel {
     refreshCaptureProtection();
     if (m_xsurface != nullptr) {
       updateUtilityOffset();
-      m_server->focus().xwaylandHintsChanged(this);
+      m_services.focus.xwaylandHintsChanged(this);
     }
     if (m_mapped) {
       reconcileAttachment();
@@ -613,7 +615,7 @@ namespace umbriel {
       raiseToTop();
     }
     // The IPC window listing reports the parent.
-    m_server->stateEvents().changed(StateEvent::Windows);
+    m_services.session.events.changed(StateEvent::Windows);
   }
 
   void View::recordOpeningParentRequest(bool parentRequested) {
@@ -655,7 +657,7 @@ namespace umbriel {
     m_deferredUnfullscreen.clear();
     m_windowedFullscreen = windowed;
     sendClientFullscreen(windowed);
-    if (m_xsurface != nullptr && !m_server->xwayland()->frameExtents(m_xsurface).empty()) {
+    if (m_xsurface != nullptr && !m_xwayland->frameExtents(m_xsurface).empty()) {
       handleXwaylandFrameExtentsChanged();
     }
     m_windowedFullscreenExitSerial.reset();
@@ -741,15 +743,15 @@ namespace umbriel {
       return;
     }
     DesktopOutput* output = currentOutput();
-    m_server->sceneRoots().liftPinnedAboveFullscreen();
-    setSceneParent(output != nullptr ? output->pinnedRoot() : m_server->sceneRoots().tree(SceneRoot::Pinned));
+    m_services.scene.roots.liftPinnedAboveFullscreen();
+    setSceneParent(output != nullptr ? output->pinnedRoot() : m_services.scene.roots.tree(SceneRoot::Pinned));
     setNodeEnabled(true);
     raiseToTop();
   }
 
   void View::applyPinnedState() {
     m_pinned = true;
-    m_server->stateEvents().changed(StateEvent::Windows);
+    m_services.session.events.changed(StateEvent::Windows);
     restorePinnedSceneParent();
     if (m_workspace != nullptr) {
       m_workspace->syncViewPresentation(this);
@@ -757,8 +759,8 @@ namespace umbriel {
         wlr_output_schedule_frame(m_workspace->group()->output()->wlr());
       }
     }
-    if (Overview* overview = m_server->overview(); overview != nullptr && overview->active()) {
-      overview->onViewPinnedChanged(this);
+    if (Overview& overview = m_services.desktop.overview; overview.active()) {
+      overview.onViewPinnedChanged(this);
     }
   }
 
@@ -786,7 +788,7 @@ namespace umbriel {
         }
       }
       if (focus) {
-        m_server->focus().focusView(this);
+        m_services.focus.focusView(this);
       }
       refreshStateRuleEffects();
       // A float pins without touching the layout, so the occupancy questions need a pass of their own.
@@ -797,11 +799,11 @@ namespace umbriel {
     const bool restoreTiled = m_restoreTiledAfterUnpin;
     m_restoreTiledAfterUnpin = false;
     m_pinned = false;
-    m_server->stateEvents().changed(StateEvent::Windows);
+    m_services.session.events.changed(StateEvent::Windows);
     if (restoreTiled) {
       setFloating(false, focus);
-      if (Overview* overview = m_server->overview(); overview != nullptr && overview->active()) {
-        overview->onViewPinnedChanged(this);
+      if (Overview& overview = m_services.desktop.overview; overview.active()) {
+        overview.onViewPinnedChanged(this);
       }
       return;
     }
@@ -812,8 +814,8 @@ namespace umbriel {
       m_workspace->syncViewPresentation(this);
     }
     setNodeEnabled(m_onActiveWorkspace);
-    if (Overview* overview = m_server->overview(); overview != nullptr && overview->active()) {
-      overview->onViewPinnedChanged(this);
+    if (Overview& overview = m_services.desktop.overview; overview.active()) {
+      overview.onViewPinnedChanged(this);
     }
     refreshStateRuleEffects();
     placementFactsChanged();
@@ -999,11 +1001,11 @@ namespace umbriel {
       // Keep the focus ring when floating a tiled window.
       showDecorations(true);
       if (focus) {
-        m_server->focus().focusView(this);
+        m_services.focus.focusView(this);
       }
       updateForeignState();
-      if (Overview* overview = m_server->overview(); overview != nullptr && overview->active()) {
-        overview->onViewFloatingChanged(this);
+      if (Overview& overview = m_services.desktop.overview; overview.active()) {
+        overview.onViewFloatingChanged(this);
       }
       refreshStateRuleEffects();
       return;
@@ -1043,7 +1045,7 @@ namespace umbriel {
     applyCornerRadius();
     updateShadow();
     if (focus) {
-      m_server->focus().focusView(this);
+      m_services.focus.focusView(this);
     }
     // setFullscreen(true) is not re-run on this path, so its scroll snap does not happen; without it the strip can rest
     // showing the neighbor column beside a viewport-wide fullscreen column.
@@ -1064,11 +1066,11 @@ namespace umbriel {
       setMaximized(true);
     }
     updateForeignState();
-    if (Overview* overview = m_server->overview(); overview != nullptr && overview->active()) {
+    if (Overview& overview = m_services.desktop.overview; overview.active()) {
       if (unpinning) {
-        overview->onViewPinnedChanged(this);
+        overview.onViewPinnedChanged(this);
       } else {
-        overview->onViewFloatingChanged(this);
+        overview.onViewFloatingChanged(this);
       }
     }
     refreshStateRuleEffects();
@@ -1211,22 +1213,22 @@ namespace umbriel {
       output->presentationChanged();
     }
     if (unpinning) {
-      if (Overview* overview = m_server->overview(); overview != nullptr && overview->active()) {
-        overview->onViewPinnedChanged(this);
+      if (Overview& overview = m_services.desktop.overview; overview.active()) {
+        overview.onViewPinnedChanged(this);
       }
     }
     if (fullscreen && m_mapped && m_onActiveWorkspace) {
-      LayerSurface* layer = LayerSurface::fromSurface(m_server->seatFocus().surface());
+      LayerSurface* layer = LayerSurface::fromSurface(m_services.session.seat.surface());
       if (layer != nullptr && layer->output() == currentOutput() && !layer->acceptsKeyboard()) {
-        m_server->focus().focusView(this);
+        m_services.focus.focusView(this);
       }
     }
     if (refreshHoverFocus) {
       // A client-side fullscreen exit, such as leaving a browser video, bypasses the compositor action that normally
       // invalidates hover focus. The restored scene may put another tile beneath a stationary pointer, so its next
       // eligible motion must re-run focus selection even without crossing a border.
-      m_server->cursor()->hover().invalidate();
-      m_server->cursor()->hover().refocusAfterSceneChange();
+      m_services.pointer.hoverInvalidated();
+      m_services.pointer.sceneChanged();
     }
   }
 } // namespace umbriel

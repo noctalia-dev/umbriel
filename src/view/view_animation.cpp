@@ -1,37 +1,45 @@
 #include "config/config.h"
 #include "config/window_animation_style.h"
+#include "core/animation_clock.h"
 #include "core/animation_transition.h"
 #include "core/log.h"
-#include "input/cursor.h"
-#include "input/seat.h"
-#include "layer/layer_surface.h"
-#include "layout/scrolling.h"
+#include "core/session_state.h"
+#include "core/state_events.h"
 #include "overview/overview.h"
+#include "scene/close_snapshots.h"
 #include "scene/desktop_output.h"
+#include "scene/desktop_outputs.h"
 #include "scene/effect_registry.h"
 #include "scene/output_effects.h"
 #include "scene/presentation_coords.h"
+#include "scene/scene_roots.h"
 #include "scene/ssd_frame.h"
 #include "scene/surface_blur.h"
 #include "scene/surface_colors.h"
 #include "scene/update_batch.h"
-#include "server/server.h"
 #include "view/foreign_toplevel.h"
+#include "view/pointer_hold.h"
 #include "view/popup.h"
 #include "view/view.h"
+#include "view/view_internal.h"
+#include "view/view_services.h"
+#include "wlr.h"
+#include "workspace/scratchpad.h"
+#include "workspace/workspace.h"
+
 extern "C" {
 #include <umbrielfx/render/effect.h>
 }
-#include "view/view_internal.h"
-// clang-format off
+
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <string>
 #include <utility>
-#include "wlr.h"
-// clang-format on
-#include "workspace/scratchpad.h"
-#include "workspace/workspace.h"
-#include "xwayland/xwayland.h"
+#include <vector>
 
 namespace umbriel {
   namespace {
@@ -115,7 +123,7 @@ namespace umbriel {
   void View::setFadeAlpha(float alpha) {
     // Overshooting curves can push this out of range; wlr_scene_buffer_set_opacity asserts opacity is in [0, 1].
     m_fadeAlpha = std::clamp(alpha, 0.0F, 1.0F);
-    const SceneUpdateBatch batch(m_server->scene());
+    const SceneUpdateBatch batch(m_sceneTree->node);
     applyEffectiveOpacity();
     const float effective = effectiveOpacity();
     // A composited fade captures the backdrop with the window; otherwise only surfaces carry the fade.
@@ -146,7 +154,7 @@ namespace umbriel {
   void View::applyOpacityTarget(double target) {
     const auto& opacityAnimation = windowsOpacityAnimation();
     const bool animate = m_mapped && config().animation.enabled && opacityAnimation.enabled;
-    const auto now = static_cast<double>(m_server->animations().nowMsec());
+    const auto now = static_cast<double>(m_services.scene.clock.nowMsec());
     if (animate && m_ruleOpacity.target() != target) {
       m_ruleOpacity.tick(now);
       m_ruleOpacity.retarget(target, opacityAnimation.durationMs, opacityAnimation.curve);
@@ -291,7 +299,7 @@ namespace umbriel {
 
     // Both ends follow the same clock, so reversing a moving window retraces the bend. Without a shader
     // both ends move together and the window still fits the target.
-    const bool taper = m_server->effects().minimizeTaperShader() != nullptr;
+    const bool taper = m_services.scene.effects.minimizeTaperShader() != nullptr;
     const double lead = taper ? progress * progress * progress : progress;
     const double trail = taper ? progress * (2.0 - progress) : progress;
     const bool below = y + height / 2.0 >= box.y + box.height / 2.0;
@@ -523,7 +531,7 @@ namespace umbriel {
   }
 
   uint32_t View::edgeDragEndEdges(const wlr_box& target) {
-    if (m_toplevel == nullptr || !m_server->pointerHold().resizesEdge(m_workspace)) {
+    if (m_toplevel == nullptr || !m_services.hold.resizesEdge(m_workspace)) {
       m_edgeDragStart.reset();
       return 0;
     }
@@ -556,7 +564,7 @@ namespace umbriel {
   void View::applyPresentedSize() {
     // A dragged window is out of the layout's hands, so it derives its own
     // presentation instead of going through the workspace below.
-    if (m_server->pointerHold().moves(this)) {
+    if (m_services.hold.moves(this)) {
       applyDragPresentation();
       return;
     }
@@ -573,7 +581,7 @@ namespace umbriel {
   }
 
   void View::syncOwnedPresentation() {
-    if (m_server->pointerHold().moves(this)) {
+    if (m_services.hold.moves(this)) {
       applyDragPresentation();
       return;
     }
@@ -634,10 +642,10 @@ namespace umbriel {
     finishSizeAnimation();
   }
 
-  bool View::sizeGrabActive() const { return m_server->pointerHold().moves(this) || sizeGrabTracksPointer(); }
+  bool View::sizeGrabActive() const { return m_services.hold.moves(this) || sizeGrabTracksPointer(); }
 
   bool View::sizeGrabTracksPointer() const {
-    return (m_server->pointerHold().resizes(this) || m_server->pointerHold().resizes(m_workspace));
+    return (m_services.hold.resizes(this) || m_services.hold.resizes(m_workspace));
   }
 
   bool View::presentsCommittedSize() const { return sizeGrabTracksPointer() || m_pointerResizeSettling; }
@@ -652,13 +660,13 @@ namespace umbriel {
     setFadeAlpha(m_fadeAlpha);
     if (m_inScratchpad) {
       // A scratchpad lifted over fullscreen sits above the drag tree's usual place; keep the member above its backdrop.
-      m_server->sceneRoots().liftDragAbove(SceneRoot::Scratchpads);
+      m_services.scene.roots.liftDragAbove(SceneRoot::Scratchpads);
     } else if (m_pinned) {
-      m_server->sceneRoots().liftDragAbove(SceneRoot::Pinned);
+      m_services.scene.roots.liftDragAbove(SceneRoot::Pinned);
     } else if (m_workspace != nullptr && m_workspace->floatingLayerRaised()) {
-      m_server->sceneRoots().liftDragAbove(SceneRoot::Fullscreen);
+      m_services.scene.roots.liftDragAbove(SceneRoot::Fullscreen);
     }
-    setSceneParent(m_server->sceneRoots().tree(SceneRoot::Drag));
+    setSceneParent(m_services.scene.roots.tree(SceneRoot::Drag));
     setNodeEnabled(true);
     resetSurfaceClip();
     raiseToTop();
@@ -691,7 +699,7 @@ namespace umbriel {
 
   bool View::beginDragPhysics(double localX, double localY) {
     // Null while animations or physics are off, or when the program failed to compile: the window stays rigid.
-    if (m_server->effects().deformationShader() == nullptr || !config().animation.windowsDrag.physics) {
+    if (m_services.scene.effects.deformationShader() == nullptr || !config().animation.windowsDrag.physics) {
       return false;
     }
     m_dragResizeAxes = {};
@@ -711,7 +719,7 @@ namespace umbriel {
   }
 
   void View::beginResizePhysics(uint32_t edges) {
-    if (m_server->effects().deformationShader() == nullptr || !config().animation.windowsResize.physics) {
+    if (m_services.scene.effects.deformationShader() == nullptr || !config().animation.windowsResize.physics) {
       return;
     }
     const DragPhysics::ResizeAxes axes = toResizeAxes(edges);
@@ -812,7 +820,7 @@ namespace umbriel {
   int View::dragPhysicsExpand() const { return static_cast<int>(std::ceil(m_dragPhysics.displacementBound())) + 2; }
 
   bool View::dragPhysicsEnabled() const {
-    if (m_server->effects().deformationShader() == nullptr) {
+    if (m_services.scene.effects.deformationShader() == nullptr) {
       return false;
     }
     switch (m_dragPhysicsMode) {
@@ -842,7 +850,7 @@ namespace umbriel {
     }
     if (!wasActive) {
       // Integration starts at the motion that wakes the sheet.
-      m_dragPhysicsMsec = static_cast<double>(m_server->animations().nowMsec());
+      m_dragPhysicsMsec = static_cast<double>(m_services.scene.clock.nowMsec());
     }
     scheduleFrame();
   }
@@ -905,8 +913,8 @@ namespace umbriel {
   }
 
   void View::beginResizeAnimation(int width, int height, bool allowFullscreen) {
-    const Overview* overview = m_server->overview();
-    const bool presentedInOverview = overview != nullptr && overview->active() && m_workspace != nullptr;
+    const Overview& overview = m_services.desktop.overview;
+    const bool presentedInOverview = overview.active() && m_workspace != nullptr;
     if (!m_mapped
         || (!m_onActiveWorkspace && !presentedInOverview)
         || (m_workspace == nullptr && !allowFullscreen)
@@ -953,7 +961,7 @@ namespace umbriel {
     m_posY.snap(y);
     m_positioned = true;
     if (m_mapped && !m_tiled && changed) {
-      m_server->stateEvents().changed(StateEvent::Windows);
+      m_services.session.events.changed(StateEvent::Windows);
     }
   }
 
@@ -985,8 +993,8 @@ namespace umbriel {
     }
     placePresentedBox(box, anchorX, anchorY);
     applyPresentedSize();
-    if (Overview* overview = m_server->overview(); overview != nullptr && overview->active()) {
-      overview->onViewPresentationChanged(this);
+    if (Overview& overview = m_services.desktop.overview; overview.active()) {
+      overview.onViewPresentationChanged(this);
     }
     syncAnimationEffects();
   }
@@ -1014,7 +1022,7 @@ namespace umbriel {
     const auto& animation = config().animation;
     const auto& open = windowsInAnimation();
     const std::string* inEffect = animationEffectOverride(AnimationEvent::WindowsIn);
-    const bool customShader = m_server->effects().animationEffect(AnimationEvent::WindowsIn, inEffect) != nullptr;
+    const bool customShader = m_services.scene.effects.animationEffect(AnimationEvent::WindowsIn, inEffect) != nullptr;
     m_customFade = animation.enabled && open.enabled && customShader;
     m_windowsInBuiltinFade = animation.enabled && open.enabled && !customShader && !open.isSlide();
     m_windowsInSlide = open.isSlide();
@@ -1046,7 +1054,7 @@ namespace umbriel {
 
   void View::beginResizeCrossfade() {
     m_resizeCrossfadeStartMsec.reset();
-    if (m_server->effects().resizeCrossfadeShader() == nullptr) {
+    if (m_services.scene.effects.resizeCrossfadeShader() == nullptr) {
       m_resizeCrossfadeTransitionId = 0;
       return;
     }
@@ -1145,7 +1153,7 @@ namespace umbriel {
 
   void View::animateFadeTo(float toAlpha, int durationMs, const AnimationCurve& curve) {
     m_scratchpadRestoreFade = false;
-    m_customFade = m_inScratchpad && m_server->effects().animationEffect(AnimationEvent::Scratchpad) != nullptr;
+    m_customFade = m_inScratchpad && m_services.scene.effects.animationEffect(AnimationEvent::Scratchpad) != nullptr;
     m_fade.snap(m_fadeAlpha);
     m_fade.retarget(toAlpha, durationMs, curve);
     scheduleFrame();
@@ -1155,7 +1163,7 @@ namespace umbriel {
     // The view has already left the pad, so `m_inScratchpad` can no longer choose the event: the restore is the second
     // half of the pad's fade and keeps its slot, its effect and its curve.
     m_scratchpadRestoreFade = true;
-    m_customFade = m_server->effects().animationEffect(AnimationEvent::Scratchpad) != nullptr;
+    m_customFade = m_services.scene.effects.animationEffect(AnimationEvent::Scratchpad) != nullptr;
     setFadeAlpha(0.0F);
     m_fade.snap(0.0);
     m_fade.retarget(1.0, durationMs, curve);
@@ -1169,19 +1177,19 @@ namespace umbriel {
     }
     const bool changed = layoutX() != x || layoutY() != y;
     setScenePosition(x, y);
-    if (m_mapped && (!m_tiled || m_server->pointerHold().toplevelDrag() == this) && changed) {
-      m_server->stateEvents().changed(StateEvent::Windows);
+    if (m_mapped && (!m_tiled || m_services.hold.toplevelDrag() == this) && changed) {
+      m_services.session.events.changed(StateEvent::Windows);
     }
   }
 
   void View::animateTo(int x, int y) {
     if (m_mapped && !m_tiled && (layoutTargetX() != x || layoutTargetY() != y)) {
-      m_server->stateEvents().changed(StateEvent::Windows);
+      m_services.session.events.changed(StateEvent::Windows);
     }
     // First placement snaps: the node starts at the default (0,0) world origin, so animating would fly the window
     // across the layout on open. The fade-in covers the appear instead.
-    const Overview* overview = m_server->overview();
-    const bool presentedInOverview = overview != nullptr && overview->active() && m_workspace != nullptr;
+    const Overview& overview = m_services.desktop.overview;
+    const bool presentedInOverview = overview.active() && m_workspace != nullptr;
     if (!m_mapped || (!m_onActiveWorkspace && !presentedInOverview) || !m_positioned) {
       setPosition(x, y);
       return;
@@ -1265,17 +1273,17 @@ namespace umbriel {
     const bool inBuiltinFade = fadeEvent() != AnimationEvent::Scratchpad && m_windowsInBuiltinFade;
     if (m_posX.animating() || m_posY.animating() || m_presentation.animating()) {
       const auto& movement = m_posX.animating() ? m_posX : (m_posY.animating() ? m_posY : m_presentation.animation());
-      m_server->effects().bindAnimation(&target->node, AnimationEvent::WindowsMove, movement, 0.0F, moveEffect);
+      m_services.scene.effects.bindAnimation(&target->node, AnimationEvent::WindowsMove, movement, 0.0F, moveEffect);
     } else if (
         const AnimatedValue* motion =
             m_layoutMotion && m_workspace != nullptr ? m_workspace->layoutMotionValue() : nullptr;
         motion != nullptr
     ) {
-      m_server->effects().bindAnimation(
+      m_services.scene.effects.bindAnimation(
           &target->node, AnimationEvent::WindowsMove, *motion, m_layoutMotionDirection, moveEffect
       );
     } else {
-      m_server->effects().bindAnimation(
+      m_services.scene.effects.bindAnimation(
           &target->node, AnimationEvent::WindowsMove, m_presentation.animation(), 0.0F, moveEffect
       );
     }
@@ -1285,7 +1293,7 @@ namespace umbriel {
     if (ownTrees) {
       constexpr int kResizeCrossfadeMs = 60;
       wlr_scene_node* surfaceNode = toplevelSurfaceTreeNode(m_contentTree, rootSurface());
-      fx_effect_shader* resizeShader = m_server->effects().resizeCrossfadeShader();
+      fx_effect_shader* resizeShader = m_services.scene.effects.resizeCrossfadeShader();
       const bool layoutWaiting = m_layoutMotion && m_workspace != nullptr && m_workspace->layoutMotionWaiting();
       const bool layoutResizeActive =
           m_layoutMotion && m_workspace != nullptr && (layoutWaiting || m_workspace->layoutSizeAnimating());
@@ -1300,7 +1308,7 @@ namespace umbriel {
         if (layoutWaiting) {
           crossfade = 0.0F;
         } else {
-          const auto now = static_cast<double>(m_server->animations().nowMsec());
+          const auto now = static_cast<double>(m_services.scene.clock.nowMsec());
           if (!m_resizeCrossfadeStartMsec) {
             m_resizeCrossfadeStartMsec = now;
           }
@@ -1352,17 +1360,20 @@ namespace umbriel {
           sheet->floats[i * 2 + 1] = coefficients[i][1];
         }
       }
-      wlr_scene_node_set_animation(&target->node, FX_SLOT_DRAG, m_server->effects().deformationShader(), &parameters);
+      wlr_scene_node_set_animation(
+          &target->node, FX_SLOT_DRAG, m_services.scene.effects.deformationShader(), &parameters
+      );
       m_dragSlotBound = true;
     } else if (ownTrees && m_dragSlotBound) {
       wlr_scene_node_set_animation(&target->node, FX_SLOT_DRAG, nullptr, nullptr);
       m_dragSlotBound = false;
     }
-    m_server->effects().bindAnimation(&target->node, AnimationEvent::DimUnfocused, m_focusDim, 0.0F, dimEffect);
+    m_services.scene.effects.bindAnimation(&target->node, AnimationEvent::DimUnfocused, m_focusDim, 0.0F, dimEffect);
     const AnimationEvent fade = fadeEvent();
     if (m_minimizeFade) {
       // Minimize owns the lifecycle slot until the window reaches its destination.
-      fx_effect_shader* shader = ownTrees && usesMinimizeTarget() ? m_server->effects().minimizeTaperShader() : nullptr;
+      fx_effect_shader* shader =
+          ownTrees && usesMinimizeTarget() ? m_services.scene.effects.minimizeTaperShader() : nullptr;
       fx_animation_parameters parameters{};
       if (shader != nullptr) {
         parameters.transition_id = m_fade.transitionId();
@@ -1373,7 +1384,7 @@ namespace umbriel {
       }
       wlr_scene_node_set_animation(&target->node, static_cast<unsigned>(fade), shader, shader ? &parameters : nullptr);
     } else {
-      m_server->effects().bindAnimation(&target->node, fade, m_fade, 0.0F, inEffect, inBuiltinFade);
+      m_services.scene.effects.bindAnimation(&target->node, fade, m_fade, 0.0F, inEffect, inBuiltinFade);
     }
     wlr_scene_node_set_animation(
         &target->node,
@@ -1382,7 +1393,7 @@ namespace umbriel {
         ),
         nullptr, nullptr
     );
-    m_server->effects().bindAnimation(
+    m_services.scene.effects.bindAnimation(
         border, AnimationEvent::Border, m_borderColorAnim, m_borderFocusedState ? 1.0F : -1.0F, borderEffectOverride
     );
     // Persistent effects. With none configured this costs one string check per slot and never reads the clock.
@@ -1430,7 +1441,7 @@ namespace umbriel {
           .scale = scale,
           .seconds = m_effects.configured() && output != nullptr ? output->effects().seconds() : 0.0F,
 #ifdef UMBRIEL_HARNESS
-          .clockAdvancing = !m_server->animations().frozen(),
+          .clockAdvancing = !m_services.scene.clock.frozen(),
 #endif
           .output = output,
           .outputBox = output != nullptr ? output->layoutBox() : wlr_box{},
@@ -1510,7 +1521,7 @@ namespace umbriel {
 
     // Disable sibling size animations during a tiled resize, so they do not
     // trail the pointer while clients acknowledge successive configures.
-    if (m_server->pointerHold().resizes(m_workspace) && sizeAnimating()) {
+    if (m_services.hold.resizes(m_workspace) && sizeAnimating()) {
       cancelSizeAnimation();
     }
 
@@ -1532,8 +1543,8 @@ namespace umbriel {
       // Clips are derived from the node's current position; refresh them as the
       // node moves or partial-visibility trims land displaced.
       syncOwnedPresentation();
-      if (Overview* overview = m_server->overview(); overview != nullptr && overview->active()) {
-        overview->onViewPresentationChanged(this);
+      if (Overview& overview = m_services.desktop.overview; overview.active()) {
+        overview.onViewPresentationChanged(this);
       }
       active = m_posX.animating() || m_posY.animating();
     }
@@ -1574,12 +1585,12 @@ namespace umbriel {
             sizeOriginsX, sizeOriginsY
         )) {
       applyPresentedSize();
-      if (Overview* overview = m_server->overview(); overview != nullptr && overview->active()) {
-        overview->onViewPresentationChanged(this);
+      if (Overview& overview = m_services.desktop.overview; overview.active()) {
+        overview.onViewPresentationChanged(this);
       }
       if (sizeAnimating()) {
         active = true;
-      } else if (!m_server->pointerHold().moves(this)) {
+      } else if (!m_services.hold.moves(this)) {
         // A drag keeps the size it retargeted to: settling on committed
         // geometry here would snap the window back until the client acks.
         finishSizeAnimation();
@@ -1589,7 +1600,7 @@ namespace umbriel {
     if (m_fade.tick(nowMsec)) {
       m_customFade = m_customFade
           && m_fade.animating()
-          && m_server->effects().animationEffect(
+          && m_services.scene.effects.animationEffect(
                  fadeEvent(),
                  fadeEvent() == AnimationEvent::Scratchpad ? nullptr
                                                            : animationEffectOverride(AnimationEvent::WindowsIn)
@@ -1600,8 +1611,8 @@ namespace umbriel {
       // Keep the window visible through more of its travel so slide is clearly distinct from fade.
       const float alpha = builtInSlide ? std::sqrt(rawAlpha) : rawAlpha;
       setFadeAlpha(m_minimizeFade ? minimizeAlpha(alpha) : alpha);
-      if (Overview* overview = m_server->overview(); overview != nullptr && overview->active()) {
-        overview->onViewPresentationChanged(this);
+      if (Overview& overview = m_services.desktop.overview; overview.active()) {
+        overview.onViewPresentationChanged(this);
       }
       // A fresh tiled opener owns its final slot while the fade runs. After a later admission, an already positioned
       // opener can instead receive intermediate logical boxes from windows_move. Popin/zoom applies its inset to either
@@ -1662,7 +1673,7 @@ namespace umbriel {
           && m_fade.target() > m_fade.from();
     }
     if (m_focusDim.tick(nowMsec)) {
-      if (m_server->effects().animationPreset(
+      if (m_services.scene.effects.animationPreset(
               AnimationEvent::DimUnfocused, animationEffectOverride(AnimationEvent::DimUnfocused)
           )
           == nullptr) {
@@ -1731,8 +1742,7 @@ namespace umbriel {
     // or earlier while the overview needs the home tree. A displaced view always
     // animates on some output, so this backstop cannot starve.
     m_releaseRehomeArmed = false;
-    if (m_pendingHomeParent != nullptr
-        && (!dragSheetDisplaced() || (m_server->overview() != nullptr && m_server->overview()->active()))) {
+    if (m_pendingHomeParent != nullptr && (!dragSheetDisplaced() || (m_services.desktop.overview.active()))) {
       flushReleaseRehome();
       if (m_workspace != nullptr && !m_pinned) {
         m_workspace->restackFloatingViews();
@@ -1783,9 +1793,9 @@ namespace umbriel {
     if (output == nullptr) {
       output = currentOutput();
     }
-    wlr_output* wlrOutput = output != nullptr ? output->wlr() : m_server->desktopOutputs().preferredWlr();
+    wlr_output* wlrOutput = output != nullptr ? output->wlr() : m_services.scene.outputs.preferredWlr();
     wlr_box fullArea{};
-    wlr_output_layout_get_box(m_server->desktopOutputs().layout(), wlrOutput, &fullArea);
+    wlr_output_layout_get_box(m_services.scene.outputs.layout(), wlrOutput, &fullArea);
     return fullArea;
   }
 
@@ -1793,8 +1803,8 @@ namespace umbriel {
     if (!m_mapped
         || presentationSuppressed()
         || !m_onActiveWorkspace
-        || m_server->sessionState().hidden()
-        || (m_server->overview() != nullptr && m_server->overview()->active())) {
+        || m_services.session.state.hidden()
+        || (m_services.desktop.overview.active())) {
       return kInvalidCloseSnapshot;
     }
     auto close = windowsOutAnimation();
@@ -1812,8 +1822,8 @@ namespace umbriel {
     if (!m_mapped
         || presentationSuppressed()
         || !m_onActiveWorkspace
-        || m_server->sessionState().hidden()
-        || (m_server->overview() != nullptr && m_server->overview()->active())) {
+        || m_services.session.state.hidden()
+        || (m_services.desktop.overview.active())) {
       return kInvalidCloseSnapshot;
     }
     return captureSnapshot({.held = true}, false);
@@ -1869,7 +1879,7 @@ namespace umbriel {
       int rootY;
       int buffersCopied;
     };
-    CopyCtx ctx{content, m_server->surfaceColors(), m_contentTree->node.x, m_contentTree->node.y, 0};
+    CopyCtx ctx{content, m_services.colors, m_contentTree->node.x, m_contentTree->node.y, 0};
     wlr_scene_node_for_each_buffer(
         &m_contentTree->node,
         [](wlr_scene_buffer* src, int sx, int sy, void* data) {
@@ -1933,7 +1943,7 @@ namespace umbriel {
     const auto shadow = withShadow
         ? m_decoration.snapshotShadow(output->viewRoot(), &snap->node, m_decoration.shadowPooled())
         : ShadowSnapshot{};
-    const CloseSnapshotId id = m_server->closeSnapshots().add(
+    const CloseSnapshotId id = m_services.scene.closeSnapshots.add(
         output,
         {.tree = snap,
          .content = content,
@@ -1954,9 +1964,7 @@ namespace umbriel {
       }
       // The copied buffers and chrome already carry the pad's fade as it stood here; the pad's later fades apply
       // relative to this, so an interrupted show does not attenuate the capture twice.
-      if (const ScratchpadManager* scratchpads = m_server->scratchpadManager(); scratchpads != nullptr) {
-        m_server->closeSnapshots().find(id)->setFadeReference(scratchpads->fadeFor(workspace));
-      }
+      m_services.scene.closeSnapshots.find(id)->setFadeReference(m_services.desktop.scratchpads.fadeFor(workspace));
     }
     wlr_output_schedule_frame(output->wlr());
     return id;

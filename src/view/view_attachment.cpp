@@ -1,20 +1,24 @@
 #include "config/config.h"
-#include "input/seat.h"
+#include "core/seat_focus.h"
+#include "core/state_events.h"
+#include "focus/focus_manager.h"
 #include "overview/overview.h"
 #include "scene/desktop_output.h"
 #include "scene/presentation_coords.h"
-#include "server/server.h"
+#include "scene/scene_roots.h"
+#include "view/registry.h"
 #include "view/view.h"
-// clang-format off
-#include <algorithm>
-#include <array>
-#include <cmath>
-#include <vector>
+#include "view/view_services.h"
 #include "wlr.h"
-// clang-format on
 #include "workspace/scratchpad.h"
 #include "workspace/workspace.h"
 #include "xwayland/xwayland_extents.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <optional>
+#include <vector>
 
 namespace umbriel {
 
@@ -122,7 +126,7 @@ namespace umbriel {
     if (std::ranges::none_of(config().windowRules, decides)) {
       return;
     }
-    for (const auto& entry : m_server->registry().all()) {
+    for (const auto& entry : m_services.desktop.views.all()) {
       if (View* child = entry.get(); child != this && child->mapped() && child->shellParent() == this) {
         child->reconcileAttachment();
       }
@@ -131,7 +135,7 @@ namespace umbriel {
 
   void View::attach(View* parent) {
     resetResizePhysics();
-    const View* focused = fromSurface(m_server->seatFocus().surface());
+    const View* focused = fromSurface(m_services.session.seat.surface());
     const bool takesInput = !xwayland()
         && focused != nullptr
         && (focused->placementRoot() == parent->placementRoot() || focused->placementRoot() == placementRoot());
@@ -153,9 +157,7 @@ namespace umbriel {
       m_pinned = false;
       m_restoreTiledAfterUnpin = false;
       m_restorePinnedAfterFullscreen = false;
-      if (ScratchpadManager* scratchpad = m_server->scratchpadManager()) {
-        scratchpad->remove(this);
-      }
+      m_services.desktop.scratchpads.remove(this);
       if (m_workspace != nullptr) {
         setWorkspace(nullptr, false);
       }
@@ -196,7 +198,7 @@ namespace umbriel {
     notifyOutputScale();
     enterForeignOutput();
     refreshStateRuleEffects();
-    m_server->stateEvents().changed(StateEvent::Windows);
+    m_services.session.events.changed(StateEvent::Windows);
     syncMinimizeEligibility();
     // The application waits on a modal dialog, so the window it attaches to shows.
     if (View* root = placementRoot(); !attachedUtility() && root->minimized()) {
@@ -205,14 +207,12 @@ namespace umbriel {
     if (DesktopOutput* output = currentOutput()) {
       output->presentationChanged();
     }
-    if (Overview* overview = m_server->overview()) {
-      overview->onViewAttachmentsChanged(parent);
-    }
+    m_services.desktop.overview.onViewAttachmentsChanged(parent);
     if (takesInput) {
-      m_server->focus().focusView(placementRoot(), FocusReason::Directional);
+      m_services.focus.focusView(placementRoot(), FocusReason::Directional);
     } else if (attachedUtility() && focused == this) {
       // Keep the keyboard only if the tool is still visible in its new home.
-      m_server->focus().refocus();
+      m_services.focus.refocus();
     }
   }
 
@@ -229,14 +229,12 @@ namespace umbriel {
     }
     std::erase(parent->m_attachments, this);
     m_attachedTo = nullptr;
-    wlr_scene_node_reparent(&m_sceneTree->node, m_server->sceneRoots().tree(SceneRoot::Windows));
+    wlr_scene_node_reparent(&m_sceneTree->node, m_services.scene.roots.tree(SceneRoot::Windows));
     setLayoutTarget(static_cast<int>(std::lround(x)), static_cast<int>(std::lround(y)));
     setScenePosition(x, y);
     parent->layoutAttachments();
     parent->retargetModalShade();
-    if (Overview* overview = m_server->overview()) {
-      overview->onViewAttachmentsChanged(parent);
-    }
+    m_services.desktop.overview.onViewAttachmentsChanged(parent);
     return parent;
   }
 
@@ -244,25 +242,22 @@ namespace umbriel {
     if (m_attachedTo == nullptr) {
       return;
     }
-    const bool heldInput = fromSurface(m_server->seatFocus().surface()) == this;
+    const bool heldInput = fromSurface(m_services.session.seat.surface()) == this;
     View* root = placementRoot();
     unlinkAttachment();
-    ScratchpadManager* scratchpad = m_server->scratchpadManager();
+    ScratchpadManager& scratchpad = m_services.desktop.scratchpads;
     // A scratchpad's window brings its dialog in through the manager, which records the membership first.
-    if (root->m_workspace != nullptr && (scratchpad == nullptr || !scratchpad->contains(root))) {
+    if (root->m_workspace != nullptr && !scratchpad.contains(root)) {
       setWorkspace(root->m_workspace, false);
-    } else if (
-        scratchpad == nullptr
-        || !scratchpad->assignFromParent(
-            this, root,
-            ScratchpadManager::AutomaticAdmission{
-                .restoreOutput = root->currentOutput(),
-                .focusOrigin = scratchpad->outputFor(root),
-                .restoreTiled = false,
-                .updateRestoreLocation = true,
-            }
-        )
-    ) {
+    } else if (!scratchpad.assignFromParent(
+                   this, root,
+                   ScratchpadManager::AutomaticAdmission{
+                       .restoreOutput = root->currentOutput(),
+                       .focusOrigin = scratchpad.outputFor(root),
+                       .restoreTiled = false,
+                       .updateRestoreLocation = true,
+                   }
+               )) {
       setOnActiveWorkspace(true);
     }
     if (xwayland()) {
@@ -272,7 +267,7 @@ namespace umbriel {
     syncOwnedPresentation();
     raiseToTop();
     if (heldInput) {
-      m_server->focus().focusView(this, FocusReason::Directional);
+      m_services.focus.focusView(this, FocusReason::Directional);
     }
     syncMinimizeEligibility();
   }

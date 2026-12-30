@@ -88,7 +88,9 @@ namespace umbriel {
     m_context.scene.clock.add(this);
   }
 
-  Overview::~Overview() {
+  Overview::~Overview() = default;
+
+  void Overview::shutdown() {
     m_context.scene.clock.remove(this);
     if (m_zoom.active()) {
       teardown();

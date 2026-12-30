@@ -1,18 +1,23 @@
 #include "config/config.h"
 #include "config/resolve_rules.h"
 #include "core/log.h"
-#include "input/cursor.h"
+#include "core/state_events.h"
+#include "focus/focus_manager.h"
 #include "layer/layer_surface.h"
 #include "overview/overview.h"
 #include "scene/desktop_output.h"
-#include "server/server.h"
+#include "scene/desktop_outputs.h"
+#include "view/client_frames.h"
 #include "view/foreign_toplevel.h"
+#include "view/registry.h"
 #include "view/view.h"
 #include "view/view_capture.h"
+#include "view/view_services.h"
 #include "wlr.h"
 #include "workspace/displaced_workspace.h"
 #include "workspace/workspace.h"
-#include "xwayland/xwayland.h"
+
+#include <optional>
 
 namespace umbriel {
 
@@ -20,8 +25,10 @@ namespace umbriel {
     constexpr Logger kLog("view");
   } // namespace
 
-  ForeignToplevel::ForeignToplevel(Server& server, View& view) : m_server(server), m_view(view) {
-    if (wlr_foreign_toplevel_manager_v1* manager = m_server.foreignToplevelManager()) {
+  ForeignToplevel::ForeignToplevel(const ViewServices& services, View& view)
+      : m_view(view), m_focus(services.focus), m_overview(services.desktop.overview),
+        m_warpPointer(services.pointer.warpTo) {
+    if (wlr_foreign_toplevel_manager_v1* manager = services.protocols.foreignToplevels) {
       m_handle = wlr_foreign_toplevel_handle_v1_create(manager);
     }
     if (m_handle != nullptr) {
@@ -39,7 +46,7 @@ namespace umbriel {
       syncIdentity();
       syncState();
     }
-    if (wlr_ext_foreign_toplevel_list_v1* list = m_server.extForeignToplevelList()) {
+    if (wlr_ext_foreign_toplevel_list_v1* list = services.protocols.extForeignToplevels) {
       const wlr_ext_foreign_toplevel_handle_v1_state state = {.title = m_view.title(), .app_id = m_view.appId()};
       m_ext = wlr_ext_foreign_toplevel_handle_v1_create(list, &state);
     }
@@ -153,10 +160,9 @@ namespace umbriel {
         m_view.appId() != nullptr ? m_view.appId() : "", m_view.mapped(), m_view.onActiveWorkspace(),
         workspace != nullptr ? workspace->name() : "", workspace != nullptr && !workspace->active()
     );
-    m_server.focus().focusView(&m_view, FocusReason::ForeignActivation);
-    Overview* overview = m_server.overview();
-    if (config().input.cursor.followsFocus && (overview == nullptr || !overview->active())) {
-      m_server.cursor()->warpToView(m_view);
+    m_focus.focusView(&m_view, FocusReason::ForeignActivation);
+    if (config().input.cursor.followsFocus && (!m_overview.active())) {
+      m_warpPointer(m_view);
     }
   }
 
@@ -232,7 +238,7 @@ namespace umbriel {
     if (m_foreign != nullptr) {
       m_foreign->setActivated(activated);
     }
-    m_server->stateEvents().changed(StateEvent::Windows);
+    m_services.session.events.changed(StateEvent::Windows);
   }
 
   void View::enterForeignOutput() {
@@ -240,7 +246,7 @@ namespace umbriel {
     if (m_workspace != nullptr && m_workspace->group() != nullptr && m_workspace->group()->output() != nullptr) {
       output = m_workspace->group()->output();
     } else {
-      output = m_server->desktopOutputs().preferred();
+      output = m_services.scene.outputs.preferred();
     }
     enterForeignOutput(output);
   }
@@ -260,13 +266,11 @@ namespace umbriel {
   }
 
   void View::updateForeignIdentity() {
-    if (Overview* overview = m_server->overview()) {
-      overview->refreshAppIcons(this);
-    }
+    m_services.desktop.overview.refreshAppIcons(this);
     if (m_foreign != nullptr) {
       m_foreign->syncIdentity();
     }
-    m_server->stateEvents().changed(StateEvent::Windows);
+    m_services.session.events.changed(StateEvent::Windows);
   }
 
   void View::handleSetTitle() {
@@ -334,7 +338,7 @@ namespace umbriel {
     };
     const auto effective = [this, &parent](View& view) {
       bool excluded = false;
-      size_t remaining = m_server->views().size();
+      size_t remaining = m_services.desktop.views.all().size();
       View* owner = &view;
       for (; owner != nullptr && remaining > 0; owner = parent(*owner), --remaining) {
         excluded |= owner->m_ruleCaptureBlocked;
@@ -352,7 +356,7 @@ namespace umbriel {
       return;
     }
     // Resolve complete parent chains independently of reload/registry order.
-    for (const auto& entry : m_server->views()) {
+    for (const auto& entry : m_services.desktop.views.all()) {
       if (entry == nullptr) {
         continue;
       }
@@ -370,13 +374,11 @@ namespace umbriel {
         view.m_capture->revoke();
       }
     }
-    if (m_server->xwayland() != nullptr) {
-      m_server->xwayland()->refreshCaptureProtection();
-    }
-    for (const auto& output : m_server->desktopOutputs().all()) {
+    m_services.hooks.captureProtectionChanged();
+    for (const auto& output : m_services.scene.outputs.all()) {
       output->scheduleFullFrame();
     }
-    m_server->clientFrames().scheduleSuspensionSync();
+    m_services.frames.scheduleSuspensionSync();
   }
 
 } // namespace umbriel

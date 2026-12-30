@@ -5,7 +5,6 @@
 #include "scene/background_effect.h"
 #include "scene/desktop_output.h"
 #include "scene/node.h"
-#include "server/server.h"
 #include "view/view.h"
 #include "wlr.h"
 
@@ -13,8 +12,10 @@
 
 namespace umbriel {
 
-  Popup::Popup(wlr_xdg_popup* popup, wlr_scene_tree* parentTree, wlr_scene_tree* captureTree, Server* server)
-      : m_popup(popup), m_server(server), m_blur(&server->effects()) {
+  Popup::Popup(
+      wlr_xdg_popup* popup, wlr_scene_tree* parentTree, wlr_scene_tree* captureTree, const PopupServices& services
+  )
+      : m_popup(popup), m_services(services), m_blur(&services.effects) {
     if (parentTree == nullptr) {
       wlr_xdg_surface* parent = wlr_xdg_surface_try_from_wlr_surface(m_popup->parent);
       assert(parent != nullptr);
@@ -40,7 +41,7 @@ namespace umbriel {
     livePopups().push_back(this);
   }
 
-  void Popup::forgetBlur() { m_blur = SurfaceBlur(&m_server->effects()); }
+  void Popup::forgetBlur() { m_blur = SurfaceBlur(&m_services.effects); }
 
   Popup::~Popup() {
     std::erase(livePopups(), this);
@@ -80,7 +81,7 @@ namespace umbriel {
       view->effects().detachNodes(nullptr, nullptr, &self->m_blur.node()->node);
     }
     self->m_blur.hide();
-    self->m_server->shellMaterial().updatePopup(self->m_popup->base->surface, nullptr, {});
+    self->m_services.shellMaterial.updatePopup(self->m_popup->base->surface, nullptr, {});
     self->m_repositions.clear();
   }
 
@@ -111,7 +112,7 @@ namespace umbriel {
 
   void Popup::updateBlur() {
     auto* tree = static_cast<wlr_scene_tree*>(m_popup->base->data);
-    m_server->shellMaterial().updatePopup(m_popup->base->surface, tree, m_popup->base->geometry);
+    m_services.shellMaterial.updatePopup(m_popup->base->surface, tree, m_popup->base->geometry);
     if (tree == nullptr) {
       return;
     }
@@ -131,7 +132,7 @@ namespace umbriel {
     }
     // A client-requested region follows the popup's own surface, like the rule. The popup surface is drawn 1:1 from
     // its geometry origin, so that box is what the blur node shows.
-    const pixman_region32_t* clientRegion = m_server->backgroundEffect()->region(m_popup->base->surface);
+    const pixman_region32_t* clientRegion = m_services.backgroundEffects.region(m_popup->base->surface);
     m_blur.update(
         tree, m_popup->base->surface,
         {.node = {0, 0, geometry.width, geometry.height},

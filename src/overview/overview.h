@@ -39,6 +39,8 @@ namespace umbriel {
         const SurfaceTraits& surfaces, OverviewHooks hooks
     );
     ~Overview() override;
+    // Closes at once and stops animating. Views report to the overview until they are gone, so it outlives them.
+    void shutdown();
 
     Overview(const Overview&) = delete;
     Overview& operator=(const Overview&) = delete;

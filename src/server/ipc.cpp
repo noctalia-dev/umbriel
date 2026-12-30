@@ -1,10 +1,10 @@
 #include "server/ipc.h"
 
 #include "output/frame_schedule.h"
-#include "server/activation.h"
 #include "server/ipc/handlers.h"
 #include "server/permissions.h"
 #include "server/server.h"
+#include "view/activation.h"
 
 #include <algorithm>
 #include <nlohmann/json.hpp>

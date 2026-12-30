@@ -55,6 +55,19 @@ namespace umbriel {
       std::function<void()> clearFocusOverridingGrab;
       // The window hover-raise would act on now, or null while the pointer is busy or elsewhere.
       std::function<View*()> hoverTarget;
+      // The window under the pointer, or null while a press, a grab or a drag holds the pointer.
+      std::function<const View*()> restingOn;
+    };
+
+    // What decides who takes the focus of a closing window, read while it is still in its layout and on screen.
+    struct ClosingFocus {
+      DesktopOutput* output = nullptr;
+      // The closing window is pinned above a modal scratchpad, which takes the keyboard back.
+      bool backToPad = false;
+      // The pointer rested on the closing tile and hover chooses focus: the tile it uncovers takes over.
+      bool toRevealedTile = false;
+      double pointerX = 0.0;
+      double pointerY = 0.0;
     };
 
     FocusManager(
@@ -90,6 +103,11 @@ namespace umbriel {
     void refocusExplicit(DesktopOutput* preferred);
     // A layer is taking the keyboard from `from`; refocus() returns it there unless a window is chosen meanwhile.
     void noteSeatHandoffToLayer(View* from);
+    [[nodiscard]] ClosingFocus prepareClose(const View& view) const;
+    // Hands the focus of a closing window on, while it still has its place in the layout.
+    void replaceClosing(View& view, const ClosingFocus& closing);
+    // Hands focus to the tile now under the pointer, once the closing window left the layout.
+    void focusRevealedTile(Workspace& workspace, const ClosingFocus& closing);
     // `view` is being destroyed; drop any reference kept for a later refocus.
     void forgetView(View* view);
 

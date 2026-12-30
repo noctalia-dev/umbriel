@@ -1,24 +1,30 @@
 #include "config/config.h"
+#include "core/state_events.h"
+#include "focus/focus_manager.h"
 #include "overview/overview.h"
 #include "scene/desktop_output.h"
 #include "scene/surface_shape.h"
-#include "server/server.h"
+#include "view/client_frames.h"
 #include "view/floating.h"
 #include "view/size_hints.h"
 #include "view/view.h"
+#include "view/view_services.h"
 #include "wlr.h"
 #include "xwayland/xwayland.h"
 
 #include <algorithm>
 #include <cerrno>
+#include <climits>
 #include <cmath>
 #include <csignal>
 #include <cstdint>
 #include <cstring>
+#include <expected>
 #include <limits>
+#include <optional>
+#include <string>
+#include <sys/types.h>
 #include <unistd.h>
-
-// Every branch between the xdg-shell and the X11 role of a View lives here.
 
 namespace umbriel {
 
@@ -114,7 +120,7 @@ namespace umbriel {
     // Both coordinates are in the X screen the client sees, even when the owner is mid-scroll or not yet mapped.
     const View* parent = shellParent();
     const XwaylandRegion region =
-        parent != nullptr ? parent->xwaylandRegion() : m_server->xwayland()->outputs().regionAtX(owner->x, owner->y);
+        parent != nullptr ? parent->xwaylandRegion() : m_xwayland->outputs().regionAtX(owner->x, owner->y);
     // A coordinate saturated at the X11 limit no longer gives us a reliable delta.
     if (request == nullptr
         || ((request->mask & XCB_CONFIG_WINDOW_X) != 0 && owner->x != INT16_MIN && owner->x != INT16_MAX)) {
@@ -137,12 +143,12 @@ namespace umbriel {
       // marked the surface minimized. Reassert NormalState on activation so the client can complete its restore.
       wlr_xwayland_surface_set_minimized(m_xsurface, false);
     }
-    m_server->xwayland()->activateSurface(m_xsurface, activated);
+    m_xwayland->activateSurface(m_xsurface, activated);
   }
 
   void View::reclaimXwaylandFocus() {
     if (m_xsurface != nullptr) {
-      m_server->xwayland()->activateSurface(m_xsurface, true);
+      m_xwayland->activateSurface(m_xsurface, true);
     }
   }
 
@@ -174,12 +180,12 @@ namespace umbriel {
     if (!m_mapped || m_tiledOpeningDeferred) {
       return;
     }
-    setSuspendedState(!presented() && !m_server->clientFrames().rendersOffscreen(*this));
+    setSuspendedState(!presented() && !m_services.frames.rendersOffscreen(*this));
   }
 
   void View::setFullscreenState(bool fullscreen) {
     // The IPC window listing reports the scheduled state.
-    m_server->stateEvents().changed(StateEvent::Windows);
+    m_services.session.events.changed(StateEvent::Windows);
     const bool windowedExit = !fullscreen && (m_windowedFullscreen || m_windowedFullscreenExitSerial);
     m_windowedFullscreen = false;
     m_windowedFullscreenExitSerial.reset();
@@ -198,7 +204,7 @@ namespace umbriel {
 
   void View::sendClientFullscreen(bool fullscreen) {
     // Only the client's view of the state: m_xState.fullscreen stays the compositor's.
-    m_server->stateEvents().changed(StateEvent::Windows);
+    m_services.session.events.changed(StateEvent::Windows);
     if (m_toplevel != nullptr) {
       wlr_xdg_toplevel_set_fullscreen(m_toplevel, fullscreen);
     } else {
@@ -207,7 +213,7 @@ namespace umbriel {
   }
 
   void View::setMaximizedState(bool maximized, bool present) {
-    m_server->stateEvents().changed(StateEvent::Windows);
+    m_services.session.events.changed(StateEvent::Windows);
     if (m_toplevel != nullptr) {
       wlr_xdg_toplevel_set_maximized(m_toplevel, maximized);
     } else {
@@ -228,8 +234,7 @@ namespace umbriel {
 
   std::expected<void, std::string> View::killClient() {
     if (m_xsurface != nullptr) {
-      Xwayland* xwayland = m_server->xwayland();
-      if (xwayland == nullptr || !xwayland->killClient(m_xsurface)) {
+      if (!m_xwayland->killClient(m_xsurface)) {
         return std::unexpected("failed to kill X11 client");
       }
       return {};
@@ -541,7 +546,7 @@ namespace umbriel {
 
   XwaylandRegion View::xwaylandRegion() const {
     const DesktopOutput* output = currentOutput();
-    return m_server->xwayland()->outputs().region(output != nullptr ? output->wlr() : nullptr, layoutX(), layoutY());
+    return m_xwayland->outputs().region(output != nullptr ? output->wlr() : nullptr, layoutX(), layoutY());
   }
 
   XwaylandFrameExtents View::xwaylandFrameExtents() const {
@@ -552,11 +557,11 @@ namespace umbriel {
     const bool committed = surface != nullptr && surface->current.width > 0 && surface->current.height > 0;
     const int width = committed ? surface->current.width : m_xsurface->width;
     const int height = committed ? surface->current.height : m_xsurface->height;
-    return frameExtentsForSurface(width, height, m_server->xwayland()->frameExtents(m_xsurface));
+    return frameExtentsForSurface(width, height, m_xwayland->frameExtents(m_xsurface));
   }
 
   void View::placeAtXwaylandPosition() {
-    const XwaylandRegion region = m_server->xwayland()->outputs().regionAtX(m_xsurface->x, m_xsurface->y);
+    const XwaylandRegion region = m_xwayland->outputs().regionAtX(m_xsurface->x, m_xsurface->y);
     const XwaylandFrameExtents extents = xwaylandFrameExtents();
     setPosition(region.toLayoutX(m_xsurface->x + extents.left), region.toLayoutY(m_xsurface->y + extents.top));
   }
@@ -574,7 +579,7 @@ namespace umbriel {
   }
 
   const pixman_region32_t* View::surfaceShape(wlr_surface* surface) const {
-    return m_xsurface != nullptr ? m_server->xwayland()->surfaceShape(surface) : nullptr;
+    return m_xsurface != nullptr ? m_xwayland->surfaceShape(surface) : nullptr;
   }
 
   void View::syncXwaylandShape() {
@@ -597,9 +602,7 @@ namespace umbriel {
     self->syncXwaylandShape();
     self->m_presentation.setFullscreenOpaque(self->fullscreenOpaque());
     self->updateBlur();
-    if (Overview* overview = self->m_server->overview()) {
-      overview->onViewPresentationChanged(self);
-    }
+    self->m_services.desktop.overview.onViewPresentationChanged(self);
   }
 
   void View::onXwaylandFrameExtentsChanged(wl_listener* listener, void* data) {
@@ -618,9 +621,7 @@ namespace umbriel {
     syncCaptureClip();
     applyPresentedSize();
     updateBlur();
-    if (Overview* overview = m_server->overview()) {
-      overview->onViewPresentationChanged(this);
-    }
+    m_services.desktop.overview.onViewPresentationChanged(this);
   }
 
   void View::syncXwaylandOpacity() {
@@ -639,8 +640,8 @@ namespace umbriel {
     self->m_presentation.setFullscreenOpaque(self->fullscreenOpaque());
     if (self->m_mapped) {
       self->updateBlur();
-      if (Overview* overview = self->m_server->overview(); overview != nullptr && overview->active()) {
-        overview->onViewPresentationChanged(self);
+      if (Overview& overview = self->m_services.desktop.overview; overview.active()) {
+        overview.onViewPresentationChanged(self);
         self->scheduleFrame();
       }
     }
@@ -759,7 +760,7 @@ namespace umbriel {
       return;
     }
     if (resolvedRules().focusOnActivate.value_or(config().general.focusOnActivate)) {
-      m_server->focus().focusView(this, FocusReason::XdgActivation);
+      m_services.focus.focusView(this, FocusReason::XdgActivation);
     } else {
       setUrgent(true);
     }
@@ -767,7 +768,7 @@ namespace umbriel {
 
   void View::handleXwaylandSetHints() {
     reconcileAttachment();
-    m_server->focus().xwaylandHintsChanged(this);
+    m_services.focus.xwaylandHintsChanged(this);
     if (m_activated) {
       return;
     }

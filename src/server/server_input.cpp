@@ -20,8 +20,8 @@
 #include "scene/overlays.h"
 #include "scene/screenshot_selection.h"
 #include "server/action_dispatcher.h"
-#include "server/activation.h"
 #include "server/server.h"
+#include "view/activation.h"
 #include "view/view.h"
 #include "wlr.h"
 #include "xwayland/xwayland.h"
@@ -51,7 +51,7 @@ namespace umbriel {
         .seat = m_seat.ref(),
     };
 
-    m_inputActivity.emplace(m_idleNotifier, m_seatFocus, [this] { m_outputs->wake(); });
+    m_inputActivity.emplace(m_idleInhibitors->notifier(), m_seatFocus, [this] { m_outputs->wake(); });
     m_inputCapture.emplace(m_sessionState, m_desktopOutputs, m_keyboards.ref(), m_cursor.ref());
     m_globalShortcuts.emplace(m_sessionState, *m_inputCapture, m_bindings.ref());
     m_shortcutsInhibitors.emplace(session);
