@@ -13,7 +13,6 @@
 #include <algorithm>
 #include <bit>
 #include <cerrno>
-#include <charconv>
 #include <cstdlib>
 #include <nlohmann/json.hpp>
 #include <optional>
@@ -605,82 +604,166 @@ namespace umbriel {
     return response;
   }
 
+  std::string Ipc::liveUniformsRequest(Connection& connection, const nlohmann::json& req, size_t requestSize) {
+    const auto snapshot = IpcCommands::parseLiveEffectUniforms(req);
+    if (requestSize > kMaxLiveRequestSize) {
+      return R"({"err":"live effect request too long"})";
+    }
+    if (!snapshot) {
+      return R"({"err":"malformed live effect request"})";
+    }
+    if (connection.liveOutput != nullptr && snapshot->output != connection.liveOutput->wlr()->name) {
+      return R"({"err":"live effect producer cannot change outputs"})";
+    }
+    if (!connection.input.empty()
+        || connection.subscribedEvents != 0
+        || connection.screenCastActive
+        || &connection == m_audio) {
+      return R"({"err":"live effect input not allowed on this connection"})";
+    }
+    if (m_server->lock().active() || !outputFrameAllowed(m_server->stopping(), m_server->session())) {
+      return R"({"err":"live effect input unavailable while locked or inactive"})";
+    }
+    Output* target = nullptr;
+    for (const auto& output : m_server->outputs().all()) {
+      if (output->wlr()->name != nullptr && snapshot->output == output->wlr()->name && output->wlr()->enabled) {
+        target = output.get();
+        break;
+      }
+    }
+    if (target == nullptr) {
+      return R"({"err":"unknown or disabled output"})";
+    }
+    if (connection.liveOutput == nullptr
+        && std::ranges::any_of(m_connections, [target](const auto& peer) { return peer->liveOutput == target; })) {
+      return R"({"err":"live effect input already owned"})";
+    }
+    connection.liveOutput = target;
+    if (wl_event_source_timer_update(connection.deadline, kLiveFreshnessMs) < 0) {
+      dropLiveOwner(connection);
+      return R"({"err":"live effect input deadline failed"})";
+    }
+    m_server->effects().setLiveUniforms(*target, snapshot);
+    return R"({"ok":true})";
+  }
+
+  std::string Ipc::audioRequest(Connection& connection, const nlohmann::json& req, size_t requestSize) {
+    const auto audio = IpcCommands::parseAudioSpectrum(req);
+    const char* error = nullptr;
+    if (!audio) {
+      error = R"({"err":"malformed audio request"})";
+    } else if (requestSize > kMaxAudioRequestSize) {
+      error = R"({"err":"audio request too long"})";
+    } else if (!connection.input.empty()) {
+      error = R"({"err":"audio request sent before the previous reply"})";
+    } else if (connection.subscribedEvents != 0 || connection.screenCastActive) {
+      error = R"({"err":"audio not allowed on this connection"})";
+    } else if (m_server->lock().active() || !outputFrameAllowed(m_server->stopping(), m_server->session())) {
+      error = R"({"err":"audio unavailable while the session is locked or inactive"})";
+    }
+    if (error != nullptr) {
+      if (&connection == m_audio) {
+        // writeResponse keeps only the owner open, so dropping ownership closes this connection after the reply.
+        dropAudioOwner();
+      }
+      return error;
+    }
+    if (m_audio != nullptr && m_audio != &connection) {
+      return R"({"err":"audio producer already connected"})";
+    }
+    m_audio = &connection;
+    m_server->effects().setAudio(*audio);
+    if (wl_event_source_timer_update(connection.deadline, kAudioFreshnessMs) < 0) {
+      dropAudioOwner();
+      return R"({"err":"audio feed could not start"})";
+    }
+    return R"({"ok":true})";
+  }
+
+  std::string Ipc::subscribeRequest(Connection& connection, const nlohmann::json& req) {
+    if (!req.contains("events") || !req["events"].is_array() || req["events"].empty()) {
+      return R"({"err":"malformed request"})";
+    }
+    uint16_t requested = 0;
+    for (const auto& event : req["events"]) {
+      if (!event.is_string()) {
+        return R"({"err":"malformed request"})";
+      }
+      const auto& name = event.get_ref<const std::string&>();
+      bool matched = false;
+      for (size_t bit = 0; bit < Ipc::kEventCount; ++bit) {
+        if (name == Ipc::kEventNames[bit]) {
+          requested |= static_cast<uint16_t>(1U << bit);
+          matched = true;
+          break;
+        }
+      }
+      if (!matched) {
+        return nlohmann::json{{"err", "unknown subscription event: " + name}}.dump();
+      }
+    }
+    connection.subscribedEvents |= requested;
+    if (connection.deadline != nullptr) {
+      wl_event_source_remove(connection.deadline);
+      connection.deadline = nullptr;
+    }
+    // Initial-state lines in a fixed order; prepareResponse appends the final newline.
+    std::string response;
+    auto append = [&response](const nlohmann::json& event) {
+      if (!response.empty()) {
+        response += '\n';
+      }
+      response += event.dump();
+    };
+    // A change waiting for its pacing interval makes this snapshot newer than the cache. If that change is undone
+    // before the interval ends, the emission would match the cache, so forget it to reach this subscriber.
+    auto appendPaced = [this, &append](uint16_t event, const nlohmann::json& snapshot) {
+      append(snapshot);
+      if (std::string& last = lastBroadcast(event); last != snapshot.dump() + '\n') {
+        last.clear();
+      }
+    };
+    if ((requested & Ipc::EventTheme) != 0) {
+      append(themeEvent());
+    }
+    if ((requested & Ipc::EventOverview) != 0) {
+      append(overviewEvent(*m_server));
+    }
+    if ((requested & Ipc::EventKeyboardLayout) != 0) {
+      append(keyboardLayoutEvent(*m_server));
+    }
+    if ((requested & Ipc::EventWindows) != 0) {
+      appendPaced(Ipc::EventWindows, windowsEvent(*m_server));
+    }
+    if ((requested & Ipc::EventWorkspaces) != 0) {
+      appendPaced(Ipc::EventWorkspaces, workspacesEvent(*m_server));
+    }
+    if ((requested & Ipc::EventSubmap) != 0) {
+      append(submapEvent(*m_server));
+    }
+    if ((requested & Ipc::EventScreenCast) != 0) {
+      append(screenCastEvent(*m_server));
+    }
+    if ((requested & Ipc::EventLayers) != 0) {
+      appendPaced(Ipc::EventLayers, layersEvent(*m_server));
+    }
+    if ((requested & Ipc::EventOutputs) != 0) {
+      appendPaced(Ipc::EventOutputs, outputsEvent(*m_server));
+    }
+    if ((requested & Ipc::EventSessionLock) != 0) {
+      append(sessionLockEvent(*m_server));
+    }
+    return response;
+  }
+
   std::optional<std::string>
   Ipc::dispatchRequest(Connection& connection, const nlohmann::json& req, size_t requestSize) {
     if (connection.liveOutput != nullptr
         || (req.is_object() && req.contains("cmd") && req["cmd"] == "effect-uniforms")) {
-      const auto snapshot = IpcCommands::parseLiveEffectUniforms(req);
-      if (requestSize > kMaxLiveRequestSize) {
-        return R"({"err":"live effect request too long"})";
-      }
-      if (!snapshot) {
-        return R"({"err":"malformed live effect request"})";
-      }
-      if (connection.liveOutput != nullptr && snapshot->output != connection.liveOutput->wlr()->name) {
-        return R"({"err":"live effect producer cannot change outputs"})";
-      }
-      if (!connection.input.empty()
-          || connection.subscribedEvents != 0
-          || connection.screenCastActive
-          || &connection == m_audio) {
-        return R"({"err":"live effect input not allowed on this connection"})";
-      }
-      if (m_server->lock().active() || !outputFrameAllowed(m_server->stopping(), m_server->session())) {
-        return R"({"err":"live effect input unavailable while locked or inactive"})";
-      }
-      Output* target = nullptr;
-      for (const auto& output : m_server->outputs().all()) {
-        if (output->wlr()->name != nullptr && snapshot->output == output->wlr()->name && output->wlr()->enabled) {
-          target = output.get();
-          break;
-        }
-      }
-      if (target == nullptr) {
-        return R"({"err":"unknown or disabled output"})";
-      }
-      if (connection.liveOutput == nullptr
-          && std::ranges::any_of(m_connections, [target](const auto& peer) { return peer->liveOutput == target; })) {
-        return R"({"err":"live effect input already owned"})";
-      }
-      connection.liveOutput = target;
-      if (wl_event_source_timer_update(connection.deadline, kLiveFreshnessMs) < 0) {
-        dropLiveOwner(connection);
-        return R"({"err":"live effect input deadline failed"})";
-      }
-      m_server->effects().setLiveUniforms(*target, snapshot);
-      return R"({"ok":true})";
+      return liveUniformsRequest(connection, req, requestSize);
     }
     if (&connection == m_audio || (req.is_object() && req.contains("cmd") && req["cmd"] == "effect-audio")) {
-      const auto audio = IpcCommands::parseAudioSpectrum(req);
-      const char* error = nullptr;
-      if (!audio) {
-        error = R"({"err":"malformed audio request"})";
-      } else if (requestSize > kMaxAudioRequestSize) {
-        error = R"({"err":"audio request too long"})";
-      } else if (!connection.input.empty()) {
-        error = R"({"err":"audio request sent before the previous reply"})";
-      } else if (connection.subscribedEvents != 0 || connection.screenCastActive) {
-        error = R"({"err":"audio not allowed on this connection"})";
-      } else if (m_server->lock().active() || !outputFrameAllowed(m_server->stopping(), m_server->session())) {
-        error = R"({"err":"audio unavailable while the session is locked or inactive"})";
-      }
-      if (error != nullptr) {
-        if (&connection == m_audio) {
-          // writeResponse keeps only the owner open, so dropping ownership closes this connection after the reply.
-          dropAudioOwner();
-        }
-        return error;
-      }
-      if (m_audio != nullptr && m_audio != &connection) {
-        return R"({"err":"audio producer already connected"})";
-      }
-      m_audio = &connection;
-      m_server->effects().setAudio(*audio);
-      if (wl_event_source_timer_update(connection.deadline, kAudioFreshnessMs) < 0) {
-        dropAudioOwner();
-        return R"({"err":"audio feed could not start"})";
-      }
-      return R"({"ok":true})";
+      return audioRequest(connection, req, requestSize);
     }
     if (req.is_discarded() || !req.is_object() || !req.contains("cmd") || !req["cmd"].is_string()) {
       return R"({"err":"malformed request"})";
@@ -719,120 +802,8 @@ namespace umbriel {
       return IpcCommands::configOverrides(*m_server, req).dump();
     }
     if (cmd == "subscribe") {
-      if (!req.contains("events") || !req["events"].is_array() || req["events"].empty()) {
-        return R"({"err":"malformed request"})";
-      }
-      uint16_t requested = 0;
-      for (const auto& event : req["events"]) {
-        if (!event.is_string()) {
-          return R"({"err":"malformed request"})";
-        }
-        const auto& name = event.get_ref<const std::string&>();
-        bool matched = false;
-        for (size_t bit = 0; bit < Ipc::kEventCount; ++bit) {
-          if (name == Ipc::kEventNames[bit]) {
-            requested |= static_cast<uint16_t>(1U << bit);
-            matched = true;
-            break;
-          }
-        }
-        if (!matched) {
-          return nlohmann::json{{"err", "unknown subscription event: " + name}}.dump();
-        }
-      }
-      connection.subscribedEvents |= requested;
-      if (connection.deadline != nullptr) {
-        wl_event_source_remove(connection.deadline);
-        connection.deadline = nullptr;
-      }
-      // Initial-state lines in a fixed order; prepareResponse appends the final newline.
-      std::string response;
-      auto append = [&response](const nlohmann::json& event) {
-        if (!response.empty()) {
-          response += '\n';
-        }
-        response += event.dump();
-      };
-      // A change waiting for its pacing interval makes this snapshot newer than the cache. If that change is undone
-      // before the interval ends, the emission would match the cache, so forget it to reach this subscriber.
-      auto appendPaced = [this, &append](uint16_t event, const nlohmann::json& snapshot) {
-        append(snapshot);
-        if (std::string& last = lastBroadcast(event); last != snapshot.dump() + '\n') {
-          last.clear();
-        }
-      };
-      if ((requested & Ipc::EventTheme) != 0) {
-        append(themeEvent());
-      }
-      if ((requested & Ipc::EventOverview) != 0) {
-        append(overviewEvent(*m_server));
-      }
-      if ((requested & Ipc::EventKeyboardLayout) != 0) {
-        append(keyboardLayoutEvent(*m_server));
-      }
-      if ((requested & Ipc::EventWindows) != 0) {
-        appendPaced(Ipc::EventWindows, windowsEvent(*m_server));
-      }
-      if ((requested & Ipc::EventWorkspaces) != 0) {
-        appendPaced(Ipc::EventWorkspaces, workspacesEvent(*m_server));
-      }
-      if ((requested & Ipc::EventSubmap) != 0) {
-        append(submapEvent(*m_server));
-      }
-      if ((requested & Ipc::EventScreenCast) != 0) {
-        append(screenCastEvent(*m_server));
-      }
-      if ((requested & Ipc::EventLayers) != 0) {
-        appendPaced(Ipc::EventLayers, layersEvent(*m_server));
-      }
-      if ((requested & Ipc::EventOutputs) != 0) {
-        appendPaced(Ipc::EventOutputs, outputsEvent(*m_server));
-      }
-      if ((requested & Ipc::EventSessionLock) != 0) {
-        append(sessionLockEvent(*m_server));
-      }
-      return response;
+      return subscribeRequest(connection, req);
     }
-#ifdef UMBRIEL_HARNESS
-    if (cmd == "settle") {
-      beginFrameWait(connection, FrameWait::Settled, IpcCommands::settle(*m_server, {}).dump());
-      return std::nullopt;
-    }
-    if (cmd == "clock-advance") {
-      const auto args = requestArgs(req);
-      if (!args) {
-        return R"({"err":"malformed request"})";
-      }
-      if (args->size() != 1) {
-        return R"({"err":"usage: clock-advance <ms>"})";
-      }
-      const std::string& arg = args->front();
-      uint64_t ms = 0;
-      const auto [end, error] = std::from_chars(arg.data(), arg.data() + arg.size(), ms);
-      if (error != std::errc{} || end != arg.data() + arg.size() || ms == 0) {
-        return nlohmann::json{{"err", "clock-advance needs a positive number of milliseconds, got '" + arg + "'"}}
-            .dump();
-      }
-      if (!m_server->animations().advance(ms)) {
-        return R"({"err":"the animation clock is not frozen"})";
-      }
-      beginFrameWait(connection, FrameWait::Drawn, IpcCommands::clockAdvance(*m_server, *args).dump());
-      return std::nullopt;
-    }
-    if (cmd == "blur-composite-split") {
-      const auto args = requestArgs(req);
-      if (!args) {
-        return R"({"err":"malformed request"})";
-      }
-      nlohmann::json reply = IpcCommands::blurCompositeSplit(*m_server, *args);
-      if (reply.contains("err")) {
-        return reply.dump();
-      }
-      // A frozen animation still holds its frame, so a check can compare both composites at one instant.
-      beginFrameWait(connection, FrameWait::Drawn, reply.dump());
-      return std::nullopt;
-    }
-#endif
     const IpcCommandSpec* spec = findIpcCommand(cmd);
     if (spec == nullptr) {
       return nlohmann::json{{"err", "unknown command: " + cmd}}.dump();
@@ -845,7 +816,12 @@ namespace umbriel {
       }
       args = std::move(*requested);
     }
-    return spec->handle(*m_server, args).dump();
+    const nlohmann::json reply = spec->handle(*m_server, args);
+    if (spec->wait == FrameWait::None || reply.contains("err")) {
+      return reply.dump();
+    }
+    beginFrameWait(connection, spec->wait, reply.dump());
+    return std::nullopt;
   }
 
   EventPacer Ipc::snapshotPacer(uint16_t event, nlohmann::json (*buildEvent)(Server&)) {

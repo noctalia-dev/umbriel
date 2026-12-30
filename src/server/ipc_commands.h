@@ -61,10 +61,8 @@ namespace umbriel {
     // Applies persistent batch set/unset mutations to the `--overrides` file ({"cmd":"config-overrides", ...}).
     static nlohmann::json configOverrides(Server& server, const nlohmann::json& request);
 #ifdef UMBRIEL_HARNESS
-    // The reply to a settle request. The IPC server holds the request until the compositor is settled.
     static nlohmann::json settle(Server& server, IpcArgs args);
     static nlohmann::json clockFreeze(Server& server, IpcArgs args);
-    // The reply to clock-advance. The IPC server advances the clock and holds the reply until every output has drawn.
     static nlohmann::json clockAdvance(Server& server, IpcArgs args);
     static nlohmann::json clockResume(Server& server, IpcArgs args);
     static nlohmann::json rendererRecover(Server& server, IpcArgs args);
@@ -107,6 +105,9 @@ namespace umbriel {
     std::string_view description;
   };
 
+  // `Drawn`: a frame on every enabled output. `Settled`: also no pending layout or animation.
+  enum class FrameWait : uint8_t { None, Drawn, Settled };
+
   struct IpcCommandSpec {
     std::string_view name;
     std::string_view argSpec;
@@ -114,10 +115,11 @@ namespace umbriel {
     IpcCommandGroup group;
     bool takesArgs;
     nlohmann::json (*handle)(Server& server, IpcArgs args);
-    void (*printHuman)(const nlohmann::json& ok);
     // How long the CLI waits for the reply.
     int replyTimeoutSec = 2;
     IpcArgCompletion completion{IpcArgCompletion::Kind::None};
+    // What a successful reply waits for before it is sent.
+    FrameWait wait = FrameWait::None;
   };
 
   std::span<const IpcCommandSpec> ipcCommands();

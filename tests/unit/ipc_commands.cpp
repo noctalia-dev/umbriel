@@ -1,6 +1,7 @@
 #include "server/ipc_commands.h"
 
 #include "check.h"
+#include "cli/ipc_print.h"
 #include "config/keybind_parse.h"
 #include "server/action_request.h"
 #include "server/color_description.h"
@@ -20,7 +21,12 @@
 
 namespace {
 
-  std::string captureHumanOutput(const umbriel::IpcCommandSpec& spec, const nlohmann::json& ok) {
+  std::string captureHumanOutput(std::string_view command, const nlohmann::json& ok) {
+    const umbriel::IpcReplyPrinter print = umbriel::ipcReplyPrinter(command);
+    CHECK(print != nullptr);
+    if (print == nullptr) {
+      return {};
+    }
     FILE* output = std::tmpfile();
     CHECK(output != nullptr);
     if (output == nullptr) {
@@ -32,7 +38,7 @@ namespace {
     CHECK(savedStdout >= 0);
     CHECK(dup2(fileno(output), STDOUT_FILENO) >= 0);
 
-    spec.printHuman(ok);
+    print(ok);
     std::fflush(stdout);
 
     CHECK(dup2(savedStdout, STDOUT_FILENO) >= 0);
@@ -95,11 +101,6 @@ namespace {
 } // namespace
 
 UMBRIEL_TEST(globalShortcutHumanOutputShowsConflictsAndEscapesRequesterText) {
-  const auto* spec = umbriel::findIpcCommand("global-shortcuts");
-  CHECK(spec != nullptr && spec->printHuman != nullptr);
-  if (spec == nullptr || spec->printHuman == nullptr) {
-    return;
-  }
   const auto applications = nlohmann::json::array(
       {{{"application", "unverified\n\x1B[31m"},
         {"live", true},
@@ -115,7 +116,7 @@ UMBRIEL_TEST(globalShortcutHumanOutputShowsConflictsAndEscapesRequesterText) {
                {"conflict", "in_use"}}}
          )}}}
   );
-  const auto text = captureHumanOutput(*spec, applications);
+  const auto text = captureHumanOutput("global-shortcuts", applications);
   CHECK(text.contains("Ctrl+M") && text.contains("stored") && text.contains("in_use") && text.contains("42"));
   CHECK(text.contains("\\n") && text.contains("\\t"));
   CHECK(!text.contains('\x1B'));
@@ -123,46 +124,23 @@ UMBRIEL_TEST(globalShortcutHumanOutputShowsConflictsAndEscapesRequesterText) {
 }
 
 UMBRIEL_TEST(keyboardLayoutsHumanOutputListsAndMarksCurrentLayout) {
-  const umbriel::IpcCommandSpec* spec = umbriel::findIpcCommand("keyboard-layouts");
-  CHECK(spec != nullptr);
-  if (spec == nullptr) {
-    return;
-  }
-
-  CHECK(spec->printHuman != nullptr);
-  if (spec->printHuman == nullptr) {
-    return;
-  }
-
   const nlohmann::json layouts = {
       {"names", {"English (US)", "German"}},
       {"current_index", 1},
   };
-  CHECK_EQ(captureHumanOutput(*spec, layouts), "  English (US)\n* German\n");
+  CHECK_EQ(captureHumanOutput("keyboard-layouts", layouts), "  English (US)\n* German\n");
 }
 
 UMBRIEL_TEST(colorHumanDisabledOutputHasNoActiveDepth) {
-  const umbriel::IpcCommandSpec* spec = umbriel::findIpcCommand("color");
-  CHECK(spec != nullptr && spec->printHuman != nullptr);
-  if (spec == nullptr || spec->printHuman == nullptr) {
-    return;
-  }
-
   const std::string out =
-      captureHumanOutput(*spec, colorPayload({{"enabled", false}, {"bit_depth", 10}, {"render_format", "XR30"}}));
+      captureHumanOutput("color", colorPayload({{"enabled", false}, {"bit_depth", 10}, {"render_format", "XR30"}}));
   CHECK(!out.contains("10-bit SDR"));
   CHECK(out.contains("bit depth: none (configured 10)"));
 }
 
 UMBRIEL_TEST(colorHumanSdr10LineUsesCommittedFormatForDepth) {
-  const umbriel::IpcCommandSpec* spec = umbriel::findIpcCommand("color");
-  CHECK(spec != nullptr && spec->printHuman != nullptr);
-  if (spec == nullptr || spec->printHuman == nullptr) {
-    return;
-  }
-
   const std::string out = captureHumanOutput(
-      *spec,
+      "color",
       colorPayload({
           {"bit_depth", 10},
           {"bit_depth_active", true},
@@ -174,14 +152,8 @@ UMBRIEL_TEST(colorHumanSdr10LineUsesCommittedFormatForDepth) {
 }
 
 UMBRIEL_TEST(colorHumanSdr10FallbackShowsReason) {
-  const umbriel::IpcCommandSpec* spec = umbriel::findIpcCommand("color");
-  CHECK(spec != nullptr && spec->printHuman != nullptr);
-  if (spec == nullptr || spec->printHuman == nullptr) {
-    return;
-  }
-
   const std::string out = captureHumanOutput(
-      *spec,
+      "color",
       colorPayload({
           {"bit_depth", 10},
           {"bit_depth_active", false},
@@ -193,27 +165,15 @@ UMBRIEL_TEST(colorHumanSdr10FallbackShowsReason) {
 }
 
 UMBRIEL_TEST(colorHumanDepthIgnoresActivityFlags) {
-  const umbriel::IpcCommandSpec* spec = umbriel::findIpcCommand("color");
-  CHECK(spec != nullptr && spec->printHuman != nullptr);
-  if (spec == nullptr || spec->printHuman == nullptr) {
-    return;
-  }
-
   const std::string out = captureHumanOutput(
-      *spec, colorPayload({{"hdr_active", true}, {"bit_depth_active", true}, {"render_format", "XR24"}})
+      "color", colorPayload({{"hdr_active", true}, {"bit_depth_active", true}, {"render_format", "XR24"}})
   );
   CHECK(out.contains("bit depth: 8 (configured 8)"));
 }
 
 UMBRIEL_TEST(colorHumanShowsCommittedHdrOutputMetadata) {
-  const umbriel::IpcCommandSpec* spec = umbriel::findIpcCommand("color");
-  CHECK(spec != nullptr && spec->printHuman != nullptr);
-  if (spec == nullptr || spec->printHuman == nullptr) {
-    return;
-  }
-
   const std::string out = captureHumanOutput(
-      *spec,
+      "color",
       colorPayload({
           {"hdr_active", true},
           {"mastering_luminance", {{"min", 0.005}, {"max", 400.0}}},
@@ -225,18 +185,12 @@ UMBRIEL_TEST(colorHumanShowsCommittedHdrOutputMetadata) {
 }
 
 UMBRIEL_TEST(colorHumanReportsCharacterizationFields) {
-  const umbriel::IpcCommandSpec* spec = umbriel::findIpcCommand("color");
-  CHECK(spec != nullptr && spec->printHuman != nullptr);
-  if (spec == nullptr || spec->printHuman == nullptr) {
-    return;
-  }
-
-  const std::string inert = captureHumanOutput(*spec, colorPayload(nlohmann::json::object()));
+  const std::string inert = captureHumanOutput("color", colorPayload(nlohmann::json::object()));
   CHECK(inert.contains("color profile: none (resolved none), SDR gamut: native, mapping staged: no"));
   CHECK(inert.contains("panel primaries: none; panel transfer: none"));
 
   const std::string characterized = captureHumanOutput(
-      *spec,
+      "color",
       colorPayload({
           {"color_profile", "edid"},
           {"sdr_gamut", "srgb"},
@@ -258,7 +212,7 @@ UMBRIEL_TEST(colorHumanReportsCharacterizationFields) {
 
   // A configured profile that fell back to EDID reports both sources.
   const std::string fellBack = captureHumanOutput(
-      *spec,
+      "color",
       colorPayload(
           {{"color_profile", "/profiles/factory.icc"}, {"color_profile_resolved", "edid"}, {"sdr_gamut", "srgb"}}
       )
@@ -354,8 +308,8 @@ UMBRIEL_TEST(rejectsOutputCreateExtraArguments) {
 
 UMBRIEL_TEST(effectsCommandReportsStatesSuppressionAndDeclarationOrder) {
   const auto* spec = umbriel::findIpcCommand("effects");
-  CHECK(spec != nullptr && spec->printHuman != nullptr && spec->handle == &umbriel::IpcCommands::effects);
-  if (spec == nullptr || spec->printHuman == nullptr) {
+  CHECK(spec != nullptr && spec->handle == &umbriel::IpcCommands::effects);
+  if (spec == nullptr) {
     return;
   }
   CHECK(!spec->takesArgs);
@@ -382,7 +336,7 @@ UMBRIEL_TEST(effectsCommandReportsStatesSuppressionAndDeclarationOrder) {
        {{{"type", "window"}, {"id", "window-1"}, {"app_id", "terminal"}, {"slots", {{"border", slot}}}},
         {{"type", "output"}, {"name", "vendor/panel"}, {"slots", {{"screen", slot}}}}}},
   };
-  const std::string output = captureHumanOutput(*spec, payload);
+  const std::string output = captureHumanOutput("effects", payload);
   CHECK(output.find("zebra\tborder\tcompiled\tglow") < output.find("alpha\twindow\tfailed"));
   CHECK(output.contains("blank\tcursor\tinert"));
   CHECK(output.contains("spare\tscreen\tunreferenced"));
@@ -391,7 +345,7 @@ UMBRIEL_TEST(effectsCommandReportsStatesSuppressionAndDeclarationOrder) {
   CHECK(output.contains("cursor\tcursor\tzebra\tzpool\truntime\tyes"));
   CHECK(output.contains("window window-1 (terminal)\tborder"));
   CHECK(output.contains("output vendor/panel\tscreen"));
-  CHECK_EQ(captureHumanOutput(*spec, payload), output);
+  CHECK_EQ(captureHumanOutput("effects", payload), output);
 }
 
 UMBRIEL_TEST(audioRequestsAcceptOnlyTheCompleteBoundedSpectrumContract) {

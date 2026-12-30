@@ -1122,6 +1122,7 @@ core_sources = files(
   'src/workspace/scratchpad.cpp',
   'src/workspace/drop_target.cpp',
   'src/cli/ipc_client.cpp',
+  'src/cli/ipc_print.cpp',
   'src/cli/complete.cpp',
   'src/cli/completion_script.cpp',
   'src/server/action_request.cpp',

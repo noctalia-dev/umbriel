@@ -1,6 +1,7 @@
 #pragma once
 
 #include "server/event_pacer.h"
+#include "server/ipc_commands.h"
 #include "server/output_preview.h"
 
 #include <array>
@@ -75,8 +76,6 @@ namespace umbriel {
     void forgetLiveProducer(const Output& output);
 
   private:
-    enum class FrameWait : uint8_t { None, Drawn, Settled };
-
     struct Connection {
       Ipc* owner = nullptr;
       int fd = -1;
@@ -113,6 +112,9 @@ namespace umbriel {
     std::optional<std::string> handleRequest(Connection& connection, std::string_view line);
     std::optional<std::string>
     dispatchRequest(Connection& connection, const nlohmann::json& request, size_t requestSize);
+    std::string liveUniformsRequest(Connection& connection, const nlohmann::json& request, size_t requestSize);
+    std::string audioRequest(Connection& connection, const nlohmann::json& request, size_t requestSize);
+    std::string subscribeRequest(Connection& connection, const nlohmann::json& request);
     void beginFrameWait(Connection& connection, FrameWait wait, std::string reply);
     void finishFrameWait(Connection& connection, std::string response);
     EventPacer snapshotPacer(uint16_t event, nlohmann::json (*buildEvent)(Server&));

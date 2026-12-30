@@ -1,5 +1,6 @@
 #include "cli/ipc_client.h"
 
+#include "cli/ipc_print.h"
 #include "config/keybind_parse.h"
 #include "server/action_request.h"
 #include "server/ipc_commands.h"
@@ -213,8 +214,7 @@ namespace umbriel {
     }
 
     // Prints one reply: the `ok` value as JSON, through `printHuman`, or nothing.
-    int
-    exchange(const nlohmann::json& request, int replyTimeoutSec, void (*printHuman)(const nlohmann::json&), bool json) {
+    int exchange(const nlohmann::json& request, int replyTimeoutSec, IpcReplyPrinter printHuman, bool json) {
       // One deadline for the whole exchange, so a stalled compositor cannot hold the command past its limit.
       const Deadline deadline = std::chrono::steady_clock::now() + std::chrono::seconds(replyTimeoutSec);
       const std::optional<nlohmann::json> ok = requestOk(requestPayload(request), deadline, Report::Errors);
@@ -240,7 +240,7 @@ namespace umbriel {
       }
       req["args"] = std::move(array);
     }
-    return exchange(req, spec.replyTimeoutSec, spec.printHuman, json);
+    return exchange(req, spec.replyTimeoutSec, ipcReplyPrinter(spec.name), json);
   }
 
   int runIpcAction(std::span<const std::string> words, bool json) {
