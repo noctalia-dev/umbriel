@@ -63,7 +63,7 @@ namespace umbriel {
       }
     }
     if (effects.effects) {
-      reconcileEffectSelections();
+      m_effectSelections.reconcile();
     }
     if (effects.animation || effects.effects) {
       effectRegistry().prepare(m_renderer);
@@ -145,7 +145,7 @@ namespace umbriel {
       }
     }
     if (effects.viewChrome) {
-      for (View* view : sortedEffectViews()) {
+      for (View* view : m_effectSelections.sortedViews()) {
         view->refreshConfigChrome();
       }
       // An open menu never commits again, so a blur change would otherwise wait for its next frame.
@@ -158,7 +158,7 @@ namespace umbriel {
       }
     }
     if (effects.effects && !effects.viewChrome) {
-      for (View* view : sortedEffectViews()) {
+      for (View* view : m_effectSelections.sortedViews()) {
         view->applyDynamicRules();
       }
     }

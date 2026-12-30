@@ -6,7 +6,6 @@
 #include "output/session_handoff.h"
 #include "scene/border_rect.h"
 #include "scene/effect_registry.h"
-#include "scene/effect_selection.h"
 #include "scene/surface_shadow.h"
 #include "server/animation_clock.h"
 #include "server/application_launcher.h"
@@ -15,6 +14,7 @@
 #include "server/client_frames.h"
 #include "server/close_snapshots.h"
 #include "server/display_gpu_allocators.h"
+#include "server/effects.h"
 #include "server/focus.h"
 #include "server/lock_controller.h"
 #include "server/output_topology.h"
@@ -235,16 +235,8 @@ namespace umbriel {
     Cursor* cursor() const { return m_cursor.get(); }
     EffectRegistry& effects() { return m_effects; }
     const EffectRegistry& effects() const { return m_effects; }
-    EffectSlot& cursorEffectSlot() { return m_cursorEffectSlot; }
-    const EffectSlot& cursorEffectSlot() const { return m_cursorEffectSlot; }
-    EffectHoldCounts effectHoldCounts(const EffectPool& pool, const EffectSlot* excluded = nullptr) const;
-    std::vector<std::string> runtimeEffectSelectors() const;
-    std::vector<View*> sortedEffectViews() const;
-    void resolveEffectSlot(EffectSlot& slot, EffectKind kind, bool active = true);
-    void resolveOutputEffect(Output& output);
-    void reconcileEffectSelections();
-    EffectSlotActionResult
-    applyEffectAction(EffectSlot& slot, EffectKind kind, EffectSlotAction action, std::string_view argument);
+    EffectSelections& effectSelections() { return m_effectSelections; }
+    const EffectSelections& effectSelections() const { return m_effectSelections; }
     // Nested callbacks can change focus/rules while rendering. Such changes
     // defer effect selection to the owning view's idle callback.
     bool handlingOutputFrame() const { return m_outputFrameDepth != 0; }
@@ -420,8 +412,7 @@ namespace umbriel {
     std::unique_ptr<SyncobjUnmapRelease> m_syncobjUnmapRelease;
     std::unique_ptr<SyncobjSupersededRelease> m_syncobjSupersededRelease;
     EffectRegistry m_effects;
-    EffectSelection m_effectSelection;
-    EffectSlot m_cursorEffectSlot;
+    EffectSelections m_effectSelections{*this};
     unsigned m_outputFrameDepth = 0;
     wlr_scene_output_layout* m_sceneLayout = nullptr;
     wlr_xdg_shell* m_xdgShell = nullptr;

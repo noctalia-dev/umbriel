@@ -2552,9 +2552,9 @@ namespace umbriel {
         }
         slot = &output->screenEffectSlot();
       } else {
-        slot = &server.cursorEffectSlot();
+        slot = &server.effectSelections().cursorSlot();
       }
-      const EffectSlotActionResult result = server.applyEffectAction(*slot, Kind, Action, name);
+      const EffectSlotActionResult result = server.effectSelections().apply(*slot, Kind, Action, name);
       if (result.error) {
         return reject(error, *result.error);
       }

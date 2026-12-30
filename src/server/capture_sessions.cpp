@@ -155,7 +155,7 @@ namespace umbriel {
       return;
     }
     const std::string before(target->screenEffectSlot().effectiveName());
-    m_server.resolveOutputEffect(*target);
+    m_server.effectSelections().resolveOutput(*target);
     if (target->screenEffectSlot().effectiveName() != before) {
       kLog.debug("{} screen effect '{}' -> '{}'", output->name, before, target->screenEffectSlot().effectiveName());
       target->applyOutputEffects();

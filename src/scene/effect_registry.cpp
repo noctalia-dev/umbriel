@@ -181,8 +181,8 @@ vec4 animation(vec2 uv) {
   }
 
   void EffectRegistry::updateCursorActive() {
-    m_cursorActive =
-        preset(m_server->cursorEffectSlot().effectiveName(), EffectKind::Cursor) != nullptr && !m_ledger.suspended();
+    m_cursorActive = preset(m_server->effectSelections().cursorSlot().effectiveName(), EffectKind::Cursor) != nullptr
+        && !m_ledger.suspended();
   }
 
   void EffectRegistry::setAudio(const EffectAudio& audio) {
@@ -285,7 +285,7 @@ vec4 animation(vec2 uv) {
     for (const std::string& name : configuredEffectActionRoots(settings)) {
       add(name);
     }
-    for (const std::string& name : m_server->runtimeEffectSelectors()) {
+    for (const std::string& name : m_server->effectSelections().runtimeSelectors()) {
       add(name);
     }
     for (const EffectPool& pool : settings.effects.pools) {

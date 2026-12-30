@@ -346,7 +346,7 @@ namespace umbriel {
       wlr_output_layout_output* layoutOutput = addToLayout();
       wlr_scene_output_layout_add_output(m_server->sceneLayout(), layoutOutput, m_sceneOutput);
     }
-    m_server->resolveOutputEffect(*this);
+    m_server->effectSelections().resolveOutput(*this);
     applyOutputEffects();
 
     for (uint32_t layer = 0; layer < kLayerCount; ++layer) {
@@ -440,7 +440,7 @@ namespace umbriel {
     }
     wlr_scene_output_set_effect_capture_policy(m_sceneOutput, settings.inCapture);
     const std::string_view screenName = m_screenEffectSlot.effectiveName();
-    const std::string_view cursorName = m_server->cursorEffectSlot().effectiveName();
+    const std::string_view cursorName = m_server->effectSelections().cursorSlot().effectiveName();
     const bool suspended = registry.ledger().suspended();
     fx_effect_shader* screen = suspended ? nullptr : registry.preset(screenName, EffectKind::Screen);
     const EffectPreset* screenPreset = screen != nullptr ? registry.presetConfig(screenName) : nullptr;

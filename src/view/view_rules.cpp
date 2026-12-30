@@ -940,7 +940,7 @@ namespace umbriel {
       slot.configuredSelector = selector;
       slot.configuredSource = source;
       if (!frame) {
-        m_server->resolveEffectSlot(slot, kind, m_mapped);
+        m_server->effectSelections().resolve(slot, kind, m_mapped);
       }
       if (m_mapped && before != std::tuple(slot.name, slot.pool, slot.source(), slot.suppressed)) {
         scheduleFrame();

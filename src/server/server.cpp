@@ -409,8 +409,7 @@ namespace umbriel {
       throw std::runtime_error("renderer or allocator opened an excluded GPU");
     }
 
-    m_cursorEffectSlot.configuredSelector = config().effects.cursor;
-    resolveEffectSlot(m_cursorEffectSlot, EffectKind::Cursor);
+    m_effectSelections.resolveCursor();
     effectRegistry().prepare(m_renderer);
     m_compositor = wlr_compositor_create(m_display, 6, m_renderer);
     if (explicitSync) {

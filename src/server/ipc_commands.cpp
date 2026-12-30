@@ -725,7 +725,7 @@ namespace umbriel {
     }
     nlohmann::json pools = nlohmann::json::array();
     for (const auto& pool : config().effects.pools) {
-      const auto counts = server.effectHoldCounts(pool);
+      const auto counts = server.effectSelections().holdCounts(pool);
       nlohmann::json members = nlohmann::json::array();
       for (size_t index = 0; index < pool.members.size(); ++index) {
         members.push_back({{"name", pool.members[index]}, {"held", counts[index]}});
@@ -738,7 +738,7 @@ namespace umbriel {
       );
     }
     nlohmann::json owners = nlohmann::json::array();
-    for (const View* view : server.sortedEffectViews()) {
+    for (const View* view : server.effectSelections().sortedViews()) {
       const char* id = view->extForeignIdentifier();
       owners.push_back({
           {"type", "window"},
@@ -766,7 +766,7 @@ namespace umbriel {
         {"ok",
          {{"presets", std::move(presets)},
           {"pools", std::move(pools)},
-          {"cursor", effectSlotJson(server.cursorEffectSlot())},
+          {"cursor", effectSlotJson(server.effectSelections().cursorSlot())},
           {"owners", std::move(owners)}}}
     };
   }
