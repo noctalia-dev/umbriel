@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Background frame callbacks leave optimized blur idle, while parent pixels, desynchronized child pixels, child
-# placement, and layer geometry still update the cached backdrop seen through a translucent window.
+# placement, and layer geometry still update the cached backdrop seen through a translucent window. A backdrop change
+# made while an opaque window hides that window also reaches the cache.
 set -euo pipefail
 
 source "$UMBRIEL_HARNESS_LIB"
