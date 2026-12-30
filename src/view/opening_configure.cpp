@@ -215,7 +215,8 @@ namespace umbriel {
     const ResolvedLayoutConfig& openingLayout = target != nullptr ? target->layoutConfig() : globalConfig;
     const bool opensTabbed = openingLayout.tabs.defaultDisplay == ColumnDisplay::Tabbed
         || rule.defaultColumnDisplay.value_or(ColumnDisplay::Normal) == ColumnDisplay::Tabbed;
-    if (!states.maximizedToEdges && !opensTabbed) {
+    // A height of 0 leaves the choice to the client.
+    if (initial.height > 0 && !states.maximizedToEdges && !opensTabbed) {
       initial.height = std::max(1, initial.height - m_view.chrome().ruledTitleBarHeight(rule));
     }
     const SizeHints hints = m_view.role().sizeHints();
