@@ -14,6 +14,7 @@ extern "C" {
 #include "core/gesture_physics.h"
 #include "core/log.h"
 #include "core/tracy.h"
+#include "focus/focus_manager.h"
 #include "input/cursor.h"
 #include "input/gestures.h"
 #include "input/seat.h"
@@ -33,7 +34,6 @@ extern "C" {
 #include "scene/title_bar_icon.h"
 #include "scene/update_batch.h"
 #include "server/color_manager.h"
-#include "server/focus.h"
 #include "server/server.h"
 #include "view/view.h"
 #include "workspace/drop_target.h"
@@ -2632,7 +2632,7 @@ namespace umbriel {
       }
     }
     restoreFocus(focus);
-    if (warpCursor && focus != nullptr && focus->mapped() && seatFocusedWindow(*m_server) == focus->inputDelegate()) {
+    if (warpCursor && focus != nullptr && focus->mapped() && m_server->focus().seatWindow() == focus->inputDelegate()) {
       m_server->cursor()->warpToView(*focus);
     }
   }

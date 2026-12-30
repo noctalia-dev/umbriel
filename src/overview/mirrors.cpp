@@ -36,7 +36,7 @@ namespace umbriel {
           continue;
         }
         wlr_scene_tree* tree = wlr_scene_tree_from_node(child);
-        for (const auto& candidate : m_server->layerSurfaces()) {
+        for (const auto& candidate : m_server->layers().all()) {
           if (!candidate->mapped() || candidate->scene() == nullptr || candidate->scene()->tree != tree) {
             continue;
           }

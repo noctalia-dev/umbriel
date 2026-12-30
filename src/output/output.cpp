@@ -2211,7 +2211,7 @@ namespace umbriel {
           wlr_scene_node_reparent(m_startupFrame.node, blank->node.parent);
           wlr_scene_node_place_above(m_startupFrame.node, &blank->node);
         }
-      } else if (std::ranges::any_of(m_server->layerSurfaces(), [this, box = layoutBox()](const auto& layer) {
+      } else if (std::ranges::any_of(m_server->layers().all(), [this, box = layoutBox()](const auto& layer) {
                    return layer->output() == this && layer->coversBackground(box);
                  })) {
         clearStartupFrame();
@@ -2243,7 +2243,7 @@ namespace umbriel {
         && std::ranges::any_of(config().layerRules,
                                [](const LayerRule& rule) { return rule.backdropEffect.has_value(); });
     if (dimLayers || tickBackdrops) {
-      for (const auto& layer : m_server->layerSurfaces()) {
+      for (const auto& layer : m_server->layers().all()) {
         const DesktopOutput* owner = layer->output();
         if (tickBackdrops && owner == this && layer->mapped()) {
           layer->syncBackdrop(false);

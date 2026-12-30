@@ -125,7 +125,7 @@ namespace umbriel {
     for (const auto& view : self->m_registry.all()) {
       view->refreshStartupRuleEffects();
     }
-    for (const auto& layer : self->m_layerSurfaces) {
+    for (const auto& layer : self->m_layers.all()) {
       layer->refreshStartupRuleEffects();
     }
     return 0;
@@ -197,7 +197,7 @@ namespace umbriel {
     m_renderer = newRenderer;
     m_allocator = newAllocator;
     m_effects.prepare(m_renderer);
-    for (const auto& layer : m_layerSurfaces) {
+    for (const auto& layer : m_layers.all()) {
       if (layer->mapped()) {
         layer->applyConfig();
       }
@@ -209,7 +209,7 @@ namespace umbriel {
         view->syncAnimationEffects();
       }
     }
-    if (m_overview != nullptr) {
+    if (m_overview.alive()) {
       m_overview->refreshEffectBindings();
     }
 
@@ -408,7 +408,7 @@ namespace umbriel {
     if (surface->layerSurface() == nullptr) {
       return;
     }
-    self->m_layerSurfaces.push_back(std::move(surface));
+    self->m_layers.add(std::move(surface));
     self->stateEvents().changed(StateEvent::Layers);
   }
 
@@ -524,7 +524,7 @@ namespace umbriel {
         if (Workspace* workspace = workspaceFromHandle(request->activate.workspace);
             workspace != nullptr && workspace->group() != nullptr) {
           workspace->group()->activate(workspace);
-          m_focus.refocus(workspace->group()->output());
+          m_focus->refocus(workspace->group()->output());
         }
         break;
       }
@@ -643,7 +643,7 @@ namespace umbriel {
       output->forgetHdrView(view);
     }
     const bool hadKeyboardFocus = m_seat->wlr()->keyboard_state.focused_surface == view->rootSurface();
-    if (m_scratchpadManager != nullptr) {
+    if (m_scratchpadManager.alive()) {
       m_scratchpadManager->remove(view);
     }
     View* replacement = nullptr;
@@ -656,7 +656,7 @@ namespace umbriel {
     }
     const bool restoreAfterRemoval = view->displacedHome().has_value();
     m_cursor->forgetView(view);
-    m_focus.forgetView(view);
+    m_focus->forgetView(view);
     m_registry.remove(view);
     if (group != nullptr) {
       group->reconcileDynamic();
@@ -668,17 +668,15 @@ namespace umbriel {
       m_seatFocus.clear();
       // A scratchpad's replacement can be a window its single-window mode is not showing.
       if (replacement != nullptr && replacement->onActiveWorkspace()) {
-        m_focus.focusView(replacement);
+        m_focus->focusView(replacement);
       } else {
-        m_focus.refocus(group != nullptr ? group->output() : nullptr);
+        m_focus->refocus(group != nullptr ? group->output() : nullptr);
       }
     }
   }
 
   void Server::removeLayerSurface(LayerSurface* layerSurface, wlr_output* output) {
-    std::erase_if(m_layerSurfaces, [layerSurface](const std::unique_ptr<LayerSurface>& entry) {
-      return entry.get() == layerSurface;
-    });
+    m_layers.remove(*layerSurface);
     if (DesktopOutput* arranged = DesktopOutput::from(output)) {
       arranged->markDirty(Dirty::LayerArrange);
     }

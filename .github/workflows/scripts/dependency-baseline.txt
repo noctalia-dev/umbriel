@@ -6,6 +6,13 @@
 cli -> config
 cli -> server
 config -> core
+focus -> config
+focus -> core
+focus -> layer
+focus -> overview
+focus -> scene
+focus -> view
+focus -> workspace
 input -> config
 input -> core
 input -> layer
@@ -43,6 +50,7 @@ output -> view
 output -> workspace
 overview -> config
 overview -> core
+overview -> focus
 overview -> input
 overview -> layer
 overview -> layout
@@ -57,6 +65,7 @@ scene -> output
 scene -> server
 server -> config
 server -> core
+server -> focus
 server -> input
 server -> layer
 server -> layout

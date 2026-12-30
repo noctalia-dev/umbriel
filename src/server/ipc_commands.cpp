@@ -7,6 +7,7 @@
 #include "config/store.h"
 #include "core/output_identity.h"
 #include "core/process.h"
+#include "focus/focus_manager.h"
 #include "input/cursor.h"
 #include "input/global_shortcuts_controller.h"
 #include "input/input_capture.h"
@@ -17,7 +18,6 @@
 #include "server/action_request.h"
 #include "server/actions.h"
 #include "server/color_description.h"
-#include "server/focus.h"
 #include "server/ipc.h"
 #include "server/keyboards.h"
 #include "server/permissions.h"
@@ -703,7 +703,7 @@ namespace umbriel {
   // The view the window actions target. The qualified call keeps the shared
   // focus policy distinct from this command's own name.
   nlohmann::json IpcCommands::focusedWindow(Server& server, IpcArgs /*args*/) {
-    View* view = umbriel::focusedWindow(server);
+    View* view = server.focus().window();
     if (view == nullptr) {
       return nlohmann::json{{"err", "no focused window"}};
     }
@@ -876,7 +876,7 @@ namespace umbriel {
 
   nlohmann::json IpcCommands::layers(Server& server, IpcArgs /*args*/) {
     nlohmann::json layers = nlohmann::json::array();
-    for (const auto& l : server.layerSurfaces()) {
+    for (const auto& l : server.layers().all()) {
       auto* s = l->layerSurface();
       if (s == nullptr) {
         continue;

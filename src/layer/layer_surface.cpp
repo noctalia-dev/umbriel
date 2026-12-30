@@ -395,7 +395,7 @@ namespace umbriel {
     if (m_server->sessionState().hidden() || !acceptsKeyboard() || hasKeyboardFocus()) {
       return;
     }
-    if (const LayerSurface* exclusive = m_server->focus().exclusiveKeyboardLayer();
+    if (const LayerSurface* exclusive = m_server->layers().exclusiveKeyboard();
         exclusive != nullptr && exclusive != this) {
       return;
     }

@@ -392,7 +392,7 @@ namespace umbriel {
     const wlr_seat* seat = m_server->seat()->wlr();
     return !m_grab.isPassthrough()
         || m_server->sessionState().hidden()
-        || (!overviewOpen && m_server->focus().exclusiveKeyboardLayer() != nullptr)
+        || (!overviewOpen && m_server->layers().exclusiveKeyboard() != nullptr)
         || seat->drag != nullptr
         || seat->pointer_state.button_count != 0;
   }
@@ -724,7 +724,7 @@ namespace umbriel {
     processMotion(monotonicMsec(), oldX, oldY, allowFocusChange);
     if (!allowFocusChange) {
       // The cursor was carried to a window rather than moved onto it, so the window it lands on counts as already seen.
-      auto [view, surface, sx, sy, layer] = m_server->focus().viewAt(m_cursor->x, m_cursor->y);
+      auto [view, surface, sx, sy, layer] = m_server->hitTest().viewAt(m_cursor->x, m_cursor->y);
       if (layer == nullptr && view != nullptr) {
         m_hoverView = view;
       }
@@ -1049,7 +1049,7 @@ namespace umbriel {
     if (Overview* overview = m_server->overview(); overview != nullptr
         && overview->active()
         && (overview->switching() || effective == 0 || (shiftWheel && !boundShiftWheel))) {
-      auto [view, surface, sx, sy, layer] = m_server->focus().viewAt(m_cursor->x, m_cursor->y);
+      auto [view, surface, sx, sy, layer] = m_server->hitTest().viewAt(m_cursor->x, m_cursor->y);
       if (overview->switching() || !overviewPassthroughLayer(layer)) {
         if (!overview->interactive()) {
           return;
@@ -1144,7 +1144,7 @@ namespace umbriel {
   }
 
   bool Cursor::scrollTabBar(const wlr_pointer_axis_event* event, int orientation) {
-    auto [view, surface, sx, sy, layer] = m_server->focus().viewAt(m_cursor->x, m_cursor->y);
+    auto [view, surface, sx, sy, layer] = m_server->hitTest().viewAt(m_cursor->x, m_cursor->y);
     const std::optional<TabHit> hit = tabBarHitAt(*m_server, m_cursor->x, m_cursor->y, surface, view, layer);
     Workspace* workspace = hit ? hit->tab->workspace() : nullptr;
     if (workspace == nullptr || !workspace->layoutConfig().tabs.scrollSwitchesTabs) {
@@ -1166,14 +1166,14 @@ namespace umbriel {
   View* Cursor::titleBarWheelTarget() const {
     wlr_seat* seat = m_server->seat()->wlr();
     if (!m_grab.isPassthrough()
-        || m_server->focus().exclusiveKeyboardLayer() != nullptr
+        || m_server->layers().exclusiveKeyboard() != nullptr
         || (m_server->overview() != nullptr && m_server->overview()->active())
         || pointerFocusPinned()
         || seat->drag != nullptr
         || wlr_seat_pointer_has_grab(seat)) {
       return nullptr;
     }
-    const auto hit = m_server->focus().ssdFrameAt(m_cursor->x, m_cursor->y);
+    const auto hit = m_server->hitTest().ssdFrameAt(m_cursor->x, m_cursor->y);
     return hit && hit->part == SsdFramePart::TitleBar && !hit->view->blocked() ? hit->view : nullptr;
   }
 
@@ -1249,7 +1249,7 @@ namespace umbriel {
         }
         return;
       }
-      auto [view, surface, sx, sy, layer] = m_server->focus().viewAt(m_cursor->x, m_cursor->y);
+      auto [view, surface, sx, sy, layer] = m_server->hitTest().viewAt(m_cursor->x, m_cursor->y);
       if (!overview->hasPointerGrab() && overviewPassthroughLayer(layer) && surface != nullptr) {
         setPointerFocus(surface, sx, sy, timeMsec);
         wlr_seat_pointer_notify_motion(m_server->seat()->wlr(), timeMsec, sx, sy);
@@ -1284,8 +1284,8 @@ namespace umbriel {
     updatePointerOutput(allowFocusChange);
 
     // One scene walk serves the surface, the title bar and the cursor shape below, until something changes the scene.
-    SceneHit hit = m_server->focus().sceneHitAt(m_cursor->x, m_cursor->y);
-    SurfaceHit pointed = m_server->focus().viewAt(hit);
+    SceneHit hit = m_server->hitTest().sceneHitAt(m_cursor->x, m_cursor->y);
+    SurfaceHit pointed = m_server->hitTest().viewAt(hit);
     // The previous walk still describes the old position for hover, unless the scene changed since.
     const PointerHit origin = m_pointerHit;
     rememberPointerHit(pointed);
@@ -1316,10 +1316,10 @@ namespace umbriel {
           &m_server->sceneRoots().tree(SceneRoot::DragIcon)->node, static_cast<int>(m_cursor->x),
           static_cast<int>(m_cursor->y)
       );
-      hit = m_server->focus().sceneHitAt(m_cursor->x, m_cursor->y);
+      hit = m_server->hitTest().sceneHitAt(m_cursor->x, m_cursor->y);
     }
 
-    const auto frameHit = m_server->focus().ssdFrameAt(hit);
+    const auto frameHit = m_server->hitTest().ssdFrameAt(hit);
     View* frameView = frameHit ? frameHit->view : nullptr;
     if (m_ssdHoverView != frameView && m_ssdHoverView != nullptr && m_ssdHoverView->ssdFrame() != nullptr) {
       m_ssdHoverView->ssdFrame()->setHovered(SsdFramePart::None);
@@ -1355,7 +1355,7 @@ namespace umbriel {
           && !wlr_seat_pointer_has_grab(seat)
           && !wlr_seat_keyboard_has_grab(seat)
           && !m_server->sessionState().hidden()
-          && m_server->focus().exclusiveKeyboardLayer() == nullptr) {
+          && m_server->layers().exclusiveKeyboard() == nullptr) {
         m_server->focus().refocusExplicit(DesktopOutput::from(pointerOutput));
       }
     }
@@ -1404,7 +1404,7 @@ namespace umbriel {
       if (const PointerHit* old = origin != nullptr ? currentPointerHit(*origin, oldX, oldY) : nullptr) {
         entered = view != old->surface.view;
       } else {
-        entered = view != m_server->focus().viewAt(oldX, oldY).view;
+        entered = view != m_server->hitTest().viewAt(oldX, oldY).view;
       }
     }
     // Workspace focus is remembered independently from the seat. A pinned window that kept focus across a workspace
@@ -1417,11 +1417,11 @@ namespace umbriel {
       m_server->focus().focusView(view, FocusReason::PointerHover);
       // Scroll may have moved another surface under the cursor; refresh hit-test for
       // pointer notify only. Keyboard focus stays on the entered view until a real enter.
-      const SceneHit refreshed = m_server->focus().sceneHitAt(m_cursor->x, m_cursor->y);
+      const SceneHit refreshed = m_server->hitTest().sceneHitAt(m_cursor->x, m_cursor->y);
       if (hit != nullptr) {
         *hit = refreshed;
       }
-      const SurfaceHit landed = m_server->focus().viewAt(refreshed);
+      const SurfaceHit landed = m_server->hitTest().viewAt(refreshed);
       rememberPointerHit(landed);
       m_server->focus().notePointerHover(landed.view);
       return landed;
@@ -1486,7 +1486,7 @@ namespace umbriel {
         || (m_server->gestures() != nullptr && m_server->gestures()->movingContent())) {
       return;
     }
-    auto [view, surface, sx, sy, layer] = m_server->focus().viewAt(m_cursor->x, m_cursor->y);
+    auto [view, surface, sx, sy, layer] = m_server->hitTest().viewAt(m_cursor->x, m_cursor->y);
     if (Workspace* workspace = view != nullptr ? view->workspace() : nullptr;
         workspace != nullptr && (workspace->arrangePending() || workspace->layoutMotionActive())) {
       return;
@@ -1502,7 +1502,7 @@ namespace umbriel {
         || wlr_seat_pointer_has_grab(seat)
         || wlr_seat_keyboard_has_grab(seat)
         || m_server->sessionState().hidden()
-        || m_server->focus().exclusiveKeyboardLayer() != nullptr
+        || m_server->layers().exclusiveKeyboard() != nullptr
         || (m_server->overview() != nullptr && m_server->overview()->active())
         || std::ranges::any_of(m_tools, [](const auto& tool) { return tool->inProximity; })
         || layer != nullptr
@@ -1527,7 +1527,7 @@ namespace umbriel {
         || wlr_seat_pointer_has_grab(seat)
         || wlr_seat_keyboard_has_grab(seat)
         || m_server->sessionState().hidden()
-        || m_server->focus().exclusiveKeyboardLayer() != nullptr
+        || m_server->layers().exclusiveKeyboard() != nullptr
         || (m_server->overview() != nullptr && m_server->overview()->active())
         || m_server->gestures()->movingContent()
         || m_server->overlays().modalVisible()
@@ -1535,7 +1535,7 @@ namespace umbriel {
         || std::ranges::any_of(m_tools, [](const auto& tool) { return tool->tipDown; })) {
       return nullptr;
     }
-    return m_server->focus().viewAt(m_cursor->x, m_cursor->y).view;
+    return m_server->hitTest().viewAt(m_cursor->x, m_cursor->y).view;
   }
 
   bool Cursor::pointerFocusPinned() const {
@@ -1604,7 +1604,7 @@ namespace umbriel {
     if (InputCapture* capture = m_server->inputCapture(); capture != nullptr && (capture->capabilities() & 2U) != 0) {
       return;
     }
-    auto [view, surface, sx, sy, layer] = m_server->focus().viewAt(m_cursor->x, m_cursor->y);
+    auto [view, surface, sx, sy, layer] = m_server->hitTest().viewAt(m_cursor->x, m_cursor->y);
     m_server->focus().notePointerHover(view);
     if (const Overview* overview = m_server->overview(); overview != nullptr
         && overview->active()
@@ -1645,7 +1645,7 @@ namespace umbriel {
       }
       // The notify APIs route through the data-device grab, so layout movement under a still pointer updates the
       // drop focus instead of only base pointer focus.
-      auto [view, surface, sx, sy, layer] = m_server->focus().viewAt(m_cursor->x, m_cursor->y);
+      auto [view, surface, sx, sy, layer] = m_server->hitTest().viewAt(m_cursor->x, m_cursor->y);
       if (surface != nullptr) {
         const uint32_t timeMsec = monotonicMsec();
         wlr_seat_pointer_notify_enter(seat, surface, sx, sy);
@@ -1677,7 +1677,7 @@ namespace umbriel {
     // A frame where only the cursor moved finds the scene as the motion left it, with nothing new under the pointer.
     const PointerHit* known = currentPointerHit(m_pointerHit, m_cursor->x, m_cursor->y);
     const auto [view, surface, sx, sy, layer] =
-        known != nullptr ? known->surface : m_server->focus().viewAt(m_cursor->x, m_cursor->y);
+        known != nullptr ? known->surface : m_server->hitTest().viewAt(m_cursor->x, m_cursor->y);
     if (known == nullptr) {
       rememberPointerHit({view, surface, sx, sy, layer});
     }
@@ -1732,7 +1732,7 @@ namespace umbriel {
     }
 
     if (!windowDragFor(BTN_LEFT)) {
-      if (const auto hit = frameHit != nullptr ? *frameHit : m_server->focus().ssdFrameAt(m_cursor->x, m_cursor->y)) {
+      if (const auto hit = frameHit != nullptr ? *frameHit : m_server->hitTest().ssdFrameAt(m_cursor->x, m_cursor->y)) {
         const char* name = "default";
         if (hit->part == SsdFramePart::Resize) {
           name = wlr_xcursor_get_resize_name(static_cast<enum wlr_edges>(hit->edges));
@@ -1764,7 +1764,7 @@ namespace umbriel {
       updateInteractiveCursor(m_grab.grabbedView());
       return;
     }
-    auto [view, surface, sx, sy, layer] = m_server->focus().viewAt(m_cursor->x, m_cursor->y);
+    auto [view, surface, sx, sy, layer] = m_server->hitTest().viewAt(m_cursor->x, m_cursor->y);
     updateInteractiveCursor(view);
   }
 

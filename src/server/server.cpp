@@ -247,7 +247,7 @@ namespace umbriel {
         m_seatFocus.clear();
         m_seat->notifyPointerModifiers(true);
       } else if (!m_sessionState.hidden()) {
-        m_focus.refocus();
+        m_focus->refocus();
         if (m_eisInput != nullptr) {
           if (wlr_keyboard* keyboard = wlr_seat_get_keyboard(m_seat->wlr()); keyboard != nullptr) {
             m_eisInput->updateModifiers(keyboard->modifiers);
@@ -358,7 +358,6 @@ namespace umbriel {
             m_desktopOutputs,
             {
                 .focusedOutput = [this] { return m_outputs.focused(); },
-                .preferredOutput = [this] { return m_desktopOutputs.preferred(); },
                 .createParked =
                     [this](std::string id, ResolvedWorkspace resolved, WorkspaceDeclaration declaration) {
                       wlr_ext_workspace_handle_v1* handle = createWorkspaceHandle(m_workspaceManager, id);
@@ -514,13 +513,33 @@ namespace umbriel {
     m_sceneRoots = std::make_unique<SceneRoots>(m_scene);
     wlr_scene_node_lower_to_bottom(&m_backdrop->node);
     m_insertHint = std::make_unique<HintRect>(m_animations, m_sceneRoots->tree(SceneRoot::Drag));
-    m_scratchpadManager = std::make_unique<ScratchpadManager>(*this, m_sceneRoots->tree(SceneRoot::Scratchpads));
+    m_scratchpadManager.emplace(*this, m_sceneRoots->tree(SceneRoot::Scratchpads));
+    m_hitTest.emplace(m_scene, m_sessionState, m_desktopOutputs, *m_scratchpadManager, [this] {
+      return m_cursor->grab().toplevelDragView();
+    });
+    m_focus.emplace(
+        SessionContext{.state = m_sessionState, .seat = m_seatFocus, .events = m_stateEvents}, m_desktopOutputs,
+        Desktop{
+            .views = m_registry,
+            .layers = m_layers,
+            .workspaces = m_workspaceInventory,
+            .scratchpads = m_scratchpadManager.ref(),
+            .overview = m_overview.ref(),
+        },
+        wl_display_get_event_loop(m_display),
+        FocusManager::PointerHooks{
+            .cancelSceneRefocus = [this] { m_cursor->cancelSceneRefocus(); },
+            .invalidateHover = [this] { m_cursor->invalidateHoverFocus(); },
+            .releaseRuleConfinement = [this](View& view) { m_cursor->releaseRuleConfinement(view); },
+            .clearFocusOverridingGrab = [this] { m_cursor->clearPointerFocusOverridingGrab(); },
+            .hoverTarget = [this] { return m_cursor->hoverRaiseTarget(); },
+        }
+    );
     m_displacement = std::make_unique<WorkspaceDisplacement>(
         wl_display_get_event_loop(m_display), m_desktopOutputs, m_registry, m_workspaceInventory, *m_scratchpadManager,
         WorkspaceDisplacement::Hooks{
-            .preferredOutput = [this] { return m_desktopOutputs.preferred(); },
             .refreshSurfaceScales = [this] { m_outputs.refreshSurfaceScales(); },
-            .refocus = [this] { m_focus.refocus(); },
+            .refocus = [this] { m_focus->refocus(); },
             .windowsChanged = [this] { m_stateEvents.changed(StateEvent::Windows); },
         }
     );
@@ -649,7 +668,7 @@ namespace umbriel {
         }
     );
     m_gestures = std::make_unique<Gestures>(*this);
-    m_overview = std::make_unique<Overview>(*this);
+    m_overview.emplace(*this);
     // Focus drives both the advertised layer list and pointer constraints. Register after the components those
     // handlers touch so an early focus event cannot observe a half-built server.
     m_keyboardFocusChange.notify = onKeyboardFocusChange;
@@ -719,7 +738,7 @@ namespace umbriel {
     wl_list_remove(&m_rendererLost.link);
     wl_list_remove(&m_keyboardFocusChange.link);
     // Scratchpad workspaces reference their output's group and their windows; park them while both still exist.
-    if (m_scratchpadManager != nullptr) {
+    if (m_scratchpadManager.alive()) {
       for (const auto& output : m_outputs.all()) {
         m_scratchpadManager->releaseOutput(output.get());
       }
@@ -732,8 +751,8 @@ namespace umbriel {
     m_closeSnapshots.clear();
     m_overview.reset();
     m_lock.clear();
-    m_layerSurfaces.clear();
-    m_focus.cancelHoverRaise();
+    m_layers.clear();
+    m_focus->cancelHoverRaise();
     m_registry.clear();
     // After the views, which hold listeners on X11 surfaces, and before the seat, which unmanaged X11 windows release
     // keyboard focus through. The Xwayland client itself goes with the other Wayland clients below.
@@ -1138,7 +1157,7 @@ namespace umbriel {
     if (m_handoff.connected()) {
       // Ignore client input while dispatching device releases on the outgoing seat.
       m_sessionState.hide();
-      m_focus.clearNormalFocus();
+      m_focus->clearNormalFocus();
       if (!m_runtime.exitRequested()) {
         m_handoff.prepareExit();
       }
@@ -1182,7 +1201,7 @@ namespace umbriel {
       return;
     }
     m_sessionState.hide();
-    m_focus.clearNormalFocus();
+    m_focus->clearNormalFocus();
     m_handoff.prepareExit();
     for (const auto& output : m_outputs.all()) {
       (void)output->advanceHandoff();
@@ -1290,7 +1309,7 @@ namespace umbriel {
         }
       }
     }
-    return m_scratchpadManager == nullptr
+    return !m_scratchpadManager.alive()
         || std::ranges::none_of(m_scratchpadManager->workspaces(), [](const Workspace* workspace) {
              return workspace->arrangePending();
            });

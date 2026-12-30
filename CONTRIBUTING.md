@@ -149,7 +149,7 @@ Keep each pull request to a single feature, fix, or refactor. Unrelated changes,
 
 ### Architecture and ownership
 
-Each `src/` directory owns one domain, and each piece of state has exactly one owning class. Dependencies point upward through these layers; a directory includes its own layer and the ones before it: `core`, then `config`, `scene` (overlays never decide input policy), `layout`, then `layer`, `lock` and `xwayland`, then `view`, `workspace` and `overview`, then `output` and `input`, then `server` (composition and wiring), and finally `src/main.cpp` and `cli`. These rules are binding:
+Each `src/` directory owns one domain, and each piece of state has exactly one owning class. Dependencies point upward through these layers; a directory includes its own layer and the ones before it: `core`, then `config`, `scene` (overlays never decide input policy), `layout`, then `layer`, `lock` and `xwayland`, then `view`, `workspace`, `overview` and `focus`, then `output` and `input`, then `server` (composition and wiring), and finally `src/main.cpp` and `cli`. These rules are binding:
 
 - Put a behavior in the class that owns the state it changes. Input handlers, frame code, and IPC report what happened; the owner decides what it means.
 - `Server` composes and wires components and holds none of their policy. A feature that needs state from several components gets a component of its own.
@@ -253,6 +253,7 @@ src/
   workspace/  per-output workspaces and scratchpads
   layout/     scrolling, dwindle, master, and floating layouts, insert and drop targets
   overview/   overview lifecycle and presentation
+  focus/      which window holds the keyboard, and what input at a point reaches
   scene/      blur, shadows, text, banners, and internal overlays
   config/     TOML parsing, resolution, reloads, and diagnostics
   core/       animation, logging, process, and resource helpers

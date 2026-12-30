@@ -1222,7 +1222,7 @@ namespace umbriel {
         return false;
       }
       m_server->focus().focusView(view, FocusReason::Refocus);
-    } else if (m_server->focus().exclusiveKeyboardLayer() != nullptr) {
+    } else if (m_server->layers().exclusiveKeyboard() != nullptr) {
       m_server->focus().refocus();
     } else {
       m_server->focus().clearKeyboardFocus();

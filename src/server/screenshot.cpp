@@ -910,7 +910,7 @@ namespace umbriel {
     wlr_scene_node* root = locked ? &server.sceneRoots().tree(SceneRoot::Lock)->node : nullptr;
     wlr_fbox windowPosition{};
     if (bind.action == KeybindAction::ScreenshotWindow) {
-      View* view = request && request->window ? request->window : focusedWindow(server);
+      View* view = request && request->window ? request->window : server.focus().window();
       if (view == nullptr || !view->mapped() || view->captureBlocked() || view->captureTree() == nullptr) {
         return reject("no capturable window");
       }

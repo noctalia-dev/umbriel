@@ -126,7 +126,7 @@ namespace umbriel {
       return;
     }
 
-    auto [view, surface, sx, sy, layer] = m_server->focus().viewAt(m_cursor->x, m_cursor->y);
+    auto [view, surface, sx, sy, layer] = m_server->hitTest().viewAt(m_cursor->x, m_cursor->y);
 
     if (m_server->sessionState().hidden()) {
       m_server->seat()->notifyPointerModifiers();
@@ -231,11 +231,11 @@ namespace umbriel {
     if (press.view->ssdFrame() != nullptr) {
       press.view->ssdFrame()->setPressed(SsdFramePart::None);
     }
-    const auto hit = m_server->focus().ssdFrameAt(m_cursor->x, m_cursor->y);
+    const auto hit = m_server->hitTest().ssdFrameAt(m_cursor->x, m_cursor->y);
     if (hit
         && hit->view == press.view
         && hit->part == press.part
-        && m_server->focus().exclusiveKeyboardLayer() == nullptr
+        && m_server->layers().exclusiveKeyboard() == nullptr
         && !press.view->blocked()) {
       if (press.part == SsdFramePart::Close) {
         press.view->requestClose();
@@ -293,7 +293,7 @@ namespace umbriel {
         )) {
       return false;
     }
-    auto [view, surface, sx, sy, layer] = m_server->focus().viewAt(m_cursor->x, m_cursor->y);
+    auto [view, surface, sx, sy, layer] = m_server->hitTest().viewAt(m_cursor->x, m_cursor->y);
     if (!overview->hasPointerGrab() && overviewPassthroughLayer(layer)) {
       if (surface != nullptr) {
         setPointerFocus(surface, sx, sy, timeMsec);
@@ -333,12 +333,12 @@ namespace umbriel {
   bool Cursor::pressSsdFrame(uint32_t timeMsec, uint32_t button, std::optional<WindowDrag> drag, View** view) {
     // Scene hit testing lets covered chrome stay covered by windows and panels. A window drag on the frame grabs the
     // window as it does on its content.
-    if (m_server->focus().exclusiveKeyboardLayer() != nullptr
+    if (m_server->layers().exclusiveKeyboard() != nullptr
         || !m_grab.isPassthrough()
         || wlr_seat_pointer_has_grab(m_server->seat()->wlr())) {
       return false;
     }
-    const auto hit = m_server->focus().ssdFrameAt(m_cursor->x, m_cursor->y);
+    const auto hit = m_server->hitTest().ssdFrameAt(m_cursor->x, m_cursor->y);
     if (!hit) {
       return false;
     }
@@ -408,7 +408,7 @@ namespace umbriel {
       return false;
     }
     const bool holdsTab = drag ? *drag == WindowDrag::Move : button == BTN_LEFT;
-    const bool keyboardFree = m_server->focus().exclusiveKeyboardLayer() == nullptr;
+    const bool keyboardFree = m_server->layers().exclusiveKeyboard() == nullptr;
     Workspace* home = hit->tab->workspace();
     if (hit->part != TabBarPart::Tab) {
       // A cycle button selects the tab before or after the one on show, wrapping at the ends.
@@ -492,7 +492,7 @@ namespace umbriel {
       if (!isXdgPopupSurface(surface)) {
         layer->focus();
       }
-    } else if (m_server->focus().exclusiveKeyboardLayer() == nullptr) {
+    } else if (m_server->layers().exclusiveKeyboard() == nullptr) {
       if (view != nullptr) {
         if (!isXdgPopupSurface(surface)) {
           m_server->focus().focusView(view, FocusReason::PointerPress);

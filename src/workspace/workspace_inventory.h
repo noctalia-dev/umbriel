@@ -47,8 +47,6 @@ namespace umbriel {
     struct Hooks {
       // The output holding keyboard focus, if any.
       std::function<DesktopOutput*()> focusedOutput;
-      // The output under the pointer, else the first enabled one.
-      std::function<DesktopOutput*()> preferredOutput;
       std::function<std::unique_ptr<Workspace>(std::string id, ResolvedWorkspace, WorkspaceDeclaration)> createParked;
       std::function<void()> changed;
     };
@@ -69,6 +67,9 @@ namespace umbriel {
     // The group holding an output's workspaces, from the moment the output is ready for windows until it goes away.
     // Null outside that and for a null output.
     WorkspaceGroup* groupOn(const DesktopOutput* output) const;
+    // The pointer output's active workspace: the target of explicit workspace and layout actions, which intentionally
+    // follow the pointer.
+    Workspace* active() const;
     void addGroup(std::unique_ptr<WorkspaceGroup> group);
     void removeGroup(const DesktopOutput& output);
 

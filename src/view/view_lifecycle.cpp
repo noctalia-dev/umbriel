@@ -747,7 +747,7 @@ namespace umbriel {
     const Overview* overview = m_server->overview();
     View* pointerView = nullptr;
     if (cursor != nullptr) {
-      pointerView = m_server->focus().viewAt(cursor->wlr()->x, cursor->wlr()->y).view;
+      pointerView = m_server->hitTest().viewAt(cursor->wlr()->x, cursor->wlr()->y).view;
     }
     const wlr_fbox presented = fractionalPresentedBox();
     const bool pointerInView = cursor != nullptr
@@ -762,7 +762,7 @@ namespace umbriel {
         && !shellParentRequested()
         && config().input.focus.followsMouseEnabled()
         && !m_server->sessionState().hidden()
-        && m_server->focus().exclusiveKeyboardLayer() == nullptr
+        && m_server->layers().exclusiveKeyboard() == nullptr
         && (overview == nullptr || !overview->active())
         && cursor != nullptr
         && cursor->grab().isPassthrough()
@@ -1346,7 +1346,7 @@ namespace umbriel {
     }
     // The commit that leaves fullscreen uncovers top-layer surfaces, so an exclusive one takes the seat back.
     if (m_committedFullscreen && !currentFullscreen() && m_mapped) {
-      if (LayerSurface* layer = m_server->focus().exclusiveKeyboardLayer()) {
+      if (LayerSurface* layer = m_server->layers().exclusiveKeyboard()) {
         layer->focus();
       }
     }

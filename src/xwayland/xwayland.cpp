@@ -344,7 +344,7 @@ namespace umbriel {
     if (m_focusRecord != nullptr
         && m_focusRecord->surface != nullptr
         && !m_server.sessionState().hidden()
-        && m_server.focus().exclusiveKeyboardLayer() == nullptr
+        && m_server.layers().exclusiveKeyboard() == nullptr
         && m_server.seatFocus().surface() == m_focusRecord->surface) {
       activateSurface(m_focusRecord, true);
     }

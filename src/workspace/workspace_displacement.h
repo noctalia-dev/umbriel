@@ -29,7 +29,6 @@ namespace umbriel {
   class WorkspaceDisplacement {
   public:
     struct Hooks {
-      std::function<DesktopOutput*()> preferredOutput;
       // Windows changed outputs without an ordinary workspace move.
       std::function<void()> refreshSurfaceScales;
       std::function<void()> refocus;

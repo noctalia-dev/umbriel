@@ -82,7 +82,7 @@ namespace umbriel {
           || wlr_output_layout_output_at(server.desktopOutputs().layout(), pointer->x, pointer->y) != output.wlr()) {
         return std::nullopt;
       }
-      auto [view, surface, sx, sy, layer] = server.focus().viewAt(pointer->x, pointer->y);
+      auto [view, surface, sx, sy, layer] = server.hitTest().viewAt(pointer->x, pointer->y);
       if (layer != nullptr) {
         return std::nullopt;
       }

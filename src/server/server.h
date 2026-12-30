@@ -6,7 +6,11 @@
 #include "core/seat_focus.h"
 #include "core/session_state.h"
 #include "core/state_events.h"
+#include "focus/focus_manager.h"
+#include "focus/hit_test.h"
+#include "layer/layer_surfaces.h"
 #include "output/session_handoff.h"
+#include "overview/overview.h"
 #include "scene/border_rect.h"
 #include "scene/close_snapshots.h"
 #include "scene/desktop_outputs.h"
@@ -19,7 +23,7 @@
 #include "server/client_frames.h"
 #include "server/display_gpu_allocators.h"
 #include "server/effects.h"
-#include "server/focus.h"
+#include "server/late.h"
 #include "server/lock_controller.h"
 #include "server/output_topology.h"
 #include "server/permissions.h"
@@ -27,6 +31,7 @@
 #include "server/session_runtime.h"
 #include "server/shortcuts_inhibitors.h"
 #include "view/registry.h"
+#include "workspace/scratchpad.h"
 #include "workspace/workspace_inventory.h"
 
 #include <array>
@@ -221,8 +226,12 @@ namespace umbriel {
     SceneRoots& sceneRoots() const { return *m_sceneRoots; }
     wlr_scene_rect* backdrop() const { return m_backdrop; }
     SessionHandoff& handoff() { return m_handoff; }
-    ScratchpadManager* scratchpadManager() const { return m_scratchpadManager.get(); }
-    Overview* overview() const { return m_overview.get(); }
+    ScratchpadManager* scratchpadManager() { return m_scratchpadManager.alive() ? &*m_scratchpadManager : nullptr; }
+    const ScratchpadManager* scratchpadManager() const {
+      return m_scratchpadManager.alive() ? &*m_scratchpadManager : nullptr;
+    }
+    Overview* overview() { return m_overview.alive() ? &*m_overview : nullptr; }
+    const Overview* overview() const { return m_overview.alive() ? &*m_overview : nullptr; }
     Overlays& overlays() const { return *m_overlays; }
     Permissions& permissions() const { return *m_permissions; }
     Activation& activation() const { return *m_activation; }
@@ -292,7 +301,6 @@ namespace umbriel {
     const OutputTopology& outputs() const { return m_outputs; }
     std::span<const std::unique_ptr<View>> views() const { return m_registry.all(); }
     ViewRegistry& registry() { return m_registry; }
-    std::span<const std::unique_ptr<LayerSurface>> layerSurfaces() const { return m_layerSurfaces; }
     // Registers a view created for a new toplevel of either shell role.
     View& adoptView(std::unique_ptr<View> view);
 
@@ -310,7 +318,10 @@ namespace umbriel {
     // Re-evaluate application idle inhibitors after a surface's presentation
     // visibility changes.
     void updateIdleInhibit();
-    FocusManager& focus() { return m_focus; }
+    FocusManager& focus() { return *m_focus; }
+    const HitTest& hitTest() const { return *m_hitTest; }
+    LayerSurfaces& layers() { return m_layers; }
+    const LayerSurfaces& layers() const { return m_layers; }
     ClientFrames& clientFrames() { return m_clientFrames; }
     CaptureSessions& captureSessions() { return m_captureSessions; }
     const CaptureSessions& captureSessions() const { return m_captureSessions; }
@@ -452,8 +463,8 @@ namespace umbriel {
     std::unique_ptr<InputMethodRelay> m_inputMethodRelay;
     std::unique_ptr<Cursor> m_cursor;
     std::unique_ptr<Gestures> m_gestures;
-    std::unique_ptr<Overview> m_overview;
-    std::unique_ptr<ScratchpadManager> m_scratchpadManager;
+    Late<Overview> m_overview;
+    Late<ScratchpadManager> m_scratchpadManager;
     std::unique_ptr<WorkspaceDisplacement> m_displacement;
     std::unique_ptr<HintRect> m_insertHint;
     std::unique_ptr<ConfigWatcher> m_configWatcher;
@@ -508,8 +519,9 @@ namespace umbriel {
     std::unique_ptr<Switches> m_switches;
     Dirty m_dirty = Dirty::None;
     ViewRegistry m_registry;
-    FocusManager m_focus{*this};
-    std::vector<std::unique_ptr<LayerSurface>> m_layerSurfaces;
+    Late<FocusManager> m_focus;
+    Late<HitTest> m_hitTest;
+    LayerSurfaces m_layers;
   };
 
 } // namespace umbriel

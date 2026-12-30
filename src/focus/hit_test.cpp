@@ -1,0 +1,116 @@
+#include "focus/hit_test.h"
+
+#include "core/session_state.h"
+#include "layer/layer_surface.h"
+#include "scene/desktop_outputs.h"
+#include "scene/node.h"
+#include "scene/ssd_frame.h"
+#include "view/view.h"
+#include "wlr.h"
+#include "workspace/scratchpad.h"
+
+#include <utility>
+
+namespace umbriel {
+
+  HitTest::HitTest(
+      wlr_scene* scene, const SessionState& state, const DesktopOutputs& outputs, const ScratchpadManager& scratchpads,
+      std::function<const View*()> carried
+  )
+      : m_scene(scene), m_state(state), m_outputs(outputs), m_scratchpads(scratchpads), m_carried(std::move(carried)) {}
+
+  SceneHit HitTest::sceneHitAt(double lx, double ly) const {
+    SceneHit hit{.lx = lx, .ly = ly};
+    const View* carried = m_carried();
+    hit.node = wlr_scene_node_at_excluding(
+        &m_scene->tree.node, lx, ly, &hit.sx, &hit.sy, carried != nullptr ? &carried->sceneTree()->node : nullptr
+    );
+    return hit;
+  }
+
+  bool HitTest::behindModalScratchpad(const View* view, const SceneHit& hit) const {
+    return !view->pinned() && !m_scratchpads.contains(view) && m_scratchpads.modalOn(m_outputs.at(hit.lx, hit.ly));
+  }
+
+  std::optional<SsdFrameHit> HitTest::ssdFrameAt(const SceneHit& hit) const {
+    if (m_state.hidden()) {
+      return std::nullopt;
+    }
+    wlr_scene_node* node = hit.node;
+    if (node == nullptr) {
+      return std::nullopt;
+    }
+    for (wlr_scene_tree* tree = node->parent; tree != nullptr; tree = tree->node.parent) {
+      SceneNode* tag = sceneNodeFrom(tree->node.data);
+      if (tag == nullptr) {
+        continue;
+      }
+      if (tag->kind != SceneNodeKind::View) {
+        return std::nullopt;
+      }
+      auto* view = static_cast<View*>(tag);
+      if (!view->mapped()
+          || view->minimized()
+          || (!view->pinned() && !view->onActiveWorkspace())
+          || view->ssdFrame() == nullptr
+          || !view->ssdFrame()->contains(node)) {
+        return std::nullopt;
+      }
+      if (behindModalScratchpad(view, hit)) {
+        return std::nullopt;
+      }
+      const auto point = view->ssdFramePointAt(hit.lx, hit.ly);
+      if (point.part == SsdFramePart::None) {
+        return std::nullopt;
+      }
+      return SsdFrameHit{view, point.part, point.edges};
+    }
+    return std::nullopt;
+  }
+
+  SurfaceHit HitTest::viewAt(const SceneHit& hit) const {
+    if (hit.node == nullptr) {
+      return {};
+    }
+    const SurfaceHit bare{.sx = hit.sx, .sy = hit.sy};
+    if (hit.node->type != WLR_SCENE_NODE_BUFFER) {
+      return bare;
+    }
+    wlr_scene_surface* sceneSurface = wlr_scene_surface_try_from_buffer(wlr_scene_buffer_from_node(hit.node));
+    if (sceneSurface == nullptr) {
+      return bare;
+    }
+
+    SurfaceHit found = bare;
+    found.surface = sceneSurface->surface;
+    wlr_scene_tree* tree = hit.node->parent;
+    SceneNode* sceneNode = nullptr;
+    while (tree != nullptr && (sceneNode = sceneNodeFrom(tree->node.data)) == nullptr) {
+      tree = tree->node.parent;
+    }
+    if (sceneNode == nullptr || sceneNode->kind == SceneNodeKind::LockSurface) {
+      return found;
+    }
+    if (m_state.hidden()) {
+      return bare;
+    }
+    if (sceneNode->kind == SceneNodeKind::LayerSurface) {
+      found.layer = static_cast<LayerSurface*>(sceneNode);
+      return found;
+    }
+    auto* view = static_cast<View*>(sceneNode);
+    // Workspace transitions, scratchpad fade-outs, and minimize fades keep a hidden view's scene enabled until the
+    // animation finishes. They are visual snapshots, not interactive windows.
+    if (view->minimized() || (!view->pinned() && !view->onActiveWorkspace()) || behindModalScratchpad(view, hit)) {
+      return bare;
+    }
+    // A window with a dialog attached gets no pointer, the way it gets no keyboard. The view is still reported so a
+    // press on it focuses the dialog and a Mod-drag moves it.
+    if (view->blocked()) {
+      found.surface = nullptr;
+    }
+    found.view = view;
+    return found;
+  }
+
+} // namespace umbriel

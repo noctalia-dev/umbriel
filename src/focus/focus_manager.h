@@ -1,12 +1,13 @@
 #pragma once
 
-#include "scene/ssd_frame_geometry.h"
-#include "scene/surface_hit.h"
+#include "core/session_context.h"
+#include "focus/desktop.h"
+#include "focus/hover_raise.h"
 
 #include <cstdint>
-#include <optional>
+#include <functional>
 
-struct wl_event_source;
+struct wl_event_loop;
 struct wlr_scene_node;
 struct wlr_surface;
 
@@ -14,25 +15,9 @@ namespace umbriel {
 
   class LayerSurface;
   class DesktopOutput;
-  class Server;
+  class DesktopOutputs;
   class View;
   class Workspace;
-
-  struct SsdFrameHit {
-    View* view = nullptr;
-    SsdFramePart part = SsdFramePart::None;
-    uint32_t edges = 0;
-  };
-
-  // One scene walk at a layout point. viewAt and ssdFrameAt both resolve from it, so a caller that needs both for the
-  // same point walks the scene once. It is only valid until the scene changes.
-  struct SceneHit {
-    double lx = 0;
-    double ly = 0;
-    wlr_scene_node* node = nullptr;
-    double sx = 0;
-    double sy = 0;
-  };
 
   // Why focus is moving. The reason decides whether the layout scrolls to reveal the newly focused window, which is not
   // something the focus mechanism can infer: an interactive grab must not scroll (the tile is about to move and a
@@ -61,13 +46,30 @@ namespace umbriel {
   // replayed on release; the difference is whether the keyboard enter is sent now or deferred.
   class FocusManager {
   public:
-    explicit FocusManager(Server& server) : m_server(server) {}
+    // What a focus change asks of the pointer.
+    struct PointerHooks {
+      std::function<void()> cancelSceneRefocus;
+      // The window under a stationary pointer may have changed: the next eligible hover focuses it again.
+      std::function<void()> invalidateHover;
+      std::function<void(View&)> releaseRuleConfinement;
+      std::function<void()> clearFocusOverridingGrab;
+      // The window hover-raise would act on now, or null while the pointer is busy or elsewhere.
+      std::function<View*()> hoverTarget;
+    };
+
+    FocusManager(
+        SessionContext session, const DesktopOutputs& outputs, Desktop desktop, wl_event_loop* loop,
+        PointerHooks pointer
+    );
+
+    FocusManager(const FocusManager&) = delete;
+    FocusManager& operator=(const FocusManager&) = delete;
 
     void focusView(View* view, FocusReason reason = FocusReason::Startup);
     void xwaylandHintsChanged(View* view);
     // A hit test reports continuous hover; a real re-entry can restart a cancelled dwell.
-    void notePointerHover(View* view, bool entered = false);
-    void cancelHoverRaise();
+    void notePointerHover(View* view, bool entered = false) { m_hoverRaise.noteHover(view, entered); }
+    void cancelHoverRaise() { m_hoverRaise.cancel(); }
 
     // A data-device drag suppresses seat keyboard enters while its grab is
     // active. Replay the view whose activation chrome already won once that
@@ -100,63 +102,46 @@ namespace umbriel {
     // entirely.
     void clearNormalFocus();
 
-    // The layer surface holding exclusive keyboard focus, if any. While one
-    // exists it owns the seat and views only get chrome, not the keyboard.
-    LayerSurface* exclusiveKeyboardLayer() const;
     // Reconcile top-layer ownership after fullscreen coverage changes, preserving the viewport.
     void refreshLayerFocus(DesktopOutput* output);
 
-    // Hit-test the scene.
-    SceneHit sceneHitAt(double lx, double ly) const;
-    std::optional<SsdFrameHit> ssdFrameAt(double lx, double ly) const { return ssdFrameAt(sceneHitAt(lx, ly)); }
-    std::optional<SsdFrameHit> ssdFrameAt(const SceneHit& hit) const;
-    SurfaceHit viewAt(double lx, double ly) const { return viewAt(sceneHitAt(lx, ly)); }
-    SurfaceHit viewAt(const SceneHit& hit) const;
+    // The view holding the seat's keyboard focus, if any.
+    View* seatWindow() const;
+    // Scratchpad focus follows the seat, not the pointer-selected output. A
+    // cursor on another monitor must not expose that monitor's remembered
+    // workspace focus to window-relative actions.
+    View* scratchpadWindow() const;
+    // Whether a detached scratchpad owns the seat: its window holds the keyboard,
+    // or no window does while a scratchpad is active on the pointer output.
+    bool scratchpadHoldsFocus() const;
+    // The window window-relative actions act on: the seat's focused view, else
+    // none while a scratchpad holds the seat (the pointer output's remembered
+    // focus must not leak), else the active workspace's remembered focus. A
+    // layer surface or the overview borrowing the keyboard leaves the answer on
+    // that remembered focus.
+    View* window() const;
 
   private:
-    // A modal scratchpad owns its output's pointer: the windows behind it are reached by dismissing it.
-    bool behindModalScratchpad(const View* view, const SceneHit& hit) const;
     [[nodiscard]] bool retainCurrentKeyboardFocus();
     void refocusFallback(DesktopOutput* preferred);
     // The window chosen while an exclusive layer held the seat, or null when it can no longer take focus.
     [[nodiscard]] View* takeDeferredView();
 
-    void armHoverRaise();
-    void disarmHoverRaise();
-    static int onHoverRaiseTimer(void* data);
     void applyHoverRaise();
 
-    Server& m_server;
-    View* m_hoverRaiseView = nullptr;
-    wl_event_source* m_hoverRaiseTimer = nullptr;
+    // Nothing chooses focus while the session is hidden, and nothing needs it once the session ends.
+    bool frozen() const;
+
+    SessionContext m_session;
+    const DesktopOutputs& m_outputs;
+    Desktop m_desktop;
+    PointerHooks m_pointer;
+    HoverRaise m_hoverRaise;
     View* m_deferredView = nullptr;
     FocusReason m_deferredReason = FocusReason::Startup;
     // The last raise decision focusView made. retainCurrentKeyboardFocus replays it, so a focus kept through a
     // popup grab or a seat handoff restacks exactly as the transition that selected the view did.
     bool m_lastRaise = true;
   };
-
-  // The pointer output's active workspace: the target of explicit workspace and
-  // layout actions, which intentionally follow the pointer.
-  Workspace* activeWorkspace(Server& server);
-
-  // The view holding the seat's keyboard focus, if any.
-  View* seatFocusedWindow(Server& server);
-
-  // Scratchpad focus follows the seat, not the pointer-selected output. A
-  // cursor on another monitor must not expose that monitor's remembered
-  // workspace focus to window-relative actions.
-  View* focusedScratchpadWindow(Server& server);
-
-  // Whether a detached scratchpad owns the seat: its window holds the keyboard,
-  // or no window does while a scratchpad is active on the pointer output.
-  bool scratchpadHoldsFocus(Server& server);
-
-  // The window window-relative actions act on: the seat's focused view, else
-  // none while a scratchpad holds the seat (the pointer output's remembered
-  // focus must not leak), else the active workspace's remembered focus. A
-  // layer surface or the overview borrowing the keyboard leaves the answer on
-  // that remembered focus.
-  View* focusedWindow(Server& server);
 
 } // namespace umbriel

@@ -375,7 +375,7 @@ namespace umbriel {
 
   void WorkspaceDisplacement::restore() {
     m_inventory.reconcileDeclared();
-    DesktopOutput* fallback = m_hooks.preferredOutput();
+    DesktopOutput* fallback = m_outputs.preferred();
     if (fallback == nullptr) {
       return;
     }

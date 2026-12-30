@@ -787,7 +787,7 @@ namespace umbriel {
       return;
     }
 
-    auto [view, surface, sx, sy, layer] = m_server->focus().viewAt(x(), y());
+    auto [view, surface, sx, sy, layer] = m_server->hitTest().viewAt(x(), y());
     if (layer != nullptr) {
       return;
     }
@@ -1345,12 +1345,12 @@ namespace umbriel {
 
   std::optional<Cursor::TiledEdgeHit> Cursor::tiledEdgeAtPointer() const {
     if (!config().input.tiledEdgeResize
-        || m_server->focus().exclusiveKeyboardLayer() != nullptr
+        || m_server->layers().exclusiveKeyboard() != nullptr
         || pointerFocusPinned()
         || m_constraints.active() != nullptr) {
       return std::nullopt;
     }
-    auto [under, surface, sx, sy, layer] = m_server->focus().viewAt(m_cursor->x, m_cursor->y);
+    auto [under, surface, sx, sy, layer] = m_server->hitTest().viewAt(m_cursor->x, m_cursor->y);
     if (cursor_detail::tabBarHitAt(*m_server, m_cursor->x, m_cursor->y, surface, under, layer)) {
       return std::nullopt;
     }

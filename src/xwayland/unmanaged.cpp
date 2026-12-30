@@ -163,7 +163,7 @@ namespace umbriel {
     wlr_scene_node_raise_to_top(&m_tree->node);
     if (!takesKeyboard(m_xsurface)
         || m_server.sessionState().hidden()
-        || m_server.focus().exclusiveKeyboardLayer() != nullptr) {
+        || m_server.layers().exclusiveKeyboard() != nullptr) {
       return;
     }
     // A menu that takes the keyboard: the window it belongs to keeps its activated chrome, as with an xdg popup.

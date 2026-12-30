@@ -89,7 +89,7 @@ namespace umbriel {
       }
     }
     if (effects.input) {
-      m_focus.cancelHoverRaise();
+      m_focus->cancelHoverRaise();
       m_keyboards->applyConfig();
       m_pointers->applyConfig();
       m_tabletDevices->applyConfig();
@@ -162,15 +162,15 @@ namespace umbriel {
         view->applyDynamicRules();
       }
     }
-    if (effects.animation && m_scratchpadManager != nullptr) {
+    if (effects.animation && m_scratchpadManager.alive()) {
       m_scratchpadManager->applyConfig();
     }
     // Scratchpad workspaces are in no output's inventory, so the refreshLayouts pass above does not reach them.
-    if (effects.workspaceLayout && m_scratchpadManager != nullptr) {
+    if (effects.workspaceLayout && m_scratchpadManager.alive()) {
       m_scratchpadManager->refreshLayouts();
     }
     if (effects.layerEffects) {
-      for (const auto& layer : m_layerSurfaces) {
+      for (const auto& layer : m_layers.all()) {
         if (layer->mapped()) {
           layer->applyConfig();
         }
@@ -214,7 +214,7 @@ namespace umbriel {
       if (result.change.keybinds) {
         m_bindings.reload();
       }
-      if (result.change.scratchpads && m_scratchpadManager != nullptr) {
+      if (result.change.scratchpads && m_scratchpadManager.alive()) {
         m_scratchpadManager->reconcileConfig();
       }
       if (result.effects.invalidatesOverview()) {

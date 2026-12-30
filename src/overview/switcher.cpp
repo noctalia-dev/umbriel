@@ -112,7 +112,7 @@ namespace umbriel {
   void WindowSwitcher::cycle(bool reverse, bool hold, uint32_t modifiers, std::string_view scope, bool openOnly) {
     if (m_server->sessionState().hidden()
         || m_server->seat()->wlr()->drag != nullptr
-        || m_server->focus().exclusiveKeyboardLayer() != nullptr) {
+        || m_server->layers().exclusiveKeyboard() != nullptr) {
       return;
     }
     if (!isOpen() && m_server->overview()->active()) {

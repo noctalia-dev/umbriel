@@ -232,7 +232,7 @@ namespace umbriel {
       if (!wlr_output_layout_contains_point(m_server->desktopOutputs().layout(), nullptr, lx, ly)) {
         return false;
       }
-      if (m_server->focus().viewAt(lx, ly).surface != constraint->surface) {
+      if (m_server->hitTest().viewAt(lx, ly).surface != constraint->surface) {
         return false;
       }
       chosenLx = lx;
@@ -359,7 +359,7 @@ namespace umbriel {
       return std::nullopt;
     }
     // An obscured window must not capture input belonging to a layer surface or another window.
-    if (m_server->focus().viewAt(m_cursor.wlr()->x, m_cursor.wlr()->y).view != view) {
+    if (m_server->hitTest().viewAt(m_cursor.wlr()->x, m_cursor.wlr()->y).view != view) {
       return std::nullopt;
     }
     return bounds;
@@ -543,7 +543,7 @@ namespace umbriel {
     double fromSx = seat->pointer_state.sx;
     double fromSy = seat->pointer_state.sy;
     if (!pinned) {
-      const SurfaceHit hit = m_server->focus().viewAt(m_cursor->x, m_cursor->y);
+      const SurfaceHit hit = m_server->hitTest().viewAt(m_cursor->x, m_cursor->y);
       if (hit.surface != surface) {
         return;
       }
@@ -564,7 +564,7 @@ namespace umbriel {
     if (const auto bounds = m_constraints.ruleBounds(); bounds && !wlr_box_contains_point(&*bounds, lx, ly)) {
       return;
     }
-    if (!pinned && m_server->focus().viewAt(lx, ly).surface != surface) {
+    if (!pinned && m_server->hitTest().viewAt(lx, ly).surface != surface) {
       return;
     }
 

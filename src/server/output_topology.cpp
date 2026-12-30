@@ -183,7 +183,7 @@ namespace umbriel {
     for (const auto& view : m_server.views()) {
       view->notifyOutputScale();
     }
-    for (const auto& layer : m_server.layerSurfaces()) {
+    for (const auto& layer : m_server.layers().all()) {
       layer->notifyOutputScale();
     }
   }
@@ -221,7 +221,7 @@ namespace umbriel {
     {
       wlr_output* dying = output->wlr();
       std::vector<wlr_layer_surface_v1*> toClose;
-      for (const auto& ls : m_server.layerSurfaces()) {
+      for (const auto& ls : m_server.layers().all()) {
         if (ls->layerSurface() != nullptr && ls->layerSurface()->output == dying) {
           toClose.push_back(ls->layerSurface());
         }

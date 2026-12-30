@@ -75,6 +75,11 @@ namespace umbriel {
     return it != m_groups.end() ? it->get() : nullptr;
   }
 
+  Workspace* WorkspaceInventory::active() const {
+    const WorkspaceGroup* group = groupOn(m_outputs.preferred());
+    return group != nullptr ? group->active() : nullptr;
+  }
+
   void WorkspaceInventory::addGroup(std::unique_ptr<WorkspaceGroup> group) { m_groups.push_back(std::move(group)); }
 
   void WorkspaceInventory::removeGroup(const DesktopOutput& output) {
@@ -480,7 +485,7 @@ namespace umbriel {
   }
 
   void WorkspaceInventory::syncFocused() {
-    if (DesktopOutput* output = m_hooks.preferredOutput(); output != nullptr && groupOn(output) != nullptr) {
+    if (DesktopOutput* output = m_outputs.preferred(); output != nullptr && groupOn(output) != nullptr) {
       recordFocused(groupOn(output)->active());
     }
   }

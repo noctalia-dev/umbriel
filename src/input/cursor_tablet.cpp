@@ -186,7 +186,7 @@ namespace umbriel {
       return;
     }
 
-    SurfaceHit pointed = m_server->focus().viewAt(lx, ly);
+    SurfaceHit pointed = m_server->hitTest().viewAt(lx, ly);
     const auto& [view, surface, sx, sy, layer] = pointed;
     if (surface == nullptr || !wlr_surface_accepts_tablet_v2(surface, v2tablet)) {
       setToolEmulating(state, true);
@@ -319,14 +319,12 @@ namespace umbriel {
     if (down) {
       state->tipDown = true;
       // Click-to-focus parity with processButton.
-      auto [view, surface, sx, sy, layer] = m_server->focus().viewAt(m_cursor->x, m_cursor->y);
+      auto [view, surface, sx, sy, layer] = m_server->hitTest().viewAt(m_cursor->x, m_cursor->y);
       if (layer != nullptr) {
         if (!isXdgPopupSurface(surface)) {
           layer->focus();
         }
-      } else if (
-          m_server->focus().exclusiveKeyboardLayer() == nullptr && view != nullptr && !isXdgPopupSurface(surface)
-      ) {
+      } else if (m_server->layers().exclusiveKeyboard() == nullptr && view != nullptr && !isXdgPopupSurface(surface)) {
         m_server->focus().focusView(view, FocusReason::PointerPress);
       }
       wlr_tablet_v2_tablet_tool_notify_down(state->v2);
