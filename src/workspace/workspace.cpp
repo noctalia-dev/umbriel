@@ -204,68 +204,68 @@ namespace umbriel {
     }
   } // namespace
 
+  wlr_ext_workspace_handle_v1* createWorkspaceHandle(wlr_ext_workspace_manager_v1* manager, const std::string& id) {
+    return wlr_ext_workspace_handle_v1_create(
+        manager, id.c_str(),
+        EXT_WORKSPACE_HANDLE_V1_WORKSPACE_CAPABILITIES_ACTIVATE
+            | EXT_WORKSPACE_HANDLE_V1_WORKSPACE_CAPABILITIES_DEACTIVATE
+    );
+  }
+
   Workspace::Workspace(
-      WorkspaceGroup& group, wlr_ext_workspace_handle_v1* handle, std::string id, std::string name, size_t index,
-      bool named, ResolvedLayoutConfig layoutConfig, WorkspaceOrigin origin, bool persistent, std::string homeOutput,
-      std::optional<int> order
+      WorkspaceGroup& group, wlr_ext_workspace_handle_v1* handle, std::string id, ResolvedWorkspace resolved,
+      WorkspaceDeclaration declaration, size_t index
   )
-      : m_server(group.server()), m_group(&group), m_handle(handle), m_id(std::move(id)), m_name(std::move(name)),
-        m_index(index), m_named(named), m_origin(origin), m_persistent(persistent), m_homeOutput(std::move(homeOutput)),
-        m_order(order), m_layout(createLayout(layoutConfig.mode)), m_layoutConfig(std::move(layoutConfig)),
-        m_layoutMode(m_layoutConfig.mode) {
+      : m_server(group.server()), m_group(&group), m_handle(handle), m_id(std::move(id)),
+        m_name(std::move(resolved.name)), m_index(index), m_named(resolved.named),
+        m_declaration(std::move(declaration)), m_layout(createLayout(resolved.layout.mode)),
+        m_layoutConfig(std::move(resolved.layout)), m_layoutMode(m_layoutConfig.mode) {
+    initialize(m_group->output()->viewRoot(), m_group->output()->fullscreenRoot());
+    if (m_handle != nullptr) {
+      wlr_ext_workspace_handle_v1_set_group(m_handle, m_group->handle());
+      const uint32_t coords[1] = {static_cast<uint32_t>(m_index)};
+      wlr_ext_workspace_handle_v1_set_coordinates(m_handle, coords, 1);
+    }
+  }
+
+  Workspace::Workspace(
+      Server& server, wlr_ext_workspace_handle_v1* handle, std::string id, ResolvedWorkspace resolved,
+      WorkspaceDeclaration declaration
+  )
+      : m_server(&server), m_handle(handle), m_id(std::move(id)), m_name(std::move(resolved.name)),
+        m_named(resolved.named), m_declaration(std::move(declaration)), m_layout(createLayout(resolved.layout.mode)),
+        m_layoutConfig(std::move(resolved.layout)), m_layoutMode(m_layoutConfig.mode) {
+    initialize(m_server->sceneRoots().tree(SceneRoot::Windows), m_server->sceneRoots().tree(SceneRoot::Fullscreen));
+    if (m_handle != nullptr) {
+      wlr_ext_workspace_handle_v1_set_hidden(m_handle, true);
+    }
+    wlr_scene_node_set_enabled(&m_tree->node, false);
+    wlr_scene_node_set_enabled(&m_fullscreenTree->node, false);
+  }
+
+  void Workspace::initialize(wlr_scene_tree* windowRoot, wlr_scene_tree* fullscreenRoot) {
     m_launchAnchor->workspace = this;
     m_layout->setConfig(&m_layoutConfig);
     m_layout->setConstraints(&viewLayoutConstraints);
     View::setPlacementObserver([](Workspace& workspace) { workspace.markArrange(); });
     if (m_handle != nullptr) {
       m_handle->data = this;
-      wlr_ext_workspace_handle_v1_set_group(m_handle, m_group->handle());
       wlr_ext_workspace_handle_v1_set_name(m_handle, m_name.c_str());
-      const uint32_t coords[1] = {static_cast<uint32_t>(m_index)};
-      wlr_ext_workspace_handle_v1_set_coordinates(m_handle, coords, 1);
     }
-    m_tree = wlr_scene_tree_create(m_group->output()->viewRoot());
+    m_tree = wlr_scene_tree_create(windowRoot);
     // Focus raises only within a layer: floating views can never fall below tiles. Tiles lend their shadows to the
     // layer under all of them, so a tile never shadows the tile beside it; every other window keeps its own.
     m_tileShadowLayer = wlr_scene_tree_create(m_tree);
     m_tiledLayer = wlr_scene_tree_create(m_tree);
     m_tiledSnapshotLayer = wlr_scene_tree_create(m_tree);
     m_floatingLayer = wlr_scene_tree_create(m_tree);
-    m_fullscreenTree = wlr_scene_tree_create(m_group->output()->fullscreenRoot());
+    m_fullscreenTree = wlr_scene_tree_create(fullscreenRoot);
   }
 
-  Workspace::Workspace(
-      Server& server, wlr_ext_workspace_handle_v1* handle, std::string id, std::string name,
-      ResolvedLayoutConfig layoutConfig, WorkspaceOrigin origin, bool persistent, std::string homeOutput,
-      std::optional<int> order
-  )
-      : m_server(&server), m_group(nullptr), m_handle(handle), m_id(std::move(id)), m_name(std::move(name)), m_index(0),
-        m_named(true), m_origin(origin), m_persistent(persistent), m_homeOutput(std::move(homeOutput)), m_order(order),
-        m_layout(createLayout(layoutConfig.mode)), m_layoutConfig(std::move(layoutConfig)),
-        m_layoutMode(m_layoutConfig.mode) {
-    m_launchAnchor->workspace = this;
-    m_layout->setConfig(&m_layoutConfig);
-    m_layout->setConstraints(&viewLayoutConstraints);
-    View::setPlacementObserver([](Workspace& workspace) { workspace.markArrange(); });
-    if (m_handle != nullptr) {
-      m_handle->data = this;
-      wlr_ext_workspace_handle_v1_set_group(m_handle, nullptr);
-      wlr_ext_workspace_handle_v1_set_hidden(m_handle, true);
-      wlr_ext_workspace_handle_v1_set_name(m_handle, m_name.c_str());
-    }
-    m_tree = wlr_scene_tree_create(m_server->sceneRoots().tree(SceneRoot::Windows));
-    wlr_scene_node_set_enabled(&m_tree->node, false);
-    m_tileShadowLayer = wlr_scene_tree_create(m_tree);
-    m_tiledLayer = wlr_scene_tree_create(m_tree);
-    m_tiledSnapshotLayer = wlr_scene_tree_create(m_tree);
-    m_floatingLayer = wlr_scene_tree_create(m_tree);
-    m_fullscreenTree = wlr_scene_tree_create(m_server->sceneRoots().tree(SceneRoot::Fullscreen));
-    wlr_scene_node_set_enabled(&m_fullscreenTree->node, false);
-  }
   Workspace::Workspace(WorkspaceGroup& group, std::string_view scratchpadName, ResolvedLayoutConfig layoutConfig)
       : Workspace(
-            group, nullptr, std::format("scratchpad:{}", scratchpadName), std::string(scratchpadName), 0, true,
-            std::move(layoutConfig)
+            group, nullptr, std::format("scratchpad:{}", scratchpadName),
+            ResolvedWorkspace{std::string(scratchpadName), true, std::move(layoutConfig)}, WorkspaceDeclaration{}, 0
         ) {
     m_scratchpad = true;
     m_active = true;

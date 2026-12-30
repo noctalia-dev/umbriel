@@ -457,12 +457,10 @@ namespace umbriel {
                 .focusedOutput = [this] { return focusedOutput(); },
                 .preferredOutput = [this] { return outputFromWlr(preferredOutput()); },
                 .createParked =
-                    [this](std::string id, const DeclaredWorkspace& declared, ResolvedLayoutConfig layout) {
-                      wlr_ext_workspace_handle_v1* handle =
-                          wlr_ext_workspace_handle_v1_create(m_workspaceManager, id.c_str(), 0);
+                    [this](std::string id, ResolvedWorkspace resolved, WorkspaceDeclaration declaration) {
+                      wlr_ext_workspace_handle_v1* handle = createWorkspaceHandle(m_workspaceManager, id);
                       return std::make_unique<Workspace>(
-                          *this, handle, std::move(id), declared.name, std::move(layout), WorkspaceOrigin::Declared,
-                          true, declared.homeOutput, declared.order
+                          *this, handle, std::move(id), std::move(resolved), std::move(declaration)
                       );
                     },
                 .changed = [this] { scheduleIpcWorkspacesEvent(); },

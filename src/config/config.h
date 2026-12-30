@@ -234,6 +234,14 @@ namespace umbriel {
     bool operator==(const DeclaredWorkspace&) const = default;
   };
 
+  // How a live workspace came to exist and what keeps it: `order` and `homeOutput` only apply to named ones.
+  struct WorkspaceDeclaration {
+    WorkspaceOrigin origin = WorkspaceOrigin::Anonymous;
+    bool persistent = false;
+    std::string homeOutput; // empty = unhomed
+    std::optional<int> order;
+  };
+
   // The scratchpad Umbriel provides when the configuration defines none; a wordless scratchpad action addresses it
   // too.
   inline constexpr std::string_view kImplicitScratchpad = "default";

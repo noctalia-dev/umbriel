@@ -48,6 +48,10 @@ namespace umbriel {
     MovedView,
   };
 
+  // The protocol handle a new workspace hands out. Capabilities are fixed at creation, so one parked without an output
+  // already gets those it needs once attached.
+  wlr_ext_workspace_handle_v1* createWorkspaceHandle(wlr_ext_workspace_manager_v1* manager, const std::string& id);
+
   class Workspace {
   public:
     enum class NamedScrollingColumnChange {
@@ -56,16 +60,14 @@ namespace umbriel {
     };
 
     Workspace(
-        WorkspaceGroup& group, wlr_ext_workspace_handle_v1* handle, std::string id, std::string name, size_t index,
-        bool named, ResolvedLayoutConfig layoutConfig, WorkspaceOrigin origin = WorkspaceOrigin::Anonymous,
-        bool persistent = false, std::string homeOutput = {}, std::optional<int> order = std::nullopt
+        WorkspaceGroup& group, wlr_ext_workspace_handle_v1* handle, std::string id, ResolvedWorkspace resolved,
+        WorkspaceDeclaration declaration, size_t index
     );
     // Parked named workspace owned by WorkspaceInventory (e.g. persistent workspace created while no output can host
     // it).
     Workspace(
-        Server& server, wlr_ext_workspace_handle_v1* handle, std::string id, std::string name,
-        ResolvedLayoutConfig layoutConfig, WorkspaceOrigin origin, bool persistent, std::string homeOutput,
-        std::optional<int> order
+        Server& server, wlr_ext_workspace_handle_v1* handle, std::string id, ResolvedWorkspace resolved,
+        WorkspaceDeclaration declaration
     );
     // A scratchpad's workspace: outside every output's inventory and the ext-workspace protocol, drawn in the server's
     // scratchpad tree. It stays active; ScratchpadManager shows and hides its windows one by one.
@@ -83,10 +85,10 @@ namespace umbriel {
     const std::string& name() const { return m_name; }
     // True for an explicit configured or runtime-created name. Anonymous positional labels leave this false.
     bool named() const { return m_named; }
-    WorkspaceOrigin origin() const { return m_origin; }
-    bool persistent() const { return m_persistent; }
-    const std::string& homeOutput() const { return m_homeOutput; }
-    std::optional<int> order() const { return m_order; }
+    WorkspaceOrigin origin() const { return m_declaration.origin; }
+    bool persistent() const { return m_declaration.persistent; }
+    const std::string& homeOutput() const { return m_declaration.homeOutput; }
+    std::optional<int> order() const { return m_declaration.order; }
     struct OwnedOutputIdentity {
       std::string connector;
       std::string make;
@@ -103,12 +105,7 @@ namespace umbriel {
       };
     }
     void clearDisplacedFrom() { m_displacedFrom.reset(); }
-    void updateDeclaration(WorkspaceOrigin origin, bool persistent, std::string homeOutput, std::optional<int> order) {
-      m_origin = origin;
-      m_persistent = persistent;
-      m_homeOutput = std::move(homeOutput);
-      m_order = order;
-    }
+    void updateDeclaration(WorkspaceDeclaration declaration) { m_declaration = std::move(declaration); }
     bool attached() const { return m_group != nullptr; }
     // On an output that is powered and on the desktop. A workspace on a powered-off output keeps its name, but
     // automatic placement must not send windows or focus to a blank screen.
@@ -478,6 +475,7 @@ namespace umbriel {
     // A scratchpad workspace reads its pad's visibility fade here, so every caller presents its snapshots the same way.
     void syncCloseSnapshots();
     void discardCloseSnapshots();
+    void initialize(wlr_scene_tree* windowRoot, wlr_scene_tree* fullscreenRoot);
     Server* m_server = nullptr;
     WorkspaceGroup* m_group = nullptr;
     wlr_ext_workspace_handle_v1* m_handle = nullptr;
@@ -488,10 +486,7 @@ namespace umbriel {
     std::optional<OwnedOutputIdentity> m_captureOutput;
     size_t m_captureIndex = 0;
     bool m_named = false;
-    WorkspaceOrigin m_origin = WorkspaceOrigin::Anonymous;
-    bool m_persistent = false;
-    std::string m_homeOutput;
-    std::optional<int> m_order;
+    WorkspaceDeclaration m_declaration;
     std::optional<OwnedOutputIdentity> m_displacedFrom;
     bool m_transferred = false;
     bool m_active = false;
@@ -639,10 +634,7 @@ namespace umbriel {
     // Detach a workspace from this group without destroying it (e.g. hotplug evacuation when no fallback fits).
     std::unique_ptr<Workspace> detachWorkspace(Workspace& workspace);
     // Materialize a new named workspace directly on this group at its canonical sorted position.
-    Workspace* createNamedWorkspace(
-        std::string name, WorkspaceOrigin origin, bool persistent, std::string homeOutput, std::optional<int> order,
-        std::string* error = nullptr
-    );
+    Workspace* createNamedWorkspace(std::string name, WorkspaceDeclaration declaration, std::string* error = nullptr);
     // Acquire a temporary workspace for one absent home, including on a fixed output. Explicit names survive, while
     // anonymous workspaces use their new numeric position. Original identities keep matching names separate.
     Workspace* displacedDestination(std::shared_ptr<const DisplacedWorkspace> origin);
@@ -688,10 +680,8 @@ namespace umbriel {
     bool animatesOn(const Output* output) const override { return m_output == output; }
 
   private:
-    std::unique_ptr<Workspace> createConfiguredWorkspace(
-        ResolvedWorkspace workspace, size_t index, WorkspaceOrigin origin = WorkspaceOrigin::Anonymous,
-        bool persistent = false, std::string homeOutput = {}, std::optional<int> order = std::nullopt
-    );
+    std::unique_ptr<Workspace>
+    createConfiguredWorkspace(ResolvedWorkspace workspace, size_t index, WorkspaceDeclaration declaration = {});
     size_t canonicalInsertIndex(const Workspace& incoming) const;
     Workspace* appendDynamicWorkspace();
     // The workspace an output takes when it has none of its own: the lowest free global number on a "global" output,

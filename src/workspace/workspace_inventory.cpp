@@ -13,6 +13,26 @@
 
 namespace umbriel {
 
+  namespace {
+    WorkspaceDeclaration declarationOf(const DeclaredWorkspace& declared) {
+      return {
+          .origin = WorkspaceOrigin::Declared,
+          .persistent = declared.persistent,
+          .homeOutput = declared.homeOutput,
+          .order = declared.order,
+      };
+    }
+
+    // A numeric name sorts by its number.
+    WorkspaceDeclaration runtimeDeclaration(std::string_view name) {
+      std::optional<int> order;
+      if (const auto index = workspaceSelectorIndex(name)) {
+        order = static_cast<int>(*index);
+      }
+      return {.origin = WorkspaceOrigin::RuntimeNamed, .homeOutput = {}, .order = order};
+    }
+  } // namespace
+
   void WorkspaceHistory::record(Workspace* workspace) {
     if (workspace == nullptr || workspace == m_entry.current) {
       return;
@@ -147,10 +167,7 @@ namespace umbriel {
       }
       return CreatePlan{
           .name = declared->name,
-          .origin = WorkspaceOrigin::Declared,
-          .persistent = declared->persistent,
-          .homeOutput = declared->homeOutput,
-          .order = declared->order,
+          .declaration = declarationOf(*declared),
           .targetOutput = target,
       };
     }
@@ -161,16 +178,9 @@ namespace umbriel {
     if (target == nullptr) {
       return std::unexpected("output workspace limit reached");
     }
-    std::optional<int> order;
-    if (const auto index = workspaceSelectorIndex(name)) {
-      order = static_cast<int>(*index);
-    }
     return CreatePlan{
         .name = std::string(name),
-        .origin = WorkspaceOrigin::RuntimeNamed,
-        .persistent = false,
-        .homeOutput = {},
-        .order = order,
+        .declaration = runtimeDeclaration(name),
         .targetOutput = target,
     };
   }
@@ -190,15 +200,15 @@ namespace umbriel {
       return std::unexpected("no output available for workspace: " + plan.name);
     }
     std::string error;
-    Workspace* created = plan.targetOutput->workspaceGroup()->createNamedWorkspace(
-        plan.name, plan.origin, plan.persistent, plan.homeOutput, plan.order, &error
-    );
+    Workspace* created = plan.targetOutput->workspaceGroup()->createNamedWorkspace(plan.name, plan.declaration, &error);
     if (created == nullptr) {
       return std::unexpected(error.empty() ? "failed to create workspace: " + plan.name : error);
     }
-    if (!plan.homeOutput.empty()
-        && outputNameMatch(plan.targetOutput->identity(), plan.homeOutput) == OutputNameMatch::None) {
-      created->setDisplacedFrom(OutputIdentity{.connector = plan.homeOutput, .make = {}, .model = {}, .serial = {}});
+    if (!plan.declaration.homeOutput.empty()
+        && outputNameMatch(plan.targetOutput->identity(), plan.declaration.homeOutput) == OutputNameMatch::None) {
+      created->setDisplacedFrom(
+          OutputIdentity{.connector = plan.declaration.homeOutput, .make = {}, .model = {}, .serial = {}}
+      );
     }
     return created;
   }
@@ -216,13 +226,9 @@ namespace umbriel {
         return;
       }
       if (const DeclaredWorkspace* decl = findDecl(workspace->name())) {
-        workspace->updateDeclaration(WorkspaceOrigin::Declared, decl->persistent, decl->homeOutput, decl->order);
+        workspace->updateDeclaration(declarationOf(*decl));
       } else if (workspace->origin() == WorkspaceOrigin::Declared) {
-        std::optional<int> order;
-        if (const auto index = workspaceSelectorIndex(workspace->name())) {
-          order = static_cast<int>(*index);
-        }
-        workspace->updateDeclaration(WorkspaceOrigin::RuntimeNamed, false, {}, order);
+        workspace->updateDeclaration(runtimeDeclaration(workspace->name()));
       }
     };
     for (const auto& output : m_outputs) {
@@ -302,9 +308,7 @@ namespace umbriel {
         target = outputWithRoom(m_hooks.focusedOutput());
       }
       if (target != nullptr && target->workspaceGroup() != nullptr) {
-        Workspace* created = target->workspaceGroup()->createNamedWorkspace(
-            decl.name, WorkspaceOrigin::Declared, true, decl.homeOutput, decl.order
-        );
+        Workspace* created = target->workspaceGroup()->createNamedWorkspace(decl.name, declarationOf(decl));
         if (created != nullptr && displaced) {
           created->setDisplacedFrom(
               OutputIdentity{.connector = decl.homeOutput, .make = {}, .model = {}, .serial = {}}
@@ -314,7 +318,7 @@ namespace umbriel {
         // No enabled output with capacity: keep live in unattached storage until an output arrives.
         ResolvedLayoutConfig layout =
             resolveWorkspaceLayout(config(), layoutIdentity(decl.homeOutput, nullptr), decl.name, 0);
-        auto ws = m_hooks.createParked(nextId(), decl, std::move(layout));
+        auto ws = m_hooks.createParked(nextId(), {decl.name, true, std::move(layout)}, declarationOf(decl));
         if (!decl.homeOutput.empty()) {
           ws->setDisplacedFrom(OutputIdentity{.connector = decl.homeOutput, .make = {}, .model = {}, .serial = {}});
         }

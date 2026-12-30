@@ -39,9 +39,6 @@ namespace umbriel {
   namespace {
     constexpr Logger kLog("workspace");
 
-    constexpr uint32_t kWorkspaceCaps = EXT_WORKSPACE_HANDLE_V1_WORKSPACE_CAPABILITIES_ACTIVATE
-        | EXT_WORKSPACE_HANDLE_V1_WORKSPACE_CAPABILITIES_DEACTIVATE;
-
     constexpr uint32_t kGroupCaps = EXT_WORKSPACE_GROUP_HANDLE_V1_GROUP_CAPABILITIES_CREATE_WORKSPACE;
 
     bool displacedLayoutCurrent(const DisplacedWorkspace& origin) {
@@ -95,9 +92,9 @@ namespace umbriel {
     m_workspaces.reserve(std::max<size_t>(count, 1));
     for (size_t i = 0; i < count; ++i) {
       const bool persistent = !m_dynamic;
-      m_workspaces.push_back(
-          createConfiguredWorkspace(std::move(resolved.workspaces[i]), i, WorkspaceOrigin::Anonymous, persistent)
-      );
+      m_workspaces.push_back(createConfiguredWorkspace(
+          std::move(resolved.workspaces[i]), i, {.persistent = persistent, .homeOutput = {}, .order = {}}
+      ));
     }
     if (m_workspaces.empty()) {
       // Every enabled output keeps at least one workspace; on `global` outputs this fallback takes a free global number
@@ -131,19 +128,17 @@ namespace umbriel {
     }
     m_server->scheduleIpcWorkspacesEvent();
   }
+
   std::unique_ptr<Workspace> WorkspaceGroup::createConfiguredWorkspace(
-      ResolvedWorkspace workspace, size_t index, WorkspaceOrigin origin, bool persistent, std::string homeOutput,
-      std::optional<int> order
+      ResolvedWorkspace workspace, size_t index, WorkspaceDeclaration declaration
   ) {
-    wlr_ext_workspace_manager_v1* manager = m_server->workspaceManager();
     std::string id = m_server->workspaceInventory().nextId();
-    wlr_ext_workspace_handle_v1* handle = wlr_ext_workspace_handle_v1_create(manager, id.c_str(), kWorkspaceCaps);
+    wlr_ext_workspace_handle_v1* handle = createWorkspaceHandle(m_server->workspaceManager(), id);
     // Group construction and the dynamic append/prepend/insert paths all funnel through here, and the payload is read
     // at idle time, after the caller has pushed the workspace into the list.
     m_server->scheduleIpcWorkspacesEvent();
     return std::make_unique<Workspace>(
-        *this, handle, std::move(id), std::move(workspace.name), index, workspace.named, std::move(workspace.layout),
-        origin, persistent, std::move(homeOutput), order
+        *this, handle, std::move(id), std::move(workspace), std::move(declaration), index
     );
   }
 
@@ -190,9 +185,7 @@ namespace umbriel {
     std::string name = std::to_string(index + 1);
     const OutputIdentity identity = m_output->identity();
     ResolvedLayoutConfig layout = resolveUnnamedWorkspaceLayout(config(), identity, index);
-    auto workspace = createConfiguredWorkspace(
-        {std::move(name), false, std::move(layout)}, index, WorkspaceOrigin::Anonymous, false
-    );
+    auto workspace = createConfiguredWorkspace({std::move(name), false, std::move(layout)}, index);
     Workspace* result = workspace.get();
     m_workspaces.push_back(std::move(workspace));
     return result;
@@ -207,7 +200,8 @@ namespace umbriel {
     const size_t index = m_workspaces.size();
     ResolvedLayoutConfig layout = resolveWorkspaceLayout(config(), m_output->identity(), name, index);
     auto workspace = createConfiguredWorkspace(
-        {std::move(name), true, std::move(layout)}, index, WorkspaceOrigin::Fallback, false, {}, number
+        {std::move(name), true, std::move(layout)}, index,
+        {.origin = WorkspaceOrigin::Fallback, .homeOutput = {}, .order = number}
     );
     Workspace* result = workspace.get();
     m_workspaces.push_back(std::move(workspace));
@@ -222,7 +216,7 @@ namespace umbriel {
     const std::string name = "1";
     const OutputIdentity identity = m_output->identity();
     ResolvedLayoutConfig layout = resolveUnnamedWorkspaceLayout(config(), identity, 0);
-    auto workspace = createConfiguredWorkspace({name, false, std::move(layout)}, 0, WorkspaceOrigin::Anonymous, false);
+    auto workspace = createConfiguredWorkspace({name, false, std::move(layout)}, 0);
     Workspace* result = workspace.get();
     m_workspaces.insert(m_workspaces.begin(), std::move(workspace));
     return result;
@@ -236,7 +230,9 @@ namespace umbriel {
     const int number = m_server->workspaceInventory().lowestFreeNumber();
     workspace.rename(std::to_string(number), workspace.index(), true);
     workspace.updateDeclaration(
-        workspace.occupied() ? WorkspaceOrigin::RuntimeNamed : WorkspaceOrigin::Fallback, false, {}, number
+        {.origin = workspace.occupied() ? WorkspaceOrigin::RuntimeNamed : WorkspaceOrigin::Fallback,
+         .homeOutput = {},
+         .order = number}
     );
   }
 
@@ -357,7 +353,7 @@ namespace umbriel {
     if (m_dynamic) {
       for (const auto& workspace : m_workspaces) {
         if (!workspace->named()) {
-          workspace->m_persistent = false;
+          workspace->m_declaration.persistent = false;
         }
       }
       reconcileDynamic();
@@ -403,12 +399,12 @@ namespace umbriel {
     next.reserve(kept.size() + targetAnon);
     for (size_t i = 0; i < targetAnon; ++i) {
       if (i < existingAnon.size()) {
-        existingAnon[i]->m_persistent = true;
+        existingAnon[i]->m_declaration.persistent = true;
         next.push_back(std::move(existingAnon[i]));
       } else if (next.size() + kept.size() < kMaxWorkspaces) {
-        next.push_back(
-            createConfiguredWorkspace(std::move(resolvedSet.workspaces[i]), i, WorkspaceOrigin::Anonymous, true)
-        );
+        next.push_back(createConfiguredWorkspace(
+            std::move(resolvedSet.workspaces[i]), i, {.persistent = true, .homeOutput = {}, .order = {}}
+        ));
       }
     }
     for (size_t i = targetAnon; i < existingAnon.size(); ++i) {
@@ -1221,7 +1217,7 @@ namespace umbriel {
       if (const auto index = workspaceSelectorIndex(name)) {
         order = static_cast<int>(*index);
       }
-      return createNamedWorkspace(name, WorkspaceOrigin::RuntimeNamed, false, {}, order);
+      return createNamedWorkspace(name, {.origin = WorkspaceOrigin::RuntimeNamed, .homeOutput = {}, .order = order});
     }
     if (!m_dynamic) {
       return nullptr;
@@ -1236,10 +1232,8 @@ namespace umbriel {
     return insertDynamicWorkspace(m_workspaces.size());
   }
 
-  Workspace* WorkspaceGroup::createNamedWorkspace(
-      std::string name, WorkspaceOrigin origin, bool persistent, std::string homeOutput, std::optional<int> order,
-      std::string* error
-  ) {
+  Workspace*
+  WorkspaceGroup::createNamedWorkspace(std::string name, WorkspaceDeclaration declaration, std::string* error) {
     if (m_output == nullptr || m_output->wlr() == nullptr) {
       if (error != nullptr) {
         *error = "output is unavailable";
@@ -1259,11 +1253,11 @@ namespace umbriel {
       return nullptr;
     }
     ResolvedLayoutConfig layout = resolveWorkspaceLayout(
-        config(), m_server->workspaceInventory().layoutIdentity(homeOutput, m_output), name, m_workspaces.size()
+        config(), m_server->workspaceInventory().layoutIdentity(declaration.homeOutput, m_output), name,
+        m_workspaces.size()
     );
     auto workspace = createConfiguredWorkspace(
-        {std::move(name), true, std::move(layout)}, m_workspaces.size(), origin, persistent, std::move(homeOutput),
-        order
+        {std::move(name), true, std::move(layout)}, m_workspaces.size(), std::move(declaration)
     );
     const size_t insertIndex = canonicalInsertIndex(*workspace);
     Workspace* result = workspace.get();

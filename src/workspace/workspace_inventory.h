@@ -18,7 +18,6 @@ namespace umbriel {
   class Output;
   class Workspace;
   class WorkspaceGroup;
-  enum class WorkspaceOrigin : std::uint8_t;
 
   // The workspace the pointer output shows and the one before it. Selection history, not keyboard focus.
   class WorkspaceHistory {
@@ -49,18 +48,14 @@ namespace umbriel {
       std::function<Output*()> focusedOutput;
       // The output under the pointer, else the first enabled one.
       std::function<Output*()> preferredOutput;
-      std::function<std::unique_ptr<Workspace>(std::string id, const DeclaredWorkspace&, ResolvedLayoutConfig)>
-          createParked;
+      std::function<std::unique_ptr<Workspace>(std::string id, ResolvedWorkspace, WorkspaceDeclaration)> createParked;
       std::function<void()> changed;
     };
 
     // Plan for materializing a declared or `--create` named workspace.
     struct CreatePlan {
       std::string name;
-      WorkspaceOrigin origin{};
-      bool persistent = false;
-      std::string homeOutput;
-      std::optional<int> order;
+      WorkspaceDeclaration declaration;
       Output* targetOutput = nullptr;
     };
 
