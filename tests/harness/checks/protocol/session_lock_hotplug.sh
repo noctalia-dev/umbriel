@@ -115,10 +115,16 @@ expect_hidden "unplugged behind the lock" "HEADLESS-1"
 unlock
 expect_session "unlocked on the monitor left" stay
 
-# It comes back behind the lock, where the client has no surface for it, and brings its window and the keyboard home.
+# It is plugged in behind the next lock, which has no surface for it and never covered that part of the layout.
+start_lock
+await_lines "$LOCK_LOG" 'locked$' 1
 plug HEADLESS-2
-"$UMBRIEL" settle > /dev/null
+expect_hidden "plugged in behind the lock" "HEADLESS-1"
+unlock
+expect_session "unlocked with another monitor" stay
 [[ $(window_by_title away | jq -r .output) == HEADLESS-2 ]]
+
+# Gone and back behind one lock, it brings its window and the keyboard home.
 focus away
 start_lock
 await_lines "$LOCK_LOG" 'locked$' 1
