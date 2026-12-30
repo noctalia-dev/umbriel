@@ -6,7 +6,6 @@
 
 #include <assert.h>
 #include <math.h>
-#include <stdlib.h>
 #include <wlr/util/log.h>
 
 struct fx_render_rect_options fx_render_rect_options_default(const struct wlr_render_rect_options* base) {
@@ -93,79 +92,6 @@ void fx_render_pass_add_rect(struct fx_gles_render_pass* pass, const struct fx_r
     renderer->stats.rect_pixels += fx_draw_quads(&box, &clip_region, shader->pos_attrib);
 
     pixman_region32_fini(&clip_region);
-  }
-
-  pop_fx_debug(renderer);
-  TRACY_BOTH_ZONES_END;
-}
-
-void fx_render_pass_add_rect_grad(
-    struct fx_gles_render_pass* pass, const struct fx_render_rect_grad_options* fx_options
-) {
-  const struct wlr_render_rect_options* options = &fx_options->base;
-
-  struct fx_renderer* renderer = pass->buffer->renderer;
-
-  if (renderer->shaders.quad_grad.max_len <= fx_options->gradient.count) {
-    struct quad_grad_shader next = {0};
-    if (!link_quad_grad_program(&next, fx_options->gradient.count + 1)) {
-      wlr_log(
-          WLR_ERROR, "Could not link quad gradient shader for max_len=%d; skipping gradient draw",
-          fx_options->gradient.count + 1
-      );
-      return;
-    }
-    glDeleteProgram(renderer->shaders.quad_grad.program);
-    renderer->shaders.quad_grad = next;
-  }
-
-  struct wlr_box box;
-  struct wlr_buffer* wlr_buffer = pass->buffer->buffer;
-  wlr_render_rect_options_get_box(options, wlr_buffer, &box);
-  float* gradient_colors = fx_pass_convert_gradient(pass, &fx_options->gradient);
-  if (gradient_colors == NULL) {
-    return;
-  }
-  fx_pass_mark_updated(pass, &box, options->clip);
-
-  TRACY_BOTH_ZONES_START(renderer);
-  TRACY_ZONE_TEXT_f("Box (WxH, X, Y): %dx%d, %d, %d", box.width, box.height, box.x, box.y);
-  TRACY_ZONE_TEXT_f("Gradient:");
-  TRACY_ZONE_TEXT_f("\tNum Colors: %d", fx_options->gradient.count);
-  TRACY_ZONE_TEXT_f("\tBlend: %d", fx_options->gradient.blend);
-  TRACY_ZONE_TEXT_f("\tDegree: %f", fx_options->gradient.degree);
-  TRACY_ZONE_TEXT_f(
-      "\tType: %s",
-      fx_options->gradient.linear == 1       ? "Linear"
-          : fx_options->gradient.linear == 2 ? "Conic"
-                                             : "Unknown"
-  );
-  TRACY_ZONE_TEXT_f("\tOrigin: %fx%f", fx_options->gradient.origin[0], fx_options->gradient.origin[1]);
-  TRACY_ZONE_TEXT_f(
-      "\tRange (WxH, X, Y): %dx%d, %d, %d", fx_options->gradient.range.width, fx_options->gradient.range.height,
-      fx_options->gradient.range.x, fx_options->gradient.range.y
-  );
-  // TODO: Display Colors (not really sure how it works without a scene example...)
-  push_fx_debug(renderer);
-
-  fx_draw_set_blending(options->blend_mode);
-
-  struct quad_grad_shader shader = renderer->shaders.quad_grad;
-  glUseProgram(shader.program);
-
-  fx_draw_set_projection(shader.proj, pass->projection_matrix, &box);
-  glUniform4fv(shader.colors, fx_options->gradient.count, gradient_colors);
-  glUniform1i(shader.count, fx_options->gradient.count);
-  glUniform2f(shader.size, fx_options->gradient.range.width, fx_options->gradient.range.height);
-  glUniform1f(shader.degree, fx_options->gradient.degree);
-  glUniform1f(shader.linear, fx_options->gradient.linear);
-  glUniform1f(shader.blend, fx_options->gradient.blend);
-  glUniform2f(shader.grad_box, fx_options->gradient.range.x, fx_options->gradient.range.y);
-  glUniform2f(shader.origin, fx_options->gradient.origin[0], fx_options->gradient.origin[1]);
-
-  fx_draw_quads(&box, options->clip, shader.pos_attrib);
-  if (gradient_colors != fx_options->gradient.colors) {
-    free(gradient_colors);
   }
 
   pop_fx_debug(renderer);
@@ -298,89 +224,6 @@ void fx_render_pass_add_border(struct fx_gles_render_pass* pass, const struct fx
 
   fx_draw_quads(&options->box, &clip_region, shader.pos_attrib);
   pixman_region32_fini(&clip_region);
-  pop_fx_debug(renderer);
-  TRACY_BOTH_ZONES_END;
-}
-
-void fx_render_pass_add_rounded_rect_grad(
-    struct fx_gles_render_pass* pass, const struct fx_render_rounded_rect_grad_options* fx_options
-) {
-  const struct wlr_render_rect_options* options = &fx_options->base;
-
-  struct fx_renderer* renderer = pass->buffer->renderer;
-
-  if (renderer->shaders.quad_grad_round.max_len <= fx_options->gradient.count) {
-    glDeleteProgram(renderer->shaders.quad_grad_round.program);
-    if (!link_quad_grad_round_program(&renderer->shaders.quad_grad_round, fx_options->gradient.count + 1)) {
-      wlr_log(
-          WLR_ERROR, "Could not link quad shader after updating max_len to %d. Aborting renderer",
-          fx_options->gradient.count + 1
-      );
-      abort();
-    }
-  }
-
-  struct wlr_box box;
-  struct wlr_buffer* wlr_buffer = pass->buffer->buffer;
-  wlr_render_rect_options_get_box(options, wlr_buffer, &box);
-  float* gradient_colors = fx_pass_convert_gradient(pass, &fx_options->gradient);
-  if (gradient_colors == NULL) {
-    return;
-  }
-  fx_pass_mark_updated(pass, &box, options->clip);
-
-  TRACY_BOTH_ZONES_START(renderer);
-  TRACY_ZONE_TEXT_f("Box (WxH, X, Y): %dx%d, %d, %d", box.width, box.height, box.x, box.y);
-  TRACY_ZONE_TEXT_f(
-      "Corners (TL, TR, BL, BR): %f, %f, %f, %f", fx_options->corners.top_left, fx_options->corners.top_right,
-      fx_options->corners.bottom_left, fx_options->corners.bottom_right
-  );
-  TRACY_ZONE_TEXT_f("Gradient:");
-  TRACY_ZONE_TEXT_f("\tNum Colors: %d", fx_options->gradient.count);
-  TRACY_ZONE_TEXT_f("\tBlend: %d", fx_options->gradient.blend);
-  TRACY_ZONE_TEXT_f("\tDegree: %f", fx_options->gradient.degree);
-  TRACY_ZONE_TEXT_f(
-      "\tType: %s",
-      fx_options->gradient.linear == 1       ? "Linear"
-          : fx_options->gradient.linear == 2 ? "Conic"
-                                             : "Unknown"
-  );
-  TRACY_ZONE_TEXT_f("\tOrigin: %fx%f", fx_options->gradient.origin[0], fx_options->gradient.origin[1]);
-  TRACY_ZONE_TEXT_f(
-      "\tRange (WxH, X, Y): %dx%d, %d, %d", fx_options->gradient.range.width, fx_options->gradient.range.height,
-      fx_options->gradient.range.x, fx_options->gradient.range.y
-  );
-  // TODO: Display Colors (not really sure how it works without a scene example...)
-  push_fx_debug(renderer);
-
-  fx_draw_set_blending(WLR_RENDER_BLEND_MODE_PREMULTIPLIED);
-
-  struct quad_grad_round_shader shader = renderer->shaders.quad_grad_round;
-  glUseProgram(shader.program);
-
-  fx_draw_set_projection(shader.proj, pass->projection_matrix, &box);
-
-  glUniform2f(shader.size, box.width, box.height);
-  glUniform2f(shader.position, box.x, box.y);
-
-  glUniform4fv(shader.colors, fx_options->gradient.count, gradient_colors);
-  glUniform1i(shader.count, fx_options->gradient.count);
-  glUniform2f(shader.grad_size, fx_options->gradient.range.width, fx_options->gradient.range.height);
-  glUniform1f(shader.degree, fx_options->gradient.degree);
-  glUniform1f(shader.linear, fx_options->gradient.linear);
-  glUniform1f(shader.blend, fx_options->gradient.blend);
-  glUniform2f(shader.grad_box, fx_options->gradient.range.x, fx_options->gradient.range.y);
-  glUniform2f(shader.origin, fx_options->gradient.origin[0], fx_options->gradient.origin[1]);
-
-  struct fx_corner_fradii corners = fx_options->corners;
-  uniform_corner_radii_set(&shader.radius, &corners);
-  glUniform1i(shader.corner_shape, renderer->corner_shape);
-
-  fx_draw_quads(&box, options->clip, shader.pos_attrib);
-  if (gradient_colors != fx_options->gradient.colors) {
-    free(gradient_colors);
-  }
-
   pop_fx_debug(renderer);
   TRACY_BOTH_ZONES_END;
 }

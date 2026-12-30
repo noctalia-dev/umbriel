@@ -3,7 +3,6 @@
 #include "umbrielfx/render/pass.h"
 
 #include <math.h>
-#include <stdlib.h>
 
 float fx_pass_sdr_to_linear(const struct fx_gles_render_pass* pass, float electrical) {
   electrical = fmaxf(electrical, 0.0F);
@@ -31,25 +30,6 @@ struct wlr_render_color fx_pass_convert_color(struct fx_gles_render_pass* pass, 
       .b = color_to_linear_premult(pass, color->b, color->a),
       .a = color->a,
   };
-}
-
-float* fx_pass_convert_gradient(struct fx_gles_render_pass* pass, const struct fx_gradient* gradient) {
-  if (!pass->has_color_transform) {
-    return gradient->colors;
-  }
-  float* colors = calloc(gradient->count * 4, sizeof(float));
-  if (colors == NULL) {
-    return NULL;
-  }
-  for (int i = 0; i < gradient->count; i++) {
-    const float* input = &gradient->colors[i * 4];
-    float* output = &colors[i * 4];
-    output[0] = color_to_linear_premult(pass, input[0], input[3]);
-    output[1] = color_to_linear_premult(pass, input[1], input[3]);
-    output[2] = color_to_linear_premult(pass, input[2], input[3]);
-    output[3] = input[3];
-  }
-  return colors;
 }
 
 bool fx_color_primaries_equal(const struct wlr_color_primaries* a, const struct wlr_color_primaries* b) {
