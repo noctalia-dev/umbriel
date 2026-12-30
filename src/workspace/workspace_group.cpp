@@ -264,7 +264,7 @@ namespace umbriel {
     // the anonymous workspace count to match `resolvedSet.workspaces.size()`.
     const size_t target = resolvedSet.workspaces.size();
     const auto kept = std::ranges::stable_partition(m_workspaces, [](const auto& workspace) {
-      return !workspace->named() && !workspace->displacedWorkspace();
+      return !workspace->named() && !workspace->home().origin();
     });
     auto anonymous = static_cast<size_t>(kept.begin() - m_workspaces.begin());
     for (size_t index = 0; index < std::min(anonymous, target); ++index) {
@@ -396,12 +396,12 @@ namespace umbriel {
     bool removed = false;
     for (size_t index = m_workspaces.size(); index-- > 0;) {
       Workspace* workspace = m_workspaces[index].get();
-      if (!workspace->displacedWorkspace() || workspace->hasViews() || workspace->launchReserved()) {
+      if (!workspace->home().origin() || workspace->hasViews() || workspace->launchReserved()) {
         continue;
       }
       if (m_active == workspace) {
         auto replacement =
-            std::ranges::find_if(m_workspaces, [](const auto& candidate) { return !candidate->displacedWorkspace(); });
+            std::ranges::find_if(m_workspaces, [](const auto& candidate) { return !candidate->home().origin(); });
         if (replacement == m_workspaces.end()) {
           replacement = std::ranges::find_if(m_workspaces, [workspace](const auto& candidate) {
             return candidate.get() != workspace && (candidate->hasViews() || candidate->launchReserved());
@@ -429,7 +429,7 @@ namespace umbriel {
       if (workspace == m_active
           || workspace == protect
           || workspace->persistent()
-          || workspace->displacedWorkspace()
+          || workspace->home().origin()
           || std::ranges::any_of(workspace->allViews(), &View::mapped)
           || workspace->hasPendingLaunchView()
           || workspace->launchReserved()) {
@@ -491,7 +491,7 @@ namespace umbriel {
       }
       Workspace* workspace = m_workspaces[index].get();
       if (!workspace->named()
-          && !workspace->displacedWorkspace()
+          && !workspace->home().origin()
           && std::ranges::none_of(workspace->allViews(), &View::mapped)
           && !workspace->hasPendingLaunchView()
           && !keepers.keeps(workspace)) {
@@ -538,7 +538,7 @@ namespace umbriel {
     for (size_t i = start; i < end; ++i) {
       Workspace* ws = m_workspaces[i].get();
       if (!ws->named()
-          && !ws->displacedWorkspace()
+          && !ws->home().origin()
           && !ws->occupancy().occupied()
           && ws != m_active
           && !ws->launchReserved()
@@ -593,7 +593,7 @@ namespace umbriel {
     bool ambiguous = false;
     for (const auto& entry : m_workspaces) {
       if (entry->named() && entry->name() == name) {
-        if (!entry->displacedWorkspace()) {
+        if (!entry->home().origin()) {
           return entry.get();
         }
         if (displaced != nullptr) {
@@ -760,7 +760,7 @@ namespace umbriel {
       return nullptr;
     }
     const auto empty = std::ranges::find_if(m_workspaces.rbegin(), m_workspaces.rend(), [](const auto& workspace) {
-      return !workspace->displacedWorkspace() && !workspace->named() && !workspace->occupancy().occupied();
+      return !workspace->home().origin() && !workspace->named() && !workspace->occupancy().occupied();
     });
     if (empty != m_workspaces.rend()) {
       kLog.debug("using empty dynamic workspace for create request on {}", m_output->wlr()->name);
@@ -901,7 +901,7 @@ namespace umbriel {
     m_active->adoptPinnedViews(*workspace);
 
     if (transfer != WorkspaceTransfer::Evacuate) {
-      workspace->clearDisplacedFrom();
+      workspace->home().clearDisplacedFrom();
     }
     destination.insert(destinationIndex, std::move(moving));
     workspace->transferTo(destination, destinationIndex);
@@ -946,7 +946,7 @@ namespace umbriel {
     Workspace* existing =
         origin.workspaceNamed ? workspaceNamed(origin.workspaceName) : workspaceAt(origin.workspaceIndex);
     if (existing != nullptr
-        && !existing->displacedWorkspace()
+        && !existing->home().origin()
         && (origin.workspaceNamed || (existing->transferred() && !existing->named()))) {
       return existing;
     }
@@ -967,7 +967,7 @@ namespace umbriel {
       return nullptr;
     }
     const auto existing = std::ranges::find_if(m_workspaces, [&origin](const auto& workspace) {
-      const auto& saved = workspace->displacedWorkspace();
+      const auto& saved = workspace->home().origin();
       return saved != nullptr
           && saved->outputName == origin->outputName
           && saved->workspaceName == origin->workspaceName
@@ -982,7 +982,7 @@ namespace umbriel {
     }
     const size_t index = m_workspaces.size();
     Workspace* result = insert(index, createFromOrigin(*origin, index));
-    result->setDisplacedWorkspace(std::move(origin));
+    result->home().setOrigin(std::move(origin));
     inventoryChanged();
     return result;
   }

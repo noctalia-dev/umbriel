@@ -88,14 +88,16 @@ namespace umbriel {
     const std::optional<Placement> placement = scrolling != nullptr && name
         ? placementOf(*scrolling, view, *name, view->openingRules().columnOrder())
         : std::nullopt;
-    setOwnsExtent(view, scrolling != nullptr && name.has_value() && !placement);
+    m_workspace.extents().setOwns(view, scrolling != nullptr && name.has_value() && !placement);
     if (placement) {
       joinColumn(*scrolling, view, *placement);
     }
     return placement.has_value();
   }
 
-  void NamedColumns::applyRule(View* view, const Extent& initial, Change change) {
+  void NamedColumns::applyRule(
+      View* view, std::optional<int> initialPx, std::optional<double> initialFraction, Change change
+  ) {
     ScrollingLayout* scrolling = m_workspace.scrollingLayout();
     if (view == nullptr
         || !view->mapped()
@@ -117,7 +119,7 @@ namespace umbriel {
     std::optional<Placement> placement = placementOf(*scrolling, view, name, view->openingRules().columnOrder());
     switch (change) {
     case Change::Name:
-      setOwnsExtent(view, !placement);
+      m_workspace.extents().setOwns(view, !placement);
       break;
     case Change::Order:
       if (placement && static_cast<int>(placement->column) != scrolling->columnOf(view)) {
@@ -138,11 +140,7 @@ namespace umbriel {
       // a new one. Start that group in its own adjacent column.
       m_workspace.detachFromLayout(view);
       scrolling->insertView(view, previousColumn + 1);
-      if (initial.px) {
-        scrolling->setWidthFromPixels(scrolling->columnOf(view), m_workspace.scrollViewportExtent(), *initial.px);
-      } else if (initial.fraction) {
-        scrolling->setWidthFraction(scrolling->columnOf(view), *initial.fraction);
-      }
+      m_workspace.extents().apply(scrolling->columnOf(view), initialPx, initialFraction);
       restoreMaximizedColumn();
       m_workspace.clampScrollToRange();
       m_workspace.ensureFocusedVisible();
@@ -195,19 +193,6 @@ namespace umbriel {
     preview->arrange(usable);
     const wlr_box target = preview->targetBox(view);
     return Layout::InitialSize{.width = target.width, .height = target.height};
-  }
-
-  bool NamedColumns::setsExtent(const View* view) const {
-    return !view->openingRules().columnName() || ownsExtent(view);
-  }
-
-  bool NamedColumns::ownsExtent(const View* view) const { return std::ranges::contains(m_extentOwners, view); }
-
-  void NamedColumns::setOwnsExtent(View* view, bool owns) {
-    forget(view);
-    if (owns) {
-      m_extentOwners.push_back(view);
-    }
   }
 
 } // namespace umbriel

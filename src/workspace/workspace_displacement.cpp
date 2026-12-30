@@ -41,11 +41,11 @@ namespace umbriel {
 
     // The workspace to use on `group` that is not somebody's refuge: the active one, else the first.
     Workspace* nativeWorkspace(const WorkspaceGroup& group) {
-      if (group.active() != nullptr && !group.active()->displacedWorkspace()) {
+      if (group.active() != nullptr && !group.active()->home().origin()) {
         return group.active();
       }
       for (size_t index = 0; index < group.workspaceCount(); ++index) {
-        if (Workspace* workspace = group.workspaceAt(index); !workspace->displacedWorkspace()) {
+        if (Workspace* workspace = group.workspaceAt(index); !workspace->home().origin()) {
           return workspace;
         }
       }
@@ -89,7 +89,7 @@ namespace umbriel {
   void WorkspaceDisplacement::rememberSelection(const DesktopOutput& source, const WorkspaceGroup& group) {
     const char* name = source.wlr()->name;
     const Workspace* active = group.active();
-    if (active == nullptr || active->displacedWorkspace() || name == nullptr) {
+    if (active == nullptr || active->home().origin() || name == nullptr) {
       return;
     }
     if (std::ranges::any_of(m_selections, [name](const Selection& selection) {
@@ -107,7 +107,7 @@ namespace umbriel {
 
   std::shared_ptr<const DisplacedWorkspace>
   WorkspaceDisplacement::rememberHomes(Workspace& workspace, const DesktopOutput& output, bool tiledOnly) {
-    std::shared_ptr<const DisplacedWorkspace> origin = workspace.displacedWorkspace();
+    std::shared_ptr<const DisplacedWorkspace> origin = workspace.home().origin();
     if (!origin) {
       const OutputIdentity identity = output.identity();
       origin = std::make_shared<const DisplacedWorkspace>(DisplacedWorkspace{
@@ -139,7 +139,7 @@ namespace umbriel {
         view->floatingGeometry().rememberPosition();
       }
       DisplacedHome home = DisplacedHome::at(origin);
-      home.ownsNamedScrollingColumnExtent = workspace.namedColumns().ownsExtent(view.get());
+      home.ownsNamedScrollingColumnExtent = workspace.extents().owns(view.get());
       home.layoutModeOverride = workspace.layoutModeOverride();
       home.configGeneration = configStore().generation();
       home.layoutProtectionOnly = tiledOnly;
@@ -214,7 +214,7 @@ namespace umbriel {
       const bool hasOrdinaryViews =
           std::ranges::any_of(batch.views, [](const View* view) { return !view->placement().pinned(); });
       Workspace* refuge = hasOrdinaryViews ? refugeFor(batch.origin, destination, &source) : targetWorkspace;
-      const bool separate = refuge != nullptr && refuge->displacedWorkspace() != nullptr;
+      const bool separate = refuge != nullptr && refuge->home().origin() != nullptr;
       const auto hold = refuge != nullptr ? refuge->reserveForLaunch() : nullptr;
       bool capturedLayout = false;
       if (separate) {
@@ -277,8 +277,8 @@ namespace umbriel {
       if (!ws->persistent() && !ws->hasViews() && !ws->launchReserved()) {
         continue;
       }
-      if (!ws->displacedFrom()) {
-        ws->setDisplacedFrom(source.identity());
+      if (!ws->home().displacedFrom()) {
+        ws->home().setDisplacedFrom(source.identity());
       }
       if (destination != nullptr
           && m_inventory.groupOn(destination) != nullptr
@@ -291,7 +291,7 @@ namespace umbriel {
   }
 
   void WorkspaceDisplacement::refreshHomes(Workspace& workspace) {
-    const auto& origin = workspace.displacedWorkspace();
+    const auto& origin = workspace.home().origin();
     if (!origin) {
       return;
     }
@@ -318,7 +318,7 @@ namespace umbriel {
       home.layoutMember = member.id;
       home.layoutModeOverride = workspace.layoutModeOverride();
       home.configGeneration = configStore().generation();
-      home.ownsNamedScrollingColumnExtent = workspace.namedColumns().ownsExtent(view);
+      home.ownsNamedScrollingColumnExtent = workspace.extents().owns(view);
       view->markDisplaced(std::move(home));
     }
   }
@@ -494,7 +494,7 @@ namespace umbriel {
       }
       workspace = groupHome.workspaceOrigin ? refugeFor(groupHome.workspaceOrigin, &fallback)
                                             : m_inventory.groupOn(&fallback)->active();
-      if (workspace == nullptr || !workspace->displacedWorkspace()) {
+      if (workspace == nullptr || !workspace->home().origin()) {
         if (workspace != nullptr) {
           for (View* view : views) {
             if (view->workspace() == nullptr) {
@@ -528,11 +528,11 @@ namespace umbriel {
         }
       }
       workspace = targetGroup->workspaceAt(groupHome.workspaceIndex);
-      if (targetGroup->dynamic() && workspace != nullptr && (workspace->named() || workspace->displacedWorkspace())) {
+      if (targetGroup->dynamic() && workspace != nullptr && (workspace->named() || workspace->home().origin())) {
         workspace = targetGroup->insertDynamicWorkspace(groupHome.workspaceIndex);
       }
     }
-    if (workspace != nullptr && workspace->displacedWorkspace() && homeAvailable) {
+    if (workspace != nullptr && workspace->home().origin() && homeAvailable) {
       workspace = nullptr;
     }
     const bool selectorMatched = workspace != nullptr;
@@ -775,7 +775,7 @@ namespace umbriel {
           }
         }
         workspace = group->workspaceAt(selection->workspaceIndex);
-        if (workspace != nullptr && (workspace->named() || workspace->displacedWorkspace())) {
+        if (workspace != nullptr && (workspace->named() || workspace->home().origin())) {
           Workspace* inserted = group->insertDynamicWorkspace(selection->workspaceIndex);
           workspace = inserted != nullptr ? inserted : group->active();
         }
@@ -783,7 +783,7 @@ namespace umbriel {
       if (workspace == nullptr && group->workspaceCount() > 0) {
         workspace = group->workspaceAt(std::min(selection->workspaceIndex, group->workspaceCount() - 1));
       }
-      if (workspace != nullptr && workspace->displacedWorkspace()) {
+      if (workspace != nullptr && workspace->home().origin()) {
         workspace = nativeWorkspace(*group);
       }
       if (workspace == nullptr) {

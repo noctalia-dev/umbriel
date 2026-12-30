@@ -35,7 +35,7 @@ namespace umbriel {
     if (transferred == TransferredLayout::Keep && workspace.transferred()) {
       return workspace.layoutConfig();
     }
-    if (const auto& origin = workspace.displacedWorkspace()) {
+    if (const auto& origin = workspace.home().origin()) {
       return displacedWorkspaceLayout(*origin);
     }
     const DesktopOutput* output = workspace.group()->output();

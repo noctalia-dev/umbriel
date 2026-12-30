@@ -179,8 +179,8 @@ namespace umbriel {
         workspace = active;
       }
     }
-    if (!m_displacedHome && !m_placement.ownPinned() && workspace != nullptr && workspace->displacedWorkspace()) {
-      m_displacedHome = DisplacedHome::at(workspace->displacedWorkspace());
+    if (!m_displacedHome && !m_placement.ownPinned() && workspace != nullptr && workspace->home().origin()) {
+      m_displacedHome = DisplacedHome::at(workspace->home().origin());
       m_services.displacement.scheduleRestore();
     }
     if (m_workspace == workspace) {

@@ -75,7 +75,7 @@ namespace umbriel {
     m_columnName.reset();
     m_columnOrder.reset();
     if (m_view.ownWorkspace() != nullptr) {
-      m_view.ownWorkspace()->namedColumns().forget(&m_view);
+      m_view.ownWorkspace()->extents().forget(&m_view);
     }
   }
 
@@ -92,8 +92,8 @@ namespace umbriel {
       home.pendingNamedScrollingColumnExtent = rule.defaultScrollingExtent;
       m_view.markDisplaced(std::move(home));
     }
-    if (m_view.ownWorkspace() != nullptr && m_view.ownWorkspace()->namedColumns().setsExtent(&m_view)) {
-      m_view.ownWorkspace()->setColumnExtent(m_view, rule.defaultScrollingExtentPx, rule.defaultScrollingExtent);
+    if (m_view.ownWorkspace() != nullptr && m_view.ownWorkspace()->extents().speaksFor(&m_view)) {
+      m_view.ownWorkspace()->extents().set(m_view, rule.defaultScrollingExtentPx, rule.defaultScrollingExtent);
     }
   }
 
@@ -469,8 +469,7 @@ namespace umbriel {
 
     if (namedScrollingColumnChange && m_view.ownWorkspace() != nullptr) {
       m_view.ownWorkspace()->namedColumns().applyRule(
-          &m_view, {.px = rule.defaultScrollingExtentPx, .fraction = rule.defaultScrollingExtent},
-          *namedScrollingColumnChange
+          &m_view, rule.defaultScrollingExtentPx, rule.defaultScrollingExtent, *namedScrollingColumnChange
       );
     }
 

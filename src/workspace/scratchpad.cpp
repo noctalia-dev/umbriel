@@ -489,9 +489,9 @@ namespace umbriel {
         entry.returnWorkspace = workspace->name();
         entry.returnWorkspaceIndex = workspace->index();
         entry.returnWorkspaceNamed = workspace->named();
-        if (workspace->displacedWorkspace()) {
+        if (workspace->home().origin()) {
           entry.returnWorkspaceAnchor = workspace->reserveForLaunch();
-          entry.returnDisplacedWorkspace = workspace->displacedWorkspace();
+          entry.returnDisplacedWorkspace = workspace->home().origin();
         }
         if (workspace->group() != nullptr && workspace->group()->output() != nullptr) {
           output = workspace->group()->output();
@@ -1498,26 +1498,26 @@ namespace umbriel {
             }
           }
           workspace = homeGroup->workspaceAt(origin->workspaceIndex);
-          if (homeGroup->dynamic() && workspace != nullptr && (workspace->named() || workspace->displacedWorkspace())) {
+          if (homeGroup->dynamic() && workspace != nullptr && (workspace->named() || workspace->home().origin())) {
             workspace = homeGroup->insertDynamicWorkspace(origin->workspaceIndex);
           }
         }
-        if (workspace != nullptr && workspace->displacedWorkspace()) {
+        if (workspace != nullptr && workspace->home().origin()) {
           workspace = nullptr;
         }
-        if (workspace == nullptr && homeGroup->active() != nullptr && !homeGroup->active()->displacedWorkspace()) {
+        if (workspace == nullptr && homeGroup->active() != nullptr && !homeGroup->active()->home().origin()) {
           workspace = homeGroup->active();
         }
         for (size_t index = 0; workspace == nullptr && index < homeGroup->workspaceCount(); ++index) {
           Workspace* candidate = homeGroup->workspaceAt(index);
-          if (!candidate->displacedWorkspace()) {
+          if (!candidate->home().origin()) {
             workspace = candidate;
           }
         }
       } else {
         if (const auto anchor = entry.returnWorkspaceAnchor.lock(); anchor != nullptr && anchor->workspace != nullptr) {
           Workspace* saved = anchor->workspace;
-          if (saved->attached() && saved->displacedWorkspace()) {
+          if (saved->attached() && saved->home().origin()) {
             DesktopOutput* output = saved->group()->output();
             if (output->desktopEnabled() && output->wlr()->enabled) {
               workspace = saved;

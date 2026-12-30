@@ -78,24 +78,24 @@ namespace umbriel {
         && !m_view.role().scheduledFullscreen()
         && !m_view.maximize().toEdges()
         && !m_view.role().scheduledMaximized()) {
-      if (const std::optional<double> current = m_view.ownWorkspace()->columnWidthFraction(m_view)) {
+      if (const std::optional<double> current = m_view.ownWorkspace()->extents().fraction(m_view)) {
         // Pixel rules take precedence over fraction rules
         if (delta.defaultScrollingExtentPx) {
           if (*delta.defaultScrollingExtentPx != *current) {
             m_savedWidthFrac = current;
-            m_view.ownWorkspace()->setColumnExtent(m_view, delta.defaultScrollingExtentPx, std::nullopt);
+            m_view.ownWorkspace()->extents().set(m_view, delta.defaultScrollingExtentPx, std::nullopt);
             m_action = Action::Width;
             return true;
           }
         } else if (delta.defaultScrollingExtent) {
           if (*delta.defaultScrollingExtent != *current) {
             m_savedWidthFrac = current;
-            m_view.ownWorkspace()->setColumnExtent(m_view, std::nullopt, delta.defaultScrollingExtent);
+            m_view.ownWorkspace()->extents().set(m_view, std::nullopt, delta.defaultScrollingExtent);
             m_action = Action::Width;
             return true;
           }
         }
-        m_savedWidthFrac = m_view.ownWorkspace()->defaultColumnWidthFraction();
+        m_savedWidthFrac = m_view.ownWorkspace()->extents().defaultFraction();
         m_action = Action::Width;
         return true;
       }
@@ -136,11 +136,11 @@ namespace umbriel {
       break;
     case Action::Width:
       if (m_view.ownWorkspace() != nullptr) {
-        if (m_view.ownWorkspace()->columnWidthFraction(m_view)) {
+        if (m_view.ownWorkspace()->extents().fraction(m_view)) {
           const std::optional<double> notAloneWidth = m_view.rules().resolveWithAlone(false).defaultScrollingExtent;
-          m_view.ownWorkspace()->setColumnExtent(
+          m_view.ownWorkspace()->extents().set(
               m_view, std::nullopt,
-              notAloneWidth.value_or(m_savedWidthFrac.value_or(m_view.ownWorkspace()->defaultColumnWidthFraction()))
+              notAloneWidth.value_or(m_savedWidthFrac.value_or(m_view.ownWorkspace()->extents().defaultFraction()))
           );
         }
         m_savedWidthFrac.reset();

@@ -402,7 +402,7 @@ namespace umbriel {
     // column's established extent.
     if (!wantFullscreen
         && m_view.ownWorkspace() != nullptr
-        && m_view.ownWorkspace()->restoreTileExtent(
+        && m_view.ownWorkspace()->extents().restore(
             m_view, m_savedScrollingExtent.px, m_savedScrollingExtent.fraction
         )) {
       m_savedScrollingExtent = {};

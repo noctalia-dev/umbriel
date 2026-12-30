@@ -2,7 +2,7 @@
 #include "config/config.h"
 #include "config/workspaces.h"
 #include "layout/layout.h"
-#include "workspace/displaced_workspace.h"
+#include "workspace/column_extents.h"
 #include "workspace/floating_stack.h"
 #include "workspace/focus_memory.h"
 #include "workspace/named_columns.h"
@@ -11,6 +11,7 @@
 #include "workspace/tile_cover.h"
 #include "workspace/tile_projection.h"
 #include "workspace/workspace_handle.h"
+#include "workspace/workspace_home.h"
 #include "workspace/workspace_occupancy.h"
 #include "workspace/workspace_reflow.h"
 #include "workspace/workspace_snapshots.h"
@@ -82,23 +83,9 @@ namespace umbriel {
     void setPersistent(bool persistent) { m_declaration.persistent = persistent; }
     const std::string& homeOutput() const { return m_declaration.homeOutput; }
     std::optional<int> order() const { return m_declaration.order; }
-    struct OwnedOutputIdentity {
-      std::string connector;
-      std::string make;
-      std::string model;
-      std::string serial;
-    };
-    const std::optional<OwnedOutputIdentity>& displacedFrom() const { return m_displacedFrom; }
-    void setDisplacedFrom(const OutputIdentity& identity) {
-      m_displacedFrom = OwnedOutputIdentity{
-          .connector = std::string(identity.connector),
-          .make = std::string(identity.make),
-          .model = std::string(identity.model),
-          .serial = std::string(identity.serial),
-      };
-    }
-    void clearDisplacedFrom() { m_displacedFrom.reset(); }
     void updateDeclaration(WorkspaceDeclaration declaration) { m_declaration = std::move(declaration); }
+    WorkspaceHome& home() { return m_home; }
+    const WorkspaceHome& home() const { return m_home; }
     bool attached() const { return m_group != nullptr; }
     // The output it is on, or null while it is parked.
     DesktopOutput* output() const;
@@ -117,10 +104,6 @@ namespace umbriel {
     bool scratchpad() const { return m_scratchpad; }
     bool captureBlocked() const;
     void rememberCaptureContext();
-    const std::shared_ptr<const DisplacedWorkspace>& displacedWorkspace() const { return m_displacedWorkspace; }
-    void setDisplacedWorkspace(std::shared_ptr<const DisplacedWorkspace> origin) {
-      m_displacedWorkspace = std::move(origin);
-    }
     std::shared_ptr<WorkspaceLaunchAnchor> reserveForLaunch() const { return m_launchAnchor; }
     bool launchReserved() const { return m_launchAnchor.use_count() > 1; }
     bool hasPendingLaunchView() const { return m_launchAnchor->pendingViews > 0; }
@@ -180,6 +163,8 @@ namespace umbriel {
     const TileCover& cover() const { return m_cover; }
     WorkspaceOccupancy& occupancy() { return m_occupancy; }
     const WorkspaceOccupancy& occupancy() const { return m_occupancy; }
+    ColumnExtents& extents() { return m_extents; }
+    const ColumnExtents& extents() const { return m_extents; }
     NamedColumns& namedColumns() { return m_namedColumns; }
     const NamedColumns& namedColumns() const { return m_namedColumns; }
     FocusMemory& focusMemory() { return m_focusMemory; }
@@ -221,10 +206,6 @@ namespace umbriel {
     // Takes `view` out of the layout so it can float, settling any pending arrange first so the slot does not depend
     // on frame timing. A full-width column gives up that state with it.
     ReleasedTile releaseTile(View& view);
-    // Gives the scrolling column `view` just created back the extent it had before it floated; joining a named column
-    // keeps that column's established extent. Returns whether `view` has a scrolling column, which consumes the saved
-    // extent either way.
-    bool restoreTileExtent(View& view, std::optional<int> extentPx, std::optional<double> extent);
     void rememberStripRest(const View& view);
     // Arrange after fullscreen or maximize and reveal the tile unless it opened without taking focus.
     // Use `Now` when the client's next configure must already carry the new size.
@@ -233,13 +214,6 @@ namespace umbriel {
     // Maximizes a tiled window: its scrolling column spans the viewport, or in Dwindle and Master the tile fills the
     // layout area over the others. Arranges at the next frame.
     void setColumnFullWidth(View& view, bool fullWidth, bool animate);
-    // The width fraction of `view`'s scrolling column, or nullopt when it is not in one.
-    std::optional<double> columnWidthFraction(const View& view) const;
-    // The width fraction a new scrolling column gets. Only meaningful on a scrolling workspace.
-    double defaultColumnWidthFraction() const;
-    // Applies a window rule's extent to `view`'s scrolling column, pixels over a fraction, and arranges at the next
-    // frame. Does nothing when the view has no scrolling column.
-    void setColumnExtent(View& view, std::optional<int> extentPx, std::optional<double> extent);
     void arrange(bool animate = true);
     // Record that the layout is stale instead of rebuilding it now. The work runs once, before the next frame, however
     // many times this is called in between: a touchpad swipe marks on every motion event, and unrelated paths reached
@@ -291,8 +265,6 @@ namespace umbriel {
     void refreshGroupMembers();
     // The scrolling layout while there is an output to scroll it on.
     ScrollingLayout* placedStrip();
-    // Sets a scrolling column's extent, pixels over a fraction.
-    void applyExtent(int column, std::optional<int> extentPx, std::optional<double> extent);
     void insertIntoLayout(View* view);
     int layoutAttachIndex(const View* view) const;
     const WorkspaceContext& m_context;
@@ -300,16 +272,12 @@ namespace umbriel {
     WorkspaceHandle m_handle;
     std::string m_name;
     size_t m_index = 0;
-    // Keep positional privacy tied to the last output while this workspace is detached.
-    std::optional<OwnedOutputIdentity> m_captureOutput;
-    size_t m_captureIndex = 0;
     bool m_named = false;
     WorkspaceDeclaration m_declaration;
-    std::optional<OwnedOutputIdentity> m_displacedFrom;
+    WorkspaceHome m_home;
     bool m_transferred = false;
     bool m_active = false;
     bool m_scratchpad = false;
-    std::shared_ptr<const DisplacedWorkspace> m_displacedWorkspace;
     std::shared_ptr<WorkspaceLaunchAnchor> m_launchAnchor = std::make_shared<WorkspaceLaunchAnchor>();
     std::vector<View*> m_views;
     std::unique_ptr<Layout> m_layout;
@@ -330,6 +298,7 @@ namespace umbriel {
     FloatingStack m_floating{*this, m_trees};
     TileCover m_cover{*this};
     WorkspaceOccupancy m_occupancy{*this};
+    ColumnExtents m_extents{*this};
     NamedColumns m_namedColumns{*this};
   };
 

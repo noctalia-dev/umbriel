@@ -139,7 +139,7 @@ namespace umbriel {
     auto owned = std::move(*it);
     m_parked.erase(it);
     if (home) {
-      owned->clearDisplacedFrom();
+      owned->home().clearDisplacedFrom();
     }
     return group.adoptWorkspace(std::move(owned));
   }
@@ -252,7 +252,7 @@ namespace umbriel {
     }
     if (!plan.declaration.homeOutput.empty()
         && outputNameMatch(plan.targetOutput->identity(), plan.declaration.homeOutput) == OutputNameMatch::None) {
-      created->setDisplacedFrom(
+      created->home().setDisplacedFrom(
           OutputIdentity{.connector = plan.declaration.homeOutput, .make = {}, .model = {}, .serial = {}}
       );
     }
@@ -301,7 +301,7 @@ namespace umbriel {
       WorkspaceGroup* group = groupOn(output);
       for (size_t i = 0; i < group->workspaceCount(); ++i) {
         Workspace* ws = group->workspaceAt(i);
-        if (!ws->named() || !ws->displacedFrom()) {
+        if (!ws->named() || !ws->home().displacedFrom()) {
           continue;
         }
         DesktopOutput* home = nullptr;
@@ -310,11 +310,12 @@ namespace umbriel {
               && candidate->wlr()->enabled
               && groupOn(candidate) != nullptr
               && groupOn(candidate)->hasCapacity()
-              && ((!ws->displacedFrom()->serial.empty()
-                   && candidate->identity().serial == ws->displacedFrom()->serial
-                   && candidate->identity().make == ws->displacedFrom()->make
-                   && candidate->identity().model == ws->displacedFrom()->model)
-                  || outputNameMatch(candidate->identity(), ws->displacedFrom()->connector) != OutputNameMatch::None)) {
+              && ((!ws->home().displacedFrom()->serial.empty()
+                   && candidate->identity().serial == ws->home().displacedFrom()->serial
+                   && candidate->identity().make == ws->home().displacedFrom()->make
+                   && candidate->identity().model == ws->home().displacedFrom()->model)
+                  || outputNameMatch(candidate->identity(), ws->home().displacedFrom()->connector)
+                      != OutputNameMatch::None)) {
             home = candidate;
             break;
           }
@@ -353,7 +354,7 @@ namespace umbriel {
       if (target != nullptr && groupOn(target) != nullptr) {
         Workspace* created = groupOn(target)->createNamedWorkspace(decl.name, declarationOf(decl));
         if (created != nullptr && displaced) {
-          created->setDisplacedFrom(
+          created->home().setDisplacedFrom(
               OutputIdentity{.connector = decl.homeOutput, .make = {}, .model = {}, .serial = {}}
           );
         }
@@ -365,7 +366,9 @@ namespace umbriel {
             m_context, newHandle(), ResolvedWorkspace{decl.name, true, std::move(layout)}, declarationOf(decl)
         );
         if (!decl.homeOutput.empty()) {
-          ws->setDisplacedFrom(OutputIdentity{.connector = decl.homeOutput, .make = {}, .model = {}, .serial = {}});
+          ws->home().setDisplacedFrom(
+              OutputIdentity{.connector = decl.homeOutput, .make = {}, .model = {}, .serial = {}}
+          );
         }
         park(std::move(ws));
         m_context.session.events.changed(StateEvent::Workspaces);
@@ -405,9 +408,9 @@ namespace umbriel {
       Workspace* ws = m_parked[i].get();
       DesktopOutput* target = nullptr;
       bool reachedHome = false;
-      if (ws->displacedFrom()) {
+      if (ws->home().displacedFrom()) {
         for (DesktopOutput* output : m_outputs.all()) {
-          if (outputNameMatch(output->identity(), ws->displacedFrom()->connector) != OutputNameMatch::None
+          if (outputNameMatch(output->identity(), ws->home().displacedFrom()->connector) != OutputNameMatch::None
               && canReceive(output)) {
             target = output;
             reachedHome = true;
@@ -446,7 +449,7 @@ namespace umbriel {
       return reject("home output is unavailable: " + workspace.homeOutput());
     }
     if (workspace.group() == groupOn(home)) {
-      workspace.clearDisplacedFrom();
+      workspace.home().clearDisplacedFrom();
       for (View* view : workspace.allViews()) {
         view->refreshCaptureProtection();
       }

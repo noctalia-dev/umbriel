@@ -1,44 +1,29 @@
 #include "workspace/workspace.h"
 
-#include "config/config.h"
-#include "config/resolve_workspaces.h"
-#include "config/store.h"
-#include "core/animation_clock.h"
-#include "core/easing.h"
 #include "core/log.h"
-#include "core/session_state.h"
 #include "core/state_events.h"
-#include "focus/focus_manager.h"
 #include "layout/dwindle.h"
 #include "layout/master.h"
 #include "layout/scrolling.h"
 #include "overview/overview.h"
-#include "scene/close_snapshots.h"
 #include "scene/desktop_output.h"
 #include "scene/desktop_outputs.h"
-#include "scene/effect_registry.h"
 #include "scene/presentation_coords.h"
 #include "scene/scene_roots.h"
 #include "scene/ssd_frame_geometry.h"
-#include "scene/update_batch.h"
-#include "view/floating.h"
 #include "view/pointer_hold.h"
 #include "view/registry.h"
 #include "view/size_hints.h"
 #include "view/view.h"
-#include "workspace/displaced_workspace.h"
-#include "workspace/scratchpad.h"
 #include "workspace/view_constraints.h"
 #include "workspace/workspace_context.h"
 #include "workspace/workspace_group.h"
 #include "workspace/workspace_inventory.h"
 // clang-format off
 #include <algorithm>
-#include <cmath>
 #include <cstddef>
 #include <format>
 #include <iterator>
-#include <limits>
 #include <ranges>
 #include <string_view>
 #include <tuple>
@@ -101,7 +86,7 @@ namespace umbriel {
 
   void Workspace::rejoin(View* view, bool ownsNamedScrollingColumnExtent) {
     view->setWorkspace(this, false);
-    m_namedColumns.setOwnsExtent(view, ownsNamedScrollingColumnExtent);
+    m_extents.setOwns(view, ownsNamedScrollingColumnExtent);
   }
 
   Workspace::~Workspace() {
@@ -130,16 +115,8 @@ namespace umbriel {
   }
 
   void Workspace::rememberCaptureContext() {
-    if (m_displacedFrom && m_captureOutput) {
-      return;
-    }
     if (m_group != nullptr) {
-      const OutputIdentity identity = m_group->output()->identity();
-      m_captureOutput = OwnedOutputIdentity{
-          std::string(identity.connector), std::string(identity.make), std::string(identity.model),
-          std::string(identity.serial)
-      };
-      m_captureIndex = m_index;
+      m_home.rememberPosition(m_group->output()->identity(), m_index);
     }
   }
 
@@ -184,9 +161,7 @@ namespace umbriel {
     // the insertion one, never the old output's.
     rename(m_name, index, m_named);
     m_handle.setGroup(&group.handle());
-    if (!m_displacedFrom) {
-      m_captureOutput.reset();
-    }
+    m_home.settle();
     if (!m_scratchpad) {
       m_trees.moveTo(group.output()->viewRoot(), group.output()->fullscreenRoot());
       for (View* view : m_views) {
@@ -222,26 +197,11 @@ namespace umbriel {
   }
 
   bool Workspace::captureBlocked() const {
-    if (m_scratchpad) {
-      return false;
-    }
-    if (m_displacedWorkspace) {
-      // A temporary refuge keeps the original workspace policy, just as it keeps the original layout.
-      return m_displacedWorkspace->captureBlocked(config());
-    }
-    const bool useSavedContext = m_captureOutput && (m_group == nullptr || m_displacedFrom);
-    std::optional<OutputIdentity> identity;
-    if (useSavedContext) {
-      identity = OutputIdentity{
-          m_captureOutput->connector, m_captureOutput->make, m_captureOutput->model, m_captureOutput->serial
-      };
-    } else if (m_group != nullptr) {
-      identity = m_group->output()->identity();
-    }
-    return resolveWorkspaceCaptureBlocked(
-        config(), m_named ? std::optional<std::string_view>{m_name} : std::nullopt,
-        useSavedContext ? m_captureIndex : m_index, identity ? &*identity : nullptr
-    );
+    return !m_scratchpad
+        && m_home.captureBlocked(
+            m_named ? std::optional<std::string_view>{m_name} : std::nullopt, m_index,
+            m_group != nullptr ? std::optional{m_group->output()->identity()} : std::nullopt
+        );
   }
 
   bool Workspace::onPoweredOutput() const { return output() != nullptr && output()->wlr()->enabled; }
@@ -270,7 +230,7 @@ namespace umbriel {
       }
       view->clearDisplaced();
     }
-    m_displacedWorkspace.reset();
+    m_home.setOrigin(nullptr);
     m_transferred = true;
     joinGroup(group, index);
     refreshGroupMembers();
@@ -430,7 +390,7 @@ namespace umbriel {
     view->setLayoutCovered(false);
     m_occupancy.forget(view);
     m_focusMemory.forget(view);
-    m_namedColumns.forget(view);
+    m_extents.forget(view);
     m_floating.forget(view);
     m_transition.forget(view);
     updateUrgent();
@@ -554,7 +514,7 @@ namespace umbriel {
     if (scrolling != nullptr && !joined) {
       const int column = scrolling->columnOf(view);
       if (initialExtentPx || initialExtent) {
-        applyExtent(column, initialExtentPx, initialExtent);
+        m_extents.apply(column, initialExtentPx, initialExtent);
       } else if (m_layoutConfig.scrolling.defaultExtentFraction) {
         scrolling->setWidthFraction(column, *m_layoutConfig.scrolling.defaultExtentFraction);
       } else {
@@ -621,26 +581,6 @@ namespace umbriel {
     return released;
   }
 
-  void Workspace::applyExtent(int column, std::optional<int> extentPx, std::optional<double> extent) {
-    ScrollingLayout* scrolling = scrollingLayout();
-    if (extentPx) {
-      scrolling->setWidthFromPixels(column, scrollViewportExtent(), *extentPx);
-    } else if (extent) {
-      scrolling->setWidthFraction(column, *extent);
-    }
-  }
-
-  bool Workspace::restoreTileExtent(View& view, std::optional<int> extentPx, std::optional<double> extent) {
-    const int column = scrollingLayout() != nullptr ? m_layout->columnOf(&view) : -1;
-    if (column < 0) {
-      return false;
-    }
-    if (m_namedColumns.setsExtent(&view)) {
-      applyExtent(column, extentPx, extent);
-    }
-    return true;
-  }
-
   void Workspace::rememberStripRest(const View& view) {
     if (ScrollingLayout* scrolling = placedStrip()) {
       scrolling->rememberStripRest(scrolling->columnOf(&view), scrollViewportExtent());
@@ -681,22 +621,6 @@ namespace umbriel {
       reevaluateFocusedColumn();
     }
     markArrange(animate);
-  }
-
-  std::optional<double> Workspace::columnWidthFraction(const View& view) const {
-    const ScrollingLayout* scrolling = scrollingLayout();
-    const int column = scrolling != nullptr ? scrolling->columnOf(&view) : -1;
-    return column >= 0 ? std::optional{scrolling->widthFraction(column)} : std::nullopt;
-  }
-
-  double Workspace::defaultColumnWidthFraction() const { return scrollingLayout()->widthFraction(-1); }
-
-  void Workspace::setColumnExtent(View& view, std::optional<int> extentPx, std::optional<double> extent) {
-    const int column = scrollingLayout() != nullptr ? m_layout->columnOf(&view) : -1;
-    if (column >= 0) {
-      applyExtent(column, extentPx, extent);
-      markArrange();
-    }
   }
 
   void Workspace::layoutDetach(View* view, bool animate) {
@@ -936,17 +860,12 @@ namespace umbriel {
     const bool underfullStripChanged = m_layoutConfig.scrolling.underfullStrip != layoutConfig.scrolling.underfullStrip;
     const bool strutsChanged = m_layoutConfig.struts != layoutConfig.struts;
     const bool directionChanged = m_layoutConfig.scrolling.direction != layoutConfig.scrolling.direction;
-    // When moving to/from scrolling, the current extents are remembered/restored.
-    // These flags check whether those operations are required.
-    const bool isMovingFromScroll =
-        (m_layoutMode == LayoutMode::Scrolling && layoutConfig.mode != LayoutMode::Scrolling);
-    const bool isMovingToScroll = (m_layoutMode != LayoutMode::Scrolling && layoutConfig.mode == LayoutMode::Scrolling);
-    const bool fromStacking = m_layoutMode == LayoutMode::Stacking;
+    const LayoutMode fromMode = m_layoutMode;
     m_layoutConfig = std::move(layoutConfig);
     // The event payload is built when the idle runs, so scheduling here reports the mode this call installs, whether
     // it reconfigures the existing layout or replaces it below.
     m_context.session.events.changed(StateEvent::Workspaces);
-    if (m_layout != nullptr && m_layout->mode() == m_layoutConfig.mode) {
+    if (m_layout->mode() == m_layoutConfig.mode) {
       m_layout->setConfig(&m_layoutConfig);
       m_layout->setConstraints(&viewLayoutConstraints);
       if (ScrollingLayout* scrolling = scrollingLayout(); scrolling != nullptr) {
@@ -967,22 +886,12 @@ namespace umbriel {
     }
     // The members leave one layout and join another; the next arrange carries them there from their current boxes.
     m_reflow.finish();
-    // Remember each column's extent on its leading view; the other members join the new layout without one.
-    if (isMovingFromScroll) {
-      for (const Column& column : scrollingLayout()->columns()) {
-        for (View* view : column.views) {
-          view->placement().setSavedScrollingExtent({});
-        }
-        if (!column.views.empty()) {
-          column.views.front()->placement().setSavedScrollingExtent(
-              {.px = std::nullopt, .fraction = column.savedWidthFrac > 0 ? column.savedWidthFrac : column.widthFrac}
-          );
-        }
-      }
+    if (fromMode == LayoutMode::Scrolling) {
+      m_extents.saveAll();
     }
     std::vector<View*> tiledViews;
     for (View* view : m_views) {
-      if (m_layout != nullptr && m_layout->columnOf(view) >= 0) {
+      if (m_layout->columnOf(view) >= 0) {
         tiledViews.push_back(view);
       }
     }
@@ -1011,7 +920,7 @@ namespace umbriel {
         }
       }
     }
-    if (fromStacking) {
+    if (fromMode == LayoutMode::Stacking) {
       const std::vector<View*> floats = m_floating.order();
       for (View* view : floats) {
         view->region().forget();
@@ -1023,21 +932,10 @@ namespace umbriel {
         }
       }
     }
-    // Restore previous extents
-    if (isMovingToScroll) {
-      ScrollingLayout* scrolling = scrollingLayout();
-      for (int i = 0; i < static_cast<int>(scrolling->columns().size()); ++i) {
-        View* view = scrolling->columns()[static_cast<size_t>(i)].views.front();
-        const SavedScrollingExtent saved = view->placement().savedScrollingExtent();
-        if (saved.px) {
-          scrolling->setWidthFromPixels(i, scrollViewportExtent(), *saved.px);
-        } else if (saved.fraction) {
-          scrolling->setWidthFraction(i, *saved.fraction);
-        }
-        view->placement().setSavedScrollingExtent({});
-      }
+    if (m_layoutMode == LayoutMode::Scrolling) {
+      m_extents.restoreAll();
       if (m_focusedView != nullptr) {
-        scrolling->ensureVisible(scrolling->columnOf(m_focusedView), scrollViewportExtent());
+        ensureFocusedVisible();
       }
     }
     for (View* view : m_views) {
