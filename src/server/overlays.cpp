@@ -6,6 +6,7 @@
 #include "scene/cheatsheet.h"
 #include "scene/config_banner.h"
 #include "scene/quit_confirm.h"
+#include "scene/screenshot_selection.h"
 #include "server/permissions.h"
 #include "server/server.h"
 #include "wlr.h"
@@ -90,7 +91,7 @@ namespace umbriel {
   }
 
   bool Overlays::modalVisible() const {
-    return m_server.screenshots().selecting() || confirmationVisible() || cheatsheetVisible();
+    return m_server.screenshotSelection().selecting() || confirmationVisible() || cheatsheetVisible();
   }
 
   bool Overlays::cheatsheetVisible() const { return m_cheatsheet != nullptr && m_cheatsheet->visible(); }
@@ -102,7 +103,7 @@ namespace umbriel {
   }
 
   const char* Overlays::visibleName() const {
-    if (m_server.screenshots().selecting()) {
+    if (m_server.screenshotSelection().selecting()) {
       return "screenshot region";
     }
     if (m_banner != nullptr && m_banner->visible()) {

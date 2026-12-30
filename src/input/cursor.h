@@ -39,6 +39,7 @@ namespace umbriel {
   struct Keybind;
   struct SceneHit;
   struct SsdFrameHit;
+  enum class SelectionInput : uint8_t;
 
   // Logical pixels of pointer travel that turn a press into a window drag, on the desktop and on overview cards.
   inline constexpr double kDragThreshold = 20.0;
@@ -91,7 +92,6 @@ namespace umbriel {
     wlr_xcursor_manager* xcursorManager() const { return m_xcursorManager; }
     PointerGrab& grab() { return m_grab; }
     const PointerGrab& grab() const { return m_grab; }
-    enum class SelectionInput : uint8_t { Ready, WaitForRelease, Blocked };
     SelectionInput selectionInput() const;
     void beginSelection();
     void setInputCaptured(bool captured);

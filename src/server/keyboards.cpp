@@ -281,6 +281,15 @@ namespace umbriel {
     wlr_seat_keyboard_notify_clear_focus(seat);
   }
 
+  bool Keyboards::holdsKeysym(uint32_t sym) const {
+    return std::ranges::any_of(m_keyboards, [&](const auto& keyboard) {
+      return keyboard
+          && keyboard->wlr()
+          && (!m_server.inputMethodRelay() || !m_server.inputMethodRelay()->ownsKeyboard(keyboard->wlr()))
+          && keyboard->holdsKeysym(sym);
+    });
+  }
+
   void Keyboards::rememberInputSource(Keyboard& keyboard) {
     if (m_server.inputMethodRelay() == nullptr || !m_server.inputMethodRelay()->ownsKeyboard(keyboard.wlr())) {
       m_inputSource = &keyboard;

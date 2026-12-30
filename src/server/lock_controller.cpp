@@ -15,6 +15,7 @@
 #include "overview/overview.h"
 #include "server/ipc.h"
 #include "server/overlays.h"
+#include "server/screenshot.h"
 #include "server/server.h"
 #include "view/view.h"
 #include "wlr.h"

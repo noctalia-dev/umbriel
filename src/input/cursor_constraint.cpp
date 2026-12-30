@@ -8,6 +8,7 @@
 #include "overview/overview.h"
 #include "scene/desktop_output.h"
 #include "scene/presentation_coords.h"
+#include "scene/screenshot_selection.h"
 #include "server/server.h"
 #include "view/view.h"
 #include "wlr.h"
@@ -515,7 +516,7 @@ namespace umbriel {
       return;
     }
     if (m_server->sessionState().hidden()
-        || m_server->screenshots().selecting()
+        || m_server->screenshotSelection().selecting()
         || !m_grab.isPassthrough()
         || m_server->overview()->active()
         || seat->drag != nullptr) {

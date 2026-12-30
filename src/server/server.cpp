@@ -24,16 +24,19 @@
 #include "layer/material/shell_material.h"
 #include "lock/locked_hint.h"
 #include "lock/session_lock.h"
+#include "output/frame_schedule.h"
 #include "output/output.h"
 #include "overview/overview.h"
 #include "scene/background_effect.h"
 #include "scene/effect_registry.h"
 #include "scene/hint_rect.h"
+#include "scene/screenshot_selection.h"
 #include "scene/update_batch.h"
 #include "server/activation.h"
 #include "server/allocator.h"
 #include "server/backend_manager.h"
 #include "server/capture_scale_protocol.h"
+#include "server/clipboard_image.h"
 #include "server/color_manager.h"
 #include "server/dmabuf_implicit_barrier.h"
 #include "server/drm_lease.h"
@@ -44,6 +47,7 @@
 #include "server/permissions.h"
 #include "server/pointer_devices.h"
 #include "server/pointer_warp_protocol.h"
+#include "server/screenshot.h"
 #include "server/switches.h"
 #include "server/syncobj_acquire_barrier.h"
 #include "server/syncobj_bufferless_commit.h"
@@ -81,6 +85,7 @@ extern "C" {
 #include <string_view>
 #include <unistd.h>
 #include <vector>
+#include <xkbcommon/xkbcommon-keysyms.h>
 
 namespace umbriel {
 
@@ -186,7 +191,7 @@ namespace umbriel {
       ClientGlobalPolicy* policy = clientGlobalPolicy(client);
       if (interfaceName == "umbriel_screen_capture_manager_v1" || interfaceName == "umbriel_screenshot_handler_v1") {
         if (!policy->advertiseScreenshots.has_value()) {
-          policy->advertiseScreenshots = ScreenshotProtocol::visible(*server, client);
+          policy->advertiseScreenshots = ScreenshotProtocol::admits(client, server->clientSecurityContext(client));
         }
         return *policy->advertiseScreenshots;
       }
@@ -275,7 +280,7 @@ namespace umbriel {
     self = wl_container_of(listener, self, m_sessionActive);
     self->updateDrmLeaseState();
     if (!self->m_session->active) {
-      self->m_screenshots.cancel();
+      self->m_screenshots->cancel();
       self->m_permissions->failGlobalShortcuts();
       if (self->m_globalShortcuts != nullptr) {
         self->m_globalShortcuts->suspend();
@@ -642,7 +647,6 @@ namespace umbriel {
     }
 
     wlr_screencopy_manager_v1_create(m_display);
-    m_screenshots.initialize(*this);
     wlr_ext_output_image_capture_source_manager_v1_create(m_display, 1);
     m_captureSessions.start();
     m_captureScaleProtocol = std::make_unique<CaptureScaleProtocol>(*this);
@@ -655,6 +659,7 @@ namespace umbriel {
 
     m_cursor = std::make_unique<Cursor>(*this);
     m_desktopOutputs.setPointer(m_cursor->wlr());
+    createScreenshots();
     m_outputs.watchLayout();
     m_seat = std::make_unique<Seat>(*this);
     m_tabletDevices = std::make_unique<TabletDevices>(*this);
@@ -683,10 +688,48 @@ namespace umbriel {
     wlr_log(WLR_INFO, "mod key: %s (%s session)", m_nested ? "Alt" : "Super", m_nested ? "nested" : "native");
     kLog.info("mod key: {} ({} session)", m_nested ? "Alt" : "Super", m_nested ? "nested" : "native");
   }
+
+  void Server::createScreenshots() {
+    const auto scope = [this] { return screenshotScope(m_sessionState, m_lock.session(), m_session); };
+    m_screenshotSelection = std::make_unique<ScreenshotSelection>(
+        m_sceneRoots->tree(SceneRoot::Overlays), *m_cursor->wlr(),
+        ScreenshotSelection::Hooks{
+            .input =
+                [this, scope] {
+                  return scope() == ScreenshotScope::Desktop ? m_cursor->selectionInput() : SelectionInput::Blocked;
+                },
+            .modifiers = [this] { return m_bindings.modifiers(); },
+            .spaceHeld = [this] { return m_keyboards->holdsKeysym(XKB_KEY_space); },
+            .begun = [this] { m_cursor->beginSelection(); },
+            .cursorChanged =
+                [this] {
+                  if (!m_sessionState.stopping()) {
+                    m_cursor->updateRegionCursor();
+                  }
+                },
+        }
+    );
+    m_screenshots = std::make_unique<Screenshots>(
+        m_display, *m_screenshotSelection, m_desktopOutputs, *m_cursor, m_sceneRoots->tree(SceneRoot::Lock),
+        Screenshots::Hooks{
+            .scope = scope,
+            .renderer = [this] { return m_renderer; },
+            .focusedWindow = [this] { return m_focus->window(); },
+            .pipe = [this](
+                        const std::string& command, int image
+                    ) { m_launcher.spawn({.command = command.c_str(), .activationToken = true, .stdinFd = image}); },
+            .copy = [this](int image) { setClipboardImage(m_seat->wlr(), m_display, image); },
+            .admits = [this](
+                          const wl_client* client
+                      ) { return ScreenshotProtocol::admits(client, clientSecurityContext(client)); },
+        }
+    );
+  }
+
   Server::~Server() {
     m_runtime.clearEnvironment();
     m_lock.stopGreeter();
-    m_screenshots.cancel();
+    m_screenshots->cancel();
     m_sessionState.stop();
     updateDrmLeaseState();
     if (m_globalShortcuts != nullptr) {

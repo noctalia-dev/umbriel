@@ -6,6 +6,13 @@ extern "C" {
 }
 
 namespace umbriel {
+  struct RegionStyle {
+    float borderWidth = 2.0F;
+    float dimOpacity = 0.52F;
+    bool showHint = true;
+    bool showDimensions = true;
+  };
+
   class RegionOverlay {
   public:
     struct Shortcuts {
@@ -13,10 +20,7 @@ namespace umbriel {
       bool save;
     };
 
-    float borderWidth = 2.0F;
-    float dimOpacity = 0.52F;
-    bool showHint = true;
-    bool showDimensions = true;
+    RegionStyle style;
 
     int handleReach() const;
     bool create(CaptureOverlay& overlay);

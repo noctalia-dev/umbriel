@@ -14,6 +14,7 @@
 #include "server/keyboards.h"
 #include "server/output_region_capture_protocol.h"
 #include "server/pointer_devices.h"
+#include "server/screenshot.h"
 #include "server/server.h"
 #include "server/server_internal.h"
 #include "server/switches.h"
@@ -193,7 +194,7 @@ namespace umbriel {
         group->cancelReveal();
       }
     }
-    m_screenshots.cancel();
+    m_screenshots->cancel();
     m_renderer = newRenderer;
     m_allocator = newAllocator;
     m_effects.prepare(m_renderer);

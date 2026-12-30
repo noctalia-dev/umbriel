@@ -14,6 +14,7 @@
 #include "output/output_zoom.h"
 #include "overview/overview.h"
 #include "scene/presentation_coords.h"
+#include "scene/screenshot_selection.h"
 #include "scene/ssd_frame.h"
 #include "server/overlays.h"
 #include "server/server.h"
@@ -235,7 +236,7 @@ namespace umbriel {
   }
   void Cursor::handleDataDragEnded() {
     m_dragEdgeScroll.cancel();
-    m_server->screenshots().resumeSelection();
+    m_server->screenshotSelection().resume();
   }
 
   void Cursor::applyConfig() {
@@ -804,9 +805,9 @@ namespace umbriel {
     noteActivity();
     m_server->notifyInputActivity();
 
-    if (m_server->screenshots().selecting()) {
+    if (m_server->screenshotSelection().selecting()) {
       wlr_cursor_move(m_cursor, &event->pointer->base, event->delta_x, event->delta_y);
-      setCompositorCursor(m_server->screenshots().motion());
+      setCompositorCursor(m_server->screenshotSelection().motion());
       return;
     }
 
@@ -862,10 +863,10 @@ namespace umbriel {
     double lx = 0;
     double ly = 0;
     wlr_cursor_absolute_to_layout_coords(m_cursor, &event->pointer->base, event->x, event->y, &lx, &ly);
-    if (m_server->screenshots().selecting()) {
+    if (m_server->screenshotSelection().selecting()) {
       m_constraints.selectionMotion(&event->pointer->base, lx, ly);
       wlr_cursor_warp_closest(m_cursor, &event->pointer->base, lx, ly);
-      setCompositorCursor(m_server->screenshots().motion());
+      setCompositorCursor(m_server->screenshotSelection().motion());
       return;
     }
     const bool locked = m_constraints.refreshLock();
@@ -941,7 +942,7 @@ namespace umbriel {
         && !wlr_seat_keyboard_has_grab(m_server->seat()->wlr());
   }
 
-  Cursor::SelectionInput Cursor::selectionInput() const {
+  SelectionInput Cursor::selectionInput() const {
     auto* seat = m_server->seat()->wlr();
     const auto* capture = m_server->inputCapture();
     if ((capture && capture->active())
@@ -973,9 +974,9 @@ namespace umbriel {
   }
 
   void Cursor::updateRegionCursor() {
-    if (m_server->screenshots().selecting()) {
+    if (m_server->screenshotSelection().selecting()) {
       noteActivity();
-      setCompositorCursor(m_server->screenshots().motion());
+      setCompositorCursor(m_server->screenshotSelection().motion());
     } else {
       m_constraints.endSelection();
       setCompositorCursor(nullptr);
@@ -998,10 +999,10 @@ namespace umbriel {
 
   void Cursor::handleAxis(void* data) {
     auto* event = static_cast<wlr_pointer_axis_event*>(data);
-    if (m_server->screenshots().selecting()) {
+    if (m_server->screenshotSelection().selecting()) {
       m_server->notifyInputActivity();
       if (event->orientation == WL_POINTER_AXIS_VERTICAL_SCROLL) {
-        m_server->screenshots().axis(event->delta != 0 ? event->delta : event->delta_discrete / 8.0);
+        m_server->screenshotSelection().axis(event->delta != 0 ? event->delta : event->delta_discrete / 8.0);
       }
       return;
     }
@@ -1218,8 +1219,8 @@ namespace umbriel {
   void Cursor::replayMotion(uint32_t timeMsec) { processMotion(timeMsec, m_cursor->x, m_cursor->y, false); }
 
   void Cursor::processMotion(uint32_t timeMsec, double oldX, double oldY, bool allowFocusChange, bool allowHotCorner) {
-    if (m_server->screenshots().selecting()) {
-      setCompositorCursor(m_server->screenshots().motion());
+    if (m_server->screenshotSelection().selecting()) {
+      setCompositorCursor(m_server->screenshotSelection().motion());
       return;
     }
     if (allowHotCorner) {
@@ -1495,7 +1496,7 @@ namespace umbriel {
     // The same gates as hover: grabs, lock, exclusive layers, and the overview keep their focus.
     wlr_seat* seat = m_server->seat()->wlr();
     if (!m_grab.isPassthrough()
-        || m_server->screenshots().selecting()
+        || m_server->screenshotSelection().selecting()
         || m_cursorHidden
         || seat->drag != nullptr
         || seat->pointer_state.button_count != 0
@@ -1520,7 +1521,7 @@ namespace umbriel {
     wlr_seat* seat = m_server->seat()->wlr();
     const InputCapture* capture = m_server->inputCapture();
     if (!m_grab.isPassthrough()
-        || m_server->screenshots().selecting()
+        || m_server->screenshotSelection().selecting()
         || m_cursorHidden
         || seat->drag != nullptr
         || seat->pointer_state.button_count != 0
@@ -1559,7 +1560,7 @@ namespace umbriel {
   }
 
   void Cursor::setPointerFocus(wlr_surface* surface, double sx, double sy, uint32_t timeMsec) {
-    if (m_server->screenshots().selecting()) {
+    if (m_server->screenshotSelection().selecting()) {
       return;
     }
     // Compositor warps and refreshes run while the cursor is hidden; none of them may hand pointer focus to the
@@ -1620,7 +1621,7 @@ namespace umbriel {
   }
 
   void Cursor::refreshPointerContents(const DesktopOutput* output) {
-    if (m_server->screenshots().selecting()) {
+    if (m_server->screenshotSelection().selecting()) {
       return;
     }
     // A pending scene refocus checks for itself whether the content under the pointer has settled.
@@ -1757,7 +1758,7 @@ namespace umbriel {
   }
 
   void Cursor::refreshInteractiveCursor() {
-    if (m_server->screenshots().selecting()) {
+    if (m_server->screenshotSelection().selecting()) {
       return;
     }
     if (!m_grab.isPassthrough()) {

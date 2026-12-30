@@ -13,6 +13,7 @@
 #include "lock/greeter_process.h"
 #include "server/ipc.h"
 #include "server/ipc_commands.h"
+#include "server/screenshot_worker.h"
 #include "server/server.h"
 
 #include <algorithm>

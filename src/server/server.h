@@ -159,6 +159,8 @@ namespace umbriel {
   class ScratchpadManager;
   class WorkspaceDisplacement;
   class Overlays;
+  class Screenshots;
+  class ScreenshotSelection;
   class PointerDevices;
   class Activation;
   class Keyboards;
@@ -310,7 +312,9 @@ namespace umbriel {
     // Rebuilds stale server-wide chrome: what markDirty recorded plus the chrome bits an output recorded for itself.
     // Runs after the output's own layer and layout work, since the chrome sits over the result.
     void flushChrome(Dirty fromOutput);
-    Screenshots& screenshots() { return m_screenshots; }
+    Screenshots& screenshots() const { return *m_screenshots; }
+    // The modal choice of an area, output or color, which input is handed to while it is up.
+    ScreenshotSelection& screenshotSelection() const { return *m_screenshotSelection; }
     ApplicationLauncher& launcher() { return m_launcher; }
     void handleConfigReload(const ConfigReloadResult& result);
     [[nodiscard]] bool applyOutputPreview();
@@ -339,6 +343,7 @@ namespace umbriel {
 
   private:
     bool startBackend();
+    void createScreenshots();
     void inputCaptureStateChanged(bool active);
     void updateBackdrop();
     static void onSessionActive(wl_listener* listener, void* data);
@@ -392,7 +397,9 @@ namespace umbriel {
     SessionState m_sessionState;
     StateEvents m_stateEvents;
     SeatFocus m_seatFocus;
-    Screenshots m_screenshots;
+    // First, so that client resources destroyed with the display can still reach the capture protocol.
+    std::unique_ptr<ScreenshotSelection> m_screenshotSelection;
+    std::unique_ptr<Screenshots> m_screenshots;
     wl_display* m_display = nullptr;
     wl_protocol_logger* m_protocolLogger = nullptr;
     std::unique_ptr<BackendManager> m_backendManager;

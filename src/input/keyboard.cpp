@@ -12,6 +12,7 @@
 #include "input/shortcut_keysym.h"
 #include "input/text_input.h"
 #include "overview/overview.h"
+#include "scene/screenshot_selection.h"
 #include "server/keyboards.h"
 #include "server/overlays.h"
 #include "server/server.h"
@@ -306,7 +307,7 @@ namespace umbriel {
     if (Overview* overview = m_server->overview(); overview != nullptr) {
       overview->switcher().modifiersChanged(m_server->bindings().modifiers());
     }
-    if (m_server->screenshots().selecting()) {
+    if (m_server->screenshotSelection().selecting()) {
       m_server->cursor()->updateRegionCursor();
     } else {
       m_server->cursor()->refreshInteractiveCursor();
@@ -416,19 +417,19 @@ namespace umbriel {
       }
     }
     if (event->state == WL_KEYBOARD_KEY_STATE_RELEASED
-        && m_server->screenshots().selecting()
+        && m_server->screenshotSelection().selecting()
         && nsyms > 0
         && syms[0] == XKB_KEY_space) {
-      m_server->screenshots().spaceReleased();
+      m_server->screenshotSelection().spaceReleased();
     }
     if (event->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
-      if (nsyms > 0 && syms[0] == XKB_KEY_Escape && m_server->screenshots().cancelWaitingSelection()) {
+      if (nsyms > 0 && syms[0] == XKB_KEY_Escape && m_server->screenshotSelection().cancelWaiting()) {
         cancelRepeat();
         m_server->bindings().cancelModifierTap();
         m_consumedKeycodes.insert(event->keycode);
         return;
       }
-      if (m_server->screenshots().selecting()) {
+      if (m_server->screenshotSelection().selecting()) {
         cancelRepeat();
         m_server->bindings().cancelModifierTap();
         m_consumedKeycodes.insert(event->keycode);
@@ -436,7 +437,7 @@ namespace umbriel {
           if (m_server->bindings().handleVtSwitch(syms[0], modifiers)) {
             m_server->keyboards().forgetConsumedKeycodes();
           } else {
-            m_server->screenshots().key(syms[0], modifiers);
+            m_server->screenshotSelection().key(syms[0], modifiers);
           }
         }
         return;

@@ -14,6 +14,7 @@
 #include "output/output.h"
 #include "overview/overview.h"
 #include "scene/hint_rect.h"
+#include "scene/screenshot_selection.h"
 #include "server/ipc.h"
 #include "server/output_transaction.h"
 #include "server/server.h"
@@ -204,7 +205,7 @@ namespace umbriel {
   }
 
   void OutputTopology::remove(Output* output) {
-    m_server.screenshots().cancelSelection();
+    m_server.screenshotSelection().cancel();
     if (m_server.ipc() != nullptr) {
       m_server.ipc()->forgetLiveProducer(*output);
     }
@@ -281,7 +282,7 @@ namespace umbriel {
   void OutputTopology::onLayoutChange(wl_listener* listener, void* /*data*/) {
     OutputTopology* self;
     self = wl_container_of(listener, self, m_layoutChange);
-    self->m_server.screenshots().cancelSelection();
+    self->m_server.screenshotSelection().cancel();
     self->m_server.markDirty(Dirty::Backdrop);
     // A neighbour appearing, moving, or resizing changes where every output's content clip has to sit, and the clip is
     // refreshed from arrangeLayers.

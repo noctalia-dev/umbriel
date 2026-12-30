@@ -37,6 +37,8 @@ namespace umbriel {
     void remove(Keyboard* keyboard);
     std::span<const std::unique_ptr<Keyboard>> all() const { return m_keyboards; }
     bool empty() const { return m_keyboards.empty(); }
+    // Whether any keyboard holds a key that types `sym`, leaving out the one an input method mirrors events on.
+    bool holdsKeysym(uint32_t sym) const;
     bool keyConsumed(wlr_keyboard* keyboard, uint32_t keycode) const;
     void applyConfig();
 

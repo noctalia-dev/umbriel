@@ -7,6 +7,7 @@
 #include "lock/session_lock.h"
 #include "overview/overview.h"
 #include "scene/desktop_output.h"
+#include "scene/screenshot_selection.h"
 #include "server/server.h"
 #include "server/touch_devices.h"
 #include "view/view.h"
@@ -57,7 +58,7 @@ namespace umbriel {
   }
 
   void Cursor::handleTouchDown(void* data) {
-    if (m_server->screenshots().selecting()) {
+    if (m_server->screenshotSelection().selecting()) {
       return;
     }
     if (InputCapture* capture = m_server->inputCapture(); capture != nullptr) {

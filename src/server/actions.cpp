@@ -18,6 +18,7 @@
 #include "scene/quit_confirm.h"
 #include "server/keyboards.h"
 #include "server/overlays.h"
+#include "server/screenshot.h"
 #include "server/server.h"
 #include "view/view.h"
 #include "wlr.h"
@@ -586,7 +587,7 @@ namespace umbriel {
 
     // Session
     bool actionScreenshot(Server& server, const Keybind& bind, std::string* error) {
-      return server.screenshots().take(server, bind, error);
+      return server.screenshots().take(bind, error);
     }
 
     bool actionSpawn(Server& server, const Keybind& bind, std::string* /*error*/) {

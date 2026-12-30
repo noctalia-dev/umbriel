@@ -9,6 +9,7 @@
 #include "lock/session_lock.h"
 #include "overview/overview.h"
 #include "scene/desktop_output.h"
+#include "scene/screenshot_selection.h"
 #include "scene/ssd_frame.h"
 #include "server/overlays.h"
 #include "server/server.h"
@@ -38,7 +39,7 @@ namespace umbriel {
     dispatchButton(source, timeMsec, button, state);
     if (state == WL_POINTER_BUTTON_STATE_RELEASED) {
       m_server->bindings().executeRelease(source, button);
-      m_server->screenshots().resumeSelection();
+      m_server->screenshotSelection().resume();
     }
   }
 
@@ -48,14 +49,14 @@ namespace umbriel {
       m_grab.noteRelease(button);
     }
     noteActivity();
-    if (m_server->screenshots().selecting()) {
+    if (m_server->screenshotSelection().selecting()) {
       m_server->notifyInputActivity();
       if (pressed) {
         m_swallowedButtons.push_back(button);
       } else {
         std::erase(m_swallowedButtons, button);
       }
-      m_server->screenshots().button(button, pressed);
+      m_server->screenshotSelection().button(button, pressed);
       return;
     }
     if (pressed) {
@@ -271,7 +272,7 @@ namespace umbriel {
 
   void Cursor::forgetSwitcherPresses(const void* source) {
     if (std::erase_if(m_switcherPresses, [source](const auto& press) { return press.first == source; }) != 0) {
-      m_server->screenshots().resumeSelection();
+      m_server->screenshotSelection().resume();
     }
   }
 
