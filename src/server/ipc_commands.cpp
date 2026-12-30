@@ -1008,7 +1008,7 @@ namespace umbriel {
       const wlr_output* wlrOutput = output->wlr();
       const wlr_output_image_description* description = wlrOutput->image_description;
       const bool hdrRequested = output->hdrRequested();
-      const PanelColorimetry* panel = output->panelColorimetry();
+      const PanelColorimetry* panel = output->panelProfile().colorimetry();
       nlohmann::json entry = {
           {"name", wlrOutput->name},
           {"enabled", wlrOutput->enabled},
@@ -1022,7 +1022,7 @@ namespace umbriel {
           {"sdr_white", output->sdrWhite()},
           {"sdr_transfer", output->configuredSdrTransfer() == SdrTransfer::Srgb ? "srgb" : "gamma22"},
           {"color_profile", output->configuredColorProfile()},
-          {"color_profile_resolved", output->resolvedColorProfile()},
+          {"color_profile_resolved", output->panelProfile().source()},
           {"sdr_gamut", output->configuredSdrGamut() == SdrGamut::Srgb ? "srgb" : "native"},
           // True while the characterized SDR gamut transform is staged on the
           // frame path ("native" stages nothing, pixels stay pass-through).

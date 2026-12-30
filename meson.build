@@ -1033,6 +1033,7 @@ core_sources = files(
   'src/output/session_handoff.cpp',
   'src/output/scanout_surface.cpp',
   'src/output/output_zoom.cpp',
+  'src/output/panel_profile.cpp',
   'src/output/hdr_metadata.cpp',
   'src/output/colorimetry.cpp',
   'src/input/seat.cpp',

@@ -1453,19 +1453,19 @@ namespace umbriel {
       const bool panelDestination = managedOutput != nullptr && managedOutput->stagedSdrGamutTransform() != nullptr;
       ColorDescription description = outputColorDescription(output->image_description, sdrWhite, automaticHdr);
       if (panelDestination
-          && managedOutput->panelColorimetry() == nullptr
-          && managedOutput->iccProfileStore()
+          && managedOutput->panelProfile().colorimetry() == nullptr
+          && managedOutput->panelProfile().iccStore()
           && description.data.tf_named != WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_ST2084_PQ) {
         description.data.tf_named = 0;
         description.iccOnly = true;
-        description.iccProfile = managedOutput->iccProfileStore();
-        description.decodeTransform = managedOutput->panelDecodeTransform();
+        description.iccProfile = managedOutput->panelProfile().iccStore();
+        description.decodeTransform = managedOutput->panelProfile().decodeTransform();
         return description;
       }
       return characterizedOutputDescription(
-          std::move(description), panelDestination ? managedOutput->panelColorimetry() : nullptr,
-          panelDestination ? managedOutput->iccProfileStore() : IccProfileStore{},
-          panelDestination ? managedOutput->panelDecodeTransform() : SharedColorTransform{}
+          std::move(description), panelDestination ? managedOutput->panelProfile().colorimetry() : nullptr,
+          panelDestination ? managedOutput->panelProfile().iccStore() : IccProfileStore{},
+          panelDestination ? managedOutput->panelProfile().decodeTransform() : SharedColorTransform{}
       );
     }
 
