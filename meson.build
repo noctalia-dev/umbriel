@@ -598,6 +598,12 @@ shell_material_server_h = custom_target(
   output: 'umbriel-shell-material-v1-server-protocol.h',
   command: [wayland_scanner, 'server-header', '@INPUT@', '@OUTPUT@'],
 )
+shell_material_client_h = custom_target(
+  'umbriel-shell-material-v1-client-protocol.h',
+  input: shell_material_xml,
+  output: 'umbriel-shell-material-v1-client-protocol.h',
+  command: [wayland_scanner, 'client-header', '@INPUT@', '@OUTPUT@'],
+)
 shell_material_server_c = custom_target(
   'umbriel-shell-material-v1-server-protocol.c',
   input: shell_material_xml,

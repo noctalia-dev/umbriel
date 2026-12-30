@@ -280,6 +280,21 @@ layer_client = executable(
   dependencies: [wayland_client_dep],
 )
 
+# Harness helper that decorates layer surfaces and popups through umbriel_shell_material_v1, driven over stdin.
+shell_material_client = executable(
+  'shell-material-client',
+  [
+    'harness/clients/shell_material_client.cpp',
+    shell_material_client_h,
+    shell_material_server_c,
+    layer_shell_client_h,
+    layer_shell_client_c,
+    xdg_shell_client_h,
+    xdg_shell_client_c,
+  ],
+  dependencies: [wayland_client_dep],
+)
+
 # Harness helper that checks whether a Wayland global is visible to a newly
 # connected client.
 global_client = executable(
@@ -696,6 +711,7 @@ harness_client_targets = [
   input_method_client,
   drag_client,
   layer_client,
+  shell_material_client,
   global_client,
   screenshot_client,
   data_control_client,
