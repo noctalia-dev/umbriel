@@ -73,8 +73,14 @@ static void blur_region_reaching_damage(
   pixman_region32_init(&node_visible_region);
   pixman_region32_copy(&node_visible_region, &node->visible);
   pixman_region32_translate(&node_visible_region, -render_data->output->x, -render_data->output->y);
-  // Rounded outward like the region the node draws.
+  // The same pixels the node draws: rounded outward, then narrowed to its clip region.
   logical_to_buffer_coords(&node_visible_region, render_data, true);
+  int x, y;
+  if (node->type == WLR_SCENE_NODE_BLUR && wlr_scene_node_coords(node, &x, &y)) {
+    scene_blur_clip_to_drawn(
+        node, render_data, x - render_data->logical.x, y - render_data->logical.y, &node_visible_region
+    );
+  }
 
   pixman_region32_t expanded_damage;
   pixman_region32_init(&expanded_damage);
@@ -129,21 +135,20 @@ static bool apply_blur_region(
 static bool reuse_live_blur(
     struct wlr_scene_node* node, int index, const struct blur_data* blur_data, struct render_data* data,
     struct wlr_output_state* output_state, const struct fx_gles_render_pass* fx_pass,
-    const struct fx_offscreen_buffers* fbos, const pixman_region32_t* original_damage
+    const struct fx_offscreen_buffers* fbos, pixman_region32_t* original_damage
 ) {
   struct live_blur_cache_entry* entry = scene_live_blur_cache_entry(data, wlr_scene_blur_from_node(node), blur_data);
-  if (entry == NULL || pixman_region32_empty(&entry->valid)) {
+  if (entry == NULL) {
+    return false;
+  }
+  entry->reuse = false;
+  if (pixman_region32_empty(&entry->valid)) {
     return false;
   }
   const int sample_size = blur_data_calc_size((struct blur_data*)blur_data);
   bool reuse = fx_render_pass_live_blur_level_ready(fx_pass, fbos, entry->generation);
   if (reuse) {
-    // Opaque content above culls what is drawn beneath it, so the blur would sample stale pixels there.
-    pixman_region32_t reach;
-    pixman_region32_init(&reach);
-    wlr_region_expand(&reach, &entry->valid, sample_size);
-    reuse = !scene_entries_opaque_above(data, index, &reach);
-    pixman_region32_fini(&reach);
+    reuse = !scene_live_blur_cache_covered(data, index, &entry->valid);
   }
   if (!reuse) {
     pixman_region32_clear(&entry->valid);
@@ -162,23 +167,23 @@ static bool reuse_live_blur(
     pixman_region32_union(&data->damage, &data->damage, &intersection);
     output_state->committed |= WLR_OUTPUT_STATE_DAMAGE;
     pixman_region32_union(&output_state->damage, &output_state->damage, &intersection);
+    // Without padding around these pixels, a blur above that samples less far must plan its own.
+    pixman_region32_union(original_damage, original_damage, &intersection);
     entry->reuse = true;
   }
   pixman_region32_fini(&intersection);
   return reuse;
 }
 
-// Blurs again the nodes planned to reuse kept blur that the frame redraws where they kept none: the padding of
-// blur nodes above can reach such pixels, and those nodes sample them. The missing pixels are blurred from a whole
-// backdrop, so the node can keep them too. Each node grows the padding further.
-static bool blur_unkept_padding(
-    struct render_data* data, struct wlr_output_state* output_state, const pixman_region32_t* original_damage,
-    pixman_region32_t* blur_padding_region
+// Adds to `damage` the pixels that the frame redraws in nodes planned to reuse kept blur, but that they did not keep:
+// the padding of blur nodes above can reach such pixels, and those nodes sample them. Returns whether there are any.
+static bool damage_unkept_padding(
+    struct render_data* data, const pixman_region32_t* blur_padding_region, pixman_region32_t* damage
 ) {
-  bool blurred = false;
+  bool grew = false;
   pixman_region32_t redrawn;
   pixman_region32_init(&redrawn);
-  for (int i = data->entry_count - 1; i >= 0; i--) {
+  for (int i = 0; i < data->entry_count; i++) {
     struct wlr_scene_node* node = data->entries[i].node;
     struct live_blur_cache_entry* entry =
         node->type == WLR_SCENE_NODE_BLUR ? scene_live_blur_cache_reused(data, wlr_scene_blur_from_node(node)) : NULL;
@@ -189,16 +194,12 @@ static bool blur_unkept_padding(
     blur_region_reaching_damage(&redrawn, node, 0, data, &redrawn);
     pixman_region32_subtract(&redrawn, &redrawn, &entry->valid);
     if (pixman_region32_not_empty(&redrawn)) {
-      entry->reuse = false;
-      struct blur_data blur_data = {.num_passes = entry->num_passes, .radius = entry->radius};
-      const int sample_size = blur_data_calc_size(&blur_data);
-      pixman_region32_union(&redrawn, &redrawn, original_damage);
-      apply_blur_region(node, sample_size, data, output_state, &redrawn, blur_padding_region);
-      blurred = true;
+      pixman_region32_union(damage, damage, &redrawn);
+      grew = true;
     }
   }
   pixman_region32_fini(&redrawn);
-  return blurred;
+  return grew;
 }
 
 bool blur_samples_composition(
@@ -322,78 +323,78 @@ bool scene_output_prepare_blur_damage(
     // nodes not updating properly when nearby, non-blurred nodes get
     // damaged while avoiding to re-render the whole nodes blur region. It
     // also allows for node-individual blur_data if needed in the future.
-    for (int i = data->entry_count - 1; i >= 0; i--) {
-      struct render_list_entry* entry = &data->entries[i];
-      struct wlr_scene_node* node = entry->node;
-      if (node->type != WLR_SCENE_NODE_OPTIMIZED_BLUR && node->type != WLR_SCENE_NODE_BLUR) {
-        continue;
-      }
-      struct blur_data blur_data = scene_output->scene->blur_data;
-      if (node->type == WLR_SCENE_NODE_OPTIMIZED_BLUR) {
-        const struct wlr_scene_optimized_blur* optimized_node = wlr_scene_optimized_blur_from_node(node);
-        if (!blur_usage->has_optimized_consumer || !optimized_node->dirty || !is_scene_blur_enabled(&blur_data)) {
+    // When that makes a reused blur miss pixels, they count as damage and all nodes are planned again: the node then
+    // blurs, and the nodes above it need padding around what it adds.
+    do {
+      for (int i = data->entry_count - 1; i >= 0; i--) {
+        struct render_list_entry* entry = &data->entries[i];
+        struct wlr_scene_node* node = entry->node;
+        if (node->type != WLR_SCENE_NODE_OPTIMIZED_BLUR && node->type != WLR_SCENE_NODE_BLUR) {
           continue;
         }
-        bool opt_touched = full_damage;
-        if (!opt_touched) {
-          opt_touched = apply_blur_region(node, blur_data_calc_size(&blur_data), data, state, &original_damage, NULL);
-          opt_touched |= rebuild_optimized_blur;
+        struct blur_data blur_data = scene_output->scene->blur_data;
+        if (node->type == WLR_SCENE_NODE_OPTIMIZED_BLUR) {
+          const struct wlr_scene_optimized_blur* optimized_node = wlr_scene_optimized_blur_from_node(node);
+          if (!blur_usage->has_optimized_consumer || !optimized_node->dirty || !is_scene_blur_enabled(&blur_data)) {
+            continue;
+          }
+          bool opt_touched = full_damage;
+          if (!opt_touched) {
+            opt_touched = apply_blur_region(node, blur_data_calc_size(&blur_data), data, state, &original_damage, NULL);
+            opt_touched |= rebuild_optimized_blur;
+          }
+          if (opt_touched) {
+            fx_pass->has_blur = true;
+            optimized_ready = true;
+            optimized_no_blur_ready |= blur_usage->has_partial_optimized;
+          }
+          continue;
         }
-        if (opt_touched) {
+        struct scene_animation* backdrop = scene_backdrop_animation(data->effects, node);
+        if (backdrop != NULL) {
           fx_pass->has_blur = true;
-          optimized_ready = true;
-          optimized_no_blur_ready |= blur_usage->has_partial_optimized;
+          const int support = fx_effect_shader_backdrop_support(backdrop->shaders[FX_SLOT_WINDOW], data->scale);
+          if (!full_damage && support > 0 && blur_composition) {
+            should_compensate_blur |=
+                apply_blur_region(node, support, data, state, &original_damage, &blur_padding_region);
+          }
+          continue;
         }
-        continue;
-      }
-      struct scene_animation* backdrop = scene_backdrop_animation(data->effects, node);
-      if (backdrop != NULL) {
-        fx_pass->has_blur = true;
-        const int support = fx_effect_shader_backdrop_support(backdrop->shaders[FX_SLOT_WINDOW], data->scale);
-        if (!full_damage && support > 0 && blur_composition) {
-          should_compensate_blur |=
-              apply_blur_region(node, support, data, state, &original_damage, &blur_padding_region);
+        bool used_optimized = false;
+        if (!scene_blur_is_live(
+                scene_output->scene, node, data, fx_pass, optimized_ready, optimized_no_blur_ready, &blur_data,
+                &used_optimized
+            )) {
+          fx_pass->has_blur |= used_optimized;
+          continue;
         }
-        continue;
-      }
-      bool used_optimized = false;
-      if (!scene_blur_is_live(
-              scene_output->scene, node, data, fx_pass, optimized_ready, optimized_no_blur_ready, &blur_data,
-              &used_optimized
-          )) {
-        fx_pass->has_blur |= used_optimized;
-        continue;
-      }
 
-      if (!blur_composition) {
-        fx_pass->has_blur = true;
-        continue;
-      }
+        if (!blur_composition) {
+          fx_pass->has_blur = true;
+          continue;
+        }
 
-      // End early. No need to compensate for blur if the whole output
-      // is damaged anyway, but still make sure to let the renderer know that
-      // there's blur nodes to render.
-      if (full_damage) {
-        should_compensate_blur = false;
-        fx_pass->has_blur = true;
-        break;
-      }
+        // End early. No need to compensate for blur if the whole output
+        // is damaged anyway, but still make sure to let the renderer know that
+        // there's blur nodes to render.
+        if (full_damage) {
+          should_compensate_blur = false;
+          fx_pass->has_blur = true;
+          break;
+        }
 
-      if (reuse_live_blur(node, i, &blur_data, data, state, fx_pass, fbos, &original_damage)) {
-        fx_pass->has_blur = true;
-        continue;
+        if (reuse_live_blur(node, i, &blur_data, data, state, fx_pass, fbos, &original_damage)) {
+          fx_pass->has_blur = true;
+          continue;
+        }
+        if (apply_blur_region(
+                node, blur_data_calc_size(&blur_data), data, state, &original_damage, &blur_padding_region
+            )) {
+          should_compensate_blur = true;
+          fx_pass->has_blur = true;
+        }
       }
-      if (apply_blur_region(
-              node, blur_data_calc_size(&blur_data), data, state, &original_damage, &blur_padding_region
-          )) {
-        should_compensate_blur = true;
-        fx_pass->has_blur = true;
-      }
-    }
-
-    while (blur_unkept_padding(data, state, &original_damage, &blur_padding_region)) {
-      should_compensate_blur = true;
-    }
+    } while (damage_unkept_padding(data, &blur_padding_region, &original_damage));
 
     // Expand the damage to compensate for blur
     if (should_compensate_blur) {

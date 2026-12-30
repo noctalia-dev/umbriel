@@ -90,6 +90,11 @@ struct live_blur_cache_entry* scene_live_blur_cache_entry(
 // The entry of a live blur node this frame plans to composite from kept pixels, or NULL.
 struct live_blur_cache_entry* scene_live_blur_cache_reused(const struct render_data* data, struct wlr_scene_blur* blur);
 
+// Whether opaque content covers part of what `pixels` of the blur node at `index` sample, directly or through live
+// blurs beneath it. It culls what lies beneath it, so a blur reads the previous frame there. The next redraw corrects
+// that, but a kept blur would hold on to it.
+bool scene_live_blur_cache_covered(const struct render_data* data, int index, const pixman_region32_t* pixels);
+
 // Plans how the blur node about to be drawn with `options` uses the kept level, and sets the options for it.
 // `render_region` is what the node draws this frame, in buffer coordinates.
 void scene_live_blur_cache_begin_draw(

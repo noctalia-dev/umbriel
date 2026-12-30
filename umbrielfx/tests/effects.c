@@ -7154,6 +7154,276 @@ static bool live_blur_unkept_padding(struct fixture* fixture, int frames, int ch
   return ok;
 }
 
+// How far the last frame of a partially repainted scene is off a full repaint, or -1 when rendering fails.
+static int live_blur_off_full_repaint(struct fixture* fixture, struct live_blur_scene* s, const uint8_t* got) {
+  const int size = s->width * s->height * 4;
+  uint8_t* want = calloc((size_t)size, 1);
+  wlr_scene_output_damage_whole_for_test(s->scene_output);
+  int largest = want != NULL && live_blur_scene_render(fixture, s, NULL, want) ? 0 : -1;
+  for (int i = 0; largest >= 0 && i < size; ++i) {
+    const int difference = abs(got[i] - want[i]);
+    largest = difference > largest ? difference : largest;
+  }
+  free(want);
+  return largest;
+}
+
+// Two overlapping live blurs in a small scene, or one with a clip region. Content changes beneath them, then a
+// translucent rect above them changes, so they are reused where they kept their blur.
+static bool live_blur_overlap(struct fixture* fixture) {
+  enum { TAKEN_TEXELS, SMALLER_REACH, NARROW_RADIUS, CLIPPED };
+  static const struct {
+    const char* name;
+    struct live_blur_output output;
+    int passes, radius;
+    struct wlr_box lower, upper, pane, stripe, above;
+    // Below 1, the upper blur samples less far than the lower one.
+    float upper_strength;
+    // Frames that change the pane first, then frames that change the rect above, and how often those must reuse.
+    int frames, changes, reuses;
+  } cases[] = {
+      // The lower blur stores while the upper one is reused.
+      [TAKEN_TEXELS] =
+          {"taken texels",
+           {"", 160, 64, 1.0f, WL_OUTPUT_TRANSFORM_NORMAL},
+           2,
+           3,
+           {20, 16, 50, 32},
+           {60, 10, 90, 44},
+           {0, 0, 60, 64},
+           {100, 0, 20, 64},
+           {72, 30, 4, 4},
+           1.0f,
+           4,
+           7,
+           1},
+      // The upper blur redraws what the reused lower one adds to the damage.
+      [SMALLER_REACH] =
+          {"smaller reach",
+           {"", 160, 64, 1.0f, WL_OUTPUT_TRANSFORM_NORMAL},
+           2,
+           1,
+           {10, 8, 140, 48},
+           {20, 12, 120, 40},
+           {0, 0, 60, 64},
+           {76, 0, 6, 64},
+           {64, 30, 4, 4},
+           0.5f,
+           3,
+           7,
+           1},
+      // A partial store beside kept texels.
+      [NARROW_RADIUS] =
+          {"narrow radius",
+           {"", 160, 64, 1.0f, WL_OUTPUT_TRANSFORM_NORMAL},
+           1,
+           1,
+           {10, 8, 140, 48},
+           {0},
+           {41, 0, 7, 64},
+           {48, 0, 6, 64},
+           {30, 20, 40, 20},
+           1.0f,
+           3,
+           1,
+           1},
+      // A clip region whose edges fall between pixels.
+      [CLIPPED] = {
+          "clipped",
+          {"", 160, 64, 4.0f / 3.0f, WL_OUTPUT_TRANSFORM_NORMAL},
+          2,
+          2,
+          {10, 8, 90, 32},
+          {0},
+          {0, 0, 20, 48},
+          {60, 0, 6, 48},
+          {40, 20, 4, 4},
+          1.0f,
+          3,
+          20,
+          20
+      },
+  };
+  bool ok = true;
+  for (size_t c = 0; ok && c < sizeof(cases) / sizeof(cases[0]); ++c) {
+    struct live_blur_scene s;
+    ok &= check(live_blur_output_init(fixture, &s, &cases[c].output, true), "live blur overlap scene");
+    uint8_t* got = calloc((size_t)(s.width * s.height), 4);
+    ok &= check(got != NULL, "live blur overlap pixels allocated");
+    if (!ok) {
+      free(got);
+      live_blur_scene_finish(&s);
+      break;
+    }
+    wlr_scene_set_blur_data(s.scene, cases[c].passes, (float)cases[c].radius, 0, 1, 1, 1);
+    const struct wlr_box* boxes[] = {&cases[c].pane, &cases[c].stripe, &cases[c].above};
+    const float colors[][4] = {{0.2f, 0.2f, 0.2f, 1}, {0, 0, 1, 1}, {0.4f, 0, 0, 0.4f}};
+    struct wlr_scene_rect* rects[3];
+    wlr_scene_rect_create(&s.scene->tree, 160, 64, (const float[4]){0.7f, 0.7f, 0.7f, 1});
+    struct wlr_scene_blur* upper = NULL;
+    for (int i = 0; i < 3; ++i) {
+      if (i == 2) {
+        struct wlr_scene_blur* lower =
+            wlr_scene_blur_create(&s.scene->tree, cases[c].lower.width, cases[c].lower.height);
+        wlr_scene_node_set_position(&lower->node, cases[c].lower.x, cases[c].lower.y);
+        if (c == CLIPPED) {
+          pixman_region32_t clip;
+          pixman_region32_init_rect(&clip, 1, 1, 83, 27);
+          ok &= check(wlr_scene_node_set_clip_region(&lower->node, &clip), "live blur clip region");
+          pixman_region32_fini(&clip);
+        }
+        if (!wlr_box_empty(&cases[c].upper)) {
+          upper = wlr_scene_blur_create(&s.scene->tree, cases[c].upper.width, cases[c].upper.height);
+          wlr_scene_node_set_position(&upper->node, cases[c].upper.x, cases[c].upper.y);
+          wlr_scene_blur_set_strength(upper, cases[c].upper_strength);
+          wlr_scene_node_set_enabled(&upper->node, false);
+        }
+      }
+      rects[i] = wlr_scene_rect_create(&s.scene->tree, boxes[i]->width, boxes[i]->height, colors[i]);
+      wlr_scene_node_set_position(&rects[i]->node, boxes[i]->x, boxes[i]->y);
+    }
+    for (int frame = 0; ok && frame < cases[c].frames; ++frame) {
+      const float shade = 0.2f * (float)(frame + 1);
+      wlr_scene_rect_set_color(rects[0], (const float[4]){shade, shade, shade, 1});
+      ok &= check(live_blur_scene_render(fixture, &s, NULL, got), "changes beneath the live blurs render");
+    }
+    if (upper != NULL) {
+      wlr_scene_node_set_enabled(&upper->node, true);
+      ok &= check(live_blur_scene_render(fixture, &s, NULL, got), "the upper live blur appears");
+    }
+    const size_t reuses = wlr_scene_output_live_blur_reuses_for_test(s.scene_output);
+    for (int change = 0; ok && change < cases[c].changes; ++change) {
+      wlr_scene_rect_set_color(rects[2], change % 2 ? colors[2] : (const float[4]){0, 0.4f, 0, 0.4f});
+      ok &= check(live_blur_scene_render(fixture, &s, NULL, got), "changes above the live blurs render");
+    }
+    const int reused = (int)(wlr_scene_output_live_blur_reuses_for_test(s.scene_output) - reuses);
+    const int off = ok ? live_blur_off_full_repaint(fixture, &s, got) : -1;
+    ok &= check(reused >= cases[c].reuses, "unchanged live blurs are reused");
+    ok &= check(off >= 0 && off <= 1, "overlapping live blurs match a full repaint");
+    if (!ok) {
+      fprintf(stderr, "live blur %s: %d reuses, up to %d off a full repaint\n", cases[c].name, reused, off);
+    }
+    free(got);
+    live_blur_scene_finish(&s);
+  }
+  return ok;
+}
+
+// What the upper of two live blurs keeps depends on the lower one: on what that one samples, and on whether it blurs
+// again. Full-height bars change beneath, between and above the two.
+static bool live_blur_through_lower(struct fixture* fixture) {
+  static const struct {
+    const char* name;
+    int passes, radius;
+    // Horizontal position and width.
+    int lower[2], upper[2], pane[2], bar[2], above[2];
+    float lower_strength;
+    // The bar lies between the blurs and changes with the pane, instead of beneath both unchanged.
+    bool between;
+    int changes;
+  } cases[] = {
+      // The bar hides what the lower blur samples, so that one reads the previous frame while the upper one stores.
+      {"covered backdrop", 3, 3, {0, 125}, {85, 80}, {80, 40}, {120, 10}, {125, 4}, 1.0f, true, 3},
+  };
+  static const struct live_blur_output geometry = {"bars", 160, 64, 1.0f, WL_OUTPUT_TRANSFORM_NORMAL};
+  static const float black[4] = {0, 0, 0, 1}, white[4] = {1, 1, 1, 1};
+  static const float red[4] = {0.4f, 0, 0, 0.4f}, green[4] = {0, 0.4f, 0, 0.4f};
+  bool ok = true;
+  for (size_t c = 0; ok && c < sizeof(cases) / sizeof(cases[0]); ++c) {
+    struct live_blur_scene s;
+    uint8_t* got = calloc(160 * 64, 4);
+    ok &= check(live_blur_output_init(fixture, &s, &geometry, true) && got != NULL, "live blur bars scene");
+    if (!ok) {
+      free(got);
+      live_blur_scene_finish(&s);
+      break;
+    }
+    wlr_scene_set_blur_data(s.scene, cases[c].passes, (float)cases[c].radius, 0, 1, 1, 1);
+    struct wlr_scene_tree* tree = &s.scene->tree;
+    wlr_scene_rect_create(tree, 160, 64, (const float[4]){0.7f, 0.7f, 0.7f, 1});
+    struct wlr_scene_rect* pane = wlr_scene_rect_create(tree, cases[c].pane[1], 64, white);
+    wlr_scene_node_set_position(&pane->node, cases[c].pane[0], 0);
+    struct wlr_scene_rect* bar = wlr_scene_rect_create(tree, cases[c].bar[1], 64, black);
+    wlr_scene_node_set_position(&bar->node, cases[c].bar[0], 0);
+    struct wlr_scene_blur* lower = wlr_scene_blur_create(tree, cases[c].lower[1], 48);
+    wlr_scene_node_set_position(&lower->node, cases[c].lower[0], 8);
+    wlr_scene_blur_set_strength(lower, cases[c].lower_strength);
+    if (cases[c].between) {
+      wlr_scene_node_raise_to_top(&bar->node);
+    }
+    struct wlr_scene_blur* upper = wlr_scene_blur_create(tree, cases[c].upper[1], 48);
+    wlr_scene_node_set_position(&upper->node, cases[c].upper[0], 8);
+    struct wlr_scene_rect* above = wlr_scene_rect_create(tree, cases[c].above[1], 48, red);
+    wlr_scene_node_set_position(&above->node, cases[c].above[0], 8);
+    for (int frame = 0; ok && frame < 3; ++frame) {
+      const float shade = 0.2f * (float)(frame + 1);
+      wlr_scene_rect_set_color(pane, (const float[4]){shade, shade, shade, 1});
+      if (cases[c].between && frame == 2) {
+        wlr_scene_rect_set_color(bar, white);
+      }
+      ok &= check(live_blur_scene_render(fixture, &s, NULL, got), "changes beneath the live blurs render");
+    }
+    for (int change = 0; ok && change < cases[c].changes; ++change) {
+      wlr_scene_rect_set_color(above, change % 2 ? red : green);
+      ok &= check(live_blur_scene_render(fixture, &s, NULL, got), "changes above the live blurs render");
+    }
+    const int off = ok ? live_blur_off_full_repaint(fixture, &s, got) : -1;
+    ok &= check(off >= 0 && off <= 1, "an upper live blur follows the lower one");
+    if (!ok) {
+      fprintf(stderr, "live blur %s: up to %d off a full repaint\n", cases[c].name, off);
+    }
+    free(got);
+    live_blur_scene_finish(&s);
+  }
+  return ok;
+}
+
+// The padding of an upper blur makes a reused weaker blur beneath it blur again, which redraws more of the upper one.
+// That one samples further than the lower one, so its padding has to grow too.
+static bool live_blur_weaker_lower(struct fixture* fixture) {
+  static const struct live_blur_output geometry = {"weaker lower", 160, 64, 2.0f, WL_OUTPUT_TRANSFORM_NORMAL};
+  static const float beneath_colors[][4] = {
+      {0.8f, 0.56f, 0.24f, 0.8f}, {0.72f, 0.56f, 0.16f, 0.8f}, {0.72f, 0, 0.48f, 0.8f}
+  };
+  struct live_blur_scene s;
+  uint8_t* got = calloc(160 * 64, 4);
+  if (!check(live_blur_output_init(fixture, &s, &geometry, true) && got != NULL, "weaker lower live blur scene")) {
+    free(got);
+    live_blur_scene_finish(&s);
+    return false;
+  }
+  wlr_scene_set_blur_data(s.scene, 2, 3, 0, 1, 1, 1);
+  struct wlr_scene_tree* tree = &s.scene->tree;
+  wlr_scene_rect_create(tree, 80, 32, (const float[4]){0.5f, 0.45f, 0.4f, 1});
+  struct wlr_scene_rect* beneath = wlr_scene_rect_create(tree, 14, 8, (const float[4]){0.48f, 0.56f, 0.24f, 0.8f});
+  wlr_scene_node_set_position(&beneath->node, 60, 1);
+  struct wlr_scene_blur* lower = wlr_scene_blur_create(tree, 65, 27);
+  wlr_scene_node_set_position(&lower->node, 37, 3);
+  wlr_scene_blur_set_strength(lower, 0.25f);
+  wlr_scene_node_set_enabled(&lower->node, false);
+  struct wlr_scene_blur* upper = wlr_scene_blur_create(tree, 74, 30);
+  wlr_scene_node_set_position(&upper->node, 5, 2);
+  struct wlr_scene_rect* above = wlr_scene_rect_create(tree, 36, 16, (const float[4]){0.1f, 0.05f, 0.35f, 0.5f});
+  wlr_scene_node_set_position(&above->node, 1, 9);
+  bool ok = check(live_blur_scene_render(fixture, &s, NULL, got), "the upper live blur renders");
+  wlr_scene_node_set_enabled(&lower->node, true);
+  ok &= check(live_blur_scene_render(fixture, &s, NULL, got), "the lower live blur appears");
+  for (int i = 0; ok && i < 3; ++i) {
+    wlr_scene_rect_set_color(beneath, beneath_colors[i]);
+    ok &= check(live_blur_scene_render(fixture, &s, NULL, got), "changes beneath the live blurs render");
+  }
+  wlr_scene_rect_set_color(above, (const float[4]){0.05f, 0.25f, 0.15f, 0.5f});
+  ok = ok && check(live_blur_scene_render(fixture, &s, NULL, got), "a change above the live blurs renders");
+  const int off = ok ? live_blur_off_full_repaint(fixture, &s, got) : -1;
+  if (off > 1) {
+    fprintf(stderr, "live blur above a weaker one: up to %d off a full repaint\n", off);
+  }
+  ok = check(off >= 0 && off <= 1, "the padding of the upper live blur grows with the lower one");
+  free(got);
+  live_blur_scene_finish(&s);
+  return ok;
+}
+
 int main(int argc, char* argv[]) {
   if (argc != 2) {
     fprintf(stderr, "usage: %s CASE\n", argv[0]);
@@ -7241,6 +7511,9 @@ int main(int argc, char* argv[]) {
     // The first change alone, and enough of them for a pause in storing to end.
     ok &= live_blur_unkept_padding(&fixture, 10, 1);
     ok &= live_blur_unkept_padding(&fixture, 10, 11);
+    ok &= live_blur_overlap(&fixture);
+    ok &= live_blur_through_lower(&fixture);
+    ok &= live_blur_weaker_lower(&fixture);
   } else if (strcmp(argv[1], "border-geometry") == 0) {
     ok = test_border_geometry(&fixture);
   } else if (strcmp(argv[1], "border-geometry-tree") == 0) {

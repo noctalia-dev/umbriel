@@ -60,8 +60,9 @@ static int entry_sample_size(const struct live_blur_cache_entry* entry) {
   return blur_data_calc_size(&blur_data);
 }
 
-// Pixels around which a blur's kept texels are read: half the radius plus the bilinear taps, in level texels.
-static int live_blur_cache_texel_margin(float radius) { return (int)ceilf(radius / 2.0f) + 1; }
+// How far the final upsample reads around a pixel's own level texel: half the radius plus the bilinear taps. A wider
+// margin would keep texels blurred from a backdrop the frame did not redraw.
+static int live_blur_cache_texel_margin(float radius) { return (int)ceilf(radius / 2.0f + 0.25f); }
 
 static void entry_drop(struct live_blur_cache_entry* entry) { pixman_region32_clear(&entry->valid); }
 
@@ -131,13 +132,13 @@ void scene_live_blur_cache_reset(struct wlr_scene_output* scene_output) {
   }
 }
 
-static bool blur_listed(const struct render_data* data, const struct wlr_scene_blur* blur) {
-  for (int i = 0; i < data->entry_count; i++) {
-    if (data->entries[i].node == &blur->node) {
-      return true;
-    }
+// The blur's index in the render list, or the list's length when it is not listed.
+static int entry_index(const struct render_data* data, const struct wlr_scene_blur* blur) {
+  int index = 0;
+  while (index < data->entry_count && data->entries[index].node != &blur->node) {
+    index++;
   }
-  return false;
+  return index;
 }
 
 void scene_live_blur_cache_begin_frame(const struct render_data* data) {
@@ -147,7 +148,7 @@ void scene_live_blur_cache_begin_frame(const struct render_data* data) {
   }
   for (size_t i = 0; i < cache->count; i++) {
     cache->entries[i].reuse = false;
-    if (!data->live_blur_cache || !blur_listed(data, cache->entries[i].blur)) {
+    if (!data->live_blur_cache || entry_index(data, cache->entries[i].blur) == data->entry_count) {
       entry_drop(&cache->entries[i]);
     }
   }
@@ -220,10 +221,7 @@ struct live_blur_cache_entry* scene_live_blur_cache_entry(
       .height = blur->height,
   };
   // Which nodes lie beneath the blur within its reach: restacking changes it without damage from beneath.
-  int index = 0;
-  while (index < data->entry_count && data->entries[index].node != &blur->node) {
-    index++;
-  }
+  const int index = entry_index(data, blur);
   struct blur_data sample = *effective;
   const uint64_t beneath =
       index < data->entry_count ? scene_entries_beneath_key(data, index, blur_data_calc_size(&sample)) : 0;
@@ -268,20 +266,35 @@ static void texels_for_pixels(
   pixman_region32_intersect_rect(texels, texels, 0, 0, level_width, level_height);
 }
 
-// Whether opaque content above the blur covers part of what `pixels` sample: it culls what lies beneath it, so
-// the blur would read stale pixels there, which a later frame without that content must not reuse.
-static bool reach_covered(
-    const struct render_data* data, struct wlr_scene_blur* blur, const pixman_region32_t* pixels, int sample_size
-) {
-  int index = 0;
-  while (index < data->entry_count && data->entries[index].node != &blur->node) {
-    index++;
+bool scene_live_blur_cache_covered(const struct render_data* data, int index, const pixman_region32_t* pixels) {
+  bool covered = false;
+  pixman_region32_t sampled, part;
+  pixman_region32_init(&sampled);
+  pixman_region32_copy(&sampled, pixels);
+  pixman_region32_init(&part);
+  for (int i = index; i < data->entry_count && !covered; i++) {
+    struct wlr_scene_node* node = data->entries[i].node;
+    if (node->type != WLR_SCENE_NODE_BLUR) {
+      continue;
+    }
+    struct wlr_scene_blur* blur = wlr_scene_blur_from_node(node);
+    struct blur_data effective;
+    if (blur->should_only_blur_bottom_layer || !scene_blur_node_effective(data->output->scene, blur, &effective)) {
+      continue;
+    }
+    pixman_region32_copy(&part, &node->visible);
+    pixman_region32_translate(&part, -data->output->x, -data->output->y);
+    logical_to_buffer_coords(&part, data, true);
+    pixman_region32_intersect(&part, &part, &sampled);
+    if (pixman_region32_empty(&part)) {
+      continue;
+    }
+    wlr_region_expand(&part, &part, blur_data_calc_size(&effective));
+    covered = scene_entries_opaque_above(data, i, &part);
+    pixman_region32_union(&sampled, &sampled, &part);
   }
-  pixman_region32_t reach;
-  pixman_region32_init(&reach);
-  wlr_region_expand(&reach, pixels, sample_size);
-  const bool covered = scene_entries_opaque_above(data, index, &reach);
-  pixman_region32_fini(&reach);
+  pixman_region32_fini(&part);
+  pixman_region32_fini(&sampled);
   return covered;
 }
 
@@ -352,7 +365,7 @@ void scene_live_blur_cache_begin_draw(
     const int sample_size = entry_sample_size(entry);
     if (pixman_region32_empty(&draw->pixels)
         || sample_size / 2 < live_blur_cache_texel_margin(entry->radius)
-        || reach_covered(data, blur, &draw->pixels, sample_size)) {
+        || scene_live_blur_cache_covered(data, entry_index(data, blur), &draw->pixels)) {
       return;
     }
     const int width = pass->buffer->buffer->width;
@@ -360,7 +373,8 @@ void scene_live_blur_cache_begin_draw(
     texels_for_pixels(&draw->texels, &draw->pixels, entry->radius, width, height);
     // All nodes share one level buffer, and where two nodes' texels meet their levels differ whenever one's
     // backdrop holds the other. A node beneath keeps its texels: its backdrop changes less often, as nothing
-    // above it is part of it. This node keeps no pixel that reads them, and takes the texels of nodes above.
+    // above it is part of it. So does a node above that this frame reuses. This node keeps no pixel that reads
+    // them, and takes the texels of the other nodes above.
     const struct fx_offscreen_buffers* fbos = pass->fx_offscreen_buffers;
     pixman_region32_t blocked;
     pixman_region32_init(&blocked);
@@ -368,7 +382,7 @@ void scene_live_blur_cache_begin_draw(
       const struct live_blur_cache_entry* other = &draw->cache->entries[i];
       if (other != entry
           && other->generation == fbos->live_blur_generation
-          && !node_drawn_above(&other->blur->node, &entry->blur->node)) {
+          && (other->reuse || !node_drawn_above(&other->blur->node, &entry->blur->node))) {
         texels_for_pixels(&blocked, &other->valid, other->radius, width, height);
       }
     }
@@ -409,7 +423,7 @@ void scene_live_blur_cache_end_draw(struct fx_gles_render_pass* pass, struct liv
       pixman_region32_init(&taken);
       for (size_t i = 0; i < draw->cache->count; i++) {
         struct live_blur_cache_entry* other = &draw->cache->entries[i];
-        if (other != entry && node_drawn_above(&other->blur->node, &entry->blur->node)) {
+        if (other != entry && !other->reuse && node_drawn_above(&other->blur->node, &entry->blur->node)) {
           wlr_region_scale(&taken, &draw->texels, 2.0f);
           wlr_region_expand(&taken, &taken, 2 * live_blur_cache_texel_margin(other->radius) + 2);
           pixman_region32_subtract(&other->valid, &other->valid, &taken);

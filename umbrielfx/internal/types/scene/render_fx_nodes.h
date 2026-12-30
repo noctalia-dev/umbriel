@@ -34,6 +34,12 @@ void render_optimized_blur_entry(
     struct wlr_scene* scene, struct wlr_box dst_box
 );
 
+// Narrows `region`, in buffer coordinates, to the pixels the clip region of a blur node at (x, y) from the output lets
+// it draw. Damage planning uses it too, so the plan covers exactly the drawn pixels.
+void scene_blur_clip_to_drawn(
+    struct wlr_scene_node* node, const struct render_data* data, int x, int y, pixman_region32_t* region
+);
+
 void render_blur_entry(
     struct wlr_scene_node* node, const struct render_data* data, struct fx_gles_render_pass* fx_pass,
     struct wlr_scene* scene, pixman_region32_t* render_region, struct wlr_box dst_box, int x, int y,
