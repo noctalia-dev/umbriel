@@ -61,8 +61,10 @@ namespace umbriel {
     uint32_t time = 0;
     double dx = 0, dy = 0;
     int cancelled = 0;
-    uint32_t fingers = 3;
+    // The updates and the end of a swipe carry the finger count it began with.
+    static uint32_t swipeFingers = 3;
     input >> phase >> time;
+    uint32_t fingers = phase == "begin" ? 3 : swipeFingers;
     if (phase == "begin" && !input.eof()) {
       input >> fingers;
     } else if (phase == "update") {
@@ -82,10 +84,13 @@ namespace umbriel {
       return ipcError("expected begin <ms> [fingers], update <ms> <dx> <dy>, or end <ms> <cancelled:0|1>");
     }
     if (phase == "begin") {
+      swipeFingers = fingers;
       wlr_pointer_swipe_begin_event event{.pointer = nullptr, .time_msec = time, .fingers = fingers};
       wl_signal_emit_mutable(&cursor->events.swipe_begin, &event);
     } else if (phase == "update") {
-      wlr_pointer_swipe_update_event event{.pointer = nullptr, .time_msec = time, .fingers = 3, .dx = dx, .dy = dy};
+      wlr_pointer_swipe_update_event event{
+          .pointer = nullptr, .time_msec = time, .fingers = fingers, .dx = dx, .dy = dy
+      };
       wl_signal_emit_mutable(&cursor->events.swipe_update, &event);
     } else {
       wlr_pointer_swipe_end_event event{.pointer = nullptr, .time_msec = time, .cancelled = cancelled != 0};
@@ -93,6 +98,7 @@ namespace umbriel {
     }
     const WorkspaceGroup* group = inventory.groupOn(outputs.preferred());
     return ipcOk({
+        {"fingers", fingers},
         {"progress", group != nullptr ? group->slide().progress() : 0.0},
         {"reveal", group != nullptr && group->slide().revealing()},
     });

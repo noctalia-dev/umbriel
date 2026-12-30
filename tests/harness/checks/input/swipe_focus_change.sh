@@ -44,7 +44,9 @@ pointer_hold 1280 720 move "$first_x" "$first_y" -- move "$second_x" "$second_y"
 await_line "$FIRST_LOG" '^pointer-enter$'
 "$UMBRIEL" swipe-test begin 0 5 > /dev/null
 await_line "$FIRST_LOG" '^swipe-begin fingers=5$'
-"$UMBRIEL" swipe-test update 5 40 0 > /dev/null
+# A client is not told the finger count of an update, so the command reports what it sent.
+fingers=$("$UMBRIEL" swipe-test update 5 40 0 --json | jq .fingers)
+[[ $fingers == 5 ]] || { echo "a swipe begun with 5 fingers went on with $fingers"; exit 1; }
 await_line "$FIRST_LOG" '^swipe-update$'
 
 pointer_release
