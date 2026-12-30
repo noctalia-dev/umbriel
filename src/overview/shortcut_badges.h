@@ -26,7 +26,7 @@ namespace umbriel {
     void invalidate() { m_dirty = true; }
     // Labels the cards when something changed. Part of a layout.
     void update();
-    // Forgets the typed prefix and labels again.
+    // Forgets the typed prefix, and labels again in the next layout.
     void reassign();
     // The window's label goes to whichever card asks next.
     void forget(const View* view);

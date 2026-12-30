@@ -71,7 +71,6 @@ namespace umbriel {
   void ShortcutBadges::reassign() {
     m_typed.clear();
     m_dirty = true;
-    m_stage.layout();
   }
 
   void ShortcutBadges::setLabel(OverviewCard& card, std::string label) const {

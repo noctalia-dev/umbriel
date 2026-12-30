@@ -155,7 +155,7 @@ namespace umbriel {
       output->scrollTo(row + swipe.offset);
       m_stage.moveRows(*output, row, swipe.velocity);
     }
-    m_stage.badges().reassign();
+    m_stage.rearrange();
     m_hidden.hide(config().overview.workspaceWallpaper && !spread);
 
     m_focus.clearKeyboardFocus();
@@ -492,7 +492,7 @@ namespace umbriel {
     }
     if (m_stage.on(view->workspace()) != nullptr && m_stage.card(view) == nullptr) {
       m_stage.addCard(*view);
-      m_stage.badges().reassign();
+      m_stage.rearrange();
     }
   }
 
@@ -522,7 +522,7 @@ namespace umbriel {
     if (spread()) {
       view->setOverviewOpacity(1.0F);
       m_stage.rebuildCard(*view);
-      m_stage.badges().reassign();
+      m_stage.rearrange();
       return;
     }
     // A pinned window shows through the overview only at the desktop chrome's alpha; a card mirrors full opacity.
@@ -547,7 +547,7 @@ namespace umbriel {
     if (output != nullptr) {
       m_stage.layout(*output);
     }
-    m_stage.badges().reassign();
+    m_stage.rearrange();
   }
 
   void Overview::onViewFloatingChanged(View* view) {
@@ -564,7 +564,7 @@ namespace umbriel {
       m_drag.abandon(/*closing=*/false);
     }
     m_stage.rebuildCard(*view);
-    m_stage.badges().reassign();
+    m_stage.rearrange();
   }
 
   void Overview::onViewUnmapped(View* view, bool animateClose) {
@@ -595,7 +595,7 @@ namespace umbriel {
     if (OutputPresentation* output = m_stage.on(workspace)) {
       m_stage.layout(*output);
     }
-    m_stage.badges().reassign();
+    m_stage.rearrange();
   }
 
   // The overview keeps the focus chrome while it owns the seat, so a closed focused window hands focus to the nearest
@@ -637,7 +637,7 @@ namespace umbriel {
       }
     }
     m_stage.moveCard(*view);
-    m_stage.badges().reassign();
+    m_stage.rearrange();
   }
 
   void Overview::onWorkspaceActivated(WorkspaceGroup* group) {
@@ -666,7 +666,7 @@ namespace umbriel {
     if (!m_stage.moveRows(*output, row)) {
       m_drag.refreshTarget();
     }
-    m_stage.badges().reassign();
+    m_stage.rearrange();
   }
 
   void Overview::onWorkspaceArranged(Workspace* workspace) {
@@ -690,7 +690,7 @@ namespace umbriel {
     if (OutputPresentation* output = m_stage.on(group->output())) {
       output->syncRows();
       m_stage.layout(*output);
-      m_stage.badges().reassign();
+      m_stage.rearrange();
     }
   }
 
@@ -745,7 +745,7 @@ namespace umbriel {
     if (m_stage.outputs().empty()) {
       forceClose();
     } else {
-      m_stage.badges().reassign();
+      m_stage.rearrange();
     }
   }
 

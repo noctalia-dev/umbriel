@@ -417,6 +417,14 @@ namespace umbriel {
     }
   }
 
+  void OverviewStage::rearrange() {
+    m_badges.reassign();
+    if (m_spread != nullptr && !m_zoom.closing()) {
+      m_spread->invalidate();
+    }
+    layout();
+  }
+
   void OverviewStage::layout() {
     if (m_spread != nullptr) {
       m_spread->beginLayout();

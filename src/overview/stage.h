@@ -68,7 +68,7 @@ namespace umbriel {
     OverviewCard* card(const View* view) const;
     // The output a card is drawn on: the invoking output for a gathered spread, otherwise its window's.
     DesktopOutput& drawnOn(const OverviewCard& card) const;
-    // Adds a card for a window that gets one. The caller labels the cards again.
+    // Adds a card for a window that gets one. The caller arranges the cards again.
     void addCard(View& view);
     void dropCard(const View& view);
     // Gives the window a new card at its current place in the stack.
@@ -78,6 +78,9 @@ namespace umbriel {
     // Leaves a frozen copy of the card behind for the window's close animation.
     void snapshotCard(const View& view);
 
+    // Windows or workspaces changed: labels the cards again, places them in the spread's grid again, and lays out. A
+    // closing spread keeps its grid, so the cards return to the desktop from where they were.
+    void rearrange();
     void layout();
     void layout(OutputPresentation& output);
     void restack();
