@@ -1,11 +1,14 @@
 #pragma once
 
+#include "core/session_context.h"
+#include "scene/scene_context.h"
 #include "xwayland/outputs.h"
 #include "xwayland/xsettings.h"
 #include "xwayland/xwayland_extents.h"
 
 #include <cstdint>
 #include <cstdlib>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <pixman.h>
@@ -18,6 +21,7 @@
 
 struct wl_client;
 struct wl_global;
+struct wlr_compositor;
 struct wlr_surface;
 struct wlr_xcursor_manager;
 struct wlr_xwayland;
@@ -27,8 +31,9 @@ struct xcb_connection_t;
 
 namespace umbriel {
 
-  class Server;
+  class LayerSurfaces;
   class XwaylandWindow;
+  class XwaylandUnmanaged;
   class XwaylandFrameExtentsTracker;
   class XwaylandShapes;
   class XwaylandPrimary;
@@ -40,7 +45,19 @@ namespace umbriel {
   // process spawns when the first X client connects. Every X11 window it announces gets an XwaylandWindow.
   class Xwayland {
   public:
-    explicit Xwayland(Server& server);
+    struct Hooks {
+      // X announced a window. Whoever answers keeps it as a popup or a managed window once it has a Wayland surface.
+      std::function<std::unique_ptr<XwaylandWindow>(Xwayland&, wlr_xwayland_surface*)> windowAnnounced;
+      // Whether captures leave out the managed window of this X11 surface; empty when it has none.
+      std::function<std::optional<bool>(const wlr_xwayland_surface*)> captureBlocked;
+      // A popup gave up the keyboard, which `surface` still holds.
+      std::function<void(wlr_surface* surface)> keyboardReleased;
+    };
+
+    Xwayland(
+        wl_display* display, wlr_compositor* compositor, SceneContext scene, SessionContext session,
+        const LayerSurfaces& layers, Hooks hooks
+    );
     ~Xwayland();
 
     Xwayland(const Xwayland&) = delete;
@@ -58,6 +75,13 @@ namespace umbriel {
     [[nodiscard]] bool setXsettingsAppearance(XsettingsAppearance appearance);
     // Disconnect the owning X11 client and destroy its resources, including windows retained after client exit.
     [[nodiscard]] bool killClient(const wlr_xwayland_surface* xsurface);
+    // A popup of an announced window, drawn above every managed one.
+    std::unique_ptr<XwaylandUnmanaged> createPopup(wlr_xwayland_surface* xsurface, bool captureBlocked);
+    // Whether captures leave out a popup along with the window it belongs to.
+    bool popupCaptureBlocked(const wlr_xwayland_surface& popup) const;
+    void popupReleasedKeyboard(wlr_surface* surface) const { m_hooks.keyboardReleased(surface); }
+    // The session is shown and no layer surface holds the keyboard exclusively.
+    bool keyboardAvailable() const;
     // Called by a window whose X11 surface was destroyed; deletes it.
     void forget(XwaylandWindow* window);
     // Mapping between layout and X coordinates.
@@ -128,7 +152,10 @@ namespace umbriel {
     // Rewrites the settings property when the values announced to X11 clients changed.
     void publishXsettings();
 
-    Server& m_server;
+    SceneContext m_scene;
+    SessionContext m_session;
+    const LayerSurfaces& m_layers;
+    Hooks m_hooks;
     wlr_xwayland* m_wlr = nullptr;
     bool m_nativeResolution = false;
     bool m_xsettingsEnabled = true;

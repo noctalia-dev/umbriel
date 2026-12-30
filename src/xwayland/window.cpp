@@ -208,7 +208,7 @@ namespace umbriel {
 
   void XwaylandWindow::createWrapper() {
     if (isPopup(m_xsurface)) {
-      m_unmanaged = std::make_unique<XwaylandUnmanaged>(m_server, m_xsurface, m_captureBlockedBeforePopup);
+      m_unmanaged = m_owner.createPopup(m_xsurface, m_captureBlockedBeforePopup);
     } else {
       m_view = &m_server.adoptView(std::make_unique<View>(m_server, m_xsurface));
       // A reclassified window keeps its mapped surface; the replacement view catches up once it is registered.

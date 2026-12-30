@@ -9,7 +9,8 @@ struct wlr_xwayland_surface_configure_event;
 
 namespace umbriel {
 
-  class Server;
+  class SeatFocus;
+  class Xwayland;
 
   // An X11 context menu, notification, tooltip, combo dropdown, or drag icon, override-redirect or typed as one. The X
   // client positions it in layout coordinates and the compositor only shows it there, above every window. Its scene
@@ -17,7 +18,9 @@ namespace umbriel {
   class XwaylandUnmanaged {
   public:
     // `xsurface` must be associated with a wl_surface.
-    XwaylandUnmanaged(Server& server, wlr_xwayland_surface* xsurface, bool captureBlocked);
+    XwaylandUnmanaged(
+        Xwayland& owner, wlr_scene_tree* parent, SeatFocus& seat, wlr_xwayland_surface* xsurface, bool captureBlocked
+    );
     ~XwaylandUnmanaged();
 
     XwaylandUnmanaged(const XwaylandUnmanaged&) = delete;
@@ -49,10 +52,10 @@ namespace umbriel {
     void handleRequestConfigure(const wlr_xwayland_surface_configure_event* event);
     void syncOpacity();
     void updateShape();
-    // Hand the keyboard back to the activated view when this window holds it.
     void releaseKeyboard();
 
-    Server& m_server;
+    Xwayland& m_owner;
+    SeatFocus& m_seat;
     wlr_xwayland_surface* m_xsurface = nullptr;
     wlr_scene_tree* m_tree = nullptr;
     double m_scale = 1.0;

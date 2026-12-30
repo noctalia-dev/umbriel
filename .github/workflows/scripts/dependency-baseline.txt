@@ -98,7 +98,7 @@ workspace -> server
 workspace -> view
 xwayland -> config
 xwayland -> core
-xwayland -> input
+xwayland -> layer
 xwayland -> scene
 xwayland -> server
 xwayland -> view
@@ -146,6 +146,4 @@ src/workspace/drop_target.cpp
 src/workspace/scratchpad.cpp
 src/workspace/workspace.cpp
 src/workspace/workspace_group.cpp
-src/xwayland/unmanaged.cpp
 src/xwayland/window.cpp
-src/xwayland/xwayland.cpp

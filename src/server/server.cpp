@@ -31,6 +31,7 @@
 #include "scene/background_effect.h"
 #include "scene/effect_registry.h"
 #include "scene/hint_rect.h"
+#include "scene/scene_context.h"
 #include "scene/screenshot_selection.h"
 #include "scene/update_batch.h"
 #include "server/actions/navigation.h"
@@ -63,6 +64,7 @@
 #include "workspace/scratchpad.h"
 #include "workspace/workspace.h"
 #include "workspace/workspace_displacement.h"
+#include "xwayland/window.h"
 #include "xwayland/xwayland.h"
 
 extern "C" {
@@ -1077,7 +1079,36 @@ namespace umbriel {
         m_permissions->requestInputEmulation(id, name);
       });
       m_eisInput->setAuthorizationCancelled([this](uint64_t id) { m_permissions->cancelInputEmulation(id); });
-      m_xwayland = std::make_unique<Xwayland>(*this);
+      m_xwayland = std::make_unique<Xwayland>(
+          m_display, m_compositor,
+          SceneContext{
+              .outputs = m_desktopOutputs,
+              .roots = *m_sceneRoots,
+              .clock = m_animations,
+              .effects = m_effects,
+              .closeSnapshots = m_closeSnapshots,
+          },
+          SessionContext{.state = m_sessionState, .seat = m_seatFocus, .events = m_stateEvents}, m_layers,
+          Xwayland::Hooks{
+              .windowAnnounced = [this](
+                                     Xwayland& owner, wlr_xwayland_surface* surface
+                                 ) { return std::make_unique<XwaylandWindow>(*this, owner, surface); },
+              .captureBlocked = [this](const wlr_xwayland_surface* surface) -> std::optional<bool> {
+                const auto view = std::ranges::find_if(m_registry.all(), [surface](const auto& entry) {
+                  return entry->xwaylandSurface() == surface;
+                });
+                return view != m_registry.all().end() ? std::optional((*view)->captureBlocked()) : std::nullopt;
+              },
+              .keyboardReleased =
+                  [this](wlr_surface* surface) {
+                    m_focus->restoreActivatedViewKeyboardFocus();
+                    if (m_seatFocus.surface() == surface) {
+                      m_focus->clearKeyboardFocus();
+                    }
+                  },
+          }
+      );
+      m_xwayland->applyCursor(m_cursor->xcursorManager());
       if (m_xwayland->available() && m_xwayland->setInputSocket(m_eisInput->socketFd())) {
         setenv("DISPLAY", m_xwayland->displayName(), 1);
       } else {
