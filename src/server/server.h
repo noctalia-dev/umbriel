@@ -231,6 +231,8 @@ namespace umbriel {
     WorkspaceDisplacement& workspaceDisplacement() { return *m_displacement; }
     void removeView(View* view);
     // Offers leasable connectors only while the session can show them.
+    // Takes over whether the native session is active, and what depends on it.
+    void syncSessionActive();
     void updateDrmLeaseState();
 
   private:

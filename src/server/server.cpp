@@ -103,12 +103,19 @@ namespace umbriel {
   void Server::onSessionActive(wl_listener* listener, void* /*data*/) {
     Server* self;
     self = wl_container_of(listener, self, m_sessionActive);
-    self->m_sessionState.setActive(self->m_session->active);
-    self->updateDrmLeaseState();
+    self->syncSessionActive();
     if (!self->m_session->active) {
       self->m_screenshots->cancel();
       self->m_permissions->suspendInputSharing();
     }
+  }
+
+  void Server::syncSessionActive() {
+    // A nested or headless compositor has no session and always counts as active.
+    if (m_session != nullptr) {
+      m_sessionState.setActive(m_session->active);
+    }
+    updateDrmLeaseState();
   }
 
   void Server::updateDrmLeaseState() {
@@ -250,7 +257,7 @@ namespace umbriel {
           return m_xwayland == nullptr || m_xwayland->advertiseOutputManager(client, global);
         });
     m_drmLeaseManager = std::make_unique<DrmLeaseManager>(m_display, m_backend);
-    updateDrmLeaseState();
+    syncSessionActive();
     wlr_viewporter_create(m_display);
     wlr_fractional_scale_manager_v1_create(m_display, 1);
     wlr_alpha_modifier_v1_create(m_display);
@@ -706,8 +713,8 @@ namespace umbriel {
       return false;
     }
     m_runtime.handoff().ready();
+    syncSessionActive();
     if (m_session != nullptr) {
-      m_sessionState.setActive(m_session->active);
       m_sessionActive.notify = onSessionActive;
       wl_signal_add(&m_session->events.active, &m_sessionActive);
     }
