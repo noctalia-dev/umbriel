@@ -108,9 +108,9 @@ namespace umbriel {
       m_events.changed(IpcEvent::Windows);
       break;
     case StateEvent::Workspaces:
-      m_events.changed(IpcEvent::Workspaces);
-      // Outputs report their active workspace and focus, which move with the workspace list.
+      // Outputs report their active workspace and focus, which move with the workspace list; clients get them first.
       m_events.changed(IpcEvent::Outputs);
+      m_events.changed(IpcEvent::Workspaces);
       break;
     case StateEvent::Layers:
       m_events.changed(IpcEvent::Layers);
