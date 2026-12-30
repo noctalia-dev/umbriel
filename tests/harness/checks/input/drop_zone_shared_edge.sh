@@ -40,13 +40,13 @@ title_bar_wait_field shared-drag region null
 # Stay on this side of the same shared edge until the preview becomes visible.
 read -r x y < <(title_bar_window shared-drag | jq -r '"\(.x + .w / 2 | floor) \(.y + .h / 2 | floor)"')
 pointer_hold 2560 720 move "$x" "$y" mod logo press 272 move "$edge" 360 -- release 272 mod none
+if [[ $region == right ]]; then expected='644 8 628 704'; else expected='8 8 628 704'; fi
 for _ in $(seq 60); do
   grim -o "$output" "$UMBRIEL_RUNTIME_DIR/shared-preview.png"
   bounds=$("$UMBRIEL_PIXEL_PROBE" "$UMBRIEL_RUNTIME_DIR/shared-preview.png" bbox 'r < 0.1 && g > 0.9 && b > 0.9')
-  [[ $bounds != '0 0 0 0' ]] && break
+  [[ $bounds == "$expected" ]] && break
   sleep 0.025
 done
-if [[ $region == right ]]; then expected='644 8 628 704'; else expected='8 8 628 704'; fi
 [[ $bounds == "$expected" ]] || {
   echo "shared edge preview missing or incorrect: $bounds"
   exit 1

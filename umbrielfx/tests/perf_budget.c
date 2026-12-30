@@ -2,6 +2,8 @@
 // eviction, 8-bit quantized opacity setter dirty-checking, and batched node
 // updates.
 #include "render_fixture.h"
+#include "umbrielfx/types/scene/blur.h"
+#include "umbrielfx/types/scene/update.h"
 
 static bool render_frame_with_options(
     struct fixture* fixture, struct wlr_scene_output* scene_output, struct wlr_scene_output_state_options options

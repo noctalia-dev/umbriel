@@ -1,4 +1,4 @@
-#include "server/display_gpu_allocators.h"
+#include "output/display_gpu_allocators.h"
 
 #include "check.h"
 #include "wlr.h"

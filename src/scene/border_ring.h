@@ -1,7 +1,7 @@
 #pragma once
 
 // clang-format off
-// See keybind_parse.cpp: <cmath> must precede the wayland chain.
+// See chord.cpp: <cmath> must precede the wayland chain.
 #include <cmath> // IWYU pragma: keep
 #include "wlr.h"
 // clang-format on
@@ -29,10 +29,16 @@ namespace umbriel {
     return rounded > 0 ? rounded : 1;
   }
 
-  // `padding` is transparent space around the ring that a border effect may paint into.
-  BorderRing makeBorderRing(
-      int contentWidth, int contentHeight, int outerRadius, float innerWidth, float outerWidth, int padding = 0
-  );
+  // What a window's border measures.
+  struct BorderMetrics {
+    int outerRadius = 0;
+    float innerWidth = 0.0F;
+    float outerWidth = 0.0F;
+    // Transparent space around the ring that a border effect may paint into.
+    int padding = 0;
+  };
+
+  BorderRing makeBorderRing(int contentWidth, int contentHeight, const BorderMetrics& border);
 
   // `radius` on every corner but those along an edge the chrome reaches past.
   fx_corner_radii seamCorners(int radius, const FrameExtension& extension);
@@ -41,10 +47,7 @@ namespace umbriel {
   fx_corner_radii borderCorners(int radius, const ChromeFrame& frame);
 
   // The ring around content at the origin and the chrome it shares its border with.
-  BorderRing makeFrameRing(
-      int contentWidth, int contentHeight, const ChromeFrame& frame, int outerRadius, float innerWidth,
-      float outerWidth, int padding
-  );
+  BorderRing makeFrameRing(int contentWidth, int contentHeight, const ChromeFrame& frame, const BorderMetrics& border);
 
   // The rounded frame around a view's content and chrome, `outset` pixels into its border, for a node at `x`, `y`.
   clipped_region

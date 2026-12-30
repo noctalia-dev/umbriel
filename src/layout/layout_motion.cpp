@@ -34,10 +34,11 @@ namespace umbriel {
   }
 
   wlr_fbox interpolatePresentationBox(
-      const wlr_box& from, const wlr_box& to, double positionProgress, double sizeProgress, double outputScale,
-      const wlr_box& outputBox, int outputPixelWidth, int outputPixelHeight, const wlr_fbox* presentedFrom,
-      bool allowPureMoveX, bool allowPureMoveY
+      const MotionBox& motion, double positionProgress, double sizeProgress, const OutputGrid& grid,
+      const wlr_fbox* presentedFrom, PureMove allowed
   ) {
+    const auto& [from, to] = motion;
+    const auto& [outputBox, outputScale, outputPixelWidth, outputPixelHeight] = grid;
     if (positionProgress == sizeProgress && (positionProgress == 0.0 || positionProgress == 1.0)) {
       if (positionProgress == 0.0 && presentedFrom != nullptr) {
         return *presentedFrom;
@@ -57,9 +58,8 @@ namespace umbriel {
       const double bottom = align(box.y + box.height, outputBox.y, outputBox.height, outputPixelHeight);
       return wlr_fbox{left, top, std::max(0.0, right - left), std::max(0.0, bottom - top)};
     };
-    const bool pureMoveX = allowPureMoveX && (presentedFrom != nullptr ? presentedFrom->width : from.width) == to.width;
-    const bool pureMoveY =
-        allowPureMoveY && (presentedFrom != nullptr ? presentedFrom->height : from.height) == to.height;
+    const bool pureMoveX = allowed.x && (presentedFrom != nullptr ? presentedFrom->width : from.width) == to.width;
+    const bool pureMoveY = allowed.y && (presentedFrom != nullptr ? presentedFrom->height : from.height) == to.height;
     const wlr_fbox alignedFrom = presentedFrom != nullptr ? *presentedFrom : alignedBox(from);
     const wlr_fbox alignedTo = alignedBox(to);
     // Pure moves interpolate logical origins rather than per-window pixel-snapped

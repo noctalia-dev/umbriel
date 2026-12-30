@@ -1,9 +1,11 @@
 #include "scene/cheatsheet_rows.h"
 
 #include "check.h"
+#include "config/action_parse.h"
+#include "config/chord.h"
 
 // clang-format off
-// See keybind_parse.cpp: <cmath> must precede the wayland chain.
+// See chord.cpp: <cmath> must precede the wayland chain.
 #include <cmath>
 #include <xkbcommon/xkbcommon.h>
 extern "C" {
@@ -16,12 +18,15 @@ extern "C" {
 #include <utility>
 #include <vector>
 
+using umbriel::ActionGroup;
 using umbriel::buildCheatsheetRows;
 using umbriel::CheatsheetRow;
 using umbriel::Keybind;
 using umbriel::KeybindAction;
 
 namespace {
+
+  ActionGroup groupOf(KeybindAction action) { return umbriel::findActionSpec(action)->group; }
 
   Keybind bind(KeybindAction action, uint32_t keysym, uint32_t modifiers = 0) {
     Keybind result;
@@ -303,63 +308,46 @@ UMBRIEL_TEST(postActionSubmapsRemainDistinctAndVisible) {
 }
 
 UMBRIEL_TEST(groupTitlesArePlainTextNotMarkup) {
-  // This layer is content; escaping belongs to whatever draws it. A title carrying its own entities gets escaped a
+  // The specs are content; escaping belongs to whatever draws them. A title carrying its own entities gets escaped a
   // second time and the reader sees the entity: "Move &amp; size" was rendered exactly like that.
-  for (int i = 0; i < 32; ++i) {
-    const char* title = umbriel::groupTitle(static_cast<umbriel::Group>(i));
-    if (title == nullptr) {
-      continue;
-    }
-    const std::string_view text(title);
-    CHECK(!text.contains("&amp;"));
-    CHECK(!text.contains('<'));
-    CHECK(!text.contains('>'));
+  for (const umbriel::ActionGroup group : umbriel::actionGroups()) {
+    const std::string_view title = umbriel::actionGroupTitle(group);
+    CHECK(!title.contains("&amp;"));
+    CHECK(!title.contains('<'));
+    CHECK(!title.contains('>'));
   }
 }
 
 UMBRIEL_TEST(crossWorkspaceDirectionalActionsUseExpectedGroups) {
-  CHECK(umbriel::groupForAction(KeybindAction::WindowFocusOrWorkspaceUp) == umbriel::Group::Focus);
-  CHECK(umbriel::groupForAction(KeybindAction::WindowFocusOrWorkspaceDown) == umbriel::Group::Focus);
-  CHECK(umbriel::groupForAction(KeybindAction::WindowMoveOrWorkspaceUp) == umbriel::Group::MoveSize);
-  CHECK(umbriel::groupForAction(KeybindAction::WindowMoveOrWorkspaceDown) == umbriel::Group::MoveSize);
+  CHECK(groupOf(KeybindAction::WindowFocusOrWorkspaceUp) == ActionGroup::Focus);
+  CHECK(groupOf(KeybindAction::WindowFocusOrWorkspaceDown) == ActionGroup::Focus);
+  CHECK(groupOf(KeybindAction::WindowMoveOrWorkspaceUp) == ActionGroup::MoveSize);
+  CHECK(groupOf(KeybindAction::WindowMoveOrWorkspaceDown) == ActionGroup::MoveSize);
 }
 
-UMBRIEL_TEST(everyActionMapsToAGroupWithATitle) {
-  // groupForAction has no default arm to fall through to, so a new action that
-  // is never grouped would show up here.
-  for (const auto& spec : umbriel::actionSpecs()) {
-    const umbriel::Group group = umbriel::groupForAction(spec.action);
-    const char* title = umbriel::groupTitle(group);
-    CHECK(title != nullptr);
-    CHECK(title != nullptr && title[0] != '\0');
-  }
-}
-
-UMBRIEL_TEST(everyActionsGroupIsInTheFixedDisplayOrder) {
-  // The overlay, `umbriel msg --help`, and the action reference all walk fixedGroupOrder(). A group that exists but is
+UMBRIEL_TEST(everyActionsGroupIsInTheDisplayOrder) {
+  // The overlay, `umbriel msg --help`, and the action reference all walk actionGroups(). A group that exists but is
   // not listed there drops every action it owns from all three at once.
-  const auto order = umbriel::fixedGroupOrder();
   for (const auto& spec : umbriel::actionSpecs()) {
-    const umbriel::Group group = umbriel::groupForAction(spec.action);
-    CHECK(std::ranges::find(order, group) != order.end());
+    CHECK(std::ranges::contains(umbriel::actionGroups(), spec.group));
   }
 }
 
 UMBRIEL_TEST(scratchpadActionsHaveTheirOwnGroup) {
-  CHECK(umbriel::groupForAction(KeybindAction::WindowMoveToScratchpad) == umbriel::Group::Scratchpad);
-  CHECK(umbriel::groupForAction(KeybindAction::ScratchpadToggle) == umbriel::Group::Scratchpad);
-  CHECK(umbriel::groupForAction(KeybindAction::WindowToggleScratchpad) == umbriel::Group::Scratchpad);
-  CHECK(umbriel::groupForAction(KeybindAction::WindowRestoreFromScratchpad) == umbriel::Group::Scratchpad);
-  CHECK(umbriel::groupForAction(KeybindAction::ScratchpadFocusNext) == umbriel::Group::Scratchpad);
+  CHECK(groupOf(KeybindAction::WindowMoveToScratchpad) == ActionGroup::Scratchpad);
+  CHECK(groupOf(KeybindAction::ScratchpadToggle) == ActionGroup::Scratchpad);
+  CHECK(groupOf(KeybindAction::WindowToggleScratchpad) == ActionGroup::Scratchpad);
+  CHECK(groupOf(KeybindAction::WindowRestoreFromScratchpad) == ActionGroup::Scratchpad);
+  CHECK(groupOf(KeybindAction::ScratchpadFocusNext) == ActionGroup::Scratchpad);
 }
 
 UMBRIEL_TEST(scrollAndPinActionsGroupWithTheirPeers) {
-  CHECK(umbriel::groupForAction(KeybindAction::LayoutScrollUp) == umbriel::Group::MoveSize);
-  CHECK(umbriel::groupForAction(KeybindAction::LayoutScrollDown) == umbriel::Group::MoveSize);
-  CHECK(umbriel::groupForAction(KeybindAction::LayoutScrollDrag) == umbriel::Group::MoveSize);
-  CHECK(umbriel::groupForAction(KeybindAction::WindowMoveDrag) == umbriel::Group::MoveSize);
-  CHECK(umbriel::groupForAction(KeybindAction::WindowResizeDrag) == umbriel::Group::MoveSize);
-  CHECK(umbriel::groupForAction(KeybindAction::TogglePinned) == umbriel::Group::Windows);
+  CHECK(groupOf(KeybindAction::LayoutScrollUp) == ActionGroup::MoveSize);
+  CHECK(groupOf(KeybindAction::LayoutScrollDown) == ActionGroup::MoveSize);
+  CHECK(groupOf(KeybindAction::LayoutScrollDrag) == ActionGroup::MoveSize);
+  CHECK(groupOf(KeybindAction::WindowMoveDrag) == ActionGroup::MoveSize);
+  CHECK(groupOf(KeybindAction::WindowResizeDrag) == ActionGroup::MoveSize);
+  CHECK(groupOf(KeybindAction::TogglePinned) == ActionGroup::Windows);
 }
 
 // column packing: Groups are indivisible, so the panel is as tall as the tallest column and the only lever is where the
@@ -461,8 +449,8 @@ UMBRIEL_TEST(regionActionLabelsNameTheRegion) {
 }
 
 UMBRIEL_TEST(opacityActionsLabelAndGroupUnderWindows) {
-  CHECK(umbriel::groupForAction(KeybindAction::WindowSetOpacity) == umbriel::Group::Windows);
-  CHECK(umbriel::groupForAction(KeybindAction::WindowModifyOpacity) == umbriel::Group::Windows);
+  CHECK(groupOf(KeybindAction::WindowSetOpacity) == ActionGroup::Windows);
+  CHECK(groupOf(KeybindAction::WindowModifyOpacity) == ActionGroup::Windows);
 
   for (const auto& [action, label] : std::vector<std::pair<std::string, std::string>>{
            {"window-set-opacity 0.8", "window-set-opacity 0.8"},

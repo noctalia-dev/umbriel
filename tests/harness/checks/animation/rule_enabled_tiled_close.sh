@@ -59,6 +59,8 @@ CONFIG
 # are each unmistakable.
 FILL_COLOR=0xFFFF0000 "$UMBRIEL_UNMAP_CLIENT" rule-close-tile 800 500 > "$UMBRIEL_RUNTIME_DIR/rule-close-tile.log" 2>&1 &
 await_window rule-close-tile
+# A new tile stays hidden until its client answers the slot's configure, and one closed before that leaves no snapshot.
+"$UMBRIEL" settle
 window=$(window_by_title rule-close-tile)
 if [[ $(jq -r '.floating' <<< "$window") != false ]]; then
   echo "rule-enabled close client did not tile: $window"

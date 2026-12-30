@@ -1,7 +1,6 @@
 #include "config/effects.h"
 
 #include "check.h"
-#include "config/config.h"
 #include "scene/effect_ledger.h"
 #include "scene/effect_registry.h"
 #include "view/effects.h"

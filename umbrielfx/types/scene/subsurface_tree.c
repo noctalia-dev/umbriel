@@ -1,4 +1,5 @@
 #include "types/wlr_scene.h"
+#include "umbrielfx/types/scene/surface.h"
 #include "umbrielfx/types/wlr_scene.h"
 
 #include <assert.h>

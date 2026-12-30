@@ -2,6 +2,7 @@
 
 #include "server/server.h"
 #include "view/view.h"
+#include "view/view_capture.h"
 
 #include <memory>
 #include <new>
@@ -28,7 +29,7 @@ namespace umbriel {
         wl_list_remove(&control->toplevelDestroy.link);
       }
       if (control->view != nullptr) {
-        control->view->removeCaptureScaleController(control->client);
+        control->view->capture().removeScaleController(control->client);
       }
       delete control;
     }
@@ -38,7 +39,7 @@ namespace umbriel {
       control = wl_container_of(listener, control, toplevelDestroy);
       wl_list_remove(&control->toplevelDestroy.link);
       control->toplevel = nullptr;
-      control->view->removeCaptureScaleController(control->client);
+      control->view->capture().removeScaleController(control->client);
       control->view = nullptr;
       umbriel_capture_scale_v1_send_closed(control->resource);
     }
@@ -56,7 +57,7 @@ namespace umbriel {
         );
         return;
       }
-      control->view->setCaptureScaleOverride(control->client, static_cast<float>(factor));
+      control->view->capture().setScaleFactor(control->client, static_cast<float>(factor));
     }
 
     void getToplevelScale(
@@ -72,13 +73,13 @@ namespace umbriel {
 
       wlr_ext_foreign_toplevel_handle_v1* toplevel = wlr_ext_foreign_toplevel_handle_v1_from_resource(toplevelResource);
       auto* view = toplevel != nullptr ? static_cast<View*>(toplevel->data) : nullptr;
-      if (view == nullptr || view->extForeignHandle() != toplevel) {
+      if (view == nullptr || view->foreign().extHandle() != toplevel) {
         wl_resource_post_error(
             manager, UMBRIEL_CAPTURE_SCALE_MANAGER_V1_ERROR_INVALID_TOPLEVEL, "invalid foreign toplevel handle"
         );
         return;
       }
-      if (!view->prepareCaptureScaleClient(client, static_cast<float>(factor))) {
+      if (!view->mapped() || !view->capture().addScaleController(client, static_cast<float>(factor))) {
         wl_resource_post_error(
             manager, UMBRIEL_CAPTURE_SCALE_MANAGER_V1_ERROR_SOURCE_ALREADY_REQUESTED,
             "scale control must be created before requesting a window capture source"
@@ -91,14 +92,14 @@ namespace umbriel {
           .toplevel = toplevel,
       });
       if (control == nullptr) {
-        view->removeCaptureScaleController(client);
+        view->capture().removeScaleController(client);
         wl_client_post_no_memory(client);
         return;
       }
       control->resource =
           wl_resource_create(client, &umbriel_capture_scale_v1_interface, wl_resource_get_version(manager), id);
       if (control->resource == nullptr) {
-        view->removeCaptureScaleController(client);
+        view->capture().removeScaleController(client);
         wl_client_post_no_memory(client);
         return;
       }

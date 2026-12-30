@@ -14,6 +14,7 @@ namespace {
     std::string id;
     std::string name;
     uint32_t state = 0;
+    uint32_t capabilities = 0;
     bool removed = false;
   };
 
@@ -51,7 +52,9 @@ namespace {
     static_cast<Workspace*>(data)->state = state;
   }
 
-  void workspaceCapabilities(void*, ext_workspace_handle_v1*, uint32_t) {}
+  void workspaceCapabilities(void* data, ext_workspace_handle_v1*, uint32_t capabilities) {
+    static_cast<Workspace*>(data)->capabilities = capabilities;
+  }
 
   void workspaceRemoved(void* data, ext_workspace_handle_v1*) { static_cast<Workspace*>(data)->removed = true; }
 
@@ -154,15 +157,16 @@ namespace {
 
 // Default output is the active workspace of each group, one per line. `--all`
 // lists every visible workspace as "id<TAB>name"; `--active` lists active ones in the
-// same form. `--groups` adds the output name as a third field. `--create OUTPUT NAME`
-// sends one protocol create request to the group advertising that output.
+// same form. `--capabilities` lists "name<TAB>capabilities". `--groups` adds the output name as a third field.
+// `--create OUTPUT NAME` sends one protocol create request to the group advertising that output.
 int main(int argc, char** argv) {
   const bool listAll = argc == 2 && std::string_view(argv[1]) == "--all";
   const bool listActive = argc == 2 && std::string_view(argv[1]) == "--active";
   const bool listGroups = argc == 2 && std::string_view(argv[1]) == "--groups";
+  const bool listCapabilities = argc == 2 && std::string_view(argv[1]) == "--capabilities";
   const bool create = argc == 4 && std::string_view(argv[1]) == "--create";
-  if (!((argc == 1) || listAll || listActive || listGroups || create)) {
-    std::println(stderr, "usage: workspace-client [--all|--active|--groups|--create OUTPUT NAME]");
+  if (!((argc == 1) || listAll || listActive || listGroups || listCapabilities || create)) {
+    std::println(stderr, "usage: workspace-client [--all|--active|--groups|--capabilities|--create OUTPUT NAME]");
     return 2;
   }
   wl_display* display = wl_display_connect(nullptr);
@@ -207,6 +211,9 @@ int main(int argc, char** argv) {
     if (listAll) {
       std::println("{}\t{}", workspace->id, workspace->name);
     }
+    if (listCapabilities) {
+      std::println("{}\t{}", workspace->name, workspace->capabilities);
+    }
     if (listGroups) {
       for (const auto& group : state.groups) {
         if (std::ranges::find(group->workspaces, workspace->handle) == group->workspaces.end()) {
@@ -222,7 +229,7 @@ int main(int argc, char** argv) {
     if ((workspace->state & EXT_WORKSPACE_HANDLE_V1_STATE_ACTIVE) != 0) {
       if (listActive) {
         std::println("{}\t{}", workspace->id, workspace->name);
-      } else if (!listAll && !listGroups && !create) {
+      } else if (!listAll && !listGroups && !listCapabilities && !create) {
         std::println("{}", workspace->name);
       }
       ++active;
@@ -244,7 +251,7 @@ int main(int argc, char** argv) {
   wl_registry_destroy(state.registry);
   wl_display_disconnect(display);
 
-  if (!state.done || (!listAll && !listActive && !listGroups && !create && active != 1)) {
+  if (!state.done || (!listAll && !listActive && !listGroups && !listCapabilities && !create && active != 1)) {
     std::println(stderr, "workspace-client: expected one active workspace, got {}", active);
     return 1;
   }

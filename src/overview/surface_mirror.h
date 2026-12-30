@@ -10,7 +10,7 @@ struct wlr_surface;
 
 namespace umbriel {
 
-  class ColorManager;
+  class SurfaceColors;
 
   // Who owns a mirror and hears about its surface. `commit` runs on every surface commit, before any copy changed:
   // the owner calls sync() and re-lays out. `destroy` runs once when the surface is destroyed, after the mirror has
@@ -40,8 +40,8 @@ namespace umbriel {
     wlr_scene_buffer* addCopy(wlr_scene_tree* parent);
     // Pushes the committed buffer (with damage and the syncobj acquire point), the buffer source box, and the
     // transform into every copy. With `live`, also copies `live`'s color state. Then it applies the committed color
-    // description through `colorManager` when non-null.
-    void sync(wlr_scene_buffer* live, ColorManager* colorManager) const;
+    // description from `colors`.
+    void sync(wlr_scene_buffer* live, const SurfaceColors& colors) const;
 
   private:
     struct Copy {

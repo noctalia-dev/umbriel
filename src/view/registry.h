@@ -5,6 +5,8 @@
 #include <span>
 #include <vector>
 
+struct wlr_xdg_toplevel;
+
 namespace umbriel {
 
   class View;
@@ -30,6 +32,8 @@ namespace umbriel {
     // a window to focus or act on skips it.
     auto placementRoots() const { return std::views::filter(m_views, &ViewRegistry::isPlacementRoot); }
     bool empty() const { return m_views.empty(); }
+    // The view of an XDG toplevel, mapped or not. Null for a null toplevel.
+    View* withToplevel(const wlr_xdg_toplevel* toplevel) const;
 
     // Move `view` to the front. No-op when it is absent or already there.
     void promote(View* view);
