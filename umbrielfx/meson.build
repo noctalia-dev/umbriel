@@ -436,7 +436,14 @@ if build_tests
     'output-effects',
     'audio-spectrum',
   ]
-    test('effects-' + case_name, umbrielfx_effects_test, args: case_name, suite: 'umbrielfx')
+    test(
+      'effects-' + case_name,
+      umbrielfx_effects_test,
+      args: case_name,
+      # radeonsi's color compression drops small pixel blocks from this case's partial repaints on RDNA3.
+      env: case_name == 'live-blur-cache' ? ['AMD_DEBUG=nodcc'] : [],
+      suite: 'umbrielfx',
+    )
   endforeach
 
   umbrielfx_perf_budget_test = executable(
