@@ -79,7 +79,8 @@ build_tests = tests_opt.enabled() or (
 
 # Harness-only behavior is compiled out of anything but a debug build unless requested, so a release cannot expose it.
 harness_opt = get_option('harness')
-if harness_opt.enabled() or (harness_opt.auto() and get_option('buildtype') == 'debug')
+build_harness = harness_opt.enabled() or (harness_opt.auto() and get_option('buildtype') == 'debug')
+if build_harness
   add_project_arguments('-DUMBRIEL_HARNESS', language: 'cpp')
 endif
 
@@ -903,6 +904,7 @@ pure_sources = files(
   'src/config/effect_actions.cpp',
   'src/config/screenshot_options.cpp',
   'src/config/value_parse.cpp',
+  'src/core/ipc_commands.cpp',
   'src/config/section.cpp',
   'src/config/effects.cpp',
   'src/input/hot_edge.cpp',
@@ -987,6 +989,7 @@ core_sources = files(
   'src/core/animated_value.cpp',
   'src/core/animation_transition.cpp',
   'src/core/application_scope.cpp',
+  'src/core/client_pid.cpp',
   'src/core/curve_parse.cpp',
   'src/core/easing.cpp',
   'src/core/monotonic_easing.cpp',
@@ -1008,6 +1011,7 @@ core_sources = files(
   'src/config/fields_layout.cpp',
   'src/config/fields_output.cpp',
   'src/config/fields_rules.cpp',
+  'src/config/action_request.cpp',
   'src/config/store.cpp',
   'src/config/config_merge.cpp',
   'src/config/overrides.cpp',
@@ -1190,13 +1194,27 @@ core_sources = files(
   'src/cli/ipc_print.cpp',
   'src/cli/complete.cpp',
   'src/cli/completion_script.cpp',
-  'src/server/action_request.cpp',
   'src/server/event_pacer.cpp',
   'src/server/ipc.cpp',
-  'src/server/ipc_commands.cpp',
+  'src/server/ipc/config_commands.cpp',
+  'src/server/ipc/connection.cpp',
+  'src/server/ipc/desktop_snapshots.cpp',
+  'src/server/ipc/display_report.cpp',
+  'src/server/ipc/frame_waits.cpp',
+  'src/server/ipc/handlers.cpp',
+  'src/server/ipc/live_effect_inputs.cpp',
+  'src/server/ipc/output_commands.cpp',
+  'src/server/ipc/permission_commands.cpp',
+  'src/server/ipc/session_snapshots.cpp',
+  'src/server/ipc/subscriptions.cpp',
+  'src/server/ipc/transport.cpp',
   'src/server/output_preview.cpp',
   'src/server/keyboards.cpp',
 )
+
+if build_harness
+  core_sources += files('src/server/ipc/harness_commands.cpp')
+endif
 
 # The ICC characterization unit has two shapes: lcms2 parsing, or an inert
 # fallback that reports "ICC unsupported" (mirroring umbrielfx's color_fallback).

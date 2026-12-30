@@ -2,8 +2,8 @@
 
 #include "cli/ipc_print.h"
 #include "config/action_parse.h"
-#include "server/action_request.h"
-#include "server/ipc_commands.h"
+#include "config/action_request.h"
+#include "core/ipc_commands.h"
 
 #include <algorithm>
 #include <chrono>
@@ -258,14 +258,14 @@ namespace umbriel {
   int runIpcCommand(const IpcCommandSpec& spec, std::span<const std::string> args, bool json) {
     nlohmann::json req;
     req["cmd"] = spec.name;
-    if (spec.takesArgs) {
+    if (spec.arguments == IpcArguments::Words) {
       nlohmann::json array = nlohmann::json::array();
       for (const auto& arg : args) {
         array.push_back(arg);
       }
       req["args"] = std::move(array);
     }
-    return exchange(req, spec.replyTimeoutSec, ipcReplyPrinter(spec.name), json);
+    return exchange(req, spec.replyTimeoutSec, ipcReplyPrinter(spec.command), json);
   }
 
   int runIpcAction(std::span<const std::string> words, bool json) {
@@ -297,7 +297,7 @@ namespace umbriel {
     }
 
     nlohmann::json req;
-    req["cmd"] = "subscribe";
+    req["cmd"] = ipcCommandSpec(IpcCommand::Subscribe).name;
     req["events"] = events;
     if (!sendAll(fd, requestPayload(std::move(req)), std::nullopt, Report::Errors)) {
       close(fd);
@@ -341,10 +341,10 @@ namespace umbriel {
     return EXIT_SUCCESS;
   }
 
-  std::optional<nlohmann::json> queryIpcJson(std::string_view command, std::chrono::steady_clock::time_point deadline) {
+  std::optional<nlohmann::json> queryIpcJson(IpcCommand command, std::chrono::steady_clock::time_point deadline) {
     // Silent and bounded end to end: completion degrades to the compiled-in vocabulary rather than print or block.
     nlohmann::json request;
-    request["cmd"] = command;
+    request["cmd"] = ipcCommandSpec(command).name;
     return requestOk(request.dump() + "\n", deadline, Report::Silent);
   }
 

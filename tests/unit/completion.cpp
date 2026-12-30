@@ -9,9 +9,9 @@
 #include "config/action_parse.h"
 #include "config/fields.h"
 #include "config/window_region.h"
+#include "core/ipc_commands.h"
 #include "input/input_capture.h"
 #include "server/ipc.h"
-#include "server/ipc_commands.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -107,9 +107,13 @@ UMBRIEL_TEST(firstWordOffersCommandsActionsAndFlags) {
   CHECK(contains(candidates, "completions"));
   CHECK(contains(candidates, "complete"));
   CHECK(contains(candidates, "--version"));
-  for (const umbriel::IpcCommandSpec& spec : umbriel::ipcCommands()) {
-    // The Config group is reached as `config <sub>`, so its request names are not words the CLI accepts.
-    if (spec.group == umbriel::IpcCommandGroup::Config) {
+  for (const umbriel::IpcCommandSpec& spec : umbriel::kIpcCommands) {
+    // The Config group is reached as `config <sub>` and the Socket group by programs, so their request names are not
+    // words the CLI accepts. `subscribe` is a verb of its own.
+    if (spec.command == umbriel::IpcCommand::Subscribe) {
+      continue;
+    }
+    if (spec.group == umbriel::IpcCommandGroup::Config || spec.group == umbriel::IpcCommandGroup::Socket) {
       CHECK(!contains(candidates, spec.name));
       continue;
     }
@@ -122,7 +126,7 @@ UMBRIEL_TEST(configGroupCompletesTheWordsTheDispatchAccepts) {
   const std::vector<std::string> words = complete({"config", ""});
   CHECK(contains(words, "validate"));
   CHECK(contains(words, "schema"));
-  for (const umbriel::IpcCommandSpec& spec : umbriel::ipcCommands()) {
+  for (const umbriel::IpcCommandSpec& spec : umbriel::kIpcCommands) {
     if (spec.group != umbriel::IpcCommandGroup::Config) {
       continue;
     }
@@ -515,8 +519,8 @@ UMBRIEL_TEST(argumentsStopWhenTheActionTakesNone) {
 
 UMBRIEL_TEST(subscribeCompletesEventsAndKeepsTheList) {
   const std::vector<std::string> all = complete({"subscribe", ""});
-  CHECK_EQ(all.size(), umbriel::Ipc::kEventNames.size());
-  for (const std::string_view name : umbriel::Ipc::kEventNames) {
+  CHECK_EQ(all.size(), umbriel::kIpcEventNames.size());
+  for (const std::string_view name : umbriel::kIpcEventNames) {
     CHECK(contains(all, name));
   }
   const std::vector<std::string> chained = complete({"subscribe", "theme,win"});

@@ -79,7 +79,6 @@ extern "C" {
 #include <format>
 #include <optional>
 #include <ranges>
-#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -327,15 +326,6 @@ namespace umbriel {
     default:
       return ContentType::None;
     }
-  }
-
-  pid_t surfaceClientPid(const wlr_surface* surface) {
-    if (surface == nullptr || surface->resource == nullptr) {
-      return -1;
-    }
-    pid_t pid = -1;
-    wl_client_get_credentials(wl_resource_get_client(surface->resource), &pid, nullptr, nullptr);
-    return pid > 0 ? pid : -1;
   }
 
   Server::Server()
@@ -1256,46 +1246,6 @@ namespace umbriel {
   void Server::addEmulatedPointer(wlr_input_device* device) { m_pointers->add(device); }
 
   void Server::updateSeatCapabilities() { m_seat->updateCapabilities(!m_keyboards->empty(), !m_touchDevices->empty()); }
-
-#ifdef UMBRIEL_HARNESS
-  void Server::emitRendererLostForTest() { wl_signal_emit_mutable(&m_renderer->events.lost, nullptr); }
-
-  bool Server::injectPlaneCursor(std::string_view spec, std::string* error) {
-    std::istringstream stream{std::string(spec)};
-    std::string name;
-    double x = 0.0;
-    double y = 0.0;
-    int visible = 0;
-    std::uint64_t image = 0;
-    // Geometry and hotspot default to the 24x24 hotspot-0 cursor, so existing checks keep working unchanged.
-    int width = 24;
-    int height = 24;
-    int hotspotX = 0;
-    int hotspotY = 0;
-    if (!(stream >> name >> x >> y >> visible >> image)) {
-      *error = "plane-cursor needs '<output> <x> <y> <visible> <image> [width height hotspot_x hotspot_y]'";
-      return false;
-    }
-    if (!(stream >> width >> height >> hotspotX >> hotspotY)) {
-      width = 24;
-      height = 24;
-      hotspotX = 0;
-      hotspotY = 0;
-    }
-    for (const auto& output : m_outputs.all()) {
-      if (name != output->wlr()->name) {
-        continue;
-      }
-      output->setSyntheticPlaneCursorForTest(
-          x, y, visible != 0, static_cast<std::uintptr_t>(image), width, height, hotspotX, hotspotY
-      );
-      wl_signal_emit_mutable(&output->wlr()->events.needs_frame, nullptr);
-      return true;
-    }
-    *error = "no such output: " + name;
-    return false;
-  }
-#endif
 
   bool Server::settled() const {
     if (m_animations.active()) {

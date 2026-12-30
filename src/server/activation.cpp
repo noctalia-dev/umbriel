@@ -1,5 +1,6 @@
 #include "server/activation.h"
 
+#include "core/client_pid.h"
 #include "core/log.h"
 #include "core/process.h"
 #include "input/seat.h"

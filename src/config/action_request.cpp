@@ -1,7 +1,9 @@
-#include "server/action_request.h"
+#include "config/action_request.h"
 
 #include "config/action_specs.h"
 #include "config/effect_actions.h"
+#include "config/window_position.h"
+#include "core/ipc_commands.h"
 
 #include <algorithm>
 #include <format>
@@ -605,7 +607,7 @@ namespace umbriel {
 
   nlohmann::json actionRequest(const Keybind& bind) {
     const ActionSpec* spec = findActionSpec(bind.action);
-    nlohmann::json request{{"cmd", "action"}};
+    nlohmann::json request{{kCmdField, ipcCommandSpec(IpcCommand::Action).name}};
     if (spec == nullptr) {
       return request;
     }

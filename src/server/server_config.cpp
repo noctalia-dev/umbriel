@@ -195,7 +195,7 @@ namespace umbriel {
   void Server::handleConfigReload(const ConfigReloadResult& result) {
     if (result.success) {
       if (m_ipc) {
-        m_ipc->cancelOutputPreview();
+        m_ipc->outputPreview().cancel();
       }
       const bool systemKeymapChanged = m_keyboards->refreshSystemKeymap();
       // Reconfiguring the registry cancels pending shortcut reviews. Keep them alive through cosmetic reloads.
@@ -242,7 +242,7 @@ namespace umbriel {
         m_keyboards->applyConfig();
       }
       if ((result.change.colors || result.change.appearance) && m_ipc != nullptr) {
-        m_ipc->notifyThemeChanged();
+        m_ipc->events().changed(IpcEvent::Theme);
       }
       const std::string changed = result.change.summary();
       const std::string effects = result.effects.summary();

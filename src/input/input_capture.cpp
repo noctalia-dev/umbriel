@@ -1,5 +1,6 @@
 #include "input/input_capture.h"
 
+#include "core/ipc_commands.h"
 #include "core/log.h"
 #include "input/cursor.h"
 #include "input/input_capture_geometry.h"

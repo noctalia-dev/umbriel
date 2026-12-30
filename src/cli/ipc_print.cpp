@@ -393,28 +393,28 @@ namespace umbriel {
     void printJson(const nlohmann::json& ok) { std::println("{}", ok.dump(2)); }
 
     struct Printer {
-      std::string_view command;
+      IpcCommand command;
       IpcReplyPrinter print;
     };
     constexpr Printer kPrinters[] = {
-        {"global-shortcuts", &printGlobalShortcuts},
-        {"output-create", &printOutputName},
-        {"config-get", &printConfigValue},
-        {"config-dump", &printJson},
-        {"effects", &printEffects},
-        {"windows", &printWindows},
-        {"focused-window", &printWindowRow},
-        {"workspaces", &printWorkspaces},
-        {"submap", &printSubmap},
-        {"layers", &printLayers},
-        {"outputs", &printOutputs},
-        {"color", &printColor},
-        {"tearing", &printTearing},
-        {"keyboard-layouts", &printKeyboardLayouts},
+        {IpcCommand::GlobalShortcuts, &printGlobalShortcuts},
+        {IpcCommand::OutputCreate, &printOutputName},
+        {IpcCommand::ConfigGet, &printConfigValue},
+        {IpcCommand::ConfigDump, &printJson},
+        {IpcCommand::Effects, &printEffects},
+        {IpcCommand::Windows, &printWindows},
+        {IpcCommand::FocusedWindow, &printWindowRow},
+        {IpcCommand::Workspaces, &printWorkspaces},
+        {IpcCommand::Submap, &printSubmap},
+        {IpcCommand::Layers, &printLayers},
+        {IpcCommand::Outputs, &printOutputs},
+        {IpcCommand::Color, &printColor},
+        {IpcCommand::Tearing, &printTearing},
+        {IpcCommand::KeyboardLayouts, &printKeyboardLayouts},
     };
   } // namespace
 
-  IpcReplyPrinter ipcReplyPrinter(std::string_view command) {
+  IpcReplyPrinter ipcReplyPrinter(IpcCommand command) {
     const auto* it = std::ranges::find(kPrinters, command, &Printer::command);
     return it != std::end(kPrinters) ? it->print : nullptr;
   }

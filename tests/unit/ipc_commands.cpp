@@ -1,10 +1,14 @@
-#include "server/ipc_commands.h"
+#include "core/ipc_commands.h"
 
 #include "check.h"
 #include "cli/ipc_print.h"
 #include "config/action_parse.h"
+#include "config/action_request.h"
 #include "scene/color_description.h"
-#include "server/action_request.h"
+#include "server/ipc/display_report.h"
+#include "server/ipc/live_effect_inputs.h"
+#include "server/ipc/output_commands.h"
+#include "server/ipc/session_snapshots.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -21,7 +25,7 @@
 
 namespace {
 
-  std::string captureHumanOutput(std::string_view command, const nlohmann::json& ok) {
+  std::string captureHumanOutput(umbriel::IpcCommand command, const nlohmann::json& ok) {
     const umbriel::IpcReplyPrinter print = umbriel::ipcReplyPrinter(command);
     CHECK(print != nullptr);
     if (print == nullptr) {
@@ -116,7 +120,7 @@ UMBRIEL_TEST(globalShortcutHumanOutputShowsConflictsAndEscapesRequesterText) {
                {"conflict", "in_use"}}}
          )}}}
   );
-  const auto text = captureHumanOutput("global-shortcuts", applications);
+  const auto text = captureHumanOutput(umbriel::IpcCommand::GlobalShortcuts, applications);
   CHECK(text.contains("Ctrl+M") && text.contains("stored") && text.contains("in_use") && text.contains("42"));
   CHECK(text.contains("\\n") && text.contains("\\t"));
   CHECK(!text.contains('\x1B'));
@@ -128,19 +132,20 @@ UMBRIEL_TEST(keyboardLayoutsHumanOutputListsAndMarksCurrentLayout) {
       {"names", {"English (US)", "German"}},
       {"current_index", 1},
   };
-  CHECK_EQ(captureHumanOutput("keyboard-layouts", layouts), "  English (US)\n* German\n");
+  CHECK_EQ(captureHumanOutput(umbriel::IpcCommand::KeyboardLayouts, layouts), "  English (US)\n* German\n");
 }
 
 UMBRIEL_TEST(colorHumanDisabledOutputHasNoActiveDepth) {
-  const std::string out =
-      captureHumanOutput("color", colorPayload({{"enabled", false}, {"bit_depth", 10}, {"render_format", "XR30"}}));
+  const std::string out = captureHumanOutput(
+      umbriel::IpcCommand::Color, colorPayload({{"enabled", false}, {"bit_depth", 10}, {"render_format", "XR30"}})
+  );
   CHECK(!out.contains("10-bit SDR"));
   CHECK(out.contains("bit depth: none (configured 10)"));
 }
 
 UMBRIEL_TEST(colorHumanSdr10LineUsesCommittedFormatForDepth) {
   const std::string out = captureHumanOutput(
-      "color",
+      umbriel::IpcCommand::Color,
       colorPayload({
           {"bit_depth", 10},
           {"bit_depth_active", true},
@@ -153,7 +158,7 @@ UMBRIEL_TEST(colorHumanSdr10LineUsesCommittedFormatForDepth) {
 
 UMBRIEL_TEST(colorHumanSdr10FallbackShowsReason) {
   const std::string out = captureHumanOutput(
-      "color",
+      umbriel::IpcCommand::Color,
       colorPayload({
           {"bit_depth", 10},
           {"bit_depth_active", false},
@@ -166,14 +171,15 @@ UMBRIEL_TEST(colorHumanSdr10FallbackShowsReason) {
 
 UMBRIEL_TEST(colorHumanDepthIgnoresActivityFlags) {
   const std::string out = captureHumanOutput(
-      "color", colorPayload({{"hdr_active", true}, {"bit_depth_active", true}, {"render_format", "XR24"}})
+      umbriel::IpcCommand::Color,
+      colorPayload({{"hdr_active", true}, {"bit_depth_active", true}, {"render_format", "XR24"}})
   );
   CHECK(out.contains("bit depth: 8 (configured 8)"));
 }
 
 UMBRIEL_TEST(colorHumanShowsCommittedHdrOutputMetadata) {
   const std::string out = captureHumanOutput(
-      "color",
+      umbriel::IpcCommand::Color,
       colorPayload({
           {"hdr_active", true},
           {"mastering_luminance", {{"min", 0.005}, {"max", 400.0}}},
@@ -185,12 +191,12 @@ UMBRIEL_TEST(colorHumanShowsCommittedHdrOutputMetadata) {
 }
 
 UMBRIEL_TEST(colorHumanReportsCharacterizationFields) {
-  const std::string inert = captureHumanOutput("color", colorPayload(nlohmann::json::object()));
+  const std::string inert = captureHumanOutput(umbriel::IpcCommand::Color, colorPayload(nlohmann::json::object()));
   CHECK(inert.contains("color profile: none (resolved none), SDR gamut: native, mapping staged: no"));
   CHECK(inert.contains("panel primaries: none; panel transfer: none"));
 
   const std::string characterized = captureHumanOutput(
-      "color",
+      umbriel::IpcCommand::Color,
       colorPayload({
           {"color_profile", "edid"},
           {"sdr_gamut", "srgb"},
@@ -212,7 +218,7 @@ UMBRIEL_TEST(colorHumanReportsCharacterizationFields) {
 
   // A configured profile that fell back to EDID reports both sources.
   const std::string fellBack = captureHumanOutput(
-      "color",
+      umbriel::IpcCommand::Color,
       colorPayload(
           {{"color_profile", "/profiles/factory.icc"}, {"color_profile_resolved", "edid"}, {"sdr_gamut", "srgb"}}
       )
@@ -307,12 +313,6 @@ UMBRIEL_TEST(rejectsOutputCreateExtraArguments) {
 }
 
 UMBRIEL_TEST(effectsCommandReportsStatesSuppressionAndDeclarationOrder) {
-  const auto* spec = umbriel::findIpcCommand("effects");
-  CHECK(spec != nullptr && spec->handle == &umbriel::IpcCommands::effects);
-  if (spec == nullptr) {
-    return;
-  }
-  CHECK(!spec->takesArgs);
   const nlohmann::json slot = {
       {"name", "zebra"},
       {"pool", "zpool"},
@@ -336,7 +336,7 @@ UMBRIEL_TEST(effectsCommandReportsStatesSuppressionAndDeclarationOrder) {
        {{{"type", "window"}, {"id", "window-1"}, {"app_id", "terminal"}, {"slots", {{"border", slot}}}},
         {{"type", "output"}, {"name", "vendor/panel"}, {"slots", {{"screen", slot}}}}}},
   };
-  const std::string output = captureHumanOutput("effects", payload);
+  const std::string output = captureHumanOutput(umbriel::IpcCommand::Effects, payload);
   CHECK(output.find("zebra\tborder\tcompiled\tglow") < output.find("alpha\twindow\tfailed"));
   CHECK(output.contains("blank\tcursor\tinert"));
   CHECK(output.contains("spare\tscreen\tunreferenced"));
@@ -345,17 +345,16 @@ UMBRIEL_TEST(effectsCommandReportsStatesSuppressionAndDeclarationOrder) {
   CHECK(output.contains("cursor\tcursor\tzebra\tzpool\truntime\tyes"));
   CHECK(output.contains("window window-1 (terminal)\tborder"));
   CHECK(output.contains("output vendor/panel\tscreen"));
-  CHECK_EQ(captureHumanOutput("effects", payload), output);
+  CHECK_EQ(captureHumanOutput(umbriel::IpcCommand::Effects, payload), output);
 }
 
 UMBRIEL_TEST(audioRequestsAcceptOnlyTheCompleteBoundedSpectrumContract) {
-  using umbriel::IpcCommands;
   auto bands = nlohmann::json::array();
   for (int i = 0; i < FX_AUDIO_BANDS; ++i) {
     bands.push_back(static_cast<double>(i) / (FX_AUDIO_BANDS - 1));
   }
   nlohmann::json request = {{"cmd", "effect-audio"}, {"version", 2}, {"bands", bands}};
-  const auto audio = IpcCommands::parseAudioSpectrum(request);
+  const auto audio = umbriel::parseAudioSpectrum(request);
   CHECK(audio.has_value());
   for (int i = 0; i < FX_AUDIO_BANDS; ++i) {
     CHECK_EQ((*audio)[i], static_cast<float>(i) / (FX_AUDIO_BANDS - 1));
@@ -366,28 +365,28 @@ UMBRIEL_TEST(audioRequestsAcceptOnlyTheCompleteBoundedSpectrumContract) {
         nlohmann::json(nullptr), nlohmann::json(std::numeric_limits<double>::infinity()),
         nlohmann::json(std::numeric_limits<double>::quiet_NaN())}) {
     request["bands"][63] = value;
-    CHECK(!IpcCommands::parseAudioSpectrum(request));
+    CHECK(!umbriel::parseAudioSpectrum(request));
   }
   request["bands"] = bands;
   for (const auto& version : {nlohmann::json(0), nlohmann::json(1), nlohmann::json(2.0), nlohmann::json(true)}) {
     request["version"] = version;
-    CHECK(!IpcCommands::parseAudioSpectrum(request));
+    CHECK(!umbriel::parseAudioSpectrum(request));
   }
   request["version"] = 2;
   request["level"] = 0.5;
-  CHECK(!IpcCommands::parseAudioSpectrum(request));
+  CHECK(!umbriel::parseAudioSpectrum(request));
   request.erase("level");
   request["bands"].erase(63);
-  CHECK(!IpcCommands::parseAudioSpectrum(request));
+  CHECK(!umbriel::parseAudioSpectrum(request));
   request["bands"] = bands;
   request["bands"].push_back(0);
-  CHECK(!IpcCommands::parseAudioSpectrum(request));
+  CHECK(!umbriel::parseAudioSpectrum(request));
   request["bands"] = 0;
-  CHECK(!IpcCommands::parseAudioSpectrum(request));
+  CHECK(!umbriel::parseAudioSpectrum(request));
   request.erase("bands");
-  CHECK(!IpcCommands::parseAudioSpectrum(request));
-  CHECK(!IpcCommands::parseAudioSpectrum(nlohmann::json::array()));
-  CHECK(!IpcCommands::parseAudioSpectrum(nullptr));
+  CHECK(!umbriel::parseAudioSpectrum(request));
+  CHECK(!umbriel::parseAudioSpectrum(nlohmann::json::array()));
+  CHECK(!umbriel::parseAudioSpectrum(nullptr));
 }
 
 namespace {
@@ -508,8 +507,7 @@ UMBRIEL_TEST(everyWordFormRoundTripsThroughTheActionRequest) {
 }
 
 UMBRIEL_TEST(actionsListsEveryActionWithItsGroup) {
-  const auto reply = umbriel::IpcCommands::actions();
-  const auto& list = reply.at("ok");
+  const auto list = umbriel::actionsSnapshot();
   CHECK_EQ(list.size(), umbriel::actionSpecs().size());
   const nlohmann::json region{
       {"name", "screenshot-region"},
@@ -658,7 +656,7 @@ UMBRIEL_TEST(liveUniformsAcceptTypedSnapshot) {
            {{"name", "zoom"}, {"type", "float"}, {"value", 0.85}},
        })},
   };
-  const auto parsed = umbriel::IpcCommands::parseLiveEffectUniforms(request);
+  const auto parsed = umbriel::parseLiveEffectUniforms(request);
   CHECK(parsed.has_value());
   if (!parsed) {
     return;
@@ -681,52 +679,52 @@ UMBRIEL_TEST(liveUniformsRejectInvalidMessages) {
            {{"name", "offset"}, {"type", "vec2"}, {"value", {0.5, -0.5}}},
        })},
   };
-  CHECK(umbriel::IpcCommands::parseLiveEffectUniforms(valid).has_value());
+  CHECK(umbriel::parseLiveEffectUniforms(valid).has_value());
 
   auto request = valid;
   request["cmd"] = 123;
-  CHECK(!umbriel::IpcCommands::parseLiveEffectUniforms(request).has_value());
+  CHECK(!umbriel::parseLiveEffectUniforms(request).has_value());
   request = valid;
   request["kind"] = "cursor";
-  CHECK(!umbriel::IpcCommands::parseLiveEffectUniforms(request).has_value());
+  CHECK(!umbriel::parseLiveEffectUniforms(request).has_value());
   request = valid;
   request["output"] = "";
-  CHECK(!umbriel::IpcCommands::parseLiveEffectUniforms(request).has_value());
+  CHECK(!umbriel::parseLiveEffectUniforms(request).has_value());
   request = valid;
   request["uniforms"][0]["name"] = "umbriel_time";
-  CHECK(!umbriel::IpcCommands::parseLiveEffectUniforms(request).has_value());
+  CHECK(!umbriel::parseLiveEffectUniforms(request).has_value());
   request = valid;
   request["uniforms"][0]["name"] = "bad name";
-  CHECK(!umbriel::IpcCommands::parseLiveEffectUniforms(request).has_value());
+  CHECK(!umbriel::parseLiveEffectUniforms(request).has_value());
   request = valid;
   request["uniforms"][0]["name"] = "2bad";
-  CHECK(!umbriel::IpcCommands::parseLiveEffectUniforms(request).has_value());
+  CHECK(!umbriel::parseLiveEffectUniforms(request).has_value());
   request = valid;
   request["uniforms"][0]["type"] = "mat4";
-  CHECK(!umbriel::IpcCommands::parseLiveEffectUniforms(request).has_value());
+  CHECK(!umbriel::parseLiveEffectUniforms(request).has_value());
   request = valid;
   request["uniforms"][0]["value"] = {0.25};
-  CHECK(!umbriel::IpcCommands::parseLiveEffectUniforms(request).has_value());
+  CHECK(!umbriel::parseLiveEffectUniforms(request).has_value());
   request = valid;
   request["uniforms"][0]["value"] = {0.25, "bad"};
-  CHECK(!umbriel::IpcCommands::parseLiveEffectUniforms(request).has_value());
+  CHECK(!umbriel::parseLiveEffectUniforms(request).has_value());
   request = valid;
   request["uniforms"][0]["value"] = {0.25, 1e100};
-  CHECK(!umbriel::IpcCommands::parseLiveEffectUniforms(request).has_value());
+  CHECK(!umbriel::parseLiveEffectUniforms(request).has_value());
   request = valid;
   request["extra"] = "unexpected";
-  CHECK(!umbriel::IpcCommands::parseLiveEffectUniforms(request).has_value());
+  CHECK(!umbriel::parseLiveEffectUniforms(request).has_value());
   request = valid;
   request["uniforms"].push_back(request["uniforms"][0]);
-  CHECK(!umbriel::IpcCommands::parseLiveEffectUniforms(request).has_value());
+  CHECK(!umbriel::parseLiveEffectUniforms(request).has_value());
   request = valid;
   for (int i = 0; i < 4; ++i) {
     request["uniforms"].push_back({{"name", "extra_" + std::to_string(i)}, {"type", "float"}, {"value", 0.0}});
   }
-  CHECK(!umbriel::IpcCommands::parseLiveEffectUniforms(request).has_value());
+  CHECK(!umbriel::parseLiveEffectUniforms(request).has_value());
   request = valid;
   request["uniforms"] = nlohmann::json::array();
-  CHECK(!umbriel::IpcCommands::parseLiveEffectUniforms(request).has_value());
+  CHECK(!umbriel::parseLiveEffectUniforms(request).has_value());
 }
 
 int main() { return RUN_TESTS(); }

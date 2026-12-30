@@ -1,5 +1,6 @@
 #include "input/input_capture_permissions.h"
 
+#include "core/ipc_commands.h"
 #include "core/private_state_file.h"
 
 #include <algorithm>

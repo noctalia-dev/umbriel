@@ -2569,7 +2569,7 @@ namespace umbriel {
     }
 
     if (Ipc* ipc = m_server->ipc()) {
-      ipc->notifyOutputFrame(*this);
+      ipc->frameWaits().outputDrew(*this);
     }
 
     // Never gate this on commit success.

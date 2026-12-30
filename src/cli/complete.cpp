@@ -8,8 +8,8 @@
 #include "config/fields.h"
 #include "config/window_position.h"
 #include "config/window_region.h"
+#include "core/ipc_commands.h"
 #include "server/ipc.h"
-#include "server/ipc_commands.h"
 
 #include <algorithm>
 #include <array>
@@ -187,12 +187,7 @@ namespace umbriel {
         analysis.form = position == 1 ? Form::CompletionsShell : Form::Nothing;
         return analysis;
       }
-      if (const IpcCommandSpec* spec = findIpcCommand(first); spec != nullptr) {
-        // The Config group is reached as `config <sub>`; its request name alone is a line the dispatch refuses.
-        if (spec->group == IpcCommandGroup::Config) {
-          analysis.form = Form::Nothing;
-          return analysis;
-        }
+      if (const IpcCommandSpec* spec = findCliCommand(first); spec != nullptr) {
         analysis.form = Form::IpcCommand;
         analysis.command = spec;
         const IpcArgCompletion& completion = spec->completion;
@@ -617,13 +612,10 @@ namespace umbriel {
       emit(completion::kCliVersionShortFlag, "print the version");
       emit(completion::kCliVersionUpperFlag, "print the version");
       emit(completion::kCliVersionFlag, "print the version");
-      for (const IpcCommandSpec& spec : ipcCommands()) {
-        // The Config group is spelled `config <sub>` on the command line, so `config-replace`'s neighbours must not be
-        // offered as words no dispatch reaches.
-        if (spec.group == IpcCommandGroup::Config) {
-          continue;
+      for (const IpcCommandSpec& spec : kIpcCommands) {
+        if (findCliCommand(spec.name) != nullptr) {
+          emit(spec.name, spec.description);
         }
-        emit(spec.name, spec.description);
       }
     }
 
@@ -647,7 +639,7 @@ namespace umbriel {
       const size_t comma = word.rfind(',');
       const std::string_view prefix = comma == std::string_view::npos ? std::string_view{} : word.substr(0, comma + 1);
       const std::string_view partial = comma == std::string_view::npos ? word : word.substr(comma + 1);
-      for (const std::string_view name : Ipc::kEventNames) {
+      for (const std::string_view name : kIpcEventNames) {
         if (name.starts_with(partial)) {
           sink(std::string(prefix) + std::string(name), "event");
         }
@@ -663,8 +655,8 @@ namespace umbriel {
           sink(completion::kCliConfigSchema, "list every configuration key");
         }
         // The Config group's commands, offered under the subcommand words the dispatch accepts.
-        for (const IpcCommandSpec& spec : ipcCommands()) {
-          if (spec.group != IpcCommandGroup::Config || !spec.name.starts_with(kConfigCommandPrefix)) {
+        for (const IpcCommandSpec& spec : kIpcCommands) {
+          if (spec.group != IpcCommandGroup::Config) {
             continue;
           }
           const std::string_view word = spec.name.substr(kConfigCommandPrefix.size());

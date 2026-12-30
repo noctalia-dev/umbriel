@@ -4,6 +4,7 @@
 
 [modules]
 cli -> config
+cli -> core
 cli -> server
 config -> core
 focus -> config

@@ -3,6 +3,7 @@
 #include "config/config.h"
 #include "config/resolve_rules.h"
 #include "config/resolve_workspaces.h"
+#include "core/client_pid.h"
 #include "core/log.h"
 #include "input/cursor.h"
 #include "input/seat.h"

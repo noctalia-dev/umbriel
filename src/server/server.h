@@ -116,10 +116,6 @@ namespace umbriel {
   // Longest a resizing reflow holds for its clients' redraw before it moves on without them.
   inline constexpr double kRedrawWaitMs = 150.0;
 
-  // The pid of the process owning a surface's Wayland connection, or -1 when the surface has no client or the kernel
-  // cannot represent that pid in the compositor's pid namespace.
-  pid_t surfaceClientPid(const wlr_surface* surface);
-
   enum class WheelDirection;
   struct Keybind;
   struct GlobalShortcutBind;
@@ -266,10 +262,6 @@ namespace umbriel {
     // No animation is running, no workspace has an arrange waiting for the next frame, and every mapped window has
     // committed its latest configure.
     bool settled() const;
-#ifdef UMBRIEL_HARNESS
-    void emitRendererLostForTest();
-    [[nodiscard]] bool injectPlaneCursor(std::string_view spec, std::string* error);
-#endif
     Ipc* ipc() const { return m_ipc.get(); }
     HintRect& insertHint() const { return *m_insertHint; }
     uint64_t uptimeMs() const;

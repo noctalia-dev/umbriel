@@ -208,7 +208,7 @@ namespace umbriel {
   void OutputTopology::remove(Output* output) {
     m_server.screenshotSelection().cancel();
     if (m_server.ipc() != nullptr) {
-      m_server.ipc()->forgetLiveProducer(*output);
+      m_server.ipc()->liveInputs().forget(*output);
     }
     const bool hadRuntimeEffect = output->screenEffectSlot().runtimeSelector.has_value();
     m_server.overview()->onOutputRemoved(output);
@@ -251,7 +251,7 @@ namespace umbriel {
       }
     }
     if (!m_server.sessionState().stopping() && m_server.ipc()) {
-      m_server.ipc()->cancelOutputPreview();
+      m_server.ipc()->outputPreview().cancel();
     }
     if (hadRuntimeEffect && !m_server.sessionState().stopping()) {
       m_server.effects().prepare(m_server.renderer());
@@ -412,7 +412,8 @@ namespace umbriel {
   }
 
   bool OutputTopology::apply(wlr_output_configuration_v1* config, bool testOnly) {
-    if (m_server.sessionState().stopping() || (!testOnly && m_server.ipc() && m_server.ipc()->outputPreviewActive())) {
+    if (m_server.sessionState().stopping()
+        || (!testOnly && m_server.ipc() && m_server.ipc()->outputPreview().active())) {
       wlr_output_configuration_v1_send_failed(config);
       wlr_output_configuration_v1_destroy(config);
       return false;
@@ -508,7 +509,7 @@ namespace umbriel {
       wlr_output_set_name(output, m_pendingName.c_str());
     }
     if (m_server.ipc()) {
-      m_server.ipc()->cancelOutputPreview();
+      m_server.ipc()->outputPreview().cancel();
     }
     m_outputs.push_back(std::make_unique<Output>(m_server, output));
     // DRM reports resumed connectors one at a time. Validate the whole batch before the first frame.

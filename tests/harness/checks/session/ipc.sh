@@ -155,6 +155,8 @@ finally:
 
 if request(b"{}\n").get("err") != "malformed request":
     raise SystemExit("malformed request did not return its protocol error")
+if request(b'{"cmd":"lock","args":[]}\n').get("err") != "usage: lock":
+    raise SystemExit("lock accepted a request with other fields")
 if request(b"x" * 65537).get("err") != "request too long":
     raise SystemExit("oversized request did not return its protocol error")
 
