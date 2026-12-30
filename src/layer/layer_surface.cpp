@@ -132,13 +132,13 @@ namespace umbriel {
     m_newPopup.notify = onNewPopup;
     wl_signal_add(&m_layerSurface->events.new_popup, &m_newPopup);
 
-    m_server->registerAnimatable(this);
+    m_server->animations().add(this);
     notifyOutputScale();
   }
 
   LayerSurface::~LayerSurface() {
     stopBackdropClock();
-    m_server->unregisterAnimatable(this);
+    m_server->animations().remove(this);
     if (m_sceneDestroy.link.next != nullptr) {
       wl_list_remove(&m_sceneUpdate.link);
       wl_list_remove(&m_sceneDestroy.link);
@@ -259,8 +259,8 @@ namespace umbriel {
     }
 
     wlr_scene_node_copy_animations_for_snapshot(&snap->node, &tree->node);
-    (void)m_server->animateCloseSnapshot(
-        out, snap, snap, {}, {},
+    (void)m_server->closeSnapshots().add(
+        out, {.tree = snap, .content = snap, .borders = {}},
         CloseSnapshotOverrides{
             .durationMs = layers.durationMs,
             .curve = layers.curve,

@@ -948,7 +948,7 @@ namespace umbriel {
     }
     const auto& opacityAnimation = windowsOpacityAnimation();
     const bool animateFocus = m_mapped && config().animation.enabled && opacityAnimation.enabled;
-    const auto now = static_cast<double>(m_server->animationClockMsec());
+    const auto now = static_cast<double>(m_server->animations().nowMsec());
     const auto update = [&](AnimatedValue& value, double target) {
       if (animateFocus && focusChanged && value.target() != target) {
         value.tick(now);

@@ -293,7 +293,7 @@ namespace umbriel {
         wlr_layer_surface_v1_destroy(ls);
       }
     }
-    m_server.dropCloseSnapshots(*output);
+    m_server.closeSnapshots().drop(*output);
 
     Output* fallback = evacuationTarget(*output);
     m_server.workspaceDisplacement().evacuate(*output, fallback);

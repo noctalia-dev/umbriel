@@ -470,7 +470,7 @@ vec4 animation(vec2 uv) {
     for (const auto& output : m_server->outputs().all()) {
       wlr_scene_output* sceneOutput = output->sceneOutput();
       const bool motionBefore = wlr_scene_output_cursor_motion_active(sceneOutput);
-      wlr_scene_output_set_effect_time(sceneOutput, m_server->animationClockMsec());
+      wlr_scene_output_set_effect_time(sceneOutput, m_server->animations().nowMsec());
       wlr_scene_output_set_effect_pointer(sceneOutput, lx, ly, visible);
       motionStarted = motionStarted || (!motionBefore && wlr_scene_output_cursor_motion_active(sceneOutput));
     }
@@ -589,7 +589,7 @@ vec4 animation(vec2 uv) {
   }
 
   float EffectRegistry::clockSeconds() const {
-    const uint64_t now = m_server->animationClockMsec();
+    const uint64_t now = m_server->animations().nowMsec();
     if (!m_clockEpochSet) {
       // The server isn't constructed far enough for animationClockMsec() to be safe from this
       // registry's own constructor, so the epoch is taken lazily on first use instead.

@@ -144,7 +144,7 @@ namespace umbriel {
   void View::applyOpacityTarget(double target) {
     const auto& opacityAnimation = windowsOpacityAnimation();
     const bool animate = m_mapped && config().animation.enabled && opacityAnimation.enabled;
-    const auto now = static_cast<double>(m_server->animationClockMsec());
+    const auto now = static_cast<double>(m_server->animations().nowMsec());
     if (animate && m_ruleOpacity.target() != target) {
       m_ruleOpacity.tick(now);
       m_ruleOpacity.retarget(target, opacityAnimation.durationMs, opacityAnimation.curve);
@@ -848,7 +848,7 @@ namespace umbriel {
     }
     if (!wasActive) {
       // Integration starts at the motion that wakes the sheet.
-      m_dragPhysicsMsec = static_cast<double>(m_server->animationClockMsec());
+      m_dragPhysicsMsec = static_cast<double>(m_server->animations().nowMsec());
     }
     scheduleFrame();
   }
@@ -1302,7 +1302,7 @@ namespace umbriel {
         if (layoutWaiting) {
           crossfade = 0.0F;
         } else {
-          const auto now = static_cast<double>(m_server->animationClockMsec());
+          const auto now = static_cast<double>(m_server->animations().nowMsec());
           if (!m_resizeCrossfadeStartMsec) {
             m_resizeCrossfadeStartMsec = now;
           }
@@ -1433,7 +1433,7 @@ namespace umbriel {
           .scale = scale,
           .seconds = m_effects.configured() && output != nullptr ? output->effectSeconds() : 0.0F,
 #ifdef UMBRIEL_HARNESS
-          .clockAdvancing = !m_server->animationClockFrozen(),
+          .clockAdvancing = !m_server->animations().frozen(),
 #endif
           .output = output,
           .outputBox = output != nullptr ? output->layoutBox() : wlr_box{},
@@ -1916,8 +1916,15 @@ namespace umbriel {
     const auto shadow = withShadow
         ? m_decoration.snapshotShadow(output->viewRoot(), &snap->node, m_decoration.shadowPooled())
         : ShadowSnapshot{};
-    const CloseSnapshotId id = m_server->animateCloseSnapshot(
-        output, snap, content, std::move(snapBorders), m_presentedBox, std::move(overrides), shadow, chromeFrame()
+    const CloseSnapshotId id = m_server->closeSnapshots().add(
+        output,
+        {.tree = snap,
+         .content = content,
+         .borders = std::move(snapBorders),
+         .box = m_presentedBox,
+         .shadow = shadow,
+         .frame = chromeFrame()},
+        std::move(overrides)
     );
     // A pad draws its members above its dim rect and blur, so a fading member joins the pad's own tree. The pad
     // workspace then hides and fades it with the pad.
@@ -1931,7 +1938,7 @@ namespace umbriel {
       // The copied buffers and chrome already carry the pad's fade as it stood here; the pad's later fades apply
       // relative to this, so an interrupted show does not attenuate the capture twice.
       if (const ScratchpadManager* scratchpads = m_server->scratchpadManager(); scratchpads != nullptr) {
-        m_server->setCloseSnapshotFadeReference(id, scratchpads->fadeFor(workspace));
+        m_server->closeSnapshots().find(id)->setFadeReference(scratchpads->fadeFor(workspace));
       }
     }
     wlr_output_schedule_frame(output->wlr());

@@ -1420,7 +1420,7 @@ namespace umbriel {
     }
     // The capture decided held versus animated, so only a held snapshot joins the list: releasing a rule-enabled
     // close here would cut its animation short.
-    if (m_group->server()->closeSnapshotHeld(snapshot)) {
+    if (const CloseSnapshot* held = m_server->closeSnapshots().find(snapshot); held != nullptr && held->held()) {
       m_heldCloseSnapshots.push_back(snapshot);
     }
   }
@@ -1445,7 +1445,9 @@ namespace umbriel {
       return;
     }
     for (const CloseSnapshotId id : std::exchange(m_heldCloseSnapshots, {})) {
-      m_server->releaseCloseSnapshot(id);
+      if (CloseSnapshot* snapshot = m_server->closeSnapshots().find(id)) {
+        snapshot->release();
+      }
     }
   }
 
@@ -2362,7 +2364,7 @@ namespace umbriel {
     }
     if (!m_motion.progress.animating()) {
       // A switch without windows_move lands with the commit that answered, not on a later tick.
-      (void)tickLayoutMotion(static_cast<double>(m_server->animationClockMsec()));
+      (void)tickLayoutMotion(static_cast<double>(m_server->animations().nowMsec()));
     }
     wlr_output_schedule_frame(m_group->output()->wlr());
   }
@@ -2500,8 +2502,8 @@ namespace umbriel {
   void Workspace::trackCloseSnapshot(CloseSnapshotId id, const wlr_box& outputBox, bool tiled) {
     // A pad snapshot already lives in the pad's tree (View::captureSnapshot).
     const bool inTree = tiled && !m_scratchpad && m_tiledSnapshotLayer != nullptr && m_group != nullptr;
-    if (inTree) {
-      m_server->reparentCloseSnapshot(id, m_tiledSnapshotLayer);
+    if (CloseSnapshot* snapshot = m_server->closeSnapshots().find(id); inTree && snapshot != nullptr) {
+      snapshot->reparent(m_tiledSnapshotLayer);
     }
     // The snapshot already froze this slide with the view's own correction.
     // Later presentations replace only the workspace's contribution.
@@ -2520,7 +2522,7 @@ namespace umbriel {
       return;
     }
     std::erase_if(m_trackedCloseSnapshots, [this](const TrackedCloseSnapshot& snapshot) {
-      return !m_server->closeSnapshotAlive(snapshot.id);
+      return m_server->closeSnapshots().find(snapshot.id) == nullptr;
     });
 
     bool visible = m_active || m_inSwitchTransition;
@@ -2531,15 +2533,15 @@ namespace umbriel {
       fade = scratchpads != nullptr ? scratchpads->fadeFor(this) : 0.0F;
       visible = fade > 0.001F;
     }
-    for (const TrackedCloseSnapshot& snapshot : m_trackedCloseSnapshots) {
-      const double slideX = snapshot.inTree ? 0.0 : m_slideX;
-      const double slideY = snapshot.inTree ? 0.0 : m_slideY;
-      m_server->presentCloseSnapshot(
-          snapshot.id, snapshot.canvas.x, snapshot.canvas.y, visible, slideX - snapshot.capturedSlideX,
-          slideY - snapshot.capturedSlideY
+    for (const TrackedCloseSnapshot& tracked : m_trackedCloseSnapshots) {
+      CloseSnapshot* snapshot = m_server->closeSnapshots().find(tracked.id);
+      const double slideX = tracked.inTree ? 0.0 : m_slideX;
+      const double slideY = tracked.inTree ? 0.0 : m_slideY;
+      snapshot->present(
+          tracked.canvas.x, tracked.canvas.y, visible, slideX - tracked.capturedSlideX, slideY - tracked.capturedSlideY
       );
       if (m_scratchpad) {
-        m_server->setCloseSnapshotFade(snapshot.id, fade);
+        snapshot->setPadFade(fade);
       }
     }
   }
@@ -2548,17 +2550,19 @@ namespace umbriel {
     if (m_group != nullptr) {
       // A snapshot in this workspace's tree moves out before the tree is destroyed, so the server can still reap it
       // without destroying its node twice.
-      for (const TrackedCloseSnapshot& snapshot : m_trackedCloseSnapshots) {
-        if (m_scratchpad) {
-          m_server->reparentCloseSnapshot(snapshot.id, m_server->sceneRoots().tree(SceneRoot::Scratchpads));
-        } else if (snapshot.inTree) {
-          m_server->reparentCloseSnapshot(snapshot.id, m_group->output()->viewRoot());
+      for (const TrackedCloseSnapshot& tracked : m_trackedCloseSnapshots) {
+        CloseSnapshot* snapshot = m_server->closeSnapshots().find(tracked.id);
+        if (snapshot == nullptr) {
+          continue;
         }
-      }
-      for (const TrackedCloseSnapshot& snapshot : m_trackedCloseSnapshots) {
+        if (m_scratchpad) {
+          snapshot->reparent(m_server->sceneRoots().tree(SceneRoot::Scratchpads));
+        } else if (tracked.inTree) {
+          snapshot->reparent(m_group->output()->viewRoot());
+        }
         // Keep the server-owned animation object alive until the normal post-tick reap. Destroying it while a
         // WorkspaceGroup animation tick is iterating the server's owner snapshot would invalidate that iteration.
-        m_server->presentCloseSnapshot(snapshot.id, snapshot.canvas.x, snapshot.canvas.y, false);
+        snapshot->present(tracked.canvas.x, tracked.canvas.y, false);
       }
     }
     m_trackedCloseSnapshots.clear();

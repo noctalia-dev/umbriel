@@ -12,6 +12,8 @@
 #include "scene/effect_registry.h"
 #include "scene/effect_selection.h"
 #include "scene/surface_shadow.h"
+#include "server/animation_clock.h"
+#include "server/close_snapshots.h"
 #include "server/display_gpu_allocators.h"
 #include "server/focus.h"
 #include "server/output_topology.h"
@@ -110,8 +112,6 @@ namespace umbriel {
   inline constexpr int kBackgroundFrameIntervalMs = 100;
   // Longest a resizing reflow holds for its clients' redraw before it moves on without them.
   inline constexpr double kRedrawWaitMs = 150.0;
-  // Longest a held close snapshot stays: a safety net well past kRedrawWaitMs, released by the switch before then.
-  inline constexpr double kMaxCloseHoldMs = 1000.0;
 
   // The pid of the process owning a surface's Wayland connection, or -1 when the surface has no client or the kernel
   // cannot represent that pid in the compositor's pid namespace.
@@ -169,20 +169,6 @@ namespace umbriel {
   class OutputRegionCaptureProtocol;
   class PointerWarpProtocol;
   class ToplevelIconProtocol;
-
-  struct CloseSnapshotOverrides {
-    int durationMs = 0;
-    AnimationCurve curve{.easing = Easing::EaseOutCubic};
-    WindowAnimationStyle style = WindowAnimationStyle::Fade;
-    double scale = 0.8;
-    AnimationEvent event = AnimationEvent::WindowsOut;
-    // windows_out animation preset override; nullopt keeps [animation.windows_out] effect, "" clears it.
-    std::optional<std::string> effect = std::nullopt;
-    // Show the captured frame unchanged, without any lifecycle, until releaseCloseSnapshot or kMaxCloseHoldMs.
-    bool held = false;
-    // The content subtree already contains the complete card, including chrome, inside a fixed output clip.
-    bool overviewCard = false;
-  };
 
   class Server {
   public:
@@ -272,36 +258,17 @@ namespace umbriel {
     void beginOutputFrame() { ++m_outputFrameDepth; }
     void endOutputFrame() { --m_outputFrameDepth; }
 
-    // Central animation tick: advances every registered owner once per msec and
-    // reports whether anything is still animating.
-    bool tickAnimations(double nowMsec);
-    bool animationsActive() const;
-    bool animationsActiveFor(const Output* output) const;
-    bool windowCloseAnimationActiveFor(const Output* output) const;
+    AnimationClock& animations() { return m_animations; }
+    const AnimationClock& animations() const { return m_animations; }
+    CloseSnapshots& closeSnapshots() { return m_closeSnapshots; }
     // No animation is running, no workspace has an arrange waiting for the next frame, and every mapped window has
     // committed its latest configure.
     bool settled() const;
-    // Whole milliseconds on the clock every animation ticks from, for timers and effect time. It follows the monotonic
-    // clock unless a test build froze it.
-    uint64_t animationClockMsec() const;
-    // The animation clock, in fractional milliseconds, at a CLOCK_MONOTONIC instant such as an output's latest vblank.
-    // Frames tick from it, so motion steps keep sub-millisecond spacing.
-    double animationFrameClockMsec(double monotonicMsec) const;
 #ifdef UMBRIEL_HARNESS
-    void freezeAnimationClock();
-    // Moves a frozen clock forward and schedules a frame on every output. False when the clock is not frozen.
-    bool advanceAnimationClock(uint64_t ms);
-    // Continues from the frozen time, so animation time never runs backwards.
-    void resumeAnimationClock();
-    bool animationClockFrozen() const { return m_frozenAnimationClockMsec.has_value(); }
     void emitRendererLostForTest();
     [[nodiscard]] bool injectPlaneCursor(std::string_view spec, std::string* error);
 #endif
     Ipc* ipc() const { return m_ipc.get(); }
-    // Owners register themselves for the frame tick. The registry is kept in phase order, so the three traversals above
-    // never re-state which owners exist or in what order they run.
-    void registerAnimatable(Animatable* animatable);
-    void unregisterAnimatable(Animatable* animatable);
     [[nodiscard]] HintRect& insertHint();
     // Hides the hint, or only when it is on `only`.
     void hideInsertHint(const Output* only = nullptr);
@@ -435,36 +402,6 @@ namespace umbriel {
     // outputs that were powered off through a DPMS action.
     void notifyIdleActivity();
     void notifyInputActivity();
-    // Pass the subtree of copied buffers as `content` (the tree itself for layers, the presentation tree for cards).
-    // A positive box supplies the captured dimensions for close styles that shrink the snapshot.
-    [[nodiscard]] CloseSnapshotId animateCloseSnapshot(
-        Output* output, wlr_scene_tree* tree, wlr_scene_tree* content, std::vector<BorderSnapshot> borders,
-        const wlr_box& box, CloseSnapshotOverrides overrides, ShadowSnapshot shadow = {}, const ChromeFrame& frame = {}
-    );
-    // Place a snapshot's captured box at a canvas origin in output-root coordinates, or hide it while its workspace
-    // is not showing. Fractional offsets adjust the frozen presentation relative to capture time.
-    void presentCloseSnapshot(
-        CloseSnapshotId id, int canvasX, int canvasY, bool visible, double fractionalOffsetX = 0.0,
-        double fractionalOffsetY = 0.0
-    );
-    // Fold an owner's fade (a scratchpad's backdrop) into a snapshot's opacity, relative to the fade its capture
-    // already baked in. A reaped id is a no-op.
-    void setCloseSnapshotFade(CloseSnapshotId id, float fade);
-    // Record the owner's fade at capture time, so later fades restore what the capture froze instead of attenuating it
-    // a second time. A reaped id is a no-op.
-    void setCloseSnapshotFadeReference(CloseSnapshotId id, float reference);
-    // Move a snapshot's trees under `parent`, keeping its canvas coordinates. Used when the owner's tree is about to
-    // be destroyed.
-    void reparentCloseSnapshot(CloseSnapshotId id, wlr_scene_tree* parent);
-    // Destroys the snapshots on an output that is going away.
-    void dropCloseSnapshots(const Output& output);
-    // False once the snapshot has been reaped.
-    bool closeSnapshotAlive(CloseSnapshotId id) const;
-    // True while the snapshot is held: it shows its captured frame with no lifecycle, so its owner must release it.
-    // False once the snapshot has been reaped.
-    bool closeSnapshotHeld(CloseSnapshotId id) const;
-    // End a held snapshot; it is reaped at the end of the current animation tick.
-    void releaseCloseSnapshot(CloseSnapshotId id);
 
   private:
     bool startBackend();
@@ -598,6 +535,8 @@ namespace umbriel {
     wlr_tearing_control_manager_v1* m_tearingControlManager = nullptr;
     wlr_ext_workspace_manager_v1* m_workspaceManager = nullptr;
     wlr_session_lock_manager_v1* m_sessionLockManager = nullptr;
+    AnimationClock m_animations{*this};
+    CloseSnapshots m_closeSnapshots{*this};
     OutputTopology m_outputs{*this};
     WorkspaceInventory m_workspaceInventory;
     wlr_pointer_constraints_v1* m_pointerConstraints = nullptr;
@@ -637,126 +576,7 @@ namespace umbriel {
     };
     std::vector<BindCooldown> m_bindCooldowns;
     std::vector<std::string> m_activeSubmaps;
-    // The last tick's instant: an output's earlier one is skipped, and several outputs can tick per vblank.
-    double m_lastAnimTickMsec = 0;
     std::chrono::steady_clock::time_point m_startTime;
-
-    // A fading copy of a closed window's scene tree. Owns that tree and destroys it once the fade completes.
-    class CloseSnapshot : public Animatable {
-    public:
-      CloseSnapshot(
-          Server& server, CloseSnapshotId id, Output* output, wlr_scene_tree* tree, wlr_scene_tree* content,
-          std::vector<BorderSnapshot> borders, const wlr_box& box, CloseSnapshotOverrides overrides,
-          ShadowSnapshot shadow, const ChromeFrame& frame
-      );
-      ~CloseSnapshot() override;
-
-      CloseSnapshotId id() const { return m_id; }
-      // True while the captured frame is shown unchanged until release() or kMaxCloseHoldMs.
-      bool held() const { return m_held; }
-      void release() { m_held = false; }
-      // Place the captured box at a canvas origin in output-root coordinates, or hide it while its workspace is not
-      // showing.
-      void present(int canvasX, int canvasY, bool visible, double fractionalOffsetX, double fractionalOffsetY);
-      // Fold the owner's fade into this snapshot's opacity, without touching its own timeline.
-      void setPadFade(float fade);
-      // The owner's fade at capture time, which the captured nodes already carry.
-      void setFadeReference(float reference);
-      // Reparent the snapshot and its shadow under `parent`, keeping their content above the shadow.
-      void reparent(wlr_scene_tree* parent);
-
-      AnimationPhase animationPhase() const override { return AnimationPhase::Overlays; }
-      bool tickAnimations(double nowMsec) override;
-      bool hasActiveAnimations() const override { return m_held || m_alpha.animating() || m_slide.animating(); }
-      bool animatesOn(const Output* output) const override { return m_output == output; }
-      Output* windowCloseOutput() const {
-        return m_event == AnimationEvent::WindowsOut && !m_held ? m_output : nullptr;
-      }
-
-    private:
-      void applyPresentation();
-      void applyShrink(int width, int height);
-      // Push lifecycle alpha times the owner's fade into every captured node.
-      void applyOpacity();
-      // Recompute the owner's multiplier and push it, unless the snapshot is held as captured.
-      void applyFade();
-
-      Server* m_server = nullptr;
-      CloseSnapshotId m_id = kInvalidCloseSnapshot;
-      wlr_scene_tree* m_tree = nullptr;
-      wlr_scene_tree* m_content = nullptr;
-      Output* m_output = nullptr;
-      AnimatedValue m_alpha;
-      AnimationEvent m_event = AnimationEvent::WindowsOut;
-      std::optional<std::string> m_effect;
-      // The built-in fade composites this snapshot's lifecycle; slide, layer surfaces, and a master-off animation fade
-      // per-buffer.
-      bool m_builtinFade = false;
-      // Slide style: vertical offset of the whole snapshot, 0 to 80.
-      AnimatedValue m_slide;
-      bool m_overviewCard = false;
-      wlr_box m_captured{};
-      int m_canvasX = 0;
-      int m_canvasY = 0;
-      // Frozen node-local correction: x/y translation and width/height scale.
-      wlr_fbox m_capturedPresentation{0, 0, 1, 1};
-      wlr_fbox m_capturedShadowPresentation{0, 0, 1, 1};
-      double m_fractionalOffsetX = 0.0;
-      double m_fractionalOffsetY = 0.0;
-      bool m_visible = true;
-      // A snapshot under the output's background layer is part of the shared blur input until its final frame.
-      bool m_blurBackground = false;
-      // popin/zoom end scale; 1.0 = no shrink.
-      double m_shrinkTo = 1.0;
-      // Each copied buffer with its captured opacity, position and size relative to the content tree.
-      struct Buffer {
-        wlr_scene_buffer* node = nullptr;
-        float baseOpacity = 1.0F;
-        int x = 0;
-        int y = 0;
-        int width = 0;
-        int height = 0;
-      };
-      std::vector<Buffer> m_buffers;
-      struct Rect {
-        wlr_scene_rect* node = nullptr;
-        std::array<float, 4> color{};
-        wlr_box box{};
-        std::array<int, 4> radii{};
-      };
-      std::vector<Rect> m_rects;
-      struct Blur {
-        wlr_scene_blur* node = nullptr;
-        float baseAlpha = 1.0F;
-        wlr_box box{};
-        std::array<int, 4> radii{};
-      };
-      std::vector<Blur> m_blurs;
-      // The chrome the window shared its frame with when captured.
-      ChromeFrame m_frame;
-      // A held snapshot stays as captured until released, or until kMaxCloseHoldMs after its first tick.
-      bool m_held = false;
-      std::optional<double> m_heldSinceMsec;
-      std::vector<BorderSnapshot> m_borders;
-      ShadowSnapshot m_shadow;
-      bool m_retainedPersistent = false;
-      bool m_retainedInPlace = false;
-      bool m_retainedLight = false;
-      int m_shadowWidth = 0;
-      int m_shadowHeight = 0;
-      wlr_box m_shadowHole{};
-      // The owner's fade (a scratchpad backdrop) as last reported, and the fade its capture already carries. Their
-      // ratio is the multiplier the capture needs to follow the owner without attenuating it twice.
-      std::optional<float> m_padFade;
-      float m_fadeReference = 1.0F;
-      float m_fadeMultiplier = 1.0F;
-    };
-    // unique_ptr because the registry holds raw pointers to these: a vector of
-    // values would move them out from under it on reallocation.
-    std::vector<std::unique_ptr<CloseSnapshot>> m_closeSnapshots;
-    CloseSnapshotId m_nextCloseSnapshotId = 1;
-    std::vector<Animatable*> m_animatables;
-    std::vector<Animatable*> m_animatablesScratch;
 
     std::unique_ptr<Seat> m_seat;
     std::unique_ptr<InputMethodRelay> m_inputMethodRelay;
@@ -770,10 +590,6 @@ namespace umbriel {
     std::unique_ptr<HintRect> m_insertHint;
     std::unique_ptr<ConfigWatcher> m_configWatcher;
     std::unique_ptr<Ipc> m_ipc;
-#ifdef UMBRIEL_HARNESS
-    std::optional<uint64_t> m_frozenAnimationClockMsec;
-    int64_t m_animationClockOffsetMsec = 0;
-#endif
     std::unique_ptr<Overlays> m_overlays;
     std::unique_ptr<Permissions> m_permissions;
 

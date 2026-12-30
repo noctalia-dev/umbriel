@@ -1007,6 +1007,8 @@ core_sources = files(
   'src/server/toplevel_icon_protocol.cpp',
   'src/server/server_keybinds.cpp',
   'src/server/server_lock.cpp',
+  'src/server/animation_clock.cpp',
+  'src/server/close_snapshots.cpp',
   'src/server/output_topology.cpp',
   'src/server/output_transaction.cpp',
   'src/server/switches.cpp',

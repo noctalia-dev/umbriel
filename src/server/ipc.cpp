@@ -498,8 +498,8 @@ namespace umbriel {
 #ifdef UMBRIEL_HARNESS
       // A frozen animation never ends, so the wait would only time out.
       if (connection->frameWait == FrameWait::Settled
-          && m_server->animationClockFrozen()
-          && m_server->animationsActive()) {
+          && m_server->animations().frozen()
+          && m_server->animations().active()) {
         stuck.push_back(connection.get());
         continue;
       }
@@ -813,7 +813,7 @@ namespace umbriel {
         return nlohmann::json{{"err", "clock-advance needs a positive number of milliseconds, got '" + arg + "'"}}
             .dump();
       }
-      if (!m_server->advanceAnimationClock(ms)) {
+      if (!m_server->animations().advance(ms)) {
         return R"({"err":"the animation clock is not frozen"})";
       }
       beginFrameWait(connection, FrameWait::Drawn, IpcCommands::clockAdvance(*m_server, *args).dump());

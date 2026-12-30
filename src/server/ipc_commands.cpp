@@ -1773,7 +1773,7 @@ namespace umbriel {
   nlohmann::json IpcCommands::settle(Server& /*server*/, IpcArgs /*args*/) { return nlohmann::json{{"ok", nullptr}}; }
 
   nlohmann::json IpcCommands::clockFreeze(Server& server, IpcArgs /*args*/) {
-    server.freezeAnimationClock();
+    server.animations().freeze();
     return nlohmann::json{{"ok", nullptr}};
   }
 
@@ -1782,7 +1782,7 @@ namespace umbriel {
   }
 
   nlohmann::json IpcCommands::clockResume(Server& server, IpcArgs /*args*/) {
-    server.resumeAnimationClock();
+    server.animations().resume();
     return nlohmann::json{{"ok", nullptr}};
   }
 

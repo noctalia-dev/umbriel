@@ -71,7 +71,7 @@ namespace umbriel {
   } // namespace
 
   ScratchpadManager::ScratchpadManager(Server& server, wlr_scene_tree* root) : m_server(&server), m_root(root) {
-    m_server->registerAnimatable(this);
+    m_server->animations().add(this);
     if (config().scratchpads.empty()) {
       m_scratchpads.try_emplace(std::string(kImplicitScratchpad));
     } else {
@@ -82,7 +82,7 @@ namespace umbriel {
   }
 
   ScratchpadManager::~ScratchpadManager() {
-    m_server->unregisterAnimatable(this);
+    m_server->animations().remove(this);
     for (auto& [output, rect] : m_dimRects) {
       wlr_scene_node_destroy(&rect->node);
     }

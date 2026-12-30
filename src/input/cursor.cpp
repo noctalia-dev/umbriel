@@ -1849,7 +1849,7 @@ namespace umbriel {
       return;
     }
     // Content still moving keeps the request: the frame that settles it schedules this again.
-    if (m_server->animationsActiveFor(output)
+    if (m_server->animations().activeFor(output)
         || (m_server->gestures() != nullptr && m_server->gestures()->movingContent())) {
       return;
     }
@@ -2049,7 +2049,7 @@ namespace umbriel {
     // Content still in motion would flicker hover state on every frame. The next press resolves it regardless.
     if (!m_server->sessionLocked()
         && ((m_server->overview() != nullptr && m_server->overview()->active())
-            || m_server->animationsActiveFor(output)
+            || m_server->animations().activeFor(output)
             || (m_server->gestures() != nullptr && m_server->gestures()->movingContent()))) {
       return;
     }

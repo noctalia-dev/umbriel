@@ -308,7 +308,7 @@ namespace umbriel {
     wlr_scene_output_set_direct_scanout_enabled(m_sceneOutput, configuredDirectScanoutEnabled());
     // Before the first commit: effectCapturePending() reads it.
     m_zoom = std::make_unique<OutputZoom>(*this);
-    m_server->registerAnimatable(m_zoom.get());
+    m_server->animations().add(m_zoom.get());
 
     m_frame.notify = onFrame;
     wl_signal_add(&m_output->events.frame, &m_frame);
@@ -458,9 +458,9 @@ namespace umbriel {
     const EffectPreset* cursorPreset = cursor != nullptr ? registry.presetConfig(cursorName) : nullptr;
     bool advancing = true;
 #ifdef UMBRIEL_HARNESS
-    advancing = !m_server->animationClockFrozen();
+    advancing = !m_server->animations().frozen();
 #endif
-    wlr_scene_output_set_effect_time(m_sceneOutput, m_server->animationClockMsec());
+    wlr_scene_output_set_effect_time(m_sceneOutput, m_server->animations().nowMsec());
     m_outputEffectsTimed = false;
     m_effectLiveUniforms = screenLiveUniforms(m_output->enabled ? registry.liveUniforms(*this) : nullptr, screen);
     // Register demand after the cursor program and motion history have been updated.
@@ -508,7 +508,7 @@ namespace umbriel {
       registry.fillTimeUniforms(parameters, m_effectSeconds, *cursorPreset, cursor);
       wlr_scene_output_set_cursor_effect(m_sceneOutput, cursor, &parameters, cursorPreset->radius);
       // A newly set cursor program draws nothing until the pointer is pushed after it.
-      wlr_scene_output_set_effect_time(m_sceneOutput, m_server->animationClockMsec());
+      wlr_scene_output_set_effect_time(m_sceneOutput, m_server->animations().nowMsec());
       wlr_scene_output_set_effect_pointer(m_sceneOutput, lx, ly, pointer->visible());
       bind(&m_cursorEffectOwner, cursor, m_output->enabled && here && pointer->visible());
     } else {
@@ -1938,7 +1938,7 @@ namespace umbriel {
 
   Output::~Output() {
     clearStartupFrame();
-    m_server->unregisterAnimatable(m_zoom.get());
+    m_server->animations().remove(m_zoom.get());
     if (m_backgroundPopupUpdate.link.next != nullptr) {
       wl_list_remove(&m_backgroundPopupUpdate.link);
       m_backgroundPopupUpdate.link.next = nullptr;
@@ -2402,7 +2402,7 @@ namespace umbriel {
   bool Output::shouldDeferScratchRetirement() const {
     return m_scratchRetirementPending
         || m_scratchRetirementIdle != nullptr
-        || m_server->windowCloseAnimationActiveFor(this);
+        || m_server->closeSnapshots().windowClosingOn(this);
   }
 
   void Output::scheduleScratchRetirement() {
@@ -2560,7 +2560,7 @@ namespace umbriel {
     bool stampEffectTime =
         effectFrame || (effectEligible() == 0 && (effects.persistentReferenced() || effects.active()));
 #ifdef UMBRIEL_HARNESS
-    stampEffectTime = stampEffectTime || m_server->animationClockFrozen();
+    stampEffectTime = stampEffectTime || m_server->animations().frozen();
 #endif
     if (stampEffectTime) {
       m_effectSeconds = effects.clockSeconds();
@@ -2571,7 +2571,7 @@ namespace umbriel {
     }
     // Sample animations on this output's vblank cadence rather than when the frame event got dispatched, so event-loop
     // latency and other outputs' rendering do not make motion steps uneven.
-    m_server->tickAnimations(latestVblankMsec());
+    m_server->animations().tick(latestVblankMsec());
     if (m_startupFrame.node) {
       if (m_server->loginSession()) {
         // Keep only the public frame behind a managed greeter. A replacement
@@ -2627,7 +2627,7 @@ namespace umbriel {
     // A direct-scanned fullscreen client may stop submitting as soon as it loses focus. On VRR outputs that can leave
     // the first workspace-switch frame waiting on the old client, so the compositor never gets a vblank to advance the
     // slide. Keep animated outputs on the render path until their final composed frame has settled.
-    const bool animationsActive = m_server->animationsActiveFor(this);
+    const bool animationsActive = m_server->animations().activeFor(this);
     // Persistent effects reading time keep an output drawing on their own timer, never through the animation
     // registry: settle, tearing, and the render lock keep their meanings.
     const bool effectsEligible = !m_server->sessionLocked() && effectEligible() > 0;
@@ -3124,7 +3124,7 @@ namespace umbriel {
     const uint64_t nowNs = static_cast<uint64_t>(now.tv_sec) * 1'000'000'000 + static_cast<uint64_t>(now.tv_nsec);
     const uint64_t vblankNs = latestVblankNs(nowNs, m_lastPresentNs, m_refreshNs);
     const uint64_t sampleNs = vblankNs != 0 ? vblankNs : nowNs;
-    return m_server->animationFrameClockMsec(static_cast<double>(sampleNs) / 1e6);
+    return m_server->animations().frameMsec(static_cast<double>(sampleNs) / 1e6);
   }
 
   void Output::handleDestroy() {

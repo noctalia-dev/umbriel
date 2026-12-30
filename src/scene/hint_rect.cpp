@@ -23,11 +23,11 @@ namespace umbriel {
   } // namespace
 
   HintRect::HintRect(Server& server, wlr_scene_tree* parent) : m_server(&server), m_parent(parent) {
-    m_server->registerAnimatable(this);
+    m_server->animations().add(this);
   }
 
   HintRect::~HintRect() {
-    m_server->unregisterAnimatable(this);
+    m_server->animations().remove(this);
     hideImmediate();
     if (m_tree != nullptr) {
       wlr_scene_node_destroy(&m_tree->node);

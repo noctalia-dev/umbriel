@@ -249,11 +249,11 @@ namespace umbriel {
 
   Overview::Overview(Server& server)
       : m_server(&server), m_search(server.display(), server.seat()->wlr()->keyboard_state.events.focus_change) {
-    m_server->registerAnimatable(this);
+    m_server->animations().add(this);
   }
 
   Overview::~Overview() {
-    m_server->unregisterAnimatable(this);
+    m_server->animations().remove(this);
     m_switcher.reset();
     m_zoomAnim.snap(0.0);
     teardown();
@@ -1913,12 +1913,14 @@ namespace umbriel {
     // The frozen card owns its captured geometry and windows_out lifecycle. Retain an interrupted windows_in effect,
     // but do not carry the live card's windows_move effect into the close snapshot.
     wlr_scene_node_set_animation(&snapshot->node, static_cast<unsigned>(AnimationEvent::WindowsMove), nullptr, nullptr);
-    if (const CloseSnapshotId id = m_server->animateCloseSnapshot(
-            card.owner->output, snapshot, presentation, std::move(borders), card.box, std::move(*close)
+    if (const CloseSnapshotId id = m_server->closeSnapshots().add(
+            card.owner->output,
+            {.tree = snapshot, .content = presentation, .borders = std::move(borders), .box = card.box},
+            std::move(*close)
         );
         id != kInvalidCloseSnapshot && snapshot->node.parent == card.owner->tree) {
       std::erase_if(card.owner->closeSnapshots, [this](CloseSnapshotId held) {
-        return !m_server->closeSnapshotAlive(held);
+        return m_server->closeSnapshots().find(held) == nullptr;
       });
       card.owner->closeSnapshots.push_back(id);
     }
@@ -1931,7 +1933,9 @@ namespace umbriel {
     }
     // A snapshot the server already reaped is skipped by id.
     for (const CloseSnapshotId id : state.closeSnapshots) {
-      m_server->reparentCloseSnapshot(id, m_tree);
+      if (CloseSnapshot* snapshot = m_server->closeSnapshots().find(id)) {
+        snapshot->reparent(m_tree);
+      }
     }
     state.closeSnapshots.clear();
     wlr_scene_node_destroy(&state.tree->node);
@@ -2662,7 +2666,7 @@ namespace umbriel {
     }
     // A gesture release hands over mid-motion. Starting the clock at the release, not at the next tick, keeps that tick
     // from repeating the last gesture frame.
-    m_zoomAnim.seedStartMsec(static_cast<double>(m_server->animationClockMsec()));
+    m_zoomAnim.seedStartMsec(static_cast<double>(m_server->animations().nowMsec()));
     // Animations only tick from an output frame; kick one so an idle desktop starts the zoom.
     scheduleFrames();
   }
@@ -2685,7 +2689,7 @@ namespace umbriel {
     } else {
       state.rowScroll.retarget(target, overview.durationMs, overview.workspaceCurve);
     }
-    state.rowScroll.seedStartMsec(static_cast<double>(m_server->animationClockMsec()));
+    state.rowScroll.seedStartMsec(static_cast<double>(m_server->animations().nowMsec()));
     // Animations only tick from an output frame; kick one so an idle desktop
     // starts both timelines from the same frame.
     scheduleFrames();

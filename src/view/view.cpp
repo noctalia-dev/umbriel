@@ -218,7 +218,7 @@ namespace umbriel {
   void View::initCommon() {
     pixman_region32_init(&m_clientBlurRegion);
     wlr_surface* surface = rootSurface();
-    m_server->registerAnimatable(this);
+    m_server->animations().add(this);
     // Register map/unmap listeners BEFORE creating the scene tree so our handlers fire before wlroots' internal unmap
     // handler disables the surface subtree (needed for close-animation buffer snapshot).
     m_map.notify = onMap;
@@ -390,7 +390,7 @@ namespace umbriel {
       wl_event_source_remove(m_acceptClientMaximizeIdle);
       m_acceptClientMaximizeIdle = nullptr;
     }
-    m_server->unregisterAnimatable(this);
+    m_server->animations().remove(this);
     m_effects.detach();
     clearViewSurfaceWatches();
     releaseDialog();

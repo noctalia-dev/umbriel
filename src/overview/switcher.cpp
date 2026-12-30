@@ -486,7 +486,7 @@ namespace umbriel {
     if (animate && s.motionPixels > 0) {
       s.motion.snap(0);
       s.motion.retarget(1, animation.overview.durationMs, animation.overview.curve);
-      s.motion.seedStartMsec(static_cast<double>(m_server->animationClockMsec()));
+      s.motion.seedStartMsec(static_cast<double>(m_server->animations().nowMsec()));
     } else {
       s.motion.snap(1);
     }
