@@ -96,6 +96,11 @@ void scene_live_blur_cache_damage(struct wlr_scene_output* scene_output, const p
 
 static void entry_finish(struct live_blur_cache_entry* entry) { pixman_region32_fini(&entry->valid); }
 
+static void entry_remove(struct scene_live_blur_cache* cache, size_t index) {
+  entry_finish(&cache->entries[index]);
+  cache->entries[index] = cache->entries[--cache->count];
+}
+
 void scene_live_blur_cache_forget(struct wlr_scene* scene, struct wlr_scene_blur* blur) {
   struct wlr_scene_output* scene_output;
   wl_list_for_each(scene_output, &scene->outputs, link) {
@@ -105,9 +110,7 @@ void scene_live_blur_cache_forget(struct wlr_scene* scene, struct wlr_scene_blur
     }
     for (size_t i = 0; i < cache->count; i++) {
       if (cache->entries[i].blur == blur) {
-        entry_finish(&cache->entries[i]);
-        cache->entries[i] = cache->entries[cache->count - 1];
-        cache->count--;
+        entry_remove(cache, i);
         break;
       }
     }
@@ -151,10 +154,15 @@ void scene_live_blur_cache_begin_frame(const struct render_data* data) {
   if (cache == NULL) {
     return;
   }
-  for (size_t i = 0; i < cache->count; i++) {
-    cache->entries[i].reuse = false;
-    if (!data->live_blur_cache || entry_index(data, cache->entries[i].blur) == data->entry_count) {
-      entry_drop(&cache->entries[i]);
+  for (size_t i = cache->count; i-- > 0;) {
+    struct live_blur_cache_entry* entry = &cache->entries[i];
+    if (entry_index(data, entry->blur) == data->entry_count) {
+      entry_remove(cache, i);
+      continue;
+    }
+    entry->reuse = false;
+    if (!data->live_blur_cache) {
+      entry_drop(entry);
     }
   }
 }

@@ -75,7 +75,8 @@ void scene_live_blur_cache_destroy(struct wlr_scene_output* scene_output);
 
 // Starts a frame. A frame that cannot track its backdrop (effects, captures, debug damage) drops every kept pixel:
 // it may change what blur nodes sample without damage that says so. A blur node the frame does not list is fully
-// covered or hidden: changes beneath it are culled and damage nothing, so its kept pixels are dropped too.
+// covered or hidden: changes beneath it are culled and damage nothing, so its entry is removed, which also leaves the
+// slot to a visible node.
 void scene_live_blur_cache_begin_frame(const struct render_data* data);
 
 // Drops every kept pixel of the output, as for damage of unknown origin covering all of it.

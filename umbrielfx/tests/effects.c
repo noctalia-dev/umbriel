@@ -7457,6 +7457,34 @@ static bool live_blur_weaker_lower(struct fixture* fixture) {
   return ok;
 }
 
+// Blurs that were shown once and are hidden now, as on other workspaces, leave their slots to the visible one.
+static bool live_blur_hidden_slots(struct fixture* fixture) {
+  static const struct live_blur_output geometry = {"hidden", 64, 48, 1.0f, WL_OUTPUT_TRANSFORM_NORMAL};
+  static const float gray[4] = {0.5f, 0.5f, 0.5f, 1}, red[4] = {0.4f, 0, 0, 0.4f}, green[4] = {0, 0.4f, 0, 0.4f};
+  struct live_blur_scene s;
+  uint8_t* got = calloc(64 * 48, 4);
+  bool ok = check(live_blur_output_init(fixture, &s, &geometry, true) && got != NULL, "hidden live blurs scene");
+  if (ok) {
+    wlr_scene_set_blur_data(s.scene, 2, 2, 0, 1, 1, 1);
+    struct wlr_scene_tree* tree = &s.scene->tree;
+    wlr_scene_rect_create(tree, 64, 48, gray);
+    for (int i = 0; ok && i < 32; ++i) {
+      struct wlr_scene_blur* hidden = wlr_scene_blur_create(tree, 20, 20);
+      ok &= check(live_blur_scene_render(fixture, &s, NULL, got), "a live blur renders before it is hidden");
+      wlr_scene_node_set_enabled(&hidden->node, false);
+    }
+    wlr_scene_blur_create(tree, 30, 30);
+    struct wlr_scene_rect* above = wlr_scene_rect_create(tree, 4, 4, red);
+    ok = ok && check(live_blur_scene_render(fixture, &s, NULL, got), "the visible live blur renders");
+    wlr_scene_rect_set_color(above, green);
+    ok = ok && check(live_blur_scene_render(fixture, &s, NULL, got), "a change above the live blur renders");
+    ok = ok && check(live_blur_reuses(s.scene_output) > 0, "hidden live blurs leave their slots to a visible one");
+  }
+  free(got);
+  live_blur_scene_finish(&s);
+  return ok;
+}
+
 int main(int argc, char* argv[]) {
   if (argc != 2) {
     fprintf(stderr, "usage: %s CASE\n", argv[0]);
@@ -7547,6 +7575,7 @@ int main(int argc, char* argv[]) {
     ok &= live_blur_overlap(&fixture);
     ok &= live_blur_through_lower(&fixture);
     ok &= live_blur_weaker_lower(&fixture);
+    ok &= live_blur_hidden_slots(&fixture);
   } else if (strcmp(argv[1], "border-geometry") == 0) {
     ok = test_border_geometry(&fixture);
   } else if (strcmp(argv[1], "border-geometry-tree") == 0) {
