@@ -48,21 +48,13 @@ namespace umbriel {
   } // namespace
 
   Ipc::Ipc(Server& server, const std::string& waylandSocketName)
-      : m_server(server),
-        m_outputPreview(
-            server.outputs(), wl_display_get_event_loop(server.display()),
-            {
-                .apply = [&server] { return server.configReload().previewOutputs(); },
-                .accept = [&server](const ConfigReloadResult& result) { server.configReload().acceptPreview(result); },
-            }
-        ),
-        m_events(
-            wl_display_get_event_loop(server.display()),
-            {
-                .snapshot = [&server](IpcEvent event) { return ipcEventSnapshot(server, event); },
-                .evict = [this](const IpcConnection& connection) { m_transport.close(connection); },
-            }
-        ),
+      : m_server(server), m_events(
+                              wl_display_get_event_loop(server.display()),
+                              {
+                                  .snapshot = [&server](IpcEvent event) { return ipcEventSnapshot(server, event); },
+                                  .evict = [this](const IpcConnection& connection) { m_transport.close(connection); },
+                              }
+                          ),
         m_frameWaits(
             server.outputs(),
             {
@@ -203,7 +195,7 @@ namespace umbriel {
     if (spec.execution == IpcExecution::TrackedReply) {
       // Until we send the ID, the client has no way to confirm or revert.
       connection.trackReply();
-      m_startedPreview = {.connection = &connection, .id = m_outputPreview.activeId()};
+      m_startedPreview = {.connection = &connection, .id = m_server.outputs().preview().activeId()};
     }
     return reply.dump();
   }
@@ -231,8 +223,9 @@ namespace umbriel {
     m_frameWaits.forget(connection);
     if (m_startedPreview && m_startedPreview->connection == &connection) {
       const uint64_t id = std::exchange(m_startedPreview, std::nullopt)->id;
-      if (connection.trackedReplyUndelivered() && id == m_outputPreview.activeId()) {
-        m_outputPreview.cancel();
+      OutputPreview& preview = m_server.outputs().preview();
+      if (connection.trackedReplyUndelivered() && id == preview.activeId()) {
+        preview.cancel();
       }
     }
     setCasting(connection, false);

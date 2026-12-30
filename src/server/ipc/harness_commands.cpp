@@ -3,10 +3,10 @@
 #include "core/animation_clock.h"
 #include "input/cursor.h"
 #include "output/output.h"
+#include "output/output_topology.h"
 #include "scene/desktop_outputs.h"
 #include "scene/output_effects.h"
 #include "server/ipc/subscriptions.h"
-#include "server/output_topology.h"
 #include "wlr.h"
 #include "workspace/workspace.h"
 #include "workspace/workspace_inventory.h"
@@ -156,9 +156,18 @@ namespace umbriel {
       if (name != output->wlr()->name) {
         continue;
       }
-      output->setSyntheticPlaneCursorForTest(
-          x, y, visible != 0, static_cast<std::uintptr_t>(image), width, height, hotspotX, hotspotY
-      );
+      output->cursorPlane().setSampleForTest({
+          .valid = false,
+          .enabled = true,
+          .visible = visible != 0,
+          .x = x,
+          .y = y,
+          .width = width,
+          .height = height,
+          .hotspot_x = hotspotX,
+          .hotspot_y = hotspotY,
+          .image = reinterpret_cast<const void*>(static_cast<std::uintptr_t>(image)),
+      });
       wl_signal_emit_mutable(&output->wlr()->events.needs_frame, nullptr);
       return ipcOk();
     }

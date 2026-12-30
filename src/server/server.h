@@ -25,6 +25,7 @@
 #include "input/text_input.h"
 #include "input/touch_devices.h"
 #include "layer/layer_surfaces.h"
+#include "output/output_topology.h"
 #include "output/render_device.h"
 #include "overview/overview.h"
 #include "scene/border_rect.h"
@@ -46,7 +47,6 @@
 #include "server/config_reload.h"
 #include "server/late.h"
 #include "server/lock_controller.h"
-#include "server/output_topology.h"
 #include "server/permissions.h"
 #include "server/screenshot.h"
 #include "server/session_isolation.h"
@@ -55,6 +55,7 @@
 #include "view/pointer_hold.h"
 #include "view/registry.h"
 #include "workspace/scratchpad.h"
+#include "workspace/workspace_displacement.h"
 #include "workspace/workspace_inventory.h"
 
 #include <array>
@@ -141,6 +142,7 @@ namespace umbriel {
   class Xwayland;
   class ConfigWatcher;
   class ColorManager;
+  class DesktopFrame;
   class DmabufImplicitBarrier;
   class BackgroundEffectManager;
   class ShellMaterial;
@@ -202,8 +204,6 @@ namespace umbriel {
     ContentType surfaceContentType(wlr_surface* surface) const;
     const ClientPolicy& clientPolicy() const { return *m_clientPolicy; }
     wlr_tearing_control_manager_v1* tearingControlManager() const { return m_tearingControlManager; }
-    // True when any surface in the tree, subsurfaces included, carries the async tearing-control hint.
-    bool surfaceTreeTearingAsync(wlr_surface* surface) const;
     ColorManager& colorManager() const { return *m_colorManager; }
     SurfaceColors& surfaceColors() { return m_surfaceColors; }
     BackgroundEffectManager* backgroundEffect() const { return m_backgroundEffect.get(); }
@@ -221,7 +221,6 @@ namespace umbriel {
     Permissions& permissions() { return *m_permissions; }
     Activation& activation() const { return *m_activation; }
     Keyboards& keyboards() { return *m_keyboards; }
-    wlr_scene_output_layout* sceneLayout() const { return m_sceneLayout; }
     Seat* seat() { return m_seat.alive() ? &*m_seat : nullptr; }
     const Seat* seat() const { return m_seat.alive() ? &*m_seat : nullptr; }
     bool hasPopupGrab() const;
@@ -257,8 +256,8 @@ namespace umbriel {
     const DesktopOutputs& desktopOutputs() const { return m_desktopOutputs; }
     // Read-only iteration over the registries. These replace the friend list: callers can walk the registry without
     // reaching into Server's internals or being able to add to and remove from it.
-    OutputTopology& outputs() { return m_outputs; }
-    const OutputTopology& outputs() const { return m_outputs; }
+    OutputTopology& outputs() { return *m_outputs; }
+    const OutputTopology& outputs() const { return *m_outputs; }
     std::span<const std::unique_ptr<View>> views() const { return m_registry.all(); }
     ViewRegistry& registry() { return m_registry; }
     // Registers a view created for a new toplevel of either shell role.
@@ -328,6 +327,9 @@ namespace umbriel {
     static void onKeyboardFocusChange(wl_listener* listener, void* data);
 
     ConfigReload::Hooks configReloadHooks();
+    OutputTopology::Hooks outputTopologyHooks();
+    std::unique_ptr<Output> createOutput(wlr_output* output);
+    void outputStateChanged(DesktopOutput& output);
     void showConfigDiagnostics();
     void handleWorkspaceCommit(void* data);
     Workspace* workspaceFromHandle(wlr_ext_workspace_handle_v1* handle) const;
@@ -371,7 +373,6 @@ namespace umbriel {
     std::unique_ptr<SyncobjSupersededRelease> m_syncobjSupersededRelease;
     EffectRegistry m_effects;
     EffectSelections m_effectSelections;
-    wlr_scene_output_layout* m_sceneLayout = nullptr;
     wlr_xdg_shell* m_xdgShell = nullptr;
     wlr_xdg_toplevel_icon_manager_v1* m_xdgToplevelIconManager = nullptr;
     wlr_xdg_toplevel_tag_manager_v1* m_xdgToplevelTagManager = nullptr;
@@ -387,7 +388,8 @@ namespace umbriel {
     CaptureSessions m_captureSessions{*this};
     DesktopOutputs m_desktopOutputs;
     WorkspaceInventory m_workspaceInventory;
-    OutputTopology m_outputs{*this};
+    std::unique_ptr<DesktopFrame> m_desktopFrame;
+    Late<OutputTopology> m_outputs;
     wlr_idle_inhibit_manager_v1* m_idleInhibitManager = nullptr;
     wlr_idle_notifier_v1* m_idleNotifier = nullptr;
     bool m_idleInhibited = false;
@@ -417,7 +419,7 @@ namespace umbriel {
     Late<Switches> m_switches;
     Late<Overview> m_overview;
     Late<ScratchpadManager> m_scratchpadManager;
-    std::unique_ptr<WorkspaceDisplacement> m_displacement;
+    Late<WorkspaceDisplacement> m_displacement;
     std::unique_ptr<ConfigWatcher> m_configWatcher;
     std::unique_ptr<Ipc> m_ipc;
     Late<Overlays> m_overlays;

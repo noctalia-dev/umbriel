@@ -1,7 +1,7 @@
-#include "server/output_transaction.h"
+#include "output/output_transaction.h"
 
 #include "core/log.h"
-#include "workspace/workspace.h"
+#include "output/output.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -163,24 +163,24 @@ namespace umbriel {
           (state.base.committed & WLR_OUTPUT_STATE_ENABLED) != 0 ? state.base.enabled : state.output->enabled;
       const bool unbound = wlr_output_layout_get(m_layout, state.output) == nullptr;
       if (enabled && (m_policy.maskFrames || unbound)) {
-        m_frameMasks.push_back(output->createConfiguredFrameMask(state.base));
+        m_frameMasks.push_back(output->boundary().mask(state.base));
         if (!m_frameMasks.back()) {
           return false;
         }
       } else if (enabled && m_policy.loginSession) {
         // The first frame at the new scale is rendered before the layout changes.
-        output->placeStartupFrame(&state.base);
+        output->boundary().placeStartupFrame(&state.base);
       }
       // This frame is built without the reveal pair, so resume native slide first.
       output->abandonReveal();
       // The pending mode, scale or transform may resize the optimized blur cache.
       output->markBlurBackgroundDirty();
       wlr_scene_output_state_options options{};
-      options.defer_scratch_retirement = output->shouldDeferScratchRetirement();
+      options.defer_scratch_retirement = output->scratch().deferred();
       options.swapchain = wlr_output_swapchain_manager_get_swapchain(&manager, state.output);
       // Test frames must carry the same supplied transform as regular frames
       // or the built state silently drops SDR gamut mapping.
-      options.color_transform = output->stagedSdrGamutTransform();
+      options.color_transform = output->color().sdrTransform();
       if (!wlr_scene_output_build_state(output->sceneOutput(), &state.base, &options)) {
         kLog.error("failed to build output-management scene state for '{}'", state.output->name);
         return false;
@@ -190,14 +190,26 @@ namespace umbriel {
   }
 
   bool OutputTransaction::commitFrames(std::span<wlr_backend_output_state> states) {
-    std::vector<std::unique_ptr<Output::SceneCommit>> observations;
+    std::vector<std::unique_ptr<ScanoutObserver::SceneCommit>> observations;
     observations.reserve(states.size());
     for (const wlr_backend_output_state& state : states) {
       if (Output* output = outputOf(state)) {
-        observations.push_back(std::make_unique<Output::SceneCommit>(*output, state.base));
+        observations.push_back(std::make_unique<ScanoutObserver::SceneCommit>(output->scanout(), state.base));
       }
     }
     // Each output's successful commit event is authoritative even if a later child backend fails the group.
+    return commitToBackend(states);
+  }
+
+  bool OutputTransaction::commitToBackend(std::span<wlr_backend_output_state> states) {
+#ifdef UMBRIEL_HARNESS
+    if (m_policy.failingCommits != nullptr && *m_policy.failingCommits > 0) {
+      --*m_policy.failingCommits;
+      const auto accepted = states.first(states.size() - 1);
+      (void)wlr_backend_commit(m_backend, accepted.data(), accepted.size());
+      return false;
+    }
+#endif
     return wlr_backend_commit(m_backend, states.data(), states.size());
   }
 

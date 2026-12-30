@@ -6,11 +6,11 @@
 #include "input/pointer_grab.h"
 #include "layer/layer_surface.h"
 #include "output/output.h"
+#include "output/output_topology.h"
 #include "scene/desktop_outputs.h"
 #include "scene/effect_registry.h"
 #include "scene/effect_selection.h"
 #include "scene/output_effects.h"
-#include "server/output_topology.h"
 #include "view/effect_selections.h"
 #include "view/pointer_hold.h"
 #include "view/view.h"
@@ -373,8 +373,8 @@ namespace umbriel {
       // Unknown while the output is off: nothing is drawn to scan out.
       nlohmann::json directScanout = nullptr;
       if (desktopEnabled && !output->dpmsOff()) {
-        const DirectScanoutState& scanout = output->directScanout();
-        const DirectScanoutTracker& tracker = output->directScanoutTracker();
+        const DirectScanoutTracker& tracker = output->scanout().tracker();
+        const DirectScanoutState& scanout = tracker.current();
         nlohmann::json window = nullptr;
         if (scanout.active && !scanout.windowId.empty()) {
           window = {{"id", scanout.windowId}, {"app_id", scanout.appId}, {"title", scanout.title}};
@@ -407,7 +407,7 @@ namespace umbriel {
           {"transform", transformName(wlrOutput->transform)},
           {"scale", wlrOutput->scale},
           {"adaptive_sync", std::move(adaptiveSync)},
-          {"hdr_active", output->hdrActive()},
+          {"hdr_active", output->color().hdrActive()},
           {"direct_scanout", std::move(directScanout)},
           {"modes", std::move(modes)},
       });

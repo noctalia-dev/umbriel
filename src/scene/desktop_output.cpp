@@ -110,6 +110,20 @@ namespace umbriel {
     }
   }
 
+  void DesktopOutput::placeInLayout(int x, int y) {
+    wlr_output_layout_add(m_outputs.layout(), m_output, x, y);
+    bindToLayout();
+  }
+
+  void DesktopOutput::bindToLayout() {
+    // Removing the output from the layout unbinds it. No-op while it is still bound.
+    wlr_scene_output_layout_add_output(
+        m_outputs.sceneLayout(), wlr_output_layout_get(m_outputs.layout(), m_output), m_sceneOutput
+    );
+  }
+
+  void DesktopOutput::leaveLayout() { wlr_output_layout_remove(m_outputs.layout(), m_output); }
+
   wlr_scene_tree* DesktopOutput::layerTree(uint32_t layer) const {
     return m_layerTrees[layer < kLayerCount ? layer : static_cast<uint32_t>(ZWLR_LAYER_SHELL_V1_LAYER_TOP)];
   }
@@ -191,7 +205,9 @@ namespace umbriel {
     m_arrangedLayoutY = y;
   }
 
-  bool DesktopOutput::adoptUsableArea(const wlr_box& usable) {
+  bool DesktopOutput::adoptArrangement(const wlr_box& layerArea, const wlr_box& outputArea, const wlr_box& usable) {
+    updateOptimizedBlur(outputArea);
+    placeTrees(layerArea, outputArea);
     m_localUsableArea = usable;
     const wlr_box area = usableArea();
     if (wlr_box_equal(&area, &m_arrangedUsableArea)) {

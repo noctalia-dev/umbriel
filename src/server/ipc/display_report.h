@@ -27,7 +27,7 @@ namespace umbriel {
   );
   nlohmann::json tearingReport(
       const OutputTopology& topology, std::span<const std::unique_ptr<View>> views,
-      const wlr_tearing_control_manager_v1* protocol, const std::function<bool(wlr_surface*)>& asyncHint
+      wlr_tearing_control_manager_v1* tearing
   );
 
   // The named protocol curve, a power exponent for an output description's tf_power, "unspecified" for a description

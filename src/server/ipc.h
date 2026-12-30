@@ -5,7 +5,6 @@
 #include "server/ipc/live_effect_inputs.h"
 #include "server/ipc/subscriptions.h"
 #include "server/ipc/transport.h"
-#include "server/output_preview.h"
 
 #include <cstdint>
 #include <nlohmann/json_fwd.hpp>
@@ -32,7 +31,6 @@ namespace umbriel {
     void stateChanged(StateEvent what);
     IpcFrameWaits& frameWaits() { return m_frameWaits; }
     LiveEffectInputs& liveInputs() { return m_liveInputs; }
-    OutputPreview& outputPreview() { return m_outputPreview; }
 
   private:
     // The preview a connection started but may not have read the ID of yet.
@@ -51,7 +49,6 @@ namespace umbriel {
     void closed(const IpcConnection& connection);
 
     Server& m_server;
-    OutputPreview m_outputPreview;
     IpcSubscriptions m_events;
     IpcFrameWaits m_frameWaits;
     LiveEffectInputs m_liveInputs;

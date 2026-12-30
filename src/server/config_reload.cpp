@@ -14,11 +14,11 @@
 #include "layer/layer_surface.h"
 #include "layer/layer_surfaces.h"
 #include "output/output.h"
+#include "output/output_topology.h"
 #include "overview/overview.h"
 #include "scene/background_effect.h"
 #include "scene/effect_registry.h"
 #include "scene/output_effects.h"
-#include "server/output_topology.h"
 #include "view/effect_selections.h"
 #include "view/popup.h"
 #include "view/registry.h"
@@ -198,7 +198,7 @@ namespace umbriel {
     m_input.seat.applyConfig();
     m_input.cursor.applyConfig();
     for (const auto& output : m_outputs.all()) {
-      output->applyCursorConfig();
+      output->cursorPlane().applyConfig();
     }
   }
 
@@ -214,7 +214,7 @@ namespace umbriel {
     }
     if (effects.tearingPolicy) {
       for (const auto& output : m_outputs.all()) {
-        output->resetTearingState();
+        output->presentation().resetTearing();
       }
     }
     if (effects.directScanoutPolicy) {

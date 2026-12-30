@@ -188,7 +188,7 @@ namespace umbriel::actions {
         }
         continue;
       }
-      if (!Output::from(output)->setPowered(powered)) {
+      if (!server.outputs().setPowered(*Output::from(output), powered)) {
         const char* name = output->wlr()->name;
         return reject(error, "failed to change output power: " + std::string(name != nullptr ? name : "unknown"));
       }
@@ -233,7 +233,7 @@ namespace umbriel::actions {
     if (!output) {
       return reject(error, output.error());
     }
-    Output::from(*output)->setRuntimeSdrWhite(static_cast<float>(arg->nits));
+    Output::from(*output)->color().setRuntimeSdrWhite(static_cast<float>(arg->nits));
     return true;
   }
 

@@ -112,8 +112,7 @@ namespace umbriel {
     }
 
     nlohmann::json tearing(Server& server, const IpcRequest& /*request*/) {
-      const auto asyncHint = [&server](wlr_surface* root) { return server.surfaceTreeTearingAsync(root); };
-      return ipcOk(tearingReport(server.outputs(), server.views(), server.tearingControlManager(), asyncHint));
+      return ipcOk(tearingReport(server.outputs(), server.views(), server.tearingControlManager()));
     }
 
     nlohmann::json keyboardLayouts(Server& server, const IpcRequest& /*request*/) {
@@ -195,14 +194,16 @@ namespace umbriel {
         {IpcCommand::Action, &action},
         {IpcCommand::Actions, [](Server&, const IpcRequest&) { return ipcOk(actionsSnapshot()); }},
         {IpcCommand::OutputPreview,
-         [](Server& server, const IpcRequest& request) { return server.ipc()->outputPreview().start(request.fields); }},
+         [](Server& server, const IpcRequest& request) {
+           return outputPreview(server.outputs().preview(), request.fields);
+         }},
         {IpcCommand::OutputConfirm,
          [](Server& server, const IpcRequest& request) {
-           return server.ipc()->outputPreview().finish(request.fields, true);
+           return outputConfirm(server.outputs().preview(), request.fields);
          }},
         {IpcCommand::OutputRevert,
          [](Server& server, const IpcRequest& request) {
-           return server.ipc()->outputPreview().finish(request.fields, false);
+           return outputRevert(server.outputs().preview(), request.fields);
          }},
         {IpcCommand::ConfigOverrides,
          [](Server& server, const IpcRequest& request) {

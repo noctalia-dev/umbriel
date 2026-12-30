@@ -2,7 +2,7 @@
 
 #include "config/config.h"
 #include "core/easing.h"
-#include "output/output.h"
+#include "scene/desktop_output.h"
 
 extern "C" {
 #include <umbrielfx/render/effect.h>

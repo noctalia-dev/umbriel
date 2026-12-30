@@ -146,7 +146,7 @@ namespace umbriel {
       }
       return;
     }
-    self->m_outputs.add(output);
+    self->m_outputs->add(output);
   }
 
   void Server::onNewInput(wl_listener* listener, void* data) {
@@ -280,7 +280,7 @@ namespace umbriel {
     self = wl_container_of(listener, self, m_setGamma);
     auto* event = static_cast<wlr_gamma_control_manager_v1_set_gamma_event*>(data);
     if (Output* out = Output::from(DesktopOutput::from(event->output))) {
-      out->onGammaChanged(event->control);
+      out->color().gammaChanged(event->control);
     }
   }
 
@@ -391,8 +391,8 @@ namespace umbriel {
     if (view == nullptr) {
       return;
     }
-    for (const auto& output : m_outputs.all()) {
-      output->forgetHdrView(view);
+    for (const auto& output : m_outputs->all()) {
+      output->color().forget(view);
     }
     const bool hadKeyboardFocus = m_seat->wlr()->keyboard_state.focused_surface == view->rootSurface();
     if (m_scratchpadManager.alive()) {

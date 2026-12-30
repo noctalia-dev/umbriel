@@ -22,6 +22,7 @@
 #include "lock/session_lock.h"
 #include "output/allocator.h"
 #include "output/color_manager.h"
+#include "output/desktop_frame.h"
 #include "output/frame_schedule.h"
 #include "output/output.h"
 #include "overview/overview.h"
@@ -162,7 +163,7 @@ namespace umbriel {
             {
                 .cursorPreset = [this] { return m_effectSelections.cursorSlot().effectiveName(); },
                 .runtimeSelectors = [this] { return m_effectSelections.runtimeSelectors(); },
-                .pointer = [this]() -> std::optional<EffectPointer> {
+                .pointer = [this] -> std::optional<EffectPointer> {
                   if (!m_cursor.alive()) {
                     return std::nullopt;
                   }
@@ -199,7 +200,7 @@ namespace umbriel {
                 },
         }),
         m_closeSnapshots(
-            m_animations, m_effects, [](DesktopOutput& output) { Output::from(&output)->scheduleScratchRetirement(); }
+            m_animations, m_effects, [](DesktopOutput& output) { Output::from(&output)->retireScratch(); }
         ),
         m_workspaceInventory(
             m_desktopOutputs,
@@ -222,7 +223,7 @@ namespace umbriel {
                 .hideDesktop = [this] { m_isolation->hideForExit(); },
                 .showExitFrame =
                     [this] {
-                      for (const auto& output : m_outputs.all()) {
+                      for (const auto& output : m_outputs->all()) {
                         (void)output->advanceHandoff();
                       }
                     },
@@ -245,7 +246,7 @@ namespace umbriel {
       throw std::runtime_error("failed to create wlr_backend");
     }
     m_backendManager->setDrmBackendRemovedHandler([this](const wlr_backend* backend) {
-      m_outputs.connectorHdrState().forgetBackend(backend);
+      m_outputs->connectorHdrState().forgetBackend(backend);
     });
     m_backend = m_backendManager->backend();
     m_session = m_backendManager->session();
@@ -346,7 +347,10 @@ namespace umbriel {
       throw std::runtime_error("failed to create legacy data-control manager");
     }
 
-    m_outputs.createLayout();
+    m_outputs.emplace(
+        sceneContext(), sessionContext(), desktop, m_displacement.ref(), m_focus.ref(), outputTopologyHooks()
+    );
+    m_outputs->createLayout(m_display);
     // A scene helper served by libwlroots allocates nodes too small for
     // umbrielfx's trailing fields, which renders every surface black instead of
     // failing. Refuse to build a scene on top of that.
@@ -373,7 +377,7 @@ namespace umbriel {
     }
     m_shellMaterial = std::make_unique<ShellMaterial>(m_display);
     applyConfiguredBlur(m_scene);
-    m_sceneLayout = wlr_scene_attach_output_layout(m_scene, m_desktopOutputs.layout());
+    m_desktopOutputs.setSceneLayout(wlr_scene_attach_output_layout(m_scene, m_desktopOutputs.layout()));
     m_sceneRoots.emplace(m_scene);
     m_scratchpadManager.emplace(*this, m_sceneRoots->tree(SceneRoot::Scratchpads));
     m_hitTest.emplace(m_scene, m_sessionState, m_desktopOutputs, *m_scratchpadManager, m_pointerHold);
@@ -409,10 +413,10 @@ namespace umbriel {
             .hoverTarget = [this] { return m_cursor->hoverRaiseTarget(); },
         }
     );
-    m_displacement = std::make_unique<WorkspaceDisplacement>(
+    m_displacement.emplace(
         wl_display_get_event_loop(m_display), m_desktopOutputs, m_registry, m_workspaceInventory, *m_scratchpadManager,
         WorkspaceDisplacement::Hooks{
-            .refreshSurfaceScales = [this] { m_outputs.refreshSurfaceScales(); },
+            .refreshSurfaceScales = [this] { m_outputs->refreshSurfaceScales(); },
             .refocus = [this] { m_focus->refocus(); },
             .windowsChanged = [this] { m_stateEvents.changed(StateEvent::Windows); },
         }
@@ -426,6 +430,8 @@ namespace umbriel {
         }
     );
     m_chrome.emplace(m_scene, m_desktopOutputs, *m_overlays);
+    m_desktopFrame =
+        std::make_unique<DesktopFrame>(sessionContext(), desktop, *m_shellMaterial, *m_focus, m_effects, *m_chrome);
     m_permissions.emplace(
         sessionContext(), m_overlays->confirmation(), m_bindings.ref(),
         Permissions::Requesters{
@@ -513,7 +519,7 @@ namespace umbriel {
     m_outputRegionCaptureProtocol = std::make_unique<OutputRegionCaptureProtocol>(*this);
     m_toplevelIconProtocol = std::make_unique<ToplevelIconProtocol>(m_display);
 
-    m_outputs.connectManager();
+    m_outputs->connect(m_display, m_backend);
 
     m_activation = std::make_unique<Activation>(*this, m_display);
     m_launcher.emplace(*m_activation, [this] { return m_xwayland != nullptr ? m_xwayland->displayName() : nullptr; });
@@ -551,7 +557,7 @@ namespace umbriel {
     m_targets = std::make_unique<ActionTargets>(desktop, *m_focus, m_desktopOutputs, *m_cursor->wlr());
     m_navigation = std::make_unique<Navigation>(desktop, *m_focus, *m_cursor, m_desktopOutputs);
     m_configReload = std::make_unique<ConfigReload>(
-        desktop, *m_focus, m_outputs,
+        desktop, *m_focus, *m_outputs,
         ConfigReload::Input{
             .keyboards = *m_keyboards,
             .pointers = *m_pointers,
@@ -699,11 +705,11 @@ namespace umbriel {
     m_activation.reset();
     wl_list_remove(&m_workspaceCommit.link);
     wl_list_remove(&m_setGamma.link);
-    m_outputs.disconnect();
+    m_outputs->disconnect();
     wl_list_remove(&m_keyboardFocusChange.link);
     // Scratchpad workspaces reference their output's group and their windows; park them while both still exist.
     if (m_scratchpadManager.alive()) {
-      for (const auto& output : m_outputs.all()) {
+      for (const auto& output : m_outputs->all()) {
         m_scratchpadManager->releaseOutput(output.get());
       }
     }
@@ -721,7 +727,7 @@ namespace umbriel {
     // keyboard focus through. The Xwayland client itself goes with the other Wayland clients below.
     m_xwayland.reset();
     destroyInput();
-    m_outputs.clear();
+    m_outputs->clear();
     m_workspaceInventory.clearParked();
     m_inputMethodRelay.reset();
     m_seatFocus.detach();
@@ -773,31 +779,9 @@ namespace umbriel {
     wl_display_destroy(m_display);
   }
 
-  bool Server::surfaceTreeTearingAsync(wlr_surface* surface) const {
-    if (surface == nullptr || m_tearingControlManager == nullptr) {
-      return false;
-    }
-    struct Context {
-      wlr_tearing_control_manager_v1* manager;
-      bool async = false;
-    } context{.manager = m_tearingControlManager};
-    // Clients such as Wine present from a subsurface and set the hint there.
-    wlr_surface_for_each_surface(
-        surface,
-        [](wlr_surface* candidate, int, int, void* data) {
-          auto* context = static_cast<Context*>(data);
-          context->async = context->async
-              || wlr_tearing_control_manager_v1_surface_hint_from_surface(context->manager, candidate)
-                  == WP_TEARING_CONTROL_V1_PRESENTATION_HINT_ASYNC;
-        },
-        &context
-    );
-    return context.async;
-  }
-
   bool Server::startGreeter(const char* executable) {
     m_sessionState.setLogin();
-    m_outputs.setGreeterLayout(readGreeterLayout(std::getenv("UMBRIEL_GREETER_OUTPUTS")));
+    m_outputs->setGreeterLayout(readGreeterLayout(std::getenv("UMBRIEL_GREETER_OUTPUTS")));
     unsetenv("UMBRIEL_GREETER_OUTPUTS");
     m_clientPolicy->restrictToGreeter();
     if (!startBackend()) {
@@ -817,11 +801,9 @@ namespace umbriel {
       return false;
     }
     m_backendManager->markStarted();
-    if (m_outputs.greeterLayout()) {
-      m_outputs.finishGreeterLayout();
-    }
+    m_outputs->placeForGreeter();
     if (m_runtime.handoff().connected()
-        && (!m_session->active || std::ranges::none_of(m_outputs.all(), [](const auto& output) {
+        && (!m_session->active || std::ranges::none_of(m_outputs->all(), [](const auto& output) {
              return output->wlr() && output->wlr()->enabled;
            }))) {
       kLog.error("no active output for login handoff");
@@ -870,7 +852,7 @@ namespace umbriel {
     }
 
     // Move the mouse cursor to the first output with "focus_at_startup" enabled, if any.
-    for (const auto& output : m_outputs.all()) {
+    for (const auto& output : m_outputs->all()) {
       const OutputRule* rule = findOutputRule(config(), output->identity());
       if (rule == nullptr || !rule->focusAtStartup || !output->desktopEnabled()) {
         continue;
@@ -1020,12 +1002,7 @@ namespace umbriel {
 
   ConfigReload::Hooks Server::configReloadHooks() {
     return {
-        .cancelPreview =
-            [this] {
-              if (m_ipc != nullptr) {
-                m_ipc->outputPreview().cancel();
-              }
-            },
+        .cancelPreview = [this] { m_outputs->preview().cancel(); },
         .shortcutsChanged = [this] { m_globalShortcuts->refreshConfig(); },
         .generalChanged =
             [this] {
@@ -1071,6 +1048,136 @@ namespace umbriel {
     m_overlays->banner().show(diagnostics);
   }
 
+  void Server::outputStateChanged(DesktopOutput& output) {
+    if (m_sessionState.hidden()) {
+      m_lock->updateBlank();
+    }
+    if (SessionLock* lock = m_lock->session()) {
+      lock->handleOutputStateChanged(output);
+    }
+  }
+
+  std::unique_ptr<Output> Server::createOutput(wlr_output* output) {
+    return std::make_unique<Output>(
+        sceneContext(), sessionContext(), *m_desktopFrame,
+        OutputBackend{
+            .device = m_renderDevice,
+            .session = m_session,
+            .handoff = m_runtime.handoff(),
+            .connectorHdr = m_outputs->connectorHdrState(),
+            .colorManager = *m_colorManager,
+            .surfaceColors = m_surfaceColors,
+            .gamma = m_gammaManager,
+            .tearing = m_tearingControlManager,
+        },
+        OutputHooks{
+            .stateChanged = [this](DesktopOutput& changed) { outputStateChanged(changed); },
+            .advertisedChanged = [this] { m_outputs->publish(); },
+            .committed =
+                [this](DesktopOutput& committed, uint32_t commitSeq) {
+                  if (SessionLock* lock = m_lock->session()) {
+                    lock->handleOutputCommit(committed, commitSeq);
+                  }
+                },
+            .presented =
+                [this](DesktopOutput& shown, uint32_t commitSeq, bool presented) {
+                  if (SessionLock* lock = m_lock->session()) {
+                    lock->handleOutputPresent(shown, commitSeq, presented);
+                  }
+                },
+            .sceneChanging =
+                [this](DesktopOutput& drawn) {
+                  // Scene motion under a stationary cursor must reach the client before its next press.
+                  m_cursor->refreshPointerContents(&drawn);
+                  // Scrolling or covering a window, unlocking, and powering on can each leave a window that no output
+                  // draws.
+                  m_clientFrames.arm();
+                },
+            .frameHandled =
+                [this](const Output& handled) {
+                  if (m_ipc != nullptr) {
+                    m_ipc->frameWaits().outputDrew(handled);
+                  }
+                },
+            .destroyed = [this](Output& gone) { m_outputs->remove(gone); },
+            .cursorRecorded = [this](const wlr_output* recorded) { return m_captureSessions.readsCursor(recorded); },
+            .visibleOverlay = [this] { return m_overlays->visibleName(); },
+            .lockBlank = [this] { return m_lock->blank(); },
+            .handingOver = [this] { return m_runtime.handoff().connected() && m_runtime.exitRequested(); },
+        },
+        output
+    );
+  }
+
+  OutputTopology::Hooks Server::outputTopologyHooks() {
+    return {
+        .create = [this](wlr_output* output) { return createOutput(output); },
+        .started =
+            [this](Output& output) {
+              m_effectSelections.resolveOutput(output);
+              output.effects().apply();
+              m_workspaceInventory.addGroup(std::make_unique<WorkspaceGroup>(*this, output));
+            },
+        .endInteractions =
+            [this] {
+              m_cursor->grab().cancelLayoutInteraction();
+              m_gestures->cancelForLayoutChange();
+            },
+        .leaving =
+            [this](Output& output) {
+              m_screenshotSelection->cancel();
+              if (m_ipc != nullptr) {
+                m_ipc->liveInputs().forget(output);
+              }
+              m_overview->onOutputRemoved(&output);
+              m_gestures->cancelForOutput(&output);
+              if (!m_cursor->grab().isPassthrough()) {
+                m_cursor->grab().reset();
+              }
+              m_cursor->grab().forgetOutput(output);
+            },
+        .evacuated =
+            [this](Output& output) {
+              if (SessionLock* lock = m_lock->session()) {
+                lock->forgetOutput(output.wlr());
+              }
+            },
+        .membershipChanged =
+            [this] {
+              m_chrome->markDirty(Dirty::Backdrop | Dirty::Banner | Dirty::Cheatsheet | Dirty::QuitConfirm);
+              if (m_sessionState.hidden()) {
+                m_lock->updateBlank();
+                m_sceneRoots->raiseLock();
+              }
+              if (SessionLock* lock = m_lock->session()) {
+                lock->outputsChanged();
+              }
+              m_colorManager->updatePreferredDescriptions();
+            },
+        .layoutChanged =
+            [this] {
+              m_screenshotSelection->cancel();
+              m_chrome->markDirty(Dirty::Backdrop);
+              m_cursor->handleOutputLayoutChange();
+              if (m_xwayland != nullptr) {
+                m_xwayland->handleOutputLayoutChange();
+              }
+              m_eisInput->updateOutputs();
+              m_inputCapture->updateOutputs();
+            },
+        .published =
+            [this] {
+              m_inputCapture->updateOutputs();
+              updateIdleInhibit();
+            },
+        .preview =
+            {
+                .apply = [this] { return m_configReload->previewOutputs(); },
+                .accept = [this](const ConfigReloadResult& result) { m_configReload->acceptPreview(result); },
+            },
+    };
+  }
+
   int Server::onTerminateSignal(int signal, void* data) {
     kLog.info("received signal {}, shutting down", signal);
     static_cast<Server*>(data)->stop();
@@ -1088,7 +1195,7 @@ namespace umbriel {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(250);
     while (m_session == nullptr || (m_backendManager->session() != nullptr && m_session->active)) {
       bool complete = true;
-      for (const auto& output : m_outputs.all()) {
+      for (const auto& output : m_outputs->all()) {
         if (!output->advanceHandoff()) {
           complete = false;
         }
@@ -1098,8 +1205,8 @@ namespace umbriel {
       if (complete
           || remaining.count() <= 0
           || wl_event_loop_dispatch(wl_display_get_event_loop(m_display), static_cast<int>(remaining.count())) < 0) {
-        for (const auto& output : m_outputs.all()) {
-          output->finishHandoff();
+        for (const auto& output : m_outputs->all()) {
+          output->boundary().finishHandoff();
         }
         m_runtime.handoff().retire(wl_display_get_event_loop(m_display));
         break;

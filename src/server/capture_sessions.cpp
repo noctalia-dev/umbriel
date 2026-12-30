@@ -142,7 +142,7 @@ namespace umbriel {
     wl_list_remove(&watch->destroy.link);
     std::erase_if(self->m_sessions, [watch](const std::unique_ptr<Watch>& entry) { return entry.get() == watch; });
     for (const auto& output : self->m_server.outputs().all()) {
-      output->scheduleEffectCaptureRelease();
+      output->captures().captureEnded();
     }
     self->m_server.clientFrames().scheduleSuspensionSync();
     self->refreshRules(source);

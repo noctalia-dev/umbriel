@@ -51,7 +51,7 @@ namespace umbriel {
         .seat = m_seat.ref(),
     };
 
-    m_inputActivity.emplace(m_idleNotifier, m_seatFocus, [this] { m_outputs.wake(); });
+    m_inputActivity.emplace(m_idleNotifier, m_seatFocus, [this] { m_outputs->wake(); });
     m_inputCapture.emplace(m_sessionState, m_desktopOutputs, m_keyboards.ref(), m_cursor.ref());
     m_globalShortcuts.emplace(m_sessionState, *m_inputCapture, m_bindings.ref());
     m_shortcutsInhibitors.emplace(session);
@@ -79,7 +79,7 @@ namespace umbriel {
     m_cursor.emplace(session, scene, targets, path, m_gestures.ref(), cursorHooks());
     m_desktopOutputs.setPointer(m_cursor->wlr());
     createScreenshots();
-    m_outputs.watchLayout();
+    m_outputs->watchLayout();
     m_gestures.emplace(*m_cursor, session, targets, path);
     m_pointerWarpProtocol = std::make_unique<PointerWarpProtocol>(m_display, *m_cursor);
 

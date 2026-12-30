@@ -1,10 +1,10 @@
 #include "server/ipc/live_effect_inputs.h"
 
 #include "output/output.h"
+#include "output/output_topology.h"
 #include "scene/effect_registry.h"
 #include "server/ipc/connection.h"
 #include "server/ipc/reply.h"
-#include "server/output_topology.h"
 #include "wlr.h"
 
 #include <algorithm>

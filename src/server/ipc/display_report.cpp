@@ -2,8 +2,8 @@
 
 #include "config/config.h"
 #include "output/output.h"
+#include "output/output_topology.h"
 #include "scene/color_description.h"
-#include "server/output_topology.h"
 #include "view/view.h"
 #include "wlr.h"
 
@@ -186,30 +186,30 @@ namespace umbriel {
     for (const auto& output : topology.all()) {
       const wlr_output* wlrOutput = output->wlr();
       const wlr_output_image_description* description = wlrOutput->image_description;
-      const bool hdrRequested = output->hdrRequested();
-      const PanelColorimetry* panel = output->panelProfile().colorimetry();
+      const bool hdrRequested = output->color().hdrRequested();
+      const PanelColorimetry* panel = output->color().panel().colorimetry();
       nlohmann::json entry = {
           {"name", wlrOutput->name},
           {"enabled", wlrOutput->enabled},
-          {"hdr_mode", hdrModeName(output->hdrMode())},
+          {"hdr_mode", hdrModeName(output->settings().hdr())},
           {"hdr_requested", hdrRequested},
-          {"hdr_active", output->hdrActive()},
-          {"fallback_reason", hdrRequested ? output->hdrFallbackReason() : ""},
+          {"hdr_active", output->color().hdrActive()},
+          {"fallback_reason", hdrRequested ? output->color().hdrFallbackReason() : ""},
           {"render_format", fourccName(wlrOutput->render_format)},
           {"transfer_function", description != nullptr ? transferFunctionName(description->transfer_function) : "none"},
           {"primaries", description != nullptr ? primariesName(description->primaries) : "none"},
-          {"sdr_white", output->sdrWhite()},
-          {"sdr_transfer", output->configuredSdrTransfer() == SdrTransfer::Srgb ? "srgb" : "gamma22"},
-          {"color_profile", output->configuredColorProfile()},
-          {"color_profile_resolved", output->panelProfile().source()},
-          {"sdr_gamut", output->configuredSdrGamut() == SdrGamut::Srgb ? "srgb" : "native"},
+          {"sdr_white", output->color().sdrWhite()},
+          {"sdr_transfer", output->settings().sdrTransfer() == SdrTransfer::Srgb ? "srgb" : "gamma22"},
+          {"color_profile", output->settings().colorProfile()},
+          {"color_profile_resolved", output->color().panel().source()},
+          {"sdr_gamut", output->settings().sdrGamut() == SdrGamut::Srgb ? "srgb" : "native"},
           // True while the characterized SDR gamut transform is staged on the
           // frame path ("native" stages nothing, pixels stay pass-through).
-          {"sdr_gamut_staged", output->stagedSdrGamutTransform() != nullptr},
-          {"vcgt_staged", output->sdrCalibrationStaged()},
-          {"bit_depth", output->configuredBitDepth()},
-          {"bit_depth_active", output->bitDepthActive()},
-          {"bit_depth_fallback_reason", output->bitDepthFallbackReason()},
+          {"sdr_gamut_staged", output->color().sdrTransform() != nullptr},
+          {"vcgt_staged", output->color().sdrCalibrated()},
+          {"bit_depth", output->settings().bitDepth()},
+          {"bit_depth_active", output->color().tenBitActive()},
+          {"bit_depth_fallback_reason", output->color().bitDepthFallbackReason()},
           {"supported_transfer_functions", supportedTransferFunctions(wlrOutput->supported_transfer_functions)},
           {"supported_primaries", supportedPrimaries(wlrOutput->supported_primaries)},
           {"max_cll", description != nullptr ? description->max_cll : 0.0},
@@ -303,28 +303,28 @@ namespace umbriel {
 
   nlohmann::json tearingReport(
       const OutputTopology& topology, std::span<const std::unique_ptr<View>> views,
-      const wlr_tearing_control_manager_v1* protocol, const std::function<bool(wlr_surface*)>& asyncHint
+      wlr_tearing_control_manager_v1* tearing
   ) {
     nlohmann::json outputs = nlohmann::json::array();
     for (const auto& output : topology.all()) {
-      const bool requested = output->tearingRequested();
+      const bool requested = output->presentation().tearingRequested();
       nlohmann::json entry = {
           {"name", output->wlr()->name},
-          {"allowed", output->configuredTearingAllowed()},
+          {"allowed", output->settings().allowTearing()},
           {"requested", requested},
-          {"last_commit_tearing", output->lastCommitTearing()},
-          {"fallback_reason", requested ? output->tearingFallbackReason() : ""},
+          {"last_commit_tearing", output->presentation().lastCommitTearing()},
+          {"fallback_reason", requested ? output->presentation().tearingFallbackReason() : ""},
       };
       entry["last_presentation_flags"] = nullptr;
       entry["last_presentation_presented"] = nullptr;
       entry["last_presentation_vsync"] = nullptr;
-      if (output->lastPresentationPresented()) {
-        entry["last_presentation_presented"] = *output->lastPresentationPresented();
+      if (output->presentation().lastPresented()) {
+        entry["last_presentation_presented"] = *output->presentation().lastPresented();
       }
-      if (output->lastPresentationFlags()) {
-        entry["last_presentation_flags"] = *output->lastPresentationFlags();
+      if (output->presentation().lastFlags()) {
+        entry["last_presentation_flags"] = *output->presentation().lastFlags();
       }
-      if (const std::optional<bool> vsync = output->lastPresentationVsync()) {
+      if (const std::optional<bool> vsync = output->presentation().lastVsync()) {
         entry["last_presentation_vsync"] = *vsync;
       }
       outputs.push_back(std::move(entry));
@@ -341,9 +341,9 @@ namespace umbriel {
           {"app_id", view->appId() != nullptr ? view->appId() : ""},
           {"title", view->title() != nullptr ? view->title() : ""},
           {"output", output != nullptr ? output->wlr()->name : ""},
-          {"hint", asyncHint(view->rootSurface()) ? "async" : "vsync"},
+          {"hint", presentsAsync(tearing, view->rootSurface()) ? "async" : "vsync"},
           {"fullscreen", view->currentFullscreen()},
-          {"eligible", output != nullptr && output->tearingEligible(view.get())},
+          {"eligible", output != nullptr && output->presentation().tearingEligible(view.get())},
       };
       entry["rule_override"] = nullptr;
       if (const std::optional<bool> rule = view->tearingRuleOverride()) {
@@ -353,7 +353,7 @@ namespace umbriel {
     }
 
     return {
-        {"protocol", protocol != nullptr},
+        {"protocol", tearing != nullptr},
         {"outputs", std::move(outputs)},
         {"surfaces", std::move(surfaces)},
     };

@@ -8,6 +8,7 @@
 
 namespace umbriel {
 
+  class OutputPreview;
   class OutputTopology;
 
   // Reads output-create's arguments: the output name and its optional mode, in the config `mode` format
@@ -16,5 +17,9 @@ namespace umbriel {
 
   nlohmann::json outputCreate(OutputTopology& topology, IpcArgs args);
   nlohmann::json outputDestroy(OutputTopology& topology, IpcArgs args);
+  // The requests of the display settings: a batch of changes to try out, then the `id` of the preview to keep or drop.
+  nlohmann::json outputPreview(OutputPreview& preview, const nlohmann::json& request);
+  nlohmann::json outputConfirm(OutputPreview& preview, const nlohmann::json& request);
+  nlohmann::json outputRevert(OutputPreview& preview, const nlohmann::json& request);
 
 } // namespace umbriel

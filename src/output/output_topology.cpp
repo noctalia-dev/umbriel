@@ -1,35 +1,30 @@
-#include "server/output_topology.h"
+#include "output/output_topology.h"
 
-#include "config/store.h"
 #include "core/dirty.h"
 #include "core/log.h"
 #include "core/output_identity.h"
-#include "input/cursor.h"
-#include "input/eis.h"
-#include "input/gestures.h"
-#include "input/input_capture.h"
-#include "input/seat.h"
+#include "core/seat_focus.h"
+#include "core/session_state.h"
+#include "core/state_events.h"
+#include "focus/focus_manager.h"
 #include "layer/layer_surface.h"
-#include "lock/session_lock.h"
-#include "output/color_manager.h"
+#include "layer/layer_surfaces.h"
 #include "output/output.h"
+#include "output/output_transaction.h"
 #include "overview/overview.h"
-#include "scene/hint_rect.h"
-#include "scene/output_effects.h"
-#include "scene/screenshot_selection.h"
-#include "server/ipc.h"
-#include "server/output_transaction.h"
-#include "server/server.h"
+#include "scene/close_snapshots.h"
+#include "scene/desktop_outputs.h"
+#include "scene/effect_registry.h"
+#include "view/registry.h"
 #include "view/view.h"
 #include "wlr.h"
 #include "workspace/scratchpad.h"
 #include "workspace/workspace.h"
 #include "workspace/workspace_displacement.h"
-#include "xwayland/xwayland.h"
+#include "workspace/workspace_inventory.h"
 
 #include <algorithm>
-#include <cstdlib>
-#include <span>
+#include <utility>
 
 namespace umbriel {
 
@@ -62,20 +57,32 @@ namespace umbriel {
     }
   } // namespace
 
-  OutputTopology::OutputTopology(Server& server) : m_server(server) {}
+  struct OutputTopology::RequestedHead {
+    const wlr_output_head_v1_state& state;
+    Output& output;
+    bool wasEnabled;
+  };
+
+  OutputTopology::OutputTopology(
+      const SceneContext& scene, const SessionContext& session, const Desktop& desktop,
+      WorkspaceDisplacement& displacement, FocusManager& focus, Hooks hooks
+  )
+      : m_scene(scene), m_session(session), m_desktop(desktop), m_displacement(displacement), m_focus(focus),
+        m_hooks(std::move(hooks)), m_preview(*this, std::move(m_hooks.preview)) {}
 
   OutputTopology::~OutputTopology() = default;
 
-  void OutputTopology::createLayout() {
-    wlr_output_layout* layout = wlr_output_layout_create(m_server.display());
-    wlr_xdg_output_manager_v1_create(m_server.display(), layout);
-    m_server.desktopOutputs().setLayout(layout);
+  void OutputTopology::createLayout(wl_display* display) {
+    wlr_output_layout* layout = wlr_output_layout_create(display);
+    wlr_xdg_output_manager_v1_create(display, layout);
+    m_scene.outputs.setLayout(layout);
   }
 
-  void OutputTopology::connectManager() {
+  void OutputTopology::connect(wl_display* display, wlr_backend* backend) {
+    m_backend = backend;
     // Create the manager so apply/test listeners stay wired, but leave heads empty (see publish).
     // Advertising a full configuration on bind currently takes down the desktop shell from this flake.
-    m_manager = wlr_output_manager_v1_create(m_server.display());
+    m_manager = wlr_output_manager_v1_create(display);
     m_apply.notify = onApply;
     wl_signal_add(&m_manager->events.apply, &m_apply);
     m_test.notify = onTest;
@@ -84,46 +91,53 @@ namespace umbriel {
 
   void OutputTopology::watchLayout() {
     m_layoutChange.notify = onLayoutChange;
-    wl_signal_add(&m_server.desktopOutputs().layout()->events.change, &m_layoutChange);
+    wl_signal_add(&m_scene.outputs.layout()->events.change, &m_layoutChange);
   }
 
   void OutputTopology::disconnect() {
     wl_list_remove(&m_apply.link);
     wl_list_remove(&m_test.link);
     wl_list_remove(&m_layoutChange.link);
-    if (m_greeterLayoutIdle != nullptr) {
-      wl_event_source_remove(m_greeterLayoutIdle);
-      m_greeterLayoutIdle = nullptr;
+    if (m_greeterPlacementIdle != nullptr) {
+      wl_event_source_remove(m_greeterPlacementIdle);
+      m_greeterPlacementIdle = nullptr;
     }
   }
 
-  void OutputTopology::clear() { m_outputs.clear(); }
+  void OutputTopology::clear() {
+    m_preview.abandon();
+    while (!m_outputs.empty()) {
+      // Workspace destructors reparent leftover views onto the global trees, so the group goes before the output's own.
+      m_desktop.workspaces.removeGroup(*m_outputs.front());
+      m_outputs.erase(m_outputs.begin());
+    }
+  }
 
-  Output* OutputTopology::evacuationTarget(const Output& leaving) const {
-    const auto it = std::ranges::find_if(m_outputs, [&leaving](const auto& output) {
+  void OutputTopology::evacuate(Output& leaving) {
+    const auto target = std::ranges::find_if(m_outputs, [&leaving](const auto& output) {
       return output.get() != &leaving && output->desktopEnabled() && output->wlr()->enabled;
     });
-    return it != m_outputs.end() ? it->get() : nullptr;
+    m_displacement.evacuate(leaving, target != m_outputs.end() ? target->get() : nullptr);
   }
 
   bool OutputTopology::applyConfig() {
     bool applied = true;
     m_deferPublish = true;
     for (const auto& output : m_outputs) {
-      if (!output->applyOutputState()) {
+      if (!output->applySettings()) {
         applied = false;
       }
     }
     m_deferPublish = false;
     for (const auto& output : m_outputs) {
       if (!output->desktopEnabled()) {
-        m_server.workspaceDisplacement().evacuate(*output, evacuationTarget(*output));
+        evacuate(*output);
       }
     }
-    m_server.workspaceDisplacement().scheduleRestore();
+    m_displacement.scheduleRestore();
     publish();
     // A disabled output must not keep keyboard focus: pull it onto a live one.
-    m_server.focus().refocus();
+    m_focus.refocus();
     // Scale may have changed; every surface must hear about it or scale-aware
     // clients keep mapping input with the stale scale.
     refreshSurfaceScales();
@@ -136,7 +150,7 @@ namespace umbriel {
       *error = "invalid output name: " + name + " (use letters, digits, '-', '_' and '.')";
       return {};
     }
-    wlr_backend* headless = headlessBackend(m_server.backend());
+    wlr_backend* headless = headlessBackend(m_backend);
     if (headless == nullptr) {
       *error = "no headless backend in this session";
       return {};
@@ -183,72 +197,74 @@ namespace umbriel {
   }
 
   void OutputTopology::refreshSurfaceScales() {
-    for (const auto& view : m_server.views()) {
+    for (const auto& view : m_desktop.views.all()) {
       view->notifyOutputScale();
     }
-    for (const auto& layer : m_server.layers().all()) {
+    for (const auto& layer : m_desktop.layers.all()) {
       layer->notifyOutputScale();
     }
   }
 
-  void OutputTopology::remove(Output* output) {
-    m_server.screenshotSelection().cancel();
-    if (m_server.ipc() != nullptr) {
-      m_server.ipc()->liveInputs().forget(*output);
+  void OutputTopology::add(wlr_output* wlr) {
+    if (!m_pendingName.empty()) {
+      // Before the Output exists: adding it to the layout advertises the name to clients, and it cannot change after.
+      wlr_output_set_name(wlr, m_pendingName.c_str());
     }
-    const bool hadRuntimeEffect = output->effects().screenSlot().runtimeSelector.has_value();
-    m_server.overview()->onOutputRemoved(output);
-    m_server.gestures()->cancelForOutput(output);
-    if (!m_server.cursor()->grab().isPassthrough()) {
-      m_server.cursor()->grab().reset();
+    m_preview.cancel();
+    std::unique_ptr<Output> created = m_hooks.create(wlr);
+    Output& output = *created;
+    const std::optional<GreeterHead> greeter =
+        m_greeterLayout ? matchGreeterHead(*m_greeterLayout, output.identity(), wlr) : std::nullopt;
+    output.start(initialEnabled(output), greeter ? &*greeter : nullptr);
+    m_hooks.started(output);
+    m_outputs.push_back(std::move(created));
+    if (m_greeterLayout && m_greeterPlaced) {
+      scheduleGreeterPlacement(wlr->event_loop);
     }
-    m_server.effects().removeOutput(output);
-    m_server.cursor()->grab().forgetOutput(*output);
+    m_desktop.workspaces.reconcileDeclared();
+    m_displacement.scheduleRestore();
+    m_hooks.membershipChanged();
+    publish();
+    refreshSurfaceScales();
+  }
+
+  void OutputTopology::remove(Output& output) {
+    const bool hadRuntimeEffect = output.effects().screenSlot().runtimeSelector.has_value();
+    m_hooks.leaving(output);
+    m_scene.effects.removeOutput(&output);
     // wlroots 0.20 does not track output lifetime for layer surfaces, so their wlr_output pointer would dangle once the
     // output is freed. Destroy them now while the wlr_output is still valid.
-    {
-      wlr_output* dying = output->wlr();
-      std::vector<wlr_layer_surface_v1*> toClose;
-      for (const auto& ls : m_server.layers().all()) {
-        if (ls->layerSurface() != nullptr && ls->layerSurface()->output == dying) {
-          toClose.push_back(ls->layerSurface());
-        }
-      }
-      for (wlr_layer_surface_v1* ls : toClose) {
-        wlr_layer_surface_v1_destroy(ls);
+    std::vector<wlr_layer_surface_v1*> stranded;
+    for (const auto& layer : m_desktop.layers.all()) {
+      if (layer->layerSurface() != nullptr && layer->layerSurface()->output == output.wlr()) {
+        stranded.push_back(layer->layerSurface());
       }
     }
-    m_server.closeSnapshots().drop(*output);
-
-    Output* fallback = evacuationTarget(*output);
-    m_server.workspaceDisplacement().evacuate(*output, fallback);
-    m_server.scratchpadManager()->releaseOutput(output);
-
-    if (m_server.lock().session() != nullptr) {
-      m_server.lock().session()->forgetOutput(output->wlr());
+    for (wlr_layer_surface_v1* surface : stranded) {
+      wlr_layer_surface_v1_destroy(surface);
     }
-    std::erase_if(m_outputs, [output](const std::unique_ptr<Output>& entry) { return entry.get() == output; });
+    m_scene.closeSnapshots.drop(output);
+
+    evacuate(output);
+    m_desktop.scratchpads.releaseOutput(&output);
+    m_hooks.evacuated(output);
+    m_desktop.workspaces.removeGroup(output);
+    std::erase_if(m_outputs, [&output](const std::unique_ptr<Output>& entry) { return entry.get() == &output; });
+
+    const bool stopping = m_session.state.stopping();
     // Undocking must leave a reachable prompt even if the saved layout disabled the lid display.
-    if (m_server.sessionState().login() && !m_server.sessionState().stopping() && !fallback) {
-      for (const auto& remaining : m_outputs) {
-        if (setEnabled(*remaining, true)) {
-          break;
-        }
+    if (m_session.state.login() && !stopping && std::ranges::none_of(m_outputs, [](const auto& remaining) {
+          return remaining->desktopEnabled() && remaining->wlr()->enabled;
+        })) {
+      (void)std::ranges::any_of(m_outputs, [this](const auto& remaining) { return setEnabled(*remaining, true); });
+    }
+    if (!stopping) {
+      m_preview.cancel();
+      if (hadRuntimeEffect) {
+        m_scene.effects.prepare(m_scene.effects.renderer());
       }
     }
-    if (!m_server.sessionState().stopping() && m_server.ipc()) {
-      m_server.ipc()->outputPreview().cancel();
-    }
-    if (hadRuntimeEffect && !m_server.sessionState().stopping()) {
-      m_server.effects().prepare(m_server.renderer());
-    }
-    m_server.chrome().markDirty(Dirty::Banner | Dirty::Cheatsheet | Dirty::QuitConfirm);
-    if (m_server.sessionState().hidden()) {
-      m_server.lock().updateBlank();
-    }
-    if (m_server.lock().session() != nullptr) {
-      m_server.lock().session()->outputsChanged();
-    }
+    m_hooks.membershipChanged();
     publish();
     // Scratchpad and pinned views rehome without going through setWorkspace.
     refreshSurfaceScales();
@@ -269,31 +285,23 @@ namespace umbriel {
   void OutputTopology::onLayoutChange(wl_listener* listener, void* /*data*/) {
     OutputTopology* self;
     self = wl_container_of(listener, self, m_layoutChange);
-    self->m_server.screenshotSelection().cancel();
-    self->m_server.chrome().markDirty(Dirty::Backdrop);
     // A neighbour appearing, moving, or resizing changes where every output's content clip has to sit, and the clip is
     // refreshed from arrangeLayers.
     for (const auto& output : self->m_outputs) {
       output->markDirty(Dirty::LayerArrange);
     }
-    if (!self->m_deferPublish) {
-      self->publish();
-    }
-    self->m_server.cursor()->handleOutputLayoutChange();
-    if (self->m_server.xwayland() != nullptr) {
-      self->m_server.xwayland()->handleOutputLayoutChange();
-    }
-    self->m_server.eisInput().updateOutputs();
-    self->m_server.inputCapture().updateOutputs();
+    self->publish();
+    self->m_hooks.layoutChanged();
   }
 
   void OutputTopology::publish() {
     // Every output state change that output management publishes also changes the IPC output listing.
-    m_server.stateEvents().changed(StateEvent::Outputs);
-    if (!m_deferPublish) {
-      m_server.inputCapture().updateOutputs();
+    m_session.events.changed(StateEvent::Outputs);
+    if (m_deferPublish) {
+      return;
     }
-    if (m_manager == nullptr || m_deferPublish) {
+    m_hooks.published();
+    if (m_manager == nullptr) {
       return;
     }
     wlr_output_configuration_v1* cfg = wlr_output_configuration_v1_create();
@@ -302,22 +310,47 @@ namespace umbriel {
       // Physical DPMS is not logical disablement. Protocol-disabled heads are
       // absent from the desktop; DPMS-off heads remain mapped there.
       head->state.enabled = output->desktopEnabled();
-      if (wlr_output_layout_output* lo = wlr_output_layout_get(m_server.desktopOutputs().layout(), output->wlr())) {
-        head->state.x = lo->x;
-        head->state.y = lo->y;
+      if (wlr_output_layout_output* placed = wlr_output_layout_get(m_scene.outputs.layout(), output->wlr())) {
+        head->state.x = placed->x;
+        head->state.y = placed->y;
       }
     }
     wlr_output_manager_v1_set_configuration(m_manager, cfg);
   }
 
-  void OutputTopology::finishGreeterLayout() {
+  void OutputTopology::placeForGreeter() {
+    if (!m_greeterLayout) {
+      return;
+    }
     const bool applied = applyGreeterLayout(*m_greeterLayout);
-    // A partial reconnect can still be followed by the remaining outputs.
-    if (!applied && !m_server.lock().login()) {
+    // Once the greeter runs, a partial reconnect can still be followed by the remaining outputs.
+    if (!applied && !m_greeterPlaced) {
       m_greeterLayout.reset();
     }
+    m_greeterPlaced = true;
     for (const auto& output : m_outputs) {
       output->finishGreeterLayout(applied);
+    }
+  }
+
+  // DRM reports resumed connectors one at a time. Validate the whole batch before the first frame.
+  void OutputTopology::scheduleGreeterPlacement(wl_event_loop* loop) {
+    if (m_greeterPlacementIdle != nullptr) {
+      return;
+    }
+    m_greeterPlacementIdle = wl_event_loop_add_idle(
+        loop,
+        [](void* data) {
+          auto* self = static_cast<OutputTopology*>(data);
+          self->m_greeterPlacementIdle = nullptr;
+          if (!self->m_session.state.stopping()) {
+            self->placeForGreeter();
+          }
+        },
+        this
+    );
+    if (m_greeterPlacementIdle == nullptr) {
+      placeForGreeter();
     }
   }
 
@@ -368,10 +401,7 @@ namespace umbriel {
   }
 
   bool OutputTopology::initialEnabled(const Output& output) {
-    if (const std::optional<bool> override = m_enableOverrides.resolve(output.identity())) {
-      return *override;
-    }
-    return output.configuredEnabled();
+    return m_enableOverrides.resolve(output.identity()).value_or(output.settings().enabled());
   }
 
   bool OutputTopology::commitEnabled(Output& target, bool enabled) {
@@ -383,7 +413,7 @@ namespace umbriel {
       head->state.x = box.x;
       head->state.y = box.y;
       if (output.get() == &target && enabled) {
-        target.stageConfiguredHead(head->state);
+        target.settings().stageHead(head->state);
       }
     }
     return apply(config, false);
@@ -393,82 +423,64 @@ namespace umbriel {
     return output.desktopEnabled() == enabled || commitEnabled(output, enabled);
   }
 
+  bool OutputTopology::setPowered(Output& output, bool powered) {
+    if (output.desktopEnabled() && output.dpmsOff() == !powered) {
+      return true;
+    }
+    if (!output.setPowered(powered)) {
+      return false;
+    }
+    if (powered) {
+      m_displacement.scheduleRestore();
+    }
+    publish();
+    return true;
+  }
+
+  void OutputTopology::wake() {
+    const bool anyPowered = std::ranges::any_of(m_outputs, [](const std::unique_ptr<Output>& output) {
+      return output->desktopEnabled() && !output->dpmsOff();
+    });
+    if (anyPowered) {
+      return;
+    }
+    for (const auto& output : m_outputs) {
+      if (output->dpmsOff()) {
+        (void)setPowered(*output, true);
+      }
+    }
+  }
+
   bool OutputTopology::apply(wlr_output_configuration_v1* config, bool testOnly) {
-    if (m_server.sessionState().stopping()
-        || (!testOnly && m_server.ipc() && m_server.ipc()->outputPreview().active())) {
+    if (m_session.state.stopping() || (!testOnly && m_preview.active())) {
       wlr_output_configuration_v1_send_failed(config);
       wlr_output_configuration_v1_destroy(config);
       return false;
     }
-    struct RequestedHead {
-      wlr_output_configuration_head_v1* head = nullptr;
-      Output* output = nullptr;
-      bool wasDesktopEnabled = false;
-    };
     std::vector<RequestedHead> requested;
     wlr_output_configuration_head_v1* head = nullptr;
     wl_list_for_each(head, &config->heads, link) {
       if (Output* output = Output::from(DesktopOutput::from(head->state.output))) {
-        requested.push_back({.head = head, .output = output, .wasDesktopEnabled = output->desktopEnabled()});
+        requested.push_back({.state = head->state, .output = *output, .wasEnabled = output->desktopEnabled()});
       }
     }
 
     OutputTransaction transaction(
-        m_server.backend(), m_server.desktopOutputs().layout(), config,
-        {.loginSession = m_server.sessionState().login(), .maskFrames = m_server.sessionState().hidden()}
+        m_backend, m_scene.outputs.layout(), config,
+        {
+            .loginSession = m_session.state.login(),
+            .maskFrames = m_session.state.hidden(),
+#ifdef UMBRIEL_HARNESS
+            .failingCommits = &m_failingCommits,
+#endif
+        }
     );
     // Commits can synchronously emit layout changes for mode, scale, and transform updates. Suppress those partial
     // configurations until the logical layout transaction is complete.
     m_deferPublish = !testOnly;
     const bool ok = testOnly ? transaction.test() : transaction.commit();
-
     if (ok && !testOnly) {
-      // Make logical enablement authoritative before any callback can refresh
-      // configured output policy and accidentally revive a disabled head.
-      for (const RequestedHead& entry : requested) {
-        if (!m_server.sessionState().login()) {
-          m_enableOverrides.remember(entry.output->identity(), entry.head->state.enabled);
-        }
-        entry.output->adoptOutputManagerEnabled(entry.head->state.enabled);
-      }
-
-      m_server.cursor()->grab().cancelLayoutInteraction();
-      m_server.gestures()->cancelForLayoutChange();
-      m_server.overview()->forceClose();
-      for (const DesktopOutput* output : m_server.desktopOutputs().all()) {
-        if (WorkspaceGroup* group = m_server.workspaceInventory().groupOn(output)) {
-          group->slideFinish();
-        }
-      }
-
-      // Layout mutations emit synchronously. Add every destination before
-      // removing sources, then publish only the finished transaction.
-      for (const RequestedHead& entry : requested) {
-        if (entry.head->state.enabled) {
-          entry.output->applyOutputManagerLayout(entry.head->state.x, entry.head->state.y);
-        }
-      }
-      for (const RequestedHead& entry : requested) {
-        if (!entry.head->state.enabled) {
-          entry.output->applyOutputManagerLayout(entry.head->state.x, entry.head->state.y);
-        }
-      }
-
-      for (const RequestedHead& entry : requested) {
-        if (!entry.wasDesktopEnabled || entry.head->state.enabled) {
-          continue;
-        }
-        m_server.workspaceDisplacement().evacuate(*entry.output, evacuationTarget(*entry.output));
-      }
-      m_server.workspaceDisplacement().scheduleRestore();
-      m_server.chrome().markDirty(Dirty::Banner | Dirty::Cheatsheet | Dirty::QuitConfirm);
-      if (m_server.sessionState().hidden()) {
-        m_server.lock().updateBlank();
-      }
-      m_server.updateIdleInhibit();
-      m_server.colorManager().updatePreferredDescriptions();
-      m_server.focus().refocus();
-      refreshSurfaceScales();
+      adopt(requested);
     }
     m_deferPublish = false;
 
@@ -485,58 +497,42 @@ namespace umbriel {
     return ok;
   }
 
-  void OutputTopology::add(wlr_output* output) {
-    if (!m_pendingName.empty()) {
-      // Before the Output exists: adding it to the layout advertises the name to clients, and it cannot change after.
-      wlr_output_set_name(output, m_pendingName.c_str());
-    }
-    if (m_server.ipc()) {
-      m_server.ipc()->outputPreview().cancel();
-    }
-    m_outputs.push_back(std::make_unique<Output>(m_server, output));
-    // DRM reports resumed connectors one at a time. Validate the whole batch before the first frame.
-    if (m_greeterLayout && m_server.lock().login() && !m_greeterLayoutIdle) {
-      m_greeterLayoutIdle = wl_event_loop_add_idle(
-          wl_display_get_event_loop(m_server.display()),
-          [](void* data) {
-            auto* self = static_cast<OutputTopology*>(data);
-            self->m_greeterLayoutIdle = nullptr;
-            if (!self->m_server.sessionState().stopping()) {
-              self->finishGreeterLayout();
-            }
-          },
-          this
-      );
-      if (!m_greeterLayoutIdle) {
-        finishGreeterLayout();
+  void OutputTopology::adopt(const std::vector<RequestedHead>& requested) {
+    // Make logical enablement authoritative before any callback can refresh
+    // configured output policy and accidentally revive a disabled head.
+    for (const RequestedHead& head : requested) {
+      if (!m_session.state.login()) {
+        m_enableOverrides.remember(head.output.identity(), head.state.enabled);
       }
+      head.output.adoptEnabled(head.state.enabled);
     }
-    m_server.workspaceInventory().reconcileDeclared();
-    m_server.workspaceDisplacement().scheduleRestore();
-    m_server.chrome().markDirty(Dirty::Backdrop | Dirty::Banner | Dirty::Cheatsheet | Dirty::QuitConfirm);
-    if (m_server.sessionState().hidden()) {
-      m_server.lock().updateBlank();
-      m_server.sceneRoots().raiseLock();
-    }
-    if (m_server.lock().session() != nullptr) {
-      m_server.lock().session()->outputsChanged();
-    }
-    publish();
-    refreshSurfaceScales();
-  }
 
-  void OutputTopology::wake() {
-    const bool anyPowered = std::ranges::any_of(m_outputs, [](const std::unique_ptr<Output>& output) {
-      return output->desktopEnabled() && !output->dpmsOff();
-    });
-    if (anyPowered) {
-      return;
-    }
+    m_hooks.endInteractions();
+    m_desktop.overview.forceClose();
     for (const auto& output : m_outputs) {
-      if (output->dpmsOff()) {
-        (void)output->setPowered(true);
+      if (WorkspaceGroup* group = m_desktop.workspaces.groupOn(output.get())) {
+        group->slideFinish();
       }
     }
+
+    // Layout mutations emit synchronously. Add every destination before
+    // removing sources, then publish only the finished transaction.
+    for (const bool joining : {true, false}) {
+      for (const RequestedHead& head : requested) {
+        if (head.state.enabled == joining) {
+          head.output.adoptLayout(head.state.x, head.state.y);
+        }
+      }
+    }
+    for (const RequestedHead& head : requested) {
+      if (head.wasEnabled && !head.state.enabled) {
+        evacuate(head.output);
+      }
+    }
+    m_displacement.scheduleRestore();
+    m_hooks.membershipChanged();
+    m_focus.refocus();
+    refreshSurfaceScales();
   }
 
 } // namespace umbriel

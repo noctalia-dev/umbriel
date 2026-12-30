@@ -1,9 +1,9 @@
 #include "server/ipc/frame_waits.h"
 
 #include "output/output.h"
+#include "output/output_topology.h"
 #include "server/ipc/connection.h"
 #include "server/ipc/reply.h"
-#include "server/output_topology.h"
 #include "wlr.h"
 
 #include <algorithm>

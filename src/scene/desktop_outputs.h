@@ -8,6 +8,7 @@ struct wlr_box;
 struct wlr_cursor;
 struct wlr_output;
 struct wlr_output_layout;
+struct wlr_scene_output_layout;
 
 namespace umbriel {
 
@@ -22,10 +23,13 @@ namespace umbriel {
     DesktopOutputs& operator=(const DesktopOutputs&) = delete;
 
     void setLayout(wlr_output_layout* layout) { m_layout = layout; }
+    // The scene that follows the layout.
+    void setSceneLayout(wlr_scene_output_layout* layout) { m_sceneLayout = layout; }
     // The pointer whose position selects the preferred output. Null during startup and teardown.
     void setPointer(const wlr_cursor* pointer) { m_pointer = pointer; }
 
     wlr_output_layout* layout() const { return m_layout; }
+    wlr_scene_output_layout* sceneLayout() const { return m_sceneLayout; }
     std::span<DesktopOutput* const> all() const { return m_outputs; }
     // The output under the pointer, else the first enabled one.
     DesktopOutput* preferred() const;
@@ -44,6 +48,7 @@ namespace umbriel {
 
   private:
     wlr_output_layout* m_layout = nullptr;
+    wlr_scene_output_layout* m_sceneLayout = nullptr;
     const wlr_cursor* m_pointer = nullptr;
     std::vector<DesktopOutput*> m_outputs;
   };

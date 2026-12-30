@@ -1,63 +1,73 @@
 #pragma once
 
-#include "output/colorimetry.h"
-#include "output/cursor_plane_pace.h"
-#include "output/direct_scanout.h"
-#include "output/frame_schedule.h"
-#include "output/hdr_metadata.h"
-#include "output/hdr_transition.h"
-#include "output/page_flip_retry.h"
-#include "output/panel_profile.h"
-#include "output/scanout_surface.h"
-#include "output/session_handoff.h"
-#include "output/vrr_transition.h"
+#include "output/boundary_frames.h"
+#include "output/capture_frames.h"
+#include "output/configured_state.h"
+#include "output/cursor_plane.h"
+#include "output/frame_retry.h"
+#include "output/output_backend.h"
+#include "output/output_color.h"
+#include "output/output_settings.h"
+#include "output/output_zoom.h"
+#include "output/presentation_plot.h"
+#include "output/presentation_policy.h"
+#include "output/scanout_observer.h"
+#include "output/scratch_retirement.h"
 #include "scene/desktop_output.h"
+#include "scene/output_effects.h"
+#include "scene/scene_context.h"
 
-#include <array>
 #include <cstdint>
-#include <memory>
+#include <functional>
 #include <optional>
-#include <span>
-#include <string>
-#include <string_view>
 #include <wayland-server-core.h>
 
-struct wlr_gamma_control_v1;
 struct wlr_output;
 struct wlr_output_state;
-struct wlr_output_head_v1_state;
-struct wlr_buffer;
-struct wlr_output_layout_output;
-struct wlr_scene_rect;
-struct wlr_scene_output;
 struct wlr_scene_output_state_options;
-struct wlr_scene_optimized_blur;
-struct wlr_scene_tree;
-struct wlr_surface;
-
-extern "C" {
-#include <wlr/util/box.h>
-}
+struct wlr_scene_rect;
 
 namespace umbriel {
 
-  enum class FormatCommitResult : uint8_t;
-  enum class FormatTier : uint8_t;
-  enum class HdrMode;
-  enum class SdrGamut;
-  enum class SdrTransfer;
-  class OutputZoom;
-  class Server;
-  class View;
-  class WorkspaceGroup;
-  struct OutputIdentity;
-  struct Config;
-  struct OutputRule;
+  class DesktopFrame;
+  class Output;
+  struct GreeterHead;
+  struct SessionContext;
 
-  // The backend side of a desktop output: modes, color, effects and frame commits.
+  // What outputs report to the parts of the compositor above them, and the facts they need from there.
+  struct OutputHooks {
+    // The mode, scale, power or place in the layout changed. A lock must cover the output again.
+    std::function<void(DesktopOutput&)> stateChanged;
+    // What outputs advertise changed outside a layout or configuration change.
+    std::function<void()> advertisedChanged;
+    // A frame that carries the scene was committed, and what became of a commit.
+    std::function<void(DesktopOutput&, uint32_t commitSeq)> committed;
+    std::function<void(DesktopOutput&, uint32_t commitSeq, bool presented)> presented;
+    // The scene on the output is about to be drawn differently.
+    std::function<void(DesktopOutput&)> sceneChanging;
+    // A frame has been handled, whether or not anything had to be drawn.
+    std::function<void(const Output&)> frameHandled;
+    // The backend is destroying the output.
+    std::function<void(Output&)> destroyed;
+
+    // Whether a capture on the output reads cursor metadata.
+    std::function<bool(const wlr_output*)> cursorRecorded;
+    // The name of a compositor overlay on screen, or null.
+    std::function<const char*()> visibleOverlay;
+    // The opaque cover of a locked session.
+    std::function<wlr_scene_rect*()> lockBlank;
+    // The display is being handed to the next session.
+    std::function<bool()> handingOver;
+  };
+
+  // The backend side of a desktop output: one head's resources, and the one place its frames are built and committed.
+  // What a frame must look like is decided by its parts.
   class Output : public DesktopOutput {
   public:
-    Output(Server& server, wlr_output* output);
+    Output(
+        const SceneContext& scene, const SessionContext& session, DesktopFrame& desktop, const OutputBackend& backend,
+        OutputHooks hooks, wlr_output* output
+    );
     ~Output();
 
     Output(const Output&) = delete;
@@ -65,241 +75,111 @@ namespace umbriel {
 
     // Every desktop output is an Output; lower layers only know the desktop side.
     static Output* from(DesktopOutput* output) { return static_cast<Output*>(output); }
-    // Drive all outputs together under a single shutdown deadline.
-    [[nodiscard]] bool advanceHandoff();
-    void finishHandoff();
-    void placeStartupFrame(const wlr_output_state* pending = nullptr) const;
-    void finishGreeterLayout(bool applied);
-    struct FrameMaskDeleter {
-      wlr_scene_node* wallpaper = nullptr;
-      wlr_scene_node* backdrop = nullptr;
-      void operator()(wlr_scene_rect* mask) const;
-    };
-    using FrameMask = std::unique_ptr<wlr_scene_rect, FrameMaskDeleter>;
-    // Keep the opaque mask and any public wallpaper above it through the commit.
-    FrameMask createConfiguredFrameMask(const wlr_output_state& state) const;
-    // Resumes a workspace slide as separate native animations, for a frame built without the pair the reveal
-    // composites.
-    void abandonReveal();
-    void applyWorkspaceReveal(wlr_scene_output_state_options& options) const;
-    // True from the moment any view starts entering fullscreen until its client
-    // has committed the exit. Output-wide fullscreen policies such as HDR and
-    // VRR must cover both transitions.
-    bool hasFullscreenView(const View* ignored = nullptr) const;
-    // Like hasFullscreenView, but across every workspace of this output, active or not.
-    bool hasFullscreenViewOnAnyWorkspace() const;
-    void arrangeLayers();
-    OutputZoom& zoom() { return *m_zoom; }
-    // Captures are released only by a built frame: asks for one when the last frame kept effects out of a capture.
-    void scheduleEffectCaptureRelease();
-    void onGammaChanged(wlr_gamma_control_v1* control);
-    [[nodiscard]] bool applyOutputState();
-    void stagePreview(const Config& candidate);
-    void stageRollback();
-    void finishPreview();
-    // Adopt a successfully committed wlr-output-management state in two
-    // phases. Logical state changes first so callbacks cannot revive a
-    // disabled output, then layout membership changes after transient UI has
-    // been closed safely.
-    void adoptOutputManagerEnabled(bool enabled);
-    void applyOutputManagerLayout(int x, int y);
-    // Stage the configured mode, scale, transform and position on an
-    // output-management head that enables this output. The head otherwise
-    // copies the live backend state, which a never-lit connector lacks.
-    void stageConfiguredHead(wlr_output_head_v1_state& head) const;
-    [[nodiscard]] bool setPowered(bool powered);
-    bool configuredEnabled() const;
-    HdrMode hdrMode() const;
-    bool hdrRequested() const;
-    bool hdrActive() const;
-    bool automaticHdrAvailable() const;
-    bool bitDepthActive() const;
-    const std::string& hdrFallbackReason() const { return m_hdrFallbackReason; }
-    float configuredSdrWhite() const;
-    float sdrWhite() const;
-    SdrTransfer configuredSdrTransfer() const;
-    SdrGamut configuredSdrGamut() const;
-    // Configured characterization source: "none", "edid", or an ICC file path.
-    std::string configuredColorProfile() const;
-    const PanelProfile& panelProfile() const { return m_panelProfile; }
-    // The supplied transform frames must carry while SDR gamut mapping is
-    // staged: the frame paths' sdrGamutStaged decision, exposed for frame
-    // builders outside Output (the output-management test-frame path).
-    wlr_color_transform* stagedSdrGamutTransform() const;
-    bool sdrCalibrationStaged() const { return m_panelProfile.calibrated() && stagedSdrGamutTransform() != nullptr; }
-    void setRuntimeSdrWhite(float nits);
-    int configuredBitDepth() const;
-    const std::string& bitDepthFallbackReason() const { return m_bitDepthFallbackReason; }
-    bool configuredDirectScanoutEnabled() const;
-    bool configuredTearingAllowed() const;
-    bool tearingRequested() const;
-    bool lastCommitTearing() const { return m_lastCommitTearing; }
-    const std::optional<uint32_t>& lastPresentationFlags() const { return m_lastPresentationFlags; }
-    const std::optional<bool>& lastPresentationPresented() const { return m_lastPresentationPresented; }
-    std::optional<bool> lastPresentationVsync() const;
-    const std::string& tearingFallbackReason() const { return m_tearingFallbackReason; }
-    // The latest scene buffer accepted by the backend, independently of the log's settling interval.
-    const DirectScanoutState& directScanout() const { return m_directScanout.current(); }
-    const DirectScanoutTracker& directScanoutTracker() const { return m_directScanout; }
-    // Observe only the scene state submitted by this attempt. Commit events also cover successful child commits
-    // when a grouped output transaction later fails on another backend.
-    class SceneCommit {
-    public:
-      SceneCommit(Output& output, const wlr_output_state& state);
-      ~SceneCommit();
-      SceneCommit(const SceneCommit&) = delete;
-      SceneCommit& operator=(const SceneCommit&) = delete;
 
-    private:
-      static void onCommit(wl_listener* listener, void* data);
-      Output& m_output;
-      wlr_buffer* m_buffer = nullptr;
-      DirectScanoutState m_state;
-      ScanoutSurface m_surface;
-      wl_listener m_commit{};
-    };
-    bool tearingEligible(View* view) const;
-    View* tearingCandidate() const;
-    void resetTearingState();
+    const OutputSettings& settings() const { return m_settings; }
+    OutputColor& color() { return m_color; }
+    const OutputColor& color() const { return m_color; }
+    PresentationPolicy& presentation() { return m_presentation; }
+    const PresentationPolicy& presentation() const { return m_presentation; }
+    ScanoutObserver& scanout() { return m_scanout; }
+    const ScanoutObserver& scanout() const { return m_scanout; }
+    CursorPlane& cursorPlane() { return m_cursorPlane; }
+    BoundaryFrames& boundary() { return m_boundary; }
+    const CaptureFrames& captures() const { return m_captures; }
+    ScratchRetirement& scratch() { return m_scratch; }
+    OutputZoom& zoom() { return m_zoom; }
+
+    // Lights the output for the first time and puts it on the desktop, or keeps it off. `greeter` is its place in the
+    // saved layout of a login session.
+    void start(bool enabled, const GreeterHead* greeter);
+    // Every head of a login session is placed, or `applied` is false and each falls back to its own mode.
+    void finishGreeterLayout(bool applied);
+
+    // Commits the current settings and moves the output on or off the desktop with them. False, with everything as it
+    // was, when the backend refuses.
+    [[nodiscard]] bool applySettings();
+    void stagePreview(const Config& candidate) { m_settings.stagePreview(candidate, m_color.runtimeSdrWhite()); }
+    void stageRollback() { m_settings.stageRollback(); }
+    void finishPreview() { m_settings.finishPreview(); }
     void applyDirectScanoutConfig();
-    void applyCursorConfig();
-#ifdef UMBRIEL_HARNESS
-    // Harness-only: synthesize the plane sample a headless backend cannot produce.
-    void setSyntheticPlaneCursorForTest(
-        double x, double y, bool visible, std::uintptr_t image, int width, int height, int hotspotX, int hotspotY
-    );
-#endif
-    // True only for sessions needing separate cursor metadata
-    bool needsCursorCapturePacing() const;
-    // Re-evaluate fullscreen-controlled VRR after a view or workspace changes.
-    void updateVrr();
-    // Re-evaluate automatic HDR after surface color, fullscreen, visibility,
-    // or output membership changes.
-    void updateHdr();
-    void forgetHdrView(const View* view);
-    bool shouldDeferScratchRetirement() const;
-    void scheduleScratchRetirement();
-    void scheduleFullFrame();
-    // Commit this custom mode and arrange around it. `refreshMHz` paces frames; 0 keeps the backend's default.
+    // Cuts or restores power. The output keeps its place on the desktop.
+    [[nodiscard]] bool setPowered(bool powered);
+    // Commits this custom mode and arranges around it. `refreshMHz` paces frames; 0 keeps the backend's default.
     void applyMode(int width, int height, int refreshMHz = 0);
-    void handleExternalConfigChange();
+    // Adopt a successfully committed wlr-output-management state in two phases. Logical state changes first so
+    // callbacks cannot revive a disabled output, then layout membership changes after transient UI has been closed
+    // safely.
+    void adoptEnabled(bool enabled);
+    void adoptLayout(int x, int y);
+
+    // The workspaces a slide composites into one frame, for a frame or a capture of it.
+    void stageReveal(wlr_scene_output_state_options& options) const;
+    // Resumes the slide as separate native animations, for a frame built without that pair.
+    void abandonReveal();
+    // The last close snapshot drawn here is gone.
+    void retireScratch() { m_scratch.request(m_handlingFrame); }
+
+    // Drive all outputs together under a single shutdown deadline. Returns whether this one is done.
+    [[nodiscard]] bool advanceHandoff();
 
   private:
-    // Flushed at the top of handleFrame, in Dirty declaration order: layer arrange defines the usable area, which the
-    // layout depends on, which the chrome over it depends on.
-    void flushDirty();
+    struct FramePlan {
+      uint64_t nowMsec = 0;
+      bool animating = false;
+      bool tearing = false;
+      OutputEffects::Frame effects{};
+    };
+    enum class FrameResult : uint8_t {
+      Settled,
+      Failed,
+      // Only a cursor move was pending, and it waits for the next frame of content.
+      CursorDeferred,
+    };
+    struct Mode {
+      int width = 0;
+      int height = 0;
+      int refreshMHz = 0;
+    };
 
     static void onFrame(wl_listener* listener, void* data);
     static void onRequestState(wl_listener* listener, void* data);
     static void onPresent(wl_listener* listener, void* data);
     static void onDestroy(wl_listener* listener, void* data);
-    static int onStartupFrameTimeout(void* data);
-    static int onFrameRetryTimer(void* data);
-    static int onDirectScanoutTimer(void* data);
 
-    void clearStartupFrame();
     void handleFrame();
-    // Damage transitions needed by cursor-metadata capture. Return true only for deferrable motion.
-    bool sampleCursorPlaneMotion(CursorPlaneState& previous);
-    void updateFullscreenStack();
-    bool fullscreenCoversOutput() const;
+    FrameResult drawFrame(const FramePlan& plan);
+    bool deferCursorMove(const FramePlan& plan) const;
+    bool renderFrame(const FramePlan& plan, bool redraw);
+    void followUp(const FramePlan& plan, bool failed);
+    ConfiguredState::Result applyConfigured(bool stageGeometry);
+    RenderedStateCommitResult commitConfiguredFrame(const wlr_output_state& state, bool stageGeometry);
+    void applyDeferredMode();
+    void backendModeChanged();
     void handleRequestState(void* data);
     void handlePresent(void* data);
     void handleDestroy();
-    // Full configuration stages geometry. Frame-bound HDR transitions reuse
-    // the live geometry and carry a freshly rendered scene buffer.
-    [[nodiscard]] bool applyConfiguredState(bool stageGeometry = true);
-    // Render and commit a staged configured state; sets `deferredForPageFlip` when the commit waits for a page flip.
-    FormatCommitResult
-    commitConfiguredFrame(const wlr_output_state& state, bool stageGeometry, bool* deferredForPageFlip);
-    bool autoHdrEligible(const View* view) const;
-    View* findAutoHdrCandidate() const;
-    bool configuredVrrEnabled() const;
-    void setHdrFallbackReason(std::string_view reason);
-    void setBitDepthFallbackReason(std::string_view reason);
-    void updateSceneSdrWhite();
-    void updateSceneHdrWhitePoint(wlr_gamma_control_v1* control);
-    void armFrameRetry();
-    void armScratchRetirementIdle();
-    DirectScanoutState builtDirectScanout(ScanoutSurface& candidate) const;
-    void recordDirectScanout(const DirectScanoutState& state, uint32_t commitSeq);
-    // Render locks other than this output's animation lock.
-    int externalRenderLocks() const;
-    // A capture holding `captureLocks` must see frames without in-place effects.
-    bool effectCapturePending(int captureLocks) const;
-    bool captureExclusionPending(int captureLocks) const;
-    wlr_output_layout_output* addToLayout();
-    // The configured position, or where addToLayout would place the output automatically.
-    std::array<int, 2> configuredPosition() const;
-    void arrangeLayer(wlr_scene_tree* tree, const wlr_box* fullArea, wlr_box* usableArea, bool exclusive);
-    void updateHdrAvailability(bool activationRejected = false);
+    void refreshFrame();
 
-    Server* m_server = nullptr;
-    struct Preview;
-    std::unique_ptr<Preview> m_preview;
-    const OutputRule* outputRule() const;
-    WorkspaceGroup* workspaceGroup() const;
-    float m_defaultScale = 1.0F;
-    std::optional<HdrStaticMetadata> m_hdrStaticMetadata;
-    std::optional<float> m_runtimeSdrWhite;
-    PanelProfile m_panelProfile;
-    StartupFrame m_startupFrame;
-    wl_event_source* m_startupFrameTimer = nullptr;
-    bool m_pendingGreeterFrame = false;
-
-    bool m_inFrame = false;
+    SceneContext m_scene;
+    const SessionState& m_session;
+    DesktopFrame& m_desktop;
+    OutputBackend m_backend;
+    OutputHooks m_hooks;
+    OutputSettings m_settings;
+    OutputColor m_color;
+    PresentationPolicy m_presentation;
+    ScanoutObserver m_scanout;
+    CursorPlane m_cursorPlane;
+    FrameRetry m_retry;
+    ConfiguredState m_configured;
+    BoundaryFrames m_boundary;
+    ScratchRetirement m_scratch;
+    OutputZoom m_zoom;
+    CaptureFrames m_captures;
+    PresentationPlot m_plot;
     bool m_handlingFrame = false;
-    bool m_hasDeferredMode = false;
-    bool m_gammaDirty = false;
-    bool m_vrrPending = false; // a VRR change waiting for the next frame commit
-    bool m_softwareCursorLocked = false;
-    bool m_animationRenderLocked = false;
-    CursorPlaneState m_lastCursorPlane{};
-    VrrCursorPacing m_vrrCursorPacing;
-#ifdef UMBRIEL_HARNESS
-    std::optional<CursorPlaneState> m_syntheticPlaneCursor;
-#endif
-    bool m_modeFallbackWarned = false;
-    std::optional<FormatTier> m_vrrDroppedTier;
-    bool m_fullscreenHdrRequested = false;
-    HdrTransition m_hdrTransition;
-    VrrTransition m_vrrTransition;
-    PageFlipRetry m_pageFlipRetry; // deferred apply while a page-flip is pending
-    // Retain an activation rejection until an explicit output reconfiguration
-    // probes support again. Ordinary SDR frames must not re-advertise it.
-    bool m_hdrAvailable = false;
-    bool m_lastCommitTearing = false;
-    bool m_firstPresented = false;
-    std::optional<uint32_t> m_handoffCommit;
-    std::optional<bool> m_handoffPresented;
-    bool m_trackingPresentation = false;
-    bool m_appliedConfiguredScale = false;
-    wl_event_source* m_frameRetryTimer = nullptr;
-    unsigned m_failedFrameCommits = 0; // frame commits failed in a row; paces armFrameRetry()
-    wl_event_source* m_directScanoutTimer = nullptr;
-    bool m_scratchRetirementPending = false;
-    wl_event_source* m_scratchRetirementIdle = nullptr;
-    DirectScanoutTracker m_directScanout;
-    ScanoutSurface m_scanoutSurface;
-    std::unique_ptr<OutputZoom> m_zoom;
-    bool m_effectCaptureBuilt = false; // the last built frame had an effect capture pending
-    View* m_autoHdrOwner = nullptr;
-    std::string m_hdrFallbackReason;
-    std::string m_tearingFallbackReason;
-    std::string m_bitDepthFallbackReason;
-    std::optional<bool> m_lastPresentationPresented;
-    std::optional<uint32_t> m_lastPresentationFlags;
-    uint32_t m_trackedPresentationCommitSeq = 0;
-#ifdef TRACY_ENABLE
-    const char* m_tracyIntervalPlot = nullptr;
-    const char* m_tracyVblankPlot = nullptr;
-    int64_t m_tracyLastPresentNs = 0;
-    unsigned m_tracyLastPresentSeq = 0;
-#endif
-    TearingCommitRecovery m_tearingRecovery;
-    int m_deferredWidth = 0;
-    int m_deferredHeight = 0;
-    int m_deferredRefresh = 0;
+    bool m_committingFrame = false;
+    std::optional<Mode> m_deferredMode; // requested while a frame was being committed
 
     wl_listener m_frame{};
     wl_listener m_requestState{};

@@ -34,12 +34,10 @@ lock -> core
 lock -> scene
 output -> config
 output -> core
-output -> input
+output -> focus
 output -> layer
-output -> lock
 output -> overview
 output -> scene
-output -> server
 output -> view
 output -> workspace
 overview -> config
@@ -52,8 +50,6 @@ overview -> view
 overview -> workspace
 scene -> config
 scene -> core
-scene -> output
-scene -> server
 server -> config
 server -> core
 server -> focus
@@ -94,8 +90,6 @@ xwayland -> server
 xwayland -> view
 
 [server.h]
-src/output/output.cpp
-src/scene/effect_registry.cpp
 src/view/popup.cpp
 src/view/view.cpp
 src/view/view_animation.cpp

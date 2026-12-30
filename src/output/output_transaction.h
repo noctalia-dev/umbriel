@@ -1,6 +1,6 @@
 #pragma once
 
-#include "output/output.h"
+#include "output/boundary_frames.h"
 #include "wlr.h"
 
 #include <span>
@@ -18,6 +18,10 @@ namespace umbriel {
     struct Policy {
       bool loginSession = false;
       bool maskFrames = false;
+#ifdef UMBRIEL_HARNESS
+      // How many of the next backend commits fail halfway, across transactions. A headless backend never refuses one.
+      unsigned* failingCommits = nullptr;
+#endif
     };
 
     OutputTransaction(
@@ -55,6 +59,7 @@ namespace umbriel {
     bool keepSleepingOutputsAsleep();
     bool buildFrames(wlr_output_swapchain_manager& manager, std::span<wlr_backend_output_state> states);
     bool commitFrames(std::span<wlr_backend_output_state> states);
+    bool commitToBackend(std::span<wlr_backend_output_state> states);
     // Prepares, builds and commits `states` on swapchains of their own.
     bool commitAlone(std::span<wlr_backend_output_state> states);
     void rollBack();
@@ -70,7 +75,7 @@ namespace umbriel {
     bool m_swapchainsFinished = false;
     bool m_attempted = false;
     std::vector<Snapshot> m_snapshots;
-    std::vector<Output::FrameMask> m_frameMasks;
+    std::vector<BoundaryFrames::Mask> m_frameMasks;
   };
 
 } // namespace umbriel

@@ -452,30 +452,31 @@ namespace umbriel {
   }
 
   ColorDescription ColorManager::descriptionForOutput(wlr_output* output) const {
-    const Output* managedOutput = Output::from(DesktopOutput::from(output));
-    const float sdrWhite = managedOutput != nullptr ? managedOutput->sdrWhite() : kDefaultSdrWhite;
-    const bool automaticHdr = managedOutput != nullptr && managedOutput->automaticHdrAvailable();
+    Output* managed = Output::from(DesktopOutput::from(output));
+    const OutputColor* color = managed != nullptr ? &managed->color() : nullptr;
+    const float sdrWhite = color != nullptr ? color->sdrWhite() : kDefaultSdrWhite;
+    const bool automaticHdr = color != nullptr && color->automaticHdrAvailable();
     // The description must name the encoding the frame is actually written
     // in. Only a staged gamut mapping makes the panel that encoding:
     // without one the renderer composes into sRGB and stages nothing, so the
     // panel characterization stays out of the description: advertising it
     // would make a client convert into an encoding we never produce.
-    const bool panelDestination = managedOutput != nullptr && managedOutput->stagedSdrGamutTransform() != nullptr;
+    const bool panelDestination = color != nullptr && color->sdrTransform() != nullptr;
     ColorDescription description = outputColorDescription(output->image_description, sdrWhite, automaticHdr);
     if (panelDestination
-        && managedOutput->panelProfile().colorimetry() == nullptr
-        && managedOutput->panelProfile().iccStore()
+        && color->panel().colorimetry() == nullptr
+        && color->panel().iccStore()
         && description.data.tf_named != WP_COLOR_MANAGER_V1_TRANSFER_FUNCTION_ST2084_PQ) {
       description.data.tf_named = 0;
       description.iccOnly = true;
-      description.iccProfile = managedOutput->panelProfile().iccStore();
-      description.decodeTransform = managedOutput->panelProfile().decodeTransform();
+      description.iccProfile = color->panel().iccStore();
+      description.decodeTransform = color->panel().decodeTransform();
       return description;
     }
     return characterizedOutputDescription(
-        std::move(description), panelDestination ? managedOutput->panelProfile().colorimetry() : nullptr,
-        panelDestination ? managedOutput->panelProfile().iccStore() : IccProfileStore{},
-        panelDestination ? managedOutput->panelProfile().decodeTransform() : SharedColorTransform{}
+        std::move(description), panelDestination ? color->panel().colorimetry() : nullptr,
+        panelDestination ? color->panel().iccStore() : IccProfileStore{},
+        panelDestination ? color->panel().decodeTransform() : SharedColorTransform{}
     );
   }
 

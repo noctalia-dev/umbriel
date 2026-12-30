@@ -31,7 +31,7 @@ namespace umbriel {
     auto& frame = add(output);
     wlr_scene_output_state_options options{};
     if (root == nullptr) {
-      Output::from(&output)->applyWorkspaceReveal(options);
+      Output::from(&output)->stageReveal(options);
     }
     auto& buffer = m_pictures.emplace_back(
         umbrielfx_scene_snapshot(output.sceneOutput(), root, &options, &frame.box), wlr_buffer_drop
