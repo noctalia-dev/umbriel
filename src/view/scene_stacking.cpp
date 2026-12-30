@@ -57,7 +57,7 @@ namespace umbriel {
     }
     for (View* view : views) {
       if (Workspace* home = view->workspace()) {
-        home->floating().raiseLayer();
+        home->windowRaised();
       }
     }
   }

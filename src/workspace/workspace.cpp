@@ -49,9 +49,10 @@ namespace umbriel {
             group != nullptr ? group->output()->viewRoot() : context.scene.roots.tree(SceneRoot::Windows),
             group != nullptr ? group->output()->fullscreenRoot() : context.scene.roots.tree(SceneRoot::Fullscreen)
         ),
-        m_projection(*this, context.scene.outputs, context.hold),
+        m_projection(*this, m_reflow, context.scene.outputs, context.hold),
         m_snapshots(*this, m_trees, context.scene.closeSnapshots, context.scene.roots, context.desktop.scratchpads),
-        m_reflow(*this, m_snapshots, context.hold, context.scene.clock), m_transition(*this, m_trees, context.hold),
+        m_reflow(*this, m_snapshots, context.hold, context.scene.clock),
+        m_transition(*this, m_trees, m_snapshots, context.hold),
         m_focusMemory(*this, context.desktop.views, context.focus) {
     m_launchAnchor->workspace = this;
     m_layout->setConfig(&m_layoutConfig);
@@ -623,6 +624,15 @@ namespace umbriel {
       reevaluateFocusedColumn();
     }
     markArrange(animate);
+  }
+
+  void Workspace::windowUnmapped(View& view, CloseSnapshotId snapshot) {
+    const bool tiled = view.placement().tiled();
+    if (tiled) {
+      m_snapshots.hold(snapshot);
+    }
+    layoutDetach(&view, tiled);
+    m_extents.forget(&view);
   }
 
   void Workspace::layoutDetach(View* view, bool animate) {

@@ -10,6 +10,7 @@ struct wlr_box;
 
 namespace umbriel {
 
+  class ColumnExtents;
   class View;
   class Workspace;
 
@@ -18,7 +19,7 @@ namespace umbriel {
   public:
     enum class Change : uint8_t { Name, Order };
 
-    explicit NamedColumns(Workspace& workspace) : m_workspace(workspace) {}
+    NamedColumns(Workspace& workspace, ColumnExtents& extents) : m_workspace(workspace), m_extents(extents) {}
 
     NamedColumns(const NamedColumns&) = delete;
     NamedColumns& operator=(const NamedColumns&) = delete;
@@ -39,6 +40,7 @@ namespace umbriel {
 
   private:
     Workspace& m_workspace;
+    ColumnExtents& m_extents;
   };
 
 } // namespace umbriel

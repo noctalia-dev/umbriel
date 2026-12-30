@@ -150,7 +150,7 @@ namespace umbriel {
     // IPC or a taskbar picking a tile under a fullscreen tile shows it. Mapping, refocus, and application activation
     // leave the fullscreen alone.
     if (Workspace* workspace = view->workspace(); workspace != nullptr && reason == FocusReason::ForeignActivation) {
-      workspace->cover().endFullscreenOver(*view);
+      workspace->tilePicked(*view);
     }
 
     // Hover can focus without raising, or defer the raise until the pointer dwells. Refocus has its own raise policy.
@@ -507,7 +507,7 @@ namespace umbriel {
     // The layout judges the pair once this column is gone, so the reveal this unblocks may only fit the survivor.
     workspace->noteRemovalOfFocusedColumn(workspace->layout().columnOf(&view));
     if (view.placement().tiled()) {
-      workspace->reflow().deferFocusChrome();
+      workspace->deferFocusChrome();
     }
     if (workspace->active()
         && View::fromSurface(m_session.seat.surface()) == &view
@@ -573,7 +573,7 @@ namespace umbriel {
         && m_desktop.scratchpads.focusOn(output)) {
       return;
     }
-    m_desktop.scratchpads.pads().deactivateOn(output);
+    m_desktop.scratchpads.workspaceFocused(output);
     if (LayerSurface* layer = m_desktop.layers.exclusiveKeyboard()) {
       layer->focus();
       return;

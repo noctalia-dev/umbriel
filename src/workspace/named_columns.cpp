@@ -88,7 +88,7 @@ namespace umbriel {
     const std::optional<Placement> placement = scrolling != nullptr && name
         ? placementOf(*scrolling, view, *name, view->openingRules().columnOrder())
         : std::nullopt;
-    m_workspace.extents().setOwns(view, scrolling != nullptr && name.has_value() && !placement);
+    m_extents.setOwns(view, scrolling != nullptr && name.has_value() && !placement);
     if (placement) {
       joinColumn(*scrolling, view, *placement);
     }
@@ -119,7 +119,7 @@ namespace umbriel {
     std::optional<Placement> placement = placementOf(*scrolling, view, name, view->openingRules().columnOrder());
     switch (change) {
     case Change::Name:
-      m_workspace.extents().setOwns(view, !placement);
+      m_extents.setOwns(view, !placement);
       break;
     case Change::Order:
       if (placement && static_cast<int>(placement->column) != scrolling->columnOf(view)) {
@@ -140,7 +140,7 @@ namespace umbriel {
       // a new one. Start that group in its own adjacent column.
       m_workspace.detachFromLayout(view);
       scrolling->insertView(view, previousColumn + 1);
-      m_workspace.extents().apply(scrolling->columnOf(view), initialPx, initialFraction);
+      m_extents.apply(scrolling->columnOf(view), initialPx, initialFraction);
       restoreMaximizedColumn();
       m_workspace.clampScrollToRange();
       m_workspace.ensureFocusedVisible();

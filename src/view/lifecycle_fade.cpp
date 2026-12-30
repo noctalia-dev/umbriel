@@ -257,7 +257,7 @@ namespace umbriel {
       m_view.setNodeEnabled(false);
     }
     if (m_view.ownWorkspace() != nullptr) {
-      m_view.ownWorkspace()->focusMemory().finishHandOver();
+      m_view.ownWorkspace()->minimizeFadeEnded();
     }
     m_fade.snap(1.0);
     m_view.opacity().setFadeAlpha(1.0F);

@@ -35,13 +35,13 @@ namespace umbriel {
       }
       for (size_t index = 0; index < group->workspaceCount(); ++index) {
         if (Workspace* workspace = group->workspaceAt(index); workspace != nullptr && workspace->arrangePending()) {
-          workspace->occupancy().refreshRules();
+          workspace->refreshAloneRules();
         }
       }
     }
     for (Workspace* workspace : m_desktop.scratchpads.pads().workspaces()) {
       if (workspace->arrangePending()) {
-        workspace->occupancy().refreshRules();
+        workspace->refreshAloneRules();
       }
     }
   }

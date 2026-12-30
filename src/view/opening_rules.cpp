@@ -75,9 +75,6 @@ namespace umbriel {
   void OpeningRules::windowUnmapped() {
     m_columnName.reset();
     m_columnOrder.reset();
-    if (m_view.ownWorkspace() != nullptr) {
-      m_view.ownWorkspace()->extents().forget(&m_view);
-    }
   }
 
   void OpeningRules::applyColumnExtent(const ResolvedWindowRule& rule) {
@@ -94,7 +91,7 @@ namespace umbriel {
       m_view.markDisplaced(std::move(home));
     }
     if (m_view.ownWorkspace() != nullptr && m_view.ownWorkspace()->extents().speaksFor(&m_view)) {
-      m_view.ownWorkspace()->extents().set(m_view, rule.defaultScrollingExtentPx, rule.defaultScrollingExtent);
+      m_view.ownWorkspace()->applyTileExtent(m_view, rule.defaultScrollingExtentPx, rule.defaultScrollingExtent);
     }
   }
 
@@ -224,7 +221,7 @@ namespace umbriel {
     const bool hiddenScratchpad = pass.inScratchpad && !m_view.ownWorkspaceShown();
     if (!m_session.hidden() && pass.focus && !hiddenScratchpad && !launchSilent) {
       if (m_view.placement().tiled() && workspace != nullptr) {
-        workspace->reflow().deferFocusChrome();
+        workspace->deferFocusChrome();
       }
       m_focus.focusView(&m_view, activateOnMap ? FocusReason::XdgActivation : FocusReason::Startup);
       pass.warpPointer = config().input.cursor.warpOnOpen && !m_overview.active();
@@ -469,8 +466,8 @@ namespace umbriel {
     }
 
     if (namedScrollingColumnChange && m_view.ownWorkspace() != nullptr) {
-      m_view.ownWorkspace()->namedColumns().applyRule(
-          &m_view, rule.defaultScrollingExtentPx, rule.defaultScrollingExtent, *namedScrollingColumnChange
+      m_view.ownWorkspace()->columnRuleChanged(
+          m_view, rule.defaultScrollingExtentPx, rule.defaultScrollingExtent, *namedScrollingColumnChange
       );
     }
 

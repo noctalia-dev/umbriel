@@ -298,7 +298,7 @@ namespace umbriel {
     }
     setState(fullscreen);
     if (m_view.ownWorkspace() != nullptr) {
-      m_view.ownWorkspace()->floating().sync(&m_view);
+      m_view.ownWorkspace()->floatingChanged(m_view);
     }
     m_view.opacity().reapply();
     m_view.presentation().updateFullscreen(0, 0);
@@ -320,7 +320,7 @@ namespace umbriel {
     } else {
       m_view.stacking().setParent(m_view.stacking().homeTree());
       if (!m_view.placement().tiled() && m_view.ownWorkspace() != nullptr) {
-        m_view.ownWorkspace()->floating().restack();
+        m_view.ownWorkspace()->windowRehomed();
       } else {
         m_view.stacking().raise();
       }

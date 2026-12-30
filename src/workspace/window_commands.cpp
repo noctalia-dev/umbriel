@@ -50,7 +50,7 @@ namespace umbriel {
 
     bool moveTileHorizontally(Workspace& workspace, int step) {
       View* focused = workspace.focusedView();
-      workspace.cover().end();
+      workspace.endCovering();
       if (DwindleLayout* dwindle = workspace.dwindleLayout()) {
         if (!dwindle->moveView(focused, true, step)) {
           return false;
@@ -77,7 +77,7 @@ namespace umbriel {
     if (isHorizontal(direction)) {
       return moveTileHorizontally(workspace, step);
     }
-    workspace.cover().end();
+    workspace.endCovering();
     return workspace.scrollingVertical() ? moveLaneAlongStrip(workspace, step) : moveWithinLane(workspace, step);
   }
 
@@ -95,7 +95,7 @@ namespace umbriel {
     if (focused == nullptr) {
       return false;
     }
-    workspace.cover().end();
+    workspace.endCovering();
     const int current = workspace.layout().columnOf(focused);
     const int target = step < 0 ? 0 : static_cast<int>(workspace.layout().columns().size()) - 1;
     if (current < 0 || current == target) {
@@ -144,7 +144,7 @@ namespace umbriel {
 
   bool swapInCycle(Workspace& workspace, int step) {
     View* window = workspace.focusedView();
-    workspace.cover().end();
+    workspace.endCovering();
     std::vector<View*> ring;
     for (const Column& column : workspace.layout().columns()) {
       ring.insert(ring.end(), column.views.begin(), column.views.end());
@@ -170,7 +170,7 @@ namespace umbriel {
 
   bool swapTowards(Workspace& workspace, wlr_direction direction) {
     View* focused = workspace.focusedView();
-    workspace.cover().end();
+    workspace.endCovering();
     workspace.flushArrange();
     // Geometry only: the focus memory directional focus applies could pick a diagonal tile.
     std::vector<LayoutTarget> targets;

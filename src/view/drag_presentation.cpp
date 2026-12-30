@@ -396,7 +396,7 @@ namespace umbriel {
       return;
     }
     m_view.setNodeEnabled(m_view.mapped() && m_view.ownWorkspaceShown());
-    m_view.ownWorkspace()->floating().restack();
+    m_view.ownWorkspace()->windowRehomed();
     if (m_view.mapped()) {
       m_view.ownWorkspace()->projection().sync(&m_view);
     }

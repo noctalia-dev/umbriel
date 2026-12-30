@@ -86,7 +86,7 @@ namespace umbriel {
     if (m_view.ownWorkspace() != nullptr) {
       m_view.ownWorkspace()->updateUrgent();
       // A hidden tab can only ask for attention through its slot in the bar.
-      m_view.ownWorkspace()->tabs().memberChanged(&m_view);
+      m_view.ownWorkspace()->tabLabelChanged(m_view);
     }
     m_events.changed(StateEvent::Windows);
   }

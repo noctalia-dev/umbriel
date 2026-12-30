@@ -100,7 +100,7 @@ namespace umbriel {
     return box;
   }
 
-  void TileProjection::sync(View* view) {
+  void TileProjection::sync(View* view) const {
     if (view == nullptr || !view->mapped() || m_workspace.output() == nullptr) {
       return;
     }
@@ -283,7 +283,7 @@ namespace umbriel {
         sync(view);
       }
     }
-    m_workspace.reflow().start(usable, animate, releasedScrollOffset);
+    m_reflow.start(usable, animate, releasedScrollOffset);
   }
 
 } // namespace umbriel

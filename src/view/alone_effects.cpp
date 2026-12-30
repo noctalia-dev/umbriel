@@ -83,14 +83,14 @@ namespace umbriel {
         if (delta.defaultScrollingExtentPx) {
           if (*delta.defaultScrollingExtentPx != *current) {
             m_savedWidthFrac = current;
-            m_view.ownWorkspace()->extents().set(m_view, delta.defaultScrollingExtentPx, std::nullopt);
+            m_view.ownWorkspace()->applyTileExtent(m_view, delta.defaultScrollingExtentPx, std::nullopt);
             m_action = Action::Width;
             return true;
           }
         } else if (delta.defaultScrollingExtent) {
           if (*delta.defaultScrollingExtent != *current) {
             m_savedWidthFrac = current;
-            m_view.ownWorkspace()->extents().set(m_view, std::nullopt, delta.defaultScrollingExtent);
+            m_view.ownWorkspace()->applyTileExtent(m_view, std::nullopt, delta.defaultScrollingExtent);
             m_action = Action::Width;
             return true;
           }
@@ -138,7 +138,7 @@ namespace umbriel {
       if (m_view.ownWorkspace() != nullptr) {
         if (m_view.ownWorkspace()->extents().fraction(m_view)) {
           const std::optional<double> notAloneWidth = m_view.rules().resolveWithAlone(false).defaultScrollingExtent;
-          m_view.ownWorkspace()->extents().set(
+          m_view.ownWorkspace()->applyTileExtent(
               m_view, std::nullopt,
               notAloneWidth.value_or(m_savedWidthFrac.value_or(m_view.ownWorkspace()->extents().defaultFraction()))
           );

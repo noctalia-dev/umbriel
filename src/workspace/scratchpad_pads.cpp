@@ -102,7 +102,7 @@ namespace umbriel {
       if (workspace->layoutConfig() != layout) {
         workspace->applyLayoutConfig(std::move(layout));
       } else {
-        workspace->tabs().sync();
+        workspace->refreshTabs();
       }
     }
   }
@@ -179,7 +179,7 @@ namespace umbriel {
       // A pad workspace's closing snapshots follow that pad's own visibility fade, so opening another pad on the same
       // output cannot revive them. This also reaps snapshots dropped with an output.
       if (pad.workspace != nullptr) {
-        pad.workspace->snapshots().sync();
+        pad.workspace->padFaded();
       }
     }
     return moved;

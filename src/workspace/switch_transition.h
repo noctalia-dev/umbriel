@@ -7,14 +7,17 @@ namespace umbriel {
   class PointerHold;
   class View;
   class Workspace;
+  class WorkspaceSnapshots;
   class WorkspaceTrees;
 
   // One workspace's part in a slide between workspaces: its trees travel, clipped to the output, and the windows it
   // had on show stay visible although only one of the two workspaces is active.
   class SwitchTransition {
   public:
-    SwitchTransition(Workspace& workspace, WorkspaceTrees& trees, const PointerHold& hold)
-        : m_workspace(workspace), m_trees(trees), m_hold(hold) {}
+    SwitchTransition(
+        Workspace& workspace, WorkspaceTrees& trees, WorkspaceSnapshots& snapshots, const PointerHold& hold
+    )
+        : m_workspace(workspace), m_trees(trees), m_snapshots(snapshots), m_hold(hold) {}
 
     SwitchTransition(const SwitchTransition&) = delete;
     SwitchTransition& operator=(const SwitchTransition&) = delete;
@@ -32,6 +35,7 @@ namespace umbriel {
   private:
     Workspace& m_workspace;
     WorkspaceTrees& m_trees;
+    WorkspaceSnapshots& m_snapshots;
     const PointerHold& m_hold;
     std::vector<View*> m_views;
     double m_x = 0.0;

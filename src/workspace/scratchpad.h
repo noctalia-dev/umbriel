@@ -49,7 +49,10 @@ namespace umbriel {
 
     // Which pads there are and where they show.
     const ScratchpadPads& pads() const { return m_pads; }
-    ScratchpadPads& pads() { return m_pads; }
+    // A window of `output`'s workspace was focused explicitly: launches there no longer join the pad on show.
+    void workspaceFocused(const DesktopOutput* output) { m_pads.deactivateOn(output); }
+    // A config reload may have changed how pads arrange their windows.
+    void refreshLayouts() { m_pads.refreshLayouts(); }
 
     bool contains(const View* view) const;
     DesktopOutput* outputFor(const View* view) const;

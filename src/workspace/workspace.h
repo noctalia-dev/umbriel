@@ -150,28 +150,67 @@ namespace umbriel {
     // The same for one window, which a scratchpad's workspace shows and hides on its own.
     bool presents(const View& view) const;
 
-    // Owners of one aspect each, which act on this workspace and answer for it.
+    // Owners of one aspect each, which answer for it. What changes them goes through the operations further down.
     // The tab groups' presentation: bars, hidden tabs, and the questions only the bars can answer.
-    TabPresenter& tabs() { return m_tabs; }
     const TabPresenter& tabs() const { return m_tabs; }
-    WorkspaceReflow& reflow() { return m_reflow; }
     const WorkspaceReflow& reflow() const { return m_reflow; }
-    TileProjection& projection() { return m_projection; }
     const TileProjection& projection() const { return m_projection; }
-    WorkspaceSnapshots& snapshots() { return m_snapshots; }
-    FloatingStack& floating() { return m_floating; }
     const FloatingStack& floating() const { return m_floating; }
-    TileCover& cover() { return m_cover; }
     const TileCover& cover() const { return m_cover; }
-    WorkspaceOccupancy& occupancy() { return m_occupancy; }
     const WorkspaceOccupancy& occupancy() const { return m_occupancy; }
-    ColumnExtents& extents() { return m_extents; }
     const ColumnExtents& extents() const { return m_extents; }
-    NamedColumns& namedColumns() { return m_namedColumns; }
     const NamedColumns& namedColumns() const { return m_namedColumns; }
-    FocusMemory& focusMemory() { return m_focusMemory; }
+    const FocusMemory& focusMemory() const { return m_focusMemory; }
+    // Driven by WorkspaceSlide alone.
     SwitchTransition& transition() { return m_transition; }
     const SwitchTransition& transition() const { return m_transition; }
+
+    // Gives `view`'s scrolling column the extent a window rule asks for, pixels over a fraction.
+    void applyTileExtent(View& view, std::optional<int> px, std::optional<double> fraction) {
+      m_extents.set(view, px, fraction);
+    }
+    // Gives the scrolling column `view` just created back the extent it had before it floated. Returns whether it has
+    // one, which consumes the saved extent.
+    bool restoreTileExtent(View& view, std::optional<int> px, std::optional<double> fraction) {
+      return m_extents.restore(view, px, fraction);
+    }
+    // A window rule names another column, or another row of it, for `view`. The extent seeds a new column.
+    void
+    columnRuleChanged(View& view, std::optional<int> px, std::optional<double> fraction, NamedColumns::Change change) {
+      m_namedColumns.applyRule(&view, px, fraction, change);
+    }
+    // `view` started or stopped floating, or entered or left fullscreen.
+    void floatingChanged(View& view) { m_floating.sync(&view); }
+    // A window came back to this workspace's trees from fullscreen or a drag, on top of the ones it belongs under.
+    void windowRehomed() { m_floating.restack(); }
+    void windowRaised() { m_floating.raiseLayer(); }
+    // The user picked `view`: a tile covering it leaves fullscreen.
+    void tilePicked(const View& view) { m_cover.endFullscreenOver(view); }
+    // Ends the covering tile's maximize, both kinds.
+    void endCovering() { m_cover.end(); }
+    // The focused window is being minimized and `successor` takes over, raised once the fade out ends.
+    void focusedWindowMinimized(View& successor) { m_focusMemory.handOver(successor); }
+    void minimizeFadeEnded() { m_focusMemory.finishHandOver(); }
+    void toggleShowDesktop() { m_focusMemory.toggleShowDesktop(); }
+    // `view` is unmapping and still in the layout, which decides who takes its focus.
+    void windowUnmapping(const View& view) { m_focusMemory.forget(&view); }
+    // Owns the snapshot a window left, which had been drawn at `box`, among the tiles or over them.
+    void windowSnapshotted(CloseSnapshotId id, const wlr_box& box, bool tiled) { m_snapshots.track(id, box, tiled); }
+    // `view` has unmapped: it leaves the layout. The snapshot of a tile stays until the others filled its place.
+    void windowUnmapped(View& view, CloseSnapshotId snapshot);
+    // Tells every window whether it is alone when that changed, ahead of the arrange that would.
+    void refreshAloneRules() { m_occupancy.refreshRules(); }
+    // A client's commit can be the redraw a waiting reflow holds for.
+    void clientCommitted() { m_reflow.releaseAnswered(); }
+    // Focus is moving for a reflow about to start: its chrome changes when the tiles do.
+    void deferFocusChrome() { m_reflow.deferFocusChrome(); }
+    void releaseMotion(View& view) { m_reflow.release(&view); }
+    bool tickReflow(double nowMsec) { return m_reflow.tick(nowMsec); }
+    // A window's title, app id or urgency changed, which its tab shows.
+    void tabLabelChanged(const View& view) { m_tabs.memberChanged(&view); }
+    void refreshTabs() { m_tabs.sync(); }
+    // The pad this workspace belongs to faded a step further.
+    void padFaded() { m_snapshots.sync(); }
 
     void setActive(bool active);
     void updateUrgent();
@@ -301,7 +340,7 @@ namespace umbriel {
     TileCover m_cover{*this};
     WorkspaceOccupancy m_occupancy{*this};
     ColumnExtents m_extents{*this};
-    NamedColumns m_namedColumns{*this};
+    NamedColumns m_namedColumns{*this, m_extents};
   };
 
 } // namespace umbriel

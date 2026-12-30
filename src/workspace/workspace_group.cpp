@@ -344,7 +344,7 @@ namespace umbriel {
         workspace->applyLayoutConfig(std::move(layout));
       } else {
         // Bar text such as title_format and max_tabs moves no box, so no arrange redraws the bars that show it.
-        workspace->tabs().sync();
+        workspace->refreshTabs();
       }
     }
   }
@@ -625,10 +625,10 @@ namespace umbriel {
     bool active = m_slide.tick(nowMsec);
     // After the slide, whose end may have dropped an emptied workspace.
     for (const auto& workspace : m_workspaces) {
-      active = workspace->reflow().tick(nowMsec) || active;
+      active = workspace->tickReflow(nowMsec) || active;
     }
     for (Workspace* pad : scratchpadWorkspaces()) {
-      active = pad->reflow().tick(nowMsec) || active;
+      active = pad->tickReflow(nowMsec) || active;
     }
     return active;
   }

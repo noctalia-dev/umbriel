@@ -181,7 +181,7 @@ namespace umbriel {
     if (m_view.ownWorkspace() != nullptr) {
       m_view.stacking().setParent(m_view.ownWorkspace()->viewLayer(false));
       m_view.setOnActiveWorkspace(m_view.ownWorkspace()->active());
-      m_view.ownWorkspace()->floating().sync(&m_view);
+      m_view.ownWorkspace()->floatingChanged(m_view);
       m_view.ownWorkspace()->projection().sync(&m_view);
     }
     m_view.setNodeEnabled(m_view.ownWorkspaceShown());
@@ -217,7 +217,7 @@ namespace umbriel {
     m_view.stacking().setParent(
         fullscreen ? m_view.ownWorkspace()->fullscreenTree() : m_view.ownWorkspace()->viewLayer(false)
     );
-    m_view.ownWorkspace()->floating().sync(&m_view);
+    m_view.ownWorkspace()->floatingChanged(m_view);
   }
 
   void WindowPlacement::setFloating(bool floating, bool focus, TilePlacement placement) {
@@ -301,7 +301,7 @@ namespace umbriel {
       m_view.presentation().leaveTile();
       if (m_view.ownWorkspace() != nullptr) {
         m_view.stacking().setParent(m_view.ownWorkspace()->viewLayer(m_tiled));
-        m_view.ownWorkspace()->floating().sync(&m_view);
+        m_view.ownWorkspace()->floatingChanged(m_view);
       }
       const wlr_box usable = m_view.floatingGeometry().usableArea();
       const SizeHints hints = m_view.role().sizeHints();
@@ -380,7 +380,7 @@ namespace umbriel {
     const bool wantFullscreen = fullscreen || refullscreen;
     if (m_view.ownWorkspace() != nullptr) {
       m_view.stacking().setParent(m_view.stacking().homeTree());
-      m_view.ownWorkspace()->floating().sync(&m_view);
+      m_view.ownWorkspace()->floatingChanged(m_view);
     }
     m_view.role().setTiled(WLR_EDGE_TOP | WLR_EDGE_RIGHT | WLR_EDGE_BOTTOM | WLR_EDGE_LEFT);
     m_view.maximize().setState(false);
@@ -404,7 +404,7 @@ namespace umbriel {
     // column's established extent.
     if (!wantFullscreen
         && m_view.ownWorkspace() != nullptr
-        && m_view.ownWorkspace()->extents().restore(
+        && m_view.ownWorkspace()->restoreTileExtent(
             m_view, m_savedScrollingExtent.px, m_savedScrollingExtent.fraction
         )) {
       m_savedScrollingExtent = {};

@@ -51,7 +51,7 @@ namespace umbriel {
         m_workspace.projection().sync(view);
       }
     }
-    m_workspace.snapshots().sync();
+    m_snapshots.sync();
   }
 
   void SwitchTransition::end() {
@@ -65,7 +65,7 @@ namespace umbriel {
     }
     m_views.clear();
     m_workspace.applyVisibility();
-    m_workspace.snapshots().sync();
+    m_snapshots.sync();
     // setOffset() refreshes visibility and clips, but it does not move tiled scene nodes to their
     // authoritative horizontal strip positions. Reconcile after an interrupted switch so a fullscreen column cannot
     // remain off-screen.

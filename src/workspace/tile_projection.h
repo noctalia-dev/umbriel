@@ -13,13 +13,16 @@ namespace umbriel {
   class PointerHold;
   class View;
   class Workspace;
+  class WorkspaceReflow;
 
   // Where a workspace's layout and state put its windows on the output: the box each one gets, the size its client is
   // asked for, and its place in the scene.
   class TileProjection {
   public:
-    TileProjection(Workspace& workspace, const DesktopOutputs& outputs, const PointerHold& hold)
-        : m_workspace(workspace), m_outputs(outputs), m_hold(hold) {}
+    TileProjection(
+        Workspace& workspace, WorkspaceReflow& reflow, const DesktopOutputs& outputs, const PointerHold& hold
+    )
+        : m_workspace(workspace), m_reflow(reflow), m_outputs(outputs), m_hold(hold) {}
 
     TileProjection(const TileProjection&) = delete;
     TileProjection& operator=(const TileProjection&) = delete;
@@ -46,7 +49,7 @@ namespace umbriel {
     // workspace only tells its clients.
     void present(const wlr_box& usable, bool animate);
     // Places one view in the scene at the box it occupies now.
-    void sync(View* view);
+    void sync(View* view) const;
 
   private:
     struct SizeRequest {
@@ -59,6 +62,7 @@ namespace umbriel {
     void placeViews(const wlr_box& usable, bool animate);
 
     Workspace& m_workspace;
+    WorkspaceReflow& m_reflow;
     const DesktopOutputs& m_outputs;
     const PointerHold& m_hold;
     // Floating windows are clamped against it. An arrange whose area is unchanged, such as a focus reveal, must not

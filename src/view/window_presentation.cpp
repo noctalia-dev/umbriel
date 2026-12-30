@@ -225,7 +225,7 @@ namespace umbriel {
     }
     m_layoutHeld = false;
     if (m_layoutMotion) {
-      m_view.ownWorkspace()->reflow().release(&m_view);
+      m_view.ownWorkspace()->releaseMotion(m_view);
       m_layoutMotion = false;
     }
     m_view.fade().dropInset();
