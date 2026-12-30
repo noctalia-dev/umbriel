@@ -20,6 +20,7 @@
 #include "layer/material/shell_material.h"
 #include "lock/locked_hint.h"
 #include "lock/session_lock.h"
+#include "output/allocator.h"
 #include "output/color_manager.h"
 #include "output/frame_schedule.h"
 #include "output/output.h"
@@ -32,7 +33,6 @@
 #include "server/actions/navigation.h"
 #include "server/actions/targets.h"
 #include "server/activation.h"
-#include "server/allocator.h"
 #include "server/backend_manager.h"
 #include "server/capture_scale_protocol.h"
 #include "server/clipboard_image.h"
@@ -41,6 +41,7 @@
 #include "server/ipc.h"
 #include "server/output_region_capture_protocol.h"
 #include "server/permissions.h"
+#include "server/renderer_recovery.h"
 #include "server/screenshot.h"
 #include "server/syncobj_acquire_barrier.h"
 #include "server/syncobj_bufferless_commit.h"
@@ -95,10 +96,6 @@ namespace umbriel {
 
   } // namespace
 
-  wlr_allocator* Server::displayGpuAllocator(wlr_backend* outputBackend) {
-    return m_displayGpuAllocators.get(outputBackend, m_allocator, m_renderer);
-  }
-
   SessionContext Server::sessionContext() {
     return {.state = m_sessionState, .seat = m_seatFocus, .events = m_stateEvents};
   }
@@ -106,7 +103,7 @@ namespace umbriel {
   SceneContext Server::sceneContext() {
     return {
         .outputs = m_desktopOutputs,
-        .roots = *m_sceneRoots,
+        .roots = m_sceneRoots.ref(),
         .clock = m_animations,
         .effects = m_effects,
         .closeSnapshots = m_closeSnapshots,
@@ -253,30 +250,51 @@ namespace umbriel {
     m_backend = m_backendManager->backend();
     m_session = m_backendManager->session();
 
-    m_renderer = m_backendManager->createRenderer();
-    if (m_renderer == nullptr) {
+    wlr_renderer* renderer = m_backendManager->createRenderer();
+    if (renderer == nullptr) {
       throw std::runtime_error("failed to create fx_renderer");
     }
-    m_rendererLost.notify = onRendererLost;
-    wl_signal_add(&m_renderer->events.lost, &m_rendererLost);
+    wlr_allocator* allocator = createAllocator(m_backend, renderer);
+    if (allocator == nullptr) {
+      throw std::runtime_error("failed to create wlr_allocator");
+    }
+    if (!m_backendManager->verifyOpenDevices("after allocator creation")) {
+      throw std::runtime_error("renderer or allocator opened an excluded GPU");
+    }
+    m_renderDevice.open(renderer, allocator);
+    const Desktop desktop{
+        .views = m_registry,
+        .layers = m_layers.ref(),
+        .workspaces = m_workspaceInventory,
+        .scratchpads = m_scratchpadManager.ref(),
+        .overview = m_overview.ref(),
+    };
+    m_rendererRecovery = std::make_unique<RendererRecovery>(
+        *m_backendManager, m_renderDevice, m_sessionState, sceneContext(), desktop,
+        RendererRecovery::Hooks{
+            .cancelScreenshots = [this] { m_screenshots->cancel(); },
+            .failed = [this] { stop(); },
+        }
+    );
+    m_rendererRecovery->watch(wl_display_get_event_loop(m_display));
 
-    if (!wlr_renderer_init_wl_shm(m_renderer, m_display)) {
+    if (!wlr_renderer_init_wl_shm(renderer, m_display)) {
       throw std::runtime_error("failed to initialize wl_shm");
     }
 
-    const int drmFd = wlr_renderer_get_drm_fd(m_renderer);
+    const int drmFd = wlr_renderer_get_drm_fd(renderer);
     wlr_linux_dmabuf_v1* linuxDmabuf = nullptr;
-    if (wlr_renderer_get_texture_formats(m_renderer, WLR_BUFFER_CAP_DMABUF) != nullptr && drmFd >= 0) {
-      if (wlr_drm_create(m_display, m_renderer) == nullptr) {
+    if (wlr_renderer_get_texture_formats(renderer, WLR_BUFFER_CAP_DMABUF) != nullptr && drmFd >= 0) {
+      if (wlr_drm_create(m_display, renderer) == nullptr) {
         kLog.warn("failed to create legacy wl_drm global");
       }
-      linuxDmabuf = wlr_linux_dmabuf_v1_create_with_renderer(m_display, 4, m_renderer);
+      linuxDmabuf = wlr_linux_dmabuf_v1_create_with_renderer(m_display, 4, renderer);
       if (linuxDmabuf == nullptr) {
         throw std::runtime_error("failed to create linux-dmabuf global");
       }
     }
 
-    const bool explicitSync = drmFd >= 0 && m_renderer->features.timeline && m_backend->features.timeline;
+    const bool explicitSync = drmFd >= 0 && renderer->features.timeline && m_backend->features.timeline;
     if (explicitSync) {
       if (wlr_linux_drm_syncobj_manager_v1_create(m_display, 1, drmFd) == nullptr) {
         throw std::runtime_error("failed to create linux-drm-syncobj manager");
@@ -284,17 +302,10 @@ namespace umbriel {
       kLog.info("explicit synchronization enabled");
     }
 
-    m_allocator = createAllocator(m_backend, m_renderer);
-    if (m_allocator == nullptr) {
-      throw std::runtime_error("failed to create wlr_allocator");
-    }
-    if (!m_backendManager->verifyOpenDevices("after allocator creation")) {
-      throw std::runtime_error("renderer or allocator opened an excluded GPU");
-    }
-
     m_effectSelections.resolveCursor();
-    m_effects.prepare(m_renderer);
-    m_compositor = wlr_compositor_create(m_display, 6, m_renderer);
+    m_effects.prepare(renderer);
+    m_compositor = wlr_compositor_create(m_display, 6, renderer);
+    m_renderDevice.attachCompositor(m_compositor);
     if (explicitSync) {
       // First, so later surface hooks see the commit without its sync points.
       m_syncobjBufferlessCommit = std::make_unique<SyncobjBufferlessCommit>(m_compositor);
@@ -349,8 +360,8 @@ namespace umbriel {
     if (!m_surfaceColors.registerScene(m_scene)) {
       throw std::runtime_error("failed to register the scene's surface color resolver");
     }
-    m_colorManager = std::make_unique<ColorManager>(m_display, m_renderer, m_surfaceColors, m_desktopOutputs);
-    if (m_renderer->features.input_color_transform && !m_colorManager->advertised()) {
+    m_colorManager = std::make_unique<ColorManager>(m_display, renderer, m_surfaceColors, m_desktopOutputs);
+    if (renderer->features.input_color_transform && !m_colorManager->advertised()) {
       throw std::runtime_error("failed to create color-management manager");
     }
     // Client-requested backdrop blur (ext_background_effect_v1). Created after
@@ -363,7 +374,7 @@ namespace umbriel {
     m_shellMaterial = std::make_unique<ShellMaterial>(m_display);
     applyConfiguredBlur(m_scene);
     m_sceneLayout = wlr_scene_attach_output_layout(m_scene, m_desktopOutputs.layout());
-    m_sceneRoots = std::make_unique<SceneRoots>(m_scene);
+    m_sceneRoots.emplace(m_scene);
     m_scratchpadManager.emplace(*this, m_sceneRoots->tree(SceneRoot::Scratchpads));
     m_hitTest.emplace(m_scene, m_sessionState, m_desktopOutputs, *m_scratchpadManager, m_pointerHold);
     m_layers.emplace(
@@ -388,13 +399,6 @@ namespace umbriel {
                 [this](wlr_xdg_popup* popup, wlr_scene_tree* parent) { new Popup(popup, parent, nullptr, this); },
         }
     );
-    const Desktop desktop{
-        .views = m_registry,
-        .layers = *m_layers,
-        .workspaces = m_workspaceInventory,
-        .scratchpads = m_scratchpadManager.ref(),
-        .overview = m_overview.ref(),
-    };
     m_focus.emplace(
         sessionContext(), m_desktopOutputs, desktop, wl_display_get_event_loop(m_display),
         FocusManager::PointerHooks{
@@ -560,7 +564,7 @@ namespace umbriel {
         },
         ConfigReload::Rendering{
             .scene = m_scene,
-            .renderer = [this] { return m_renderer; },
+            .renderer = [this] { return m_renderDevice.renderer(); },
             .effects = m_effects,
             .selections = m_effectSelections,
             .backgroundEffect = *m_backgroundEffect,
@@ -640,7 +644,7 @@ namespace umbriel {
         m_display, *m_screenshotSelection, m_desktopOutputs, *m_cursor, m_sceneRoots->tree(SceneRoot::Lock),
         Screenshots::Hooks{
             .scope = scope,
-            .renderer = [this] { return m_renderer; },
+            .renderer = [this] { return m_renderDevice.renderer(); },
             .focusedWindow = [this] { return m_focus->window(); },
             .pipe = [this](
                         const std::string& command, int image
@@ -672,10 +676,7 @@ namespace umbriel {
     }
     m_cursor->grab().finishToplevelDrag(false);
     m_runtime.stopWatchingExit();
-    if (m_rendererRecoveryIdle != nullptr) {
-      wl_event_source_remove(m_rendererRecoveryIdle);
-      m_rendererRecoveryIdle = nullptr;
-    }
+    m_rendererRecovery.reset();
     m_clientFrames.stop();
     if (m_protocolLogger != nullptr) {
       wl_protocol_logger_destroy(m_protocolLogger);
@@ -699,7 +700,6 @@ namespace umbriel {
     wl_list_remove(&m_workspaceCommit.link);
     wl_list_remove(&m_setGamma.link);
     m_outputs.disconnect();
-    wl_list_remove(&m_rendererLost.link);
     wl_list_remove(&m_keyboardFocusChange.link);
     // Scratchpad workspaces reference their output's group and their windows; park them while both still exist.
     if (m_scratchpadManager.alive()) {
@@ -765,10 +765,8 @@ namespace umbriel {
     m_displacement.reset();
     m_scratchpadManager.reset();
     wlr_scene_node_destroy(&m_scene->tree.node);
-    m_displayGpuAllocators.destroyAll();
-    wlr_allocator_destroy(m_allocator);
     m_effects.clear();
-    wlr_renderer_destroy(m_renderer);
+    m_renderDevice.destroy();
     m_backendManager.reset();
     m_backend = nullptr;
     m_session = nullptr;

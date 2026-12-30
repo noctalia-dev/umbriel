@@ -1,7 +1,7 @@
-#include "server/allocator.h"
+#include "output/allocator.h"
 
 #include "core/log.h"
-#include "server/allocator_policy.h"
+#include "output/allocator_policy.h"
 #include "wlr.h"
 
 #include <cinttypes>

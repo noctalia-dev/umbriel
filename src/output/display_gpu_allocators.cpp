@@ -1,6 +1,6 @@
-#include "server/display_gpu_allocators.h"
+#include "output/display_gpu_allocators.h"
 
-#include "server/allocator.h"
+#include "output/allocator.h"
 #include "wlr.h"
 
 namespace umbriel {

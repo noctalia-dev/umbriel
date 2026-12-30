@@ -65,8 +65,6 @@ namespace umbriel {
 
     // Every desktop output is an Output; lower layers only know the desktop side.
     static Output* from(DesktopOutput* output) { return static_cast<Output*>(output); }
-    // Binds the output to the server's renderer and the allocator its GPU needs.
-    void initRender();
     // Drive all outputs together under a single shutdown deadline.
     [[nodiscard]] bool advanceHandoff();
     void finishHandoff();

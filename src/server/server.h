@@ -5,6 +5,7 @@
 #include "core/session_context.h"
 #include "core/session_state.h"
 #include "core/state_events.h"
+#include "focus/desktop.h"
 #include "focus/focus_manager.h"
 #include "focus/hit_test.h"
 #include "input/bindings.h"
@@ -24,6 +25,7 @@
 #include "input/text_input.h"
 #include "input/touch_devices.h"
 #include "layer/layer_surfaces.h"
+#include "output/render_device.h"
 #include "overview/overview.h"
 #include "scene/border_rect.h"
 #include "scene/close_snapshots.h"
@@ -42,7 +44,6 @@
 #include "server/client_frames.h"
 #include "server/client_policy.h"
 #include "server/config_reload.h"
-#include "server/display_gpu_allocators.h"
 #include "server/late.h"
 #include "server/lock_controller.h"
 #include "server/output_topology.h"
@@ -163,6 +164,7 @@ namespace umbriel {
   class CaptureScaleProtocol;
   class OutputRegionCaptureProtocol;
   class PointerWarpProtocol;
+  class RendererRecovery;
   class ToplevelIconProtocol;
 
   class Server {
@@ -193,11 +195,9 @@ namespace umbriel {
     GlobalShortcuts& globalShortcuts() { return *m_globalShortcuts; }
     wlr_backend* backend() const { return m_backend; }
     wlr_session* session() const { return m_session; }
-    wlr_renderer* renderer() const { return m_renderer; }
-    wlr_allocator* allocator() const { return m_allocator; }
-    // Allocator for every output of a secondary GPU's backend, freed with that backend.
-    // See createDisplayGpuAllocator for how it routes allocations.
-    wlr_allocator* displayGpuAllocator(wlr_backend* outputBackend);
+    RenderDevice& renderDevice() { return m_renderDevice; }
+    wlr_renderer* renderer() const { return m_renderDevice.renderer(); }
+    wlr_allocator* allocator() const { return m_renderDevice.allocator(); }
     wlr_scene* scene() const { return m_scene; }
     ContentType surfaceContentType(wlr_surface* surface) const;
     const ClientPolicy& clientPolicy() const { return *m_clientPolicy; }
@@ -208,7 +208,8 @@ namespace umbriel {
     SurfaceColors& surfaceColors() { return m_surfaceColors; }
     BackgroundEffectManager* backgroundEffect() const { return m_backgroundEffect.get(); }
     ShellMaterial& shellMaterial() const { return *m_shellMaterial; }
-    SceneRoots& sceneRoots() const { return *m_sceneRoots; }
+    SceneRoots& sceneRoots() { return *m_sceneRoots; }
+    const SceneRoots& sceneRoots() const { return *m_sceneRoots; }
     DesktopChrome& chrome() { return *m_chrome; }
     ScratchpadManager* scratchpadManager() { return m_scratchpadManager.alive() ? &*m_scratchpadManager : nullptr; }
     const ScratchpadManager* scratchpadManager() const {
@@ -291,7 +292,6 @@ namespace umbriel {
 
   private:
     SessionContext sessionContext();
-    // Valid once the scene exists.
     SceneContext sceneContext();
     bool startBackend();
     void createScreenshots();
@@ -323,13 +323,10 @@ namespace umbriel {
     static void onIdleInhibitorDestroy(wl_listener* listener, void* data);
     static void onWorkspaceCommit(wl_listener* listener, void* data);
     static void onSetGamma(wl_listener* listener, void* data);
-    static void onRendererLost(wl_listener* listener, void* data);
-    static void onRendererRecoveryIdle(void* data);
     static int onStartupRulesTimer(void* data);
     static int onTerminateSignal(int signal, void* data);
     static void onKeyboardFocusChange(wl_listener* listener, void* data);
 
-    void recreateRenderer();
     ConfigReload::Hooks configReloadHooks();
     void showConfigDiagnostics();
     void handleWorkspaceCommit(void* data);
@@ -354,9 +351,8 @@ namespace umbriel {
     wlr_backend* m_backend = nullptr;
     wlr_session* m_session = nullptr;
     wl_listener m_sessionActive{};
-    wlr_renderer* m_renderer = nullptr;
-    wlr_allocator* m_allocator = nullptr;
-    DisplayGpuAllocators m_displayGpuAllocators;
+    RenderDevice m_renderDevice;
+    std::unique_ptr<RendererRecovery> m_rendererRecovery;
     wlr_compositor* m_compositor = nullptr;
     wlr_scene* m_scene = nullptr;
     wlr_content_type_manager_v1* m_contentTypeManager = nullptr;
@@ -397,7 +393,7 @@ namespace umbriel {
     bool m_idleInhibited = false;
     std::unique_ptr<Activation> m_activation;
     wlr_gamma_control_manager_v1* m_gammaManager = nullptr;
-    std::unique_ptr<SceneRoots> m_sceneRoots;
+    Late<SceneRoots> m_sceneRoots;
     std::unique_ptr<ClientPolicy> m_clientPolicy;
     Late<SessionIsolation> m_isolation;
     Late<LockController> m_lock;
@@ -438,9 +434,6 @@ namespace umbriel {
     std::unique_ptr<Xwayland> m_xwayland;
     // One-shot refresh when dynamic startup rules expire.
     wl_event_source* m_startupRulesTimer = nullptr;
-    // Coalesces renderer-loss notifications until their signal dispatch and
-    // active render calls have unwound.
-    wl_event_source* m_rendererRecoveryIdle = nullptr;
     // SIGINT / SIGTERM, delivered on the event loop rather than in a signal
     // handler, so shutdown runs ordinary code instead of async-signal-safe code.
     wl_event_source* m_signalSources[2]{};
@@ -457,7 +450,6 @@ namespace umbriel {
     wl_listener m_newIdleInhibitor{};
     wl_listener m_workspaceCommit{};
     wl_listener m_setGamma{};
-    wl_listener m_rendererLost{};
     // Keyboard focus drives the IPC layer listing.
     wl_listener m_keyboardFocusChange{};
 

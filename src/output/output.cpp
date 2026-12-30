@@ -40,9 +40,6 @@
 
 extern "C" {
 #include <umbrielfx/render/effect.h>
-#if UMBRIEL_HAS_DRM_BACKEND
-#include <wlr/backend/drm.h>
-#endif
 #include <wlr/util/transform.h>
 }
 
@@ -270,7 +267,7 @@ namespace umbriel {
             [this] { return outputFrameAllowed(m_server->sessionState().stopping(), m_server->session()); },
         .framesStalled = [this] { return m_failedFrameCommits >= kStalledAfterFailedFrames; },
     });
-    initRender();
+    m_server->renderDevice().initOutput(*wlr());
     // Create the scene output before the initial configuration so startup and
     // resume modesets carry rendered content instead of wlroots' empty buffer.
     setSceneOutput(wlr_scene_output_create(m_server->scene(), wlr()));
@@ -1519,26 +1516,6 @@ namespace umbriel {
     m_server->colorManager().updatePreferredDescriptions();
     markDirty(Dirty::LayerArrange);
     wlr_output_schedule_frame(wlr());
-  }
-
-  void Output::initRender() {
-    wlr_allocator* allocator = m_server->allocator();
-    wlr_renderer* renderer = m_server->renderer();
-#if UMBRIEL_HAS_DRM_BACKEND
-    // The display GPU may not be able to import a readback target allocated on the renderer's GPU.
-    // Decided per GPU, not per output: a disabled output may have no CRTC to report its formats yet,
-    // and the routing allocator sends only readback targets to the display GPU.
-    if (wlr_output_is_drm(wlr()) && wlr_drm_backend_get_parent(wlr()->backend) != nullptr) {
-      allocator = m_server->displayGpuAllocator(wlr()->backend);
-      if (allocator == nullptr) {
-        kLog.error("output '{}': failed to create its readback allocator", wlr()->name);
-        return;
-      }
-    }
-#endif
-    if (!wlr_output_init_render(wlr(), allocator, renderer)) {
-      kLog.error("output '{}': failed to initialize rendering", wlr()->name);
-    }
   }
 
   Output::~Output() {

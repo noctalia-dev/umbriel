@@ -6,8 +6,6 @@
 #include "output/output.h"
 #include "overview/overview.h"
 #include "server/activation.h"
-#include "server/allocator.h"
-#include "server/backend_manager.h"
 #include "server/drm_lease.h"
 #include "server/ipc.h"
 #include "server/output_region_capture_protocol.h"
@@ -15,7 +13,6 @@
 #include "server/server.h"
 #include "view/popup.h"
 #include "view/view.h"
-#include "view/view_capture.h"
 #include "wlr.h"
 #include "workspace/scratchpad.h"
 #include "workspace/workspace.h"
@@ -111,114 +108,6 @@ namespace umbriel {
       layer->refreshStartupRuleEffects();
     }
     return 0;
-  }
-
-  // Fires when the underlying GL context is invalidated (GPU reset, VRAM lost after suspend, driver-detected hang); the
-  // renderer must be rebuilt, since GL calls into a dead context do nothing. Defer rebuilding until this signal and the
-  // failed render call have both unwound.
-  void Server::onRendererLost(wl_listener* listener, void* /*data*/) {
-    Server* self;
-    self = wl_container_of(listener, self, m_rendererLost);
-    if (self->m_sessionState.stopping() || self->m_rendererRecoveryIdle != nullptr) {
-      return;
-    }
-    self->m_rendererRecoveryIdle =
-        wl_event_loop_add_idle(wl_display_get_event_loop(self->m_display), onRendererRecoveryIdle, self);
-    if (self->m_rendererRecoveryIdle == nullptr) {
-      kLog.error("could not defer renderer recovery, terminating");
-      self->stop();
-    }
-  }
-
-  void Server::onRendererRecoveryIdle(void* data) {
-    auto* self = static_cast<Server*>(data);
-    self->m_rendererRecoveryIdle = nullptr;
-    if (!self->m_sessionState.stopping()) {
-      self->recreateRenderer();
-    }
-  }
-
-  void Server::recreateRenderer() {
-    kLog.warn("GPU context lost, recreating renderer");
-
-    wlr_renderer* oldRenderer = m_renderer;
-    wlr_allocator* oldAllocator = m_allocator;
-
-    wlr_renderer* newRenderer = m_backendManager->createRenderer();
-    if (newRenderer == nullptr) {
-      kLog.error("could not recreate fx_renderer after GPU reset, terminating");
-      stop();
-      return;
-    }
-    wlr_allocator* newAllocator = createAllocator(m_backend, newRenderer);
-    if (newAllocator == nullptr) {
-      kLog.error("could not recreate allocator after GPU reset, terminating");
-      wlr_renderer_destroy(newRenderer);
-      stop();
-      return;
-    }
-    if (!m_backendManager->verifyOpenDevices("after renderer recovery")) {
-      wlr_allocator_destroy(newAllocator);
-      wlr_renderer_destroy(newRenderer);
-      kLog.error("renderer recovery opened an excluded GPU, terminating");
-      stop();
-      return;
-    }
-
-    // Rewire the lost signal onto the new renderer BEFORE swapping the pointers so that
-    // a second reset during recreation is delivered.
-    wl_list_remove(&m_rendererLost.link);
-    wl_signal_add(&newRenderer->events.lost, &m_rendererLost);
-
-    for (const DesktopOutput* output : m_desktopOutputs.all()) {
-      if (auto* group = m_workspaceInventory.groupOn(output)) {
-        group->cancelReveal();
-      }
-    }
-    m_screenshots->cancel();
-    m_renderer = newRenderer;
-    m_allocator = newAllocator;
-    m_effects.prepare(m_renderer);
-    for (const auto& layer : m_layers->all()) {
-      if (layer->mapped()) {
-        layer->applyConfig();
-      }
-    }
-    // Rebind existing caches before the old renderer invalidates its programs.
-    // A frozen clock may deduplicate every subsequent animation tick.
-    for (const auto& view : m_registry.all()) {
-      if (view->mapped()) {
-        view->syncAnimationEffects();
-      }
-    }
-    if (m_overview.alive()) {
-      m_overview->refreshEffectBindings();
-    }
-
-    // Point the compositor at the new renderer so clients' shm/dma-buf textures get
-    // re-imported on next attach.
-    wlr_compositor_set_renderer(m_compositor, newRenderer);
-
-    // Re-init every output's render pipeline with the new renderer/allocator, and force
-    // a fresh frame so damage tracking rebuilds from scratch.
-    const std::vector<wlr_allocator*> oldDisplayGpuAllocators = m_displayGpuAllocators.release();
-    for (const auto& output : m_outputs.all()) {
-      output->initRender();
-      wlr_output_schedule_frame(output->wlr());
-    }
-
-    // Toplevel capture sources own private outputs bound to the old renderer; rebind them before it is destroyed.
-    for (const auto& view : m_registry.all()) {
-      view->capture().initRender(newAllocator, newRenderer);
-    }
-
-    for (wlr_allocator* allocator : oldDisplayGpuAllocators) {
-      wlr_allocator_destroy(allocator);
-    }
-    wlr_allocator_destroy(oldAllocator);
-    wlr_renderer_destroy(oldRenderer);
-
-    kLog.info("renderer recreated");
   }
 
   void
