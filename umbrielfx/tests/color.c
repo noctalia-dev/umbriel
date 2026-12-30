@@ -1,5 +1,13 @@
 #include "render/fx_renderer/effect.h"
 #include "render_fixture.h"
+#include "types/wlr_scene.h"
+#include "umbrielfx/types/scene/blur.h"
+#include "umbrielfx/types/scene/border.h"
+#include "umbrielfx/types/scene/buffer.h"
+#include "umbrielfx/types/scene/clip.h"
+#include "umbrielfx/types/scene/output.h"
+#include "umbrielfx/types/scene/presentation.h"
+#include "umbrielfx/types/scene/shadow.h"
 
 #include <wlr/interfaces/wlr_buffer.h>
 #include <wlr/util/transform.h>
@@ -2807,7 +2815,7 @@ static void acknowledge_scene_damage(struct wlr_scene_output* output) {
   struct wlr_output_state state;
   wlr_output_state_init(&state);
   wlr_output_state_set_damage(&state, &output->pending_commit_damage);
-  wlr_scene_output_acknowledge_damage_for_test(output, &state);
+  scene_output_acknowledge_damage(output, &state);
   wlr_output_state_finish(&state);
 }
 
@@ -3243,6 +3251,48 @@ static bool test_optimized_blur_copy_failure(struct fixture* fixture) {
   return ok;
 }
 
+// A blur whose source cannot be sampled draws nothing, returns every scratch
+// buffer and leaves the optimized blur stale.
+static bool test_blur_source_failure(struct fixture* fixture) {
+  const enum wlr_color_transfer_function tf = WLR_COLOR_TRANSFER_FUNCTION_SRGB;
+  struct wlr_buffer* target = create_output_buffer(fixture, DRM_FORMAT_ABGR8888, TEST_WIDTH, TEST_HEIGHT);
+  if (!check(target != NULL, "allocate blur target")) {
+    return false;
+  }
+  bool stale = false;
+  fx_renderer_fail_blur_sources_for_test(fixture->renderer, true);
+  bool ok = check(render_cached_blur_frame(fixture, target, tf, false, &stale), "submit without a live blur");
+  fx_renderer_fail_blur_sources_for_test(fixture->renderer, false);
+  ok = check(render_cached_blur_frame(fixture, target, tf, true, &stale), "render optimized blur") && ok;
+
+  // Upsample the cache into a buffer of its own, which a composite that applies the upsample itself skips.
+  fx_renderer_split_blur_composite_for_test(fixture->renderer, true);
+  fx_renderer_fail_blur_sources_for_test(fixture->renderer, true);
+  ok = check(render_cached_blur_frame(fixture, target, tf, false, &stale), "submit without a cached blur") && ok;
+  fx_renderer_split_blur_composite_for_test(fixture->renderer, false);
+
+  ok = check(!render_cached_blur_frame(fixture, target, tf, true, &stale), "optimized blur reports the failure") && ok;
+  ok = check(!stale, "a failed upsample keeps the blur cache current") && ok;
+  fx_renderer_fail_blur_sources_for_test(fixture->renderer, false);
+  uint8_t shown[4];
+  if (!fixture_read_display_pixel(fixture, target, TEST_WIDTH / 2, TEST_HEIGHT / 2, shown)) {
+    ok = false;
+  } else if (abs((int)shown[2] - 16) > 1) {
+    fprintf(stderr, "a failed blur shows %u, expected the backdrop's 16\n", shown[2]);
+    ok = false;
+  }
+  ok = check(render_cached_blur_frame(fixture, target, tf, true, &stale), "render optimized blur again") && ok;
+  ok = check(stale, "a failed blur leaves the blur cache stale") && ok;
+
+  const struct fx_offscreen_buffers* fbos = fx_offscreen_buffers_try_get(fixture->output);
+  ok = check(fbos != NULL, "find output scratch storage") && ok;
+  for (size_t i = 0; fbos != NULL && i < fbos->scratch.count; i++) {
+    ok = check(!fbos->scratch.entries[i].in_use, "a failed blur returns its scratch buffers") && ok;
+  }
+  wlr_buffer_drop(target);
+  return ok;
+}
+
 // A stale-format optimized-blur cache must not be reused after the output's
 // render format changes. The offscreen effect buffers are output-local, so a
 // cache primed while the output was 8-bit SDR can survive into a 10-bit pass
@@ -3544,7 +3594,7 @@ static bool test_sdr_composition_selection(struct fixture* fixture) {
         ok = check(codes_close(pixels[half], expected, 1), "partial frame draws the cache and preserves its neighbor")
             && ok;
       }
-      wlr_scene_output_acknowledge_damage_for_test(output, &state);
+      scene_output_acknowledge_damage(output, &state);
     }
     wlr_output_state_finish(&state);
   }
@@ -3632,7 +3682,7 @@ static bool test_sdr_composition_10bit_selection(struct fixture* fixture) {
     fbos = fx_offscreen_buffers_try_get(fixture->output);
     ok = check(fbos != NULL && fbos->sdr_composition_valid && !optimized->dirty, frames[frame]) && ok;
     if (built) {
-      wlr_scene_output_acknowledge_damage_for_test(output, &state);
+      scene_output_acknowledge_damage(output, &state);
     }
     wlr_output_state_finish(&state);
   }
@@ -4448,6 +4498,8 @@ int main(int argc, char* argv[]) {
     ok = test_optimized_blur_size_change(&fixture);
   } else if (strcmp(argv[1], "optimized-blur-copy-failure") == 0) {
     ok = test_optimized_blur_copy_failure(&fixture);
+  } else if (strcmp(argv[1], "blur-source-failure") == 0) {
+    ok = test_blur_source_failure(&fixture);
   } else if (strcmp(argv[1], "gamma22-to-srgb") == 0) {
     ok = test_gamma22_to_srgb(&fixture);
   } else if (strcmp(argv[1], "pq-roundtrip") == 0) {

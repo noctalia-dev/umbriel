@@ -6,16 +6,18 @@
 
 struct wlr_data_source;
 struct wlr_drag;
+struct wlr_seat;
 struct wlr_xdg_toplevel;
 
 namespace umbriel {
-  class Server;
+  class Cursor;
+  class SessionState;
   class View;
 
   // xdg-toplevel-drag-v1 augments wlroots' data drag with an attached window.
   class ToplevelDragManager {
   public:
-    explicit ToplevelDragManager(Server& server);
+    ToplevelDragManager(wlr_seat* seat, const SessionState& session, Cursor& cursor);
     ~ToplevelDragManager();
     ToplevelDragManager(const ToplevelDragManager&) = delete;
     ToplevelDragManager& operator=(const ToplevelDragManager&) = delete;
@@ -43,7 +45,9 @@ namespace umbriel {
     void detach(Drag& drag);
     void move(Drag& drag, bool tileOnDrop);
 
-    Server& m_server;
+    wlr_seat* m_seat;
+    const SessionState& m_session;
+    Cursor& m_cursor;
     wl_global* m_global = nullptr;
     std::vector<wl_resource*> m_bindings;
     std::vector<Drag*> m_drags;

@@ -27,11 +27,21 @@ namespace umbriel {
   // The render margin belongs only to raster coverage; widths remain logical.
   void applyBorderGeometry(wlr_scene_border* border, const BorderRing& ring, float innerWidth, float outerWidth);
 
-  // Copy `border` into a close-animation snapshot tree at (x, y). `effect` is the node carrying the ring's persistent
-  // effect slots, frozen on the copy. `ring` holds the straight colours and metrics, both colours faded by `opacity`.
+  // The border a window shows, as a snapshot takes it over.
+  struct LiveBorder {
+    const wlr_scene_border& border;
+    // Carries the ring's persistent effect slots.
+    wlr_scene_node& effect;
+    // Where the border sits in the window's frame.
+    int x = 0;
+    int y = 0;
+  };
+
+  // Copy `live` into a close-animation snapshot tree, its effect slots frozen. `ring` holds the straight colours and
+  // metrics, both colours faded by `opacity`.
   void snapshotBorder(
-      wlr_scene_tree* snapshot, const wlr_scene_border& border, int x, int y, wlr_scene_node* effect,
-      BorderSnapshot ring, float opacity, std::vector<BorderSnapshot>& out
+      wlr_scene_tree* snapshot, const LiveBorder& live, BorderSnapshot ring, float opacity,
+      std::vector<BorderSnapshot>& out
   );
 
 } // namespace umbriel

@@ -1,14 +1,10 @@
 #include "overview/surface_mirror.h"
 
-#include "server/color_manager.h"
+#include "overview/preview_nodes.h"
+#include "scene/surface_colors.h"
 #include "wlr.h"
 
 namespace umbriel {
-
-  namespace {
-    // Copies are pure output: hit testing runs off the overview's own boxes.
-    bool rejectInput(wlr_scene_buffer* /*buffer*/, double* /*sx*/, double* /*sy*/) { return false; }
-  } // namespace
 
   SurfaceMirror::SurfaceMirror(wlr_surface* surface, SurfaceMirrorOwner owner) : m_surface(surface), m_owner(owner) {
     m_commit.notify = onCommit;
@@ -36,7 +32,7 @@ namespace umbriel {
     }
     wlr_scene_buffer_set_filter_mode(buffer, WLR_SCALE_FILTER_BILINEAR);
     wlr_scene_buffer_set_continuous_sampling(buffer, true);
-    buffer->point_accepts_input = rejectInput;
+    buffer->point_accepts_input = rejectPreviewInput;
     auto copy = std::make_unique<Copy>();
     copy->mirror = this;
     copy->buffer = buffer;
@@ -50,7 +46,7 @@ namespace umbriel {
     return buffer;
   }
 
-  void SurfaceMirror::sync(wlr_scene_buffer* live, ColorManager* colorManager) const {
+  void SurfaceMirror::sync(wlr_scene_buffer* live, const SurfaceColors& colors) const {
     wlr_surface* surface = m_surface;
     // A scene buffer may clear its `buffer` pointer after importing a texture and releasing the client buffer. The
     // surface retains the authoritative committed buffer, including for hidden workspaces.
@@ -71,7 +67,7 @@ namespace umbriel {
       return;
     }
     // Presentation state comes from the surface's committed state, NEVER from the view's scene buffers: workspace
-    // slides clip those (applyPresentation → applyPresentedCrop), and a window parked on a hidden workspace keeps the
+    // slides clip those (WindowPresentation::applyCrop), and a window parked on a hidden workspace keeps the
     // sliver crop. Copying it smears subsurface-presented content (games) into a single stretched line. Callers
     // re-crop and re-scale every copy for their own geometry.
     wlr_fbox src{};
@@ -84,9 +80,7 @@ namespace umbriel {
       }
       // Scene surfaces reset their color state on every commit. This passive copy may take that state before the
       // render boundary repairs it, so apply the authoritative committed description directly.
-      if (colorManager != nullptr) {
-        colorManager->applySurfaceDescriptionToBuffer(surface, copy->buffer);
-      }
+      colors.apply(surface, copy->buffer);
     }
   }
 

@@ -202,11 +202,16 @@ namespace umbriel {
     return origin;
   }
 
+  struct AxisSpan {
+    int start = 0;
+    int length = 0;
+  };
+
   // Keep an attachment on the output while the parent rests there. A scrolled-away column takes it along.
-  constexpr int attachmentOffset(
-      int start, int length, int size, int areaStart, int areaLength, int inset,
-      std::optional<int> preferred = std::nullopt
-  ) {
+  constexpr int
+  attachmentOffset(AxisSpan parent, int size, AxisSpan area, int inset, std::optional<int> preferred = std::nullopt) {
+    const auto [start, length] = parent;
+    const auto [areaStart, areaLength] = area;
     const int offset = preferred.value_or((length - size) / 2);
     if (areaLength <= 0 || start + length <= areaStart || start >= areaStart + areaLength) {
       return offset;
@@ -248,12 +253,9 @@ namespace umbriel {
     return floatingSizeFraction(size, extent);
   }
 
-  // The remembered state of a window's floating identity, kept across tiled round trips so that floating a window twice
-  // puts it back where it was. A pending size stays compositor-owned until FloatingSizeConfigure accepts the client's
-  // response. After handoff, adopting client geometry must not echo another configure back.
-  class FloatingGeometry {
+  // Where a float was, kept across tiled round trips so that floating a window twice puts it back.
+  class FloatingMemory {
   public:
-    // Remembered size and position
     void rememberSize(int width, int height) { m_size = {{width, height}}; }
     const std::optional<std::array<int, 2>>& size() const { return m_size; }
     // Position is stored as a fraction of the usable area so a float restored on
@@ -261,6 +263,16 @@ namespace umbriel {
     void rememberPositionFraction(FloatingPoint origin, const wlr_box& usable);
     std::optional<FloatingPoint> restoredOrigin(const wlr_box& usable) const;
 
+  private:
+    std::optional<std::array<int, 2>> m_size;
+    std::optional<std::array<double, 2>> m_posFrac;
+  };
+
+  // The size a float is asked for and the edges it keeps while the client answers. A pending size stays
+  // compositor-owned until FloatingSizeConfigure accepts the client's response. After handoff, adopting client geometry
+  // must not echo another configure back.
+  class FloatingSizeRequest {
+  public:
     // The latest desired size is the basis resize actions accumulate against.
     void recordSizeRequest(int width, int height, uint32_t serial) {
       setPendingSize(width, height);
@@ -294,8 +306,6 @@ namespace umbriel {
   private:
     void clearAnchor();
 
-    std::optional<std::array<int, 2>> m_size;
-    std::optional<std::array<double, 2>> m_posFrac;
     std::optional<uint32_t> m_sizeRequestSerial;
     std::optional<std::array<int, 2>> m_pendingSize;
     std::optional<wlr_box> m_anchor;

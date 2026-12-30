@@ -20,12 +20,9 @@
 #include "common_vert_src.h"
 #include "corner_alpha_frag_src.h"
 #include "corner_shape_glsl_src.h"
-#include "gradient_frag_src.h"
 #include "icc_lut_frag_src.h"
 #include "output_frag_src.h"
 #include "quad_frag_src.h"
-#include "quad_grad_frag_src.h"
-#include "quad_grad_round_frag_src.h"
 #include "quad_round_frag_src.h"
 #include "tex_frag_src.h"
 
@@ -165,34 +162,6 @@ bool link_quad_program(struct quad_shader* shader, bool clip) {
   return true;
 }
 
-bool link_quad_grad_program(struct quad_grad_shader* shader, int max_len) {
-  GLchar quad_src_part[2048];
-  GLchar quad_src[4096];
-  snprintf(quad_src_part, sizeof(quad_src_part), quad_grad_frag_src, max_len);
-  snprintf(quad_src, sizeof(quad_src), "%s\n%s", quad_src_part, gradient_frag_src);
-
-  GLuint prog;
-  shader->program = prog = link_program(quad_src);
-  if (!shader->program) {
-    return false;
-  }
-
-  shader->proj = glGetUniformLocation(prog, "proj");
-  shader->pos_attrib = glGetAttribLocation(prog, "pos");
-  shader->size = glGetUniformLocation(prog, "size");
-  shader->colors = glGetUniformLocation(prog, "colors");
-  shader->degree = glGetUniformLocation(prog, "degree");
-  shader->grad_box = glGetUniformLocation(prog, "grad_box");
-  shader->linear = glGetUniformLocation(prog, "linear");
-  shader->origin = glGetUniformLocation(prog, "origin");
-  shader->count = glGetUniformLocation(prog, "count");
-  shader->blend = glGetUniformLocation(prog, "blend");
-
-  shader->max_len = max_len;
-
-  return true;
-}
-
 bool link_quad_round_program(struct quad_round_shader* shader) {
   GLchar quad_src[sizeof(quad_round_frag_src) + sizeof(corner_src) + 1];
   snprintf(quad_src, sizeof(quad_src), "%s\n%s", quad_round_frag_src, corner_alpha_src());
@@ -256,43 +225,6 @@ bool link_border_program(struct border_shader* shader) {
   shader->outer_width = glGetUniformLocation(prog, "outer_width");
   shader->inner_color = glGetUniformLocation(prog, "inner_color");
   shader->corner_shape = glGetUniformLocation(prog, "umbriel_corner_shape");
-
-  return true;
-}
-
-bool link_quad_grad_round_program(struct quad_grad_round_shader* shader, int max_len) {
-  GLchar quad_src_part[2048];
-  GLchar quad_src[sizeof(quad_src_part) + sizeof(gradient_frag_src) + sizeof(corner_src) + 2];
-  snprintf(quad_src_part, sizeof(quad_src_part), quad_grad_round_frag_src, max_len);
-  snprintf(quad_src, sizeof(quad_src), "%s\n%s\n%s", quad_src_part, gradient_frag_src, corner_alpha_src());
-
-  GLuint prog;
-  shader->program = prog = link_program(quad_src);
-  if (!shader->program) {
-    return false;
-  }
-
-  shader->proj = glGetUniformLocation(prog, "proj");
-  shader->color = glGetUniformLocation(prog, "color");
-  shader->pos_attrib = glGetAttribLocation(prog, "pos");
-  shader->size = glGetUniformLocation(prog, "size");
-  shader->position = glGetUniformLocation(prog, "position");
-  shader->radius.top_left = glGetUniformLocation(prog, "radius_top_left");
-  shader->radius.top_right = glGetUniformLocation(prog, "radius_top_right");
-  shader->radius.bottom_left = glGetUniformLocation(prog, "radius_bottom_left");
-  shader->radius.bottom_right = glGetUniformLocation(prog, "radius_bottom_right");
-  shader->corner_shape = glGetUniformLocation(prog, "umbriel_corner_shape");
-
-  shader->grad_size = glGetUniformLocation(prog, "grad_size");
-  shader->colors = glGetUniformLocation(prog, "colors");
-  shader->degree = glGetUniformLocation(prog, "degree");
-  shader->grad_box = glGetUniformLocation(prog, "grad_box");
-  shader->linear = glGetUniformLocation(prog, "linear");
-  shader->origin = glGetUniformLocation(prog, "origin");
-  shader->count = glGetUniformLocation(prog, "count");
-  shader->blend = glGetUniformLocation(prog, "blend");
-
-  shader->max_len = max_len;
 
   return true;
 }

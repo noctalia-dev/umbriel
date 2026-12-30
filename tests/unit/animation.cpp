@@ -1,6 +1,11 @@
-#include "core/animation.h"
-
 #include "check.h"
+#include "core/animated_color.h"
+#include "core/animated_value.h"
+#include "core/animation_transition.h"
+#include "core/curve_parse.h"
+#include "core/easing.h"
+#include "core/monotonic_easing.h"
+#include "core/spring.h"
 
 #include <cmath>
 
@@ -12,6 +17,10 @@ namespace {
     }
   }
 
+  constexpr umbriel::AnimationCurve kOverdamped{
+      .easing = umbriel::Easing::Spring, .spring = {.damping = 3.0, .stiffness = 1800.0}
+  };
+
   void checkShaderSeed(const std::array<float, 4>& seed) {
     for (const float channel : seed) {
       CHECK(std::isfinite(channel));
@@ -22,7 +31,7 @@ namespace {
 } // namespace
 
 UMBRIEL_TEST(curveParserAcceptsCanonicalFiniteForms) {
-  const auto bezier = umbriel::CurveRegistry::parse("0.1, 0.2, 0.3, 1.0");
+  const auto bezier = umbriel::parseCurveText("0.1, 0.2, 0.3, 1.0");
   CHECK(bezier.has_value());
   if (bezier) {
     CHECK(bezier->easing == umbriel::Easing::CustomBezier);
@@ -30,7 +39,7 @@ UMBRIEL_TEST(curveParserAcceptsCanonicalFiniteForms) {
     CHECK_EQ(bezier->bezier.y2, 1.0);
   }
 
-  const auto spring = umbriel::CurveRegistry::parse("spring: 0.5, 200");
+  const auto spring = umbriel::parseCurveText("spring: 0.5, 200");
   CHECK(spring.has_value());
   if (spring) {
     CHECK(spring->easing == umbriel::Easing::Spring);
@@ -40,11 +49,11 @@ UMBRIEL_TEST(curveParserAcceptsCanonicalFiniteForms) {
 }
 
 UMBRIEL_TEST(curveParserRejectsNonFiniteAndTrailingValues) {
-  CHECK(!umbriel::CurveRegistry::parse("nan, 0.2, 0.3, 1.0").has_value());
-  CHECK(!umbriel::CurveRegistry::parse("1.1, 0.2, 0.3, 1.0").has_value());
-  CHECK(!umbriel::CurveRegistry::parse("0.1, 0.2, 0.3, 1.0 trailing").has_value());
-  CHECK(!umbriel::CurveRegistry::parse("spring: nan, 200").has_value());
-  CHECK(!umbriel::CurveRegistry::parse("spring: 0.5, 200 trailing").has_value());
+  CHECK(!umbriel::parseCurveText("nan, 0.2, 0.3, 1.0").has_value());
+  CHECK(!umbriel::parseCurveText("1.1, 0.2, 0.3, 1.0").has_value());
+  CHECK(!umbriel::parseCurveText("0.1, 0.2, 0.3, 1.0 trailing").has_value());
+  CHECK(!umbriel::parseCurveText("spring: nan, 200").has_value());
+  CHECK(!umbriel::parseCurveText("spring: 0.5, 200 trailing").has_value());
 }
 
 UMBRIEL_TEST(animatedValueReachesItsTargetOnTheConfiguredTimeline) {
@@ -251,8 +260,8 @@ UMBRIEL_TEST(interruptedSpringRetargetKeepsItsSpeed) {
 }
 
 UMBRIEL_TEST(springCurveTimescaleComesFromItsParameters) {
-  const auto stiff = umbriel::CurveRegistry::parse("spring:1,4000");
-  const auto soft = umbriel::CurveRegistry::parse("spring:1,250");
+  const auto stiff = umbriel::parseCurveText("spring:1,4000");
+  const auto soft = umbriel::parseCurveText("spring:1,250");
   CHECK(stiff.has_value());
   CHECK(soft.has_value());
   if (!stiff || !soft) {
@@ -288,16 +297,16 @@ UMBRIEL_TEST(springCurveSettlesOnItsTargetBeforeTheTimelineEnds) {
   // Underdamped, critically damped, and overdamped all have to be within a tenth of a percent of the target on the
   // last frame, otherwise the timeline's final snap is a visible jump.
   for (const Case& probe : {Case{"spring:0.4,600", true}, Case{"spring:1,600", false}, Case{"spring:2,600", false}}) {
-    const auto curve = umbriel::CurveRegistry::parse(probe.text);
+    const auto curve = umbriel::parseCurveText(probe.text);
     CHECK(curve.has_value());
     if (!curve) {
       continue;
     }
-    CHECK_NEAR(umbriel::applyEasing(*curve, 0.999), 1.0, 0.001);
+    CHECK_NEAR(umbriel::evaluateCurve(*curve, 0.999), 1.0, 0.001);
 
     double peak = 0.0;
     for (int sample = 0; sample <= 1000; ++sample) {
-      peak = std::max(peak, umbriel::applyEasing(*curve, static_cast<double>(sample) / 1000.0));
+      peak = std::max(peak, umbriel::evaluateCurve(*curve, static_cast<double>(sample) / 1000.0));
     }
     CHECK_EQ(peak > 1.001, probe.overshoots);
   }
@@ -502,8 +511,8 @@ UMBRIEL_TEST(animatedColorRefreshesCachedEndpointsWhenRetargeted) {
 }
 
 UMBRIEL_TEST(animatedColorRefreshesShaderIdentityOnlyWhenRetargeted) {
-  umbriel::AnimatedColor color{1.0F, 0.0F, 0.0F};
-  color.retarget(0.0F, 1.0F, 0.0F, 1.0F, 100, umbriel::AnimationCurve{});
+  umbriel::AnimatedColor color{{1.0F, 0.0F, 0.0F, 1.0F}};
+  color.retarget({0.0F, 1.0F, 0.0F, 1.0F}, 100);
   const uint64_t firstId = color.transitionId();
   const auto firstSeed = color.shaderSeed();
   CHECK(firstId != 0);
@@ -523,7 +532,7 @@ UMBRIEL_TEST(animatedColorRefreshesShaderIdentityOnlyWhenRetargeted) {
 
 UMBRIEL_TEST(quantizedSpringTailCutsOverdampedAlphaTail) {
   umbriel::AnimatedValue dim{1.0};
-  dim.retargetSpring(0.8, 3.0, 1800.0);
+  dim.retarget(0.8, 0, kOverdamped);
   const uint64_t rawDurationMs = dim.durationMs();
   CHECK(rawDurationMs > 1000);
 
@@ -546,7 +555,7 @@ UMBRIEL_TEST(quantizedSpringTailCutsOverdampedAlphaTail) {
 
   // Half-integer 8-bit target (0.5 * 255 = 127.5) sits on a rounding boundary and must not snap early.
   umbriel::AnimatedValue halfDim{0.0};
-  halfDim.retargetSpring(0.5, 3.0, 1800.0);
+  halfDim.retarget(0.5, 0, kOverdamped);
   CHECK(halfDim.tick(1000.0));
   for (int frame = 1; frame <= 120 && halfDim.animating(); ++frame) {
     CHECK(halfDim.tick(1000.0 + static_cast<double>(frame) * (1000.0 / 60.0)));
@@ -556,7 +565,7 @@ UMBRIEL_TEST(quantizedSpringTailCutsOverdampedAlphaTail) {
 
 UMBRIEL_TEST(seedStartMsecAdvancesOnFirstTick) {
   umbriel::AnimatedValue dim{1.0};
-  dim.retargetSpring(0.8, 3.0, 1800.0);
+  dim.retarget(0.8, 0, kOverdamped);
   dim.seedStartMsec(1000.0);
 
   // First tick at the next vblank advances immediately instead of stalling at elapsed = 0.

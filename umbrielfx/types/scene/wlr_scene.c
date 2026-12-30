@@ -2,25 +2,30 @@
 
 #include "render/color.h"
 #include "render/fx_renderer/animation_history.h"
-#include "render/fx_renderer/corner_shape.h"
 #include "render/fx_renderer/effect.h"
 #include "render/fx_renderer/fx_renderer.h"
 #include "render/tracy.h"
-#include "types/fx/clipped_region.h"
+#include "types/scene/background.h"
 #include "types/scene/blur_damage.h"
+#include "types/scene/buffer_color.h"
 #include "types/scene/capture_policy.h"
 #include "types/scene/clip.h"
-#include "types/scene/dim.h"
+#include "types/scene/direct_scanout.h"
+#include "types/scene/effect_damage.h"
 #include "types/scene/effects.h"
+#include "types/scene/input.h"
 #include "types/scene/live_blur_cache.h"
 #include "types/scene/output_color.h"
 #include "types/scene/output_effects.h"
+#include "types/scene/output_pass.h"
+#include "types/scene/output_repeat.h"
 #include "types/scene/presentation.h"
 #include "types/scene/render.h"
-#include "types/scene/render_animation.h"
 #include "types/scene/render_capture.h"
+#include "types/scene/render_content.h"
 #include "types/scene/render_fx_nodes.h"
 #include "types/scene/update.h"
+#include "types/scene/visibility.h"
 #include "types/wlr_output.h"
 #include "types/wlr_scene.h"
 #include "umbrielfx/render/fx_renderer/fx_offscreen_buffers.h"
@@ -28,6 +33,11 @@
 #include "umbrielfx/render/pass.h"
 #include "umbrielfx/types/fx/blur_data.h"
 #include "umbrielfx/types/fx/clipped_region.h"
+#include "umbrielfx/types/scene/blur.h"
+#include "umbrielfx/types/scene/border.h"
+#include "umbrielfx/types/scene/input.h"
+#include "umbrielfx/types/scene/output.h"
+#include "umbrielfx/types/scene/shadow.h"
 #include "umbrielfx/types/scene_capture.h"
 #include "util/array.h"
 #include "util/env.h"
@@ -40,7 +50,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/param.h>
 #include <wlr/backend.h>
 #include <wlr/config.h>
 #include <wlr/render/drm_syncobj.h>
@@ -75,34 +84,10 @@ struct wlr_scene_rect* wlr_scene_rect_from_node(struct wlr_scene_node* node) {
   return rect;
 }
 
-struct wlr_scene_border* wlr_scene_border_from_node(struct wlr_scene_node* node) {
-  assert(node->type == WLR_SCENE_NODE_BORDER);
-  struct wlr_scene_border* border = wl_container_of(node, border, node);
-  return border;
-}
-
-struct wlr_scene_optimized_blur* wlr_scene_optimized_blur_from_node(struct wlr_scene_node* node) {
-  assert(node->type == WLR_SCENE_NODE_OPTIMIZED_BLUR);
-  struct wlr_scene_optimized_blur* blur_node = wl_container_of(node, blur_node, node);
-  return blur_node;
-}
-
 struct wlr_scene_buffer* wlr_scene_buffer_from_node(struct wlr_scene_node* node) {
   assert(node->type == WLR_SCENE_NODE_BUFFER);
   struct wlr_scene_buffer* buffer = wl_container_of(node, buffer, node);
   return buffer;
-}
-
-struct wlr_scene_shadow* wlr_scene_shadow_from_node(struct wlr_scene_node* node) {
-  assert(node->type == WLR_SCENE_NODE_SHADOW);
-  struct wlr_scene_shadow* shadow = wl_container_of(node, shadow, node);
-  return shadow;
-}
-
-struct wlr_scene_blur* wlr_scene_blur_from_node(struct wlr_scene_node* node) {
-  assert(node->type == WLR_SCENE_NODE_BLUR);
-  struct wlr_scene_blur* blur = wl_container_of(node, blur, node);
-  return blur;
 }
 
 struct wlr_scene* scene_node_get_root(struct wlr_scene_node* node) {
@@ -338,49 +323,11 @@ bool scene_nodes_in_box(
   return found;
 }
 
-// The opaque region always excludes the smooth corner's larger box: in circular mode it only costs a little occlusion
-// culling. Pinned by umbrielfx/tests/effects.c (corner-shape).
-static pixman_region32_t
-create_corner_location_region(struct fx_corner_radii radii, int x, int y, int width, int height) {
-  const struct fx_corner_radii corners = {
-      .top_left = fx_smooth_corner_extent(radii.top_left, width, height),
-      .top_right = fx_smooth_corner_extent(radii.top_right, width, height),
-      .bottom_right = fx_smooth_corner_extent(radii.bottom_right, width, height),
-      .bottom_left = fx_smooth_corner_extent(radii.bottom_left, width, height),
-  };
-  pixman_region32_t corner_region;
-  pixman_region32_init(&corner_region);
-  if (corners.top_left) {
-    pixman_region32_union_rect(&corner_region, &corner_region, x, y, corners.top_left, corners.top_left);
-  }
-
-  if (corners.top_right) {
-    pixman_region32_union_rect(
-        &corner_region, &corner_region, x + (width - corners.top_right), y, corners.top_right, corners.top_right
-    );
-  }
-
-  if (corners.bottom_left) {
-    pixman_region32_union_rect(
-        &corner_region, &corner_region, x, y + (height - corners.bottom_left), corners.bottom_left, corners.bottom_left
-    );
-  }
-
-  if (corners.bottom_right) {
-    pixman_region32_union_rect(
-        &corner_region, &corner_region, x + (width - corners.bottom_right), y + (height - corners.bottom_right),
-        corners.bottom_right, corners.bottom_right
-    );
-  }
-
-  return corner_region;
-}
-
 // `effects` is the scene's effect state, already looked up by the caller (NULL
 // when the scene has none). Transient animations keep the conservative
 // scene-wide policy. A persistent effect only exempts its own subtree: the
 // program may expose pixels its input would have covered.
-static void scene_node_logical_opaque_region(
+void scene_node_logical_opaque_region(
     const struct scene_effects* effects, struct wlr_scene_node* node, int x, int y, pixman_region32_t* opaque
 ) {
   if (effects != NULL
@@ -455,76 +402,6 @@ static void scene_node_logical_opaque_region(
 
   pixman_region32_fini(opaque);
   pixman_region32_init_rect(opaque, x, y, width, height);
-}
-
-static void subtract_box_corners(
-    const struct scene_presentation* map, const struct wlr_box* box, struct fx_corner_radii radii,
-    pixman_region32_t* opaque
-) {
-  if (fx_corner_radii_is_empty(&radii)) {
-    return;
-  }
-  // Boxes scale with presentation, but rendered radii retain their logical size.
-  const struct wlr_fbox presented = presentation_box(box, map);
-  const struct wlr_box arc_box = presentation_bounds(&presented, false);
-  pixman_region32_t corners = create_corner_location_region(radii, arc_box.x, arc_box.y, arc_box.width, arc_box.height);
-  pixman_region32_subtract(opaque, opaque, &corners);
-  pixman_region32_fini(&corners);
-}
-
-// Removes the area under the node's rounded corners from its presented opaque region.
-static void subtract_node_corners(
-    const struct scene_presentation* map, struct wlr_scene_node* node, int x, int y, pixman_region32_t* opaque
-) {
-  struct wlr_box box = {x, y, 0, 0};
-  scene_node_get_size(node, &box.width, &box.height);
-  if (node->type == WLR_SCENE_NODE_RECT) {
-    const struct wlr_scene_rect* rect = wlr_scene_rect_from_node(node);
-    subtract_box_corners(map, &box, rect->corners, opaque);
-    if (rect->clipped_region.inside) {
-      const struct wlr_box* clipped = &rect->clipped_region.area;
-      box = (struct wlr_box){x + clipped->x, y + clipped->y, clipped->width, clipped->height};
-      subtract_box_corners(map, &box, rect->clipped_region.corners, opaque);
-    }
-  } else if (node->type == WLR_SCENE_NODE_BUFFER) {
-    const struct wlr_scene_buffer* buffer = wlr_scene_buffer_from_node(node);
-    const struct wlr_box* corner_box = &buffer->corner_box;
-    if (!wlr_box_empty(corner_box)) {
-      box = (struct wlr_box){x + corner_box->x, y + corner_box->y, corner_box->width, corner_box->height};
-    }
-    subtract_box_corners(map, &box, buffer->corners, opaque);
-  }
-}
-
-static void scene_node_opaque_region(
-    const struct scene_effects* effects, struct wlr_scene_node* node, int x, int y, pixman_region32_t* opaque
-) {
-  const struct scene_presentation map = scene_presentation_transform(node);
-  scene_node_logical_opaque_region(effects, node, x, y, opaque);
-  if (!map.active) {
-    subtract_node_corners(&map, node, x, y, opaque);
-    return;
-  }
-  int lx, ly;
-  wlr_scene_node_coords(node, &lx, &ly);
-  pixman_region32_translate(opaque, lx - x, ly - y);
-  scene_presentation_region(node, opaque, false);
-  subtract_node_corners(&map, node, lx, ly, opaque);
-  int cx = lx, cy = ly;
-  for (struct wlr_scene_node* ancestor = node; ancestor != NULL;
-       ancestor = ancestor->parent != NULL ? &ancestor->parent->node : NULL) {
-    pixman_region32_t clip;
-    pixman_region32_init(&clip);
-    if (scene_node_logical_clip(ancestor, cx, cy, &clip)) {
-      // Visibility clips enclose fractional edges; only their interior may occlude.
-      scene_presentation_region(ancestor, &clip, false);
-      pixman_region32_intersect(opaque, opaque, &clip);
-    }
-    pixman_region32_fini(&clip);
-    cx -= ancestor->x;
-    cy -= ancestor->y;
-  }
-  pixman_region32_translate(opaque, x - lx, y - ly);
 }
 
 struct scene_update_data {
@@ -612,48 +489,6 @@ void transform_output_box(struct wlr_box* box, const struct render_data* data) {
   wlr_box_transform(box, box, transform, data->trans_width, data->trans_height);
   box->x += data->capture_x;
   box->y += data->capture_y;
-}
-
-static int scale_region_edge(int edge, int length, int pixel_origin, int pixel_length, float scale) {
-  // The texture fills its destination box, including any extra texel at the far edge.
-  return pixel_origin + (edge == length ? pixel_length : (int)round(edge * scale));
-}
-
-// Like logical_to_buffer_coords, but a physical pixel belongs to the result only when its center lies inside the
-// region: each edge rounds to the nearest pixel instead of outward.
-void logical_to_buffer_pixel_centers(
-    pixman_region32_t* region, const struct render_data* data, const struct wlr_box* surface, bool independent
-) {
-  struct wlr_box logical = {0}, pixels = {0};
-  if (surface != NULL) {
-    logical = pixels = *surface;
-    if (independent) {
-      scale_independent_box(&pixels, data);
-    } else {
-      scale_output_box(&pixels, data);
-    }
-  }
-  int count = 0;
-  const pixman_box32_t* rects = pixman_region32_rectangles(region, &count);
-  // One validation pass: a union per rectangle is quadratic, and an X11 shape can hold thousands of rows.
-  pixman_box32_t* boxes = malloc(count * sizeof(*boxes));
-  if (boxes == NULL) {
-    count = 0;
-  }
-  for (int i = 0; i < count; i++) {
-    boxes[i] = (pixman_box32_t){
-        .x1 = scale_region_edge(rects[i].x1 - logical.x, logical.width, pixels.x, pixels.width, data->scale),
-        .y1 = scale_region_edge(rects[i].y1 - logical.y, logical.height, pixels.y, pixels.height, data->scale),
-        .x2 = scale_region_edge(rects[i].x2 - logical.x, logical.width, pixels.x, pixels.width, data->scale),
-        .y2 = scale_region_edge(rects[i].y2 - logical.y, logical.height, pixels.y, pixels.height, data->scale),
-    };
-  }
-  pixman_region32_fini(region);
-  pixman_region32_init_rects(region, boxes, count);
-  free(boxes);
-  enum wl_output_transform transform = wlr_output_transform_invert(data->transform);
-  wlr_region_transform(region, region, transform, data->trans_width, data->trans_height);
-  pixman_region32_translate(region, data->capture_x, data->capture_y);
 }
 
 void scene_output_damage(struct wlr_scene_output* scene_output, const pixman_region32_t* damage) {
@@ -891,23 +726,12 @@ static bool scene_node_update_iterator(
   struct wlr_box box = {.x = lx, .y = ly};
   scene_node_get_size(node, &box.width, &box.height);
 
-  // Occluders never cull an effect input whose shader may sample covered texels, or a freeze-history effect
-  // that must still capture its initial frame even when an opaque held snapshot sits above the node.
   struct scene_animation* animation = NULL;
   if (data->effects != NULL
       && (data->effects->persistent > 0 || data->effects->bounded > 0 || data->effects->transient > 0)) {
     animation = effect_over_node(node);
   }
-  bool freeze_history = false;
-  if (animation != NULL) {
-    for (unsigned slot = 0; slot < FX_ANIMATION_SLOTS; slot++) {
-      if (animation->shaders[slot] != NULL && animation->parameters[slot].freeze_history) {
-        freeze_history = true;
-        break;
-      }
-    }
-  }
-  const bool keep_input = animation != NULL && (animation->full_damage_box || freeze_history);
+  const bool keep_input = animation != NULL && scene_effect_keeps_input(animation);
   pixman_region32_t previous;
   if (data->visible_out != NULL) {
     // Transfer ownership rather than copying a potentially fragmented region.
@@ -939,37 +763,10 @@ static bool scene_node_update_iterator(
 
   if (node->type == WLR_SCENE_NODE_BLUR && pixman_region32_not_empty(&node->visible)) {
     const struct wlr_scene_blur* blur = wlr_scene_blur_from_node(node);
-    struct blur_data effective;
-    if (blur->should_only_blur_bottom_layer) {
-      data->seen_optimized_blur_consumer |= scene_blur_node_effective(data->scene, blur, NULL);
-    } else if (
-        data->calculate_visibility
-        && !pixman_region32_equal(data->visible, data->update_region)
-        && scene_blur_node_effective(data->scene, blur, &effective)
-    ) {
-      // Live blur samples behind opaque edges. Restore only that footprint for nodes below the blur.
-      float scale = 1.0f;
-      struct wlr_scene_output* output;
-      wl_list_for_each(output, data->outputs, link) { scale = fminf(scale, output->output->scale); }
-      pixman_region32_t samples;
-      pixman_region32_init(&samples);
-      wlr_region_expand(&samples, &node->visible, (int)ceilf(blur_data_calc_size(&effective) / scale));
-      pixman_region32_intersect(&samples, &samples, data->update_region);
-      pixman_region32_union(data->visible, data->visible, &samples);
-      pixman_region32_fini(&samples);
-    }
+    data->seen_optimized_blur_consumer |=
+        blur->should_only_blur_bottom_layer && scene_blur_node_effective(data->scene, blur, NULL);
   }
-
-  if (animation != NULL && animation->node == node && scene_backdrop_animation(data->effects, node) != NULL) {
-    pixman_region32_t support;
-    pixman_region32_init(&support);
-    wlr_region_expand(
-        &support, &node->visible, fx_effect_shader_backdrop_support(animation->shaders[FX_SLOT_WINDOW], 1.0F)
-    );
-    pixman_region32_union(data->visible, data->visible, &support);
-    pixman_region32_fini(&support);
-    pixman_region32_intersect(data->visible, data->visible, data->update_region);
-  }
+  scene_node_reveal_samples(data->scene, node, animation, data->update_region, data->visible);
 
   if (data->calculate_visibility) {
     pixman_region32_t opaque;
@@ -993,7 +790,7 @@ static bool scene_node_update_iterator(
   return false;
 }
 
-static void scene_node_visibility(struct wlr_scene_node* node, pixman_region32_t* visible) {
+void scene_node_visibility(struct wlr_scene_node* node, pixman_region32_t* visible) {
   if (!node->enabled) {
     return;
   }
@@ -1006,19 +803,6 @@ static void scene_node_visibility(struct wlr_scene_node* node, pixman_region32_t
   }
 
   pixman_region32_union(visible, visible, &node->visible);
-}
-
-bool wlr_scene_node_visible_in_box(struct wlr_scene_node* node, const struct wlr_box* box) {
-  if (node == NULL) {
-    return false;
-  }
-  pixman_region32_t visible;
-  pixman_region32_init(&visible);
-  scene_node_visibility(node, &visible);
-  pixman_region32_intersect_rect(&visible, &visible, box->x, box->y, box->width, box->height);
-  const bool result = pixman_region32_not_empty(&visible);
-  pixman_region32_fini(&visible);
-  return result;
 }
 
 static void scene_node_bounds_impl(struct wlr_scene_node* node, int x, int y, pixman_region32_t* visible, bool exact) {
@@ -1615,37 +1399,6 @@ void wlr_scene_buffer_set_filter_mode(struct wlr_scene_buffer* scene_buffer, enu
   scene_node_update(&scene_buffer->node, NULL);
 }
 
-void wlr_scene_buffer_set_continuous_sampling(struct wlr_scene_buffer* scene_buffer, bool enabled) {
-  if (scene_buffer->continuous_sampling == enabled) {
-    return;
-  }
-  scene_buffer->continuous_sampling = enabled;
-  scene_node_update(&scene_buffer->node, NULL);
-}
-
-void wlr_scene_buffer_set_sampling_reference_size(struct wlr_scene_buffer* scene_buffer, int width, int height) {
-  assert(width >= 0 && height >= 0);
-  if (scene_buffer->sampling_reference_width == width && scene_buffer->sampling_reference_height == height) {
-    return;
-  }
-  scene_buffer->sampling_reference_width = width;
-  scene_buffer->sampling_reference_height = height;
-  scene_node_update(&scene_buffer->node, NULL);
-}
-
-void wlr_scene_buffer_set_sampling_source_crop(struct wlr_scene_buffer* scene_buffer, const struct wlr_fbox* crop) {
-  struct wlr_fbox box = {0};
-  if (crop != NULL
-      && !wlr_fbox_empty(crop)
-      && !(crop->x == 0 && crop->y == 0 && crop->width == 1 && crop->height == 1)) {
-    box = *crop;
-  }
-  if (!wlr_fbox_equal(&scene_buffer->sampling_source_crop, &box)) {
-    scene_buffer->sampling_source_crop = box;
-    scene_node_update(&scene_buffer->node, NULL);
-  }
-}
-
 void wlr_scene_buffer_set_transfer_function(
     struct wlr_scene_buffer* scene_buffer, enum wlr_color_transfer_function transfer_function
 ) {
@@ -1657,35 +1410,6 @@ void wlr_scene_buffer_set_transfer_function(
   scene_node_update(&scene_buffer->node, NULL);
 }
 
-void wlr_scene_buffer_set_transfer_function_power(struct wlr_scene_buffer* scene_buffer, float power) {
-  if (!isfinite(power) || power < 0.0f) {
-    power = 0.0f;
-  }
-  if (scene_buffer->transfer_function_power == power) {
-    return;
-  }
-
-  scene_buffer->transfer_function_power = power;
-  scene_node_update(&scene_buffer->node, NULL);
-}
-
-void wlr_scene_buffer_set_decode_transform(
-    struct wlr_scene_buffer* scene_buffer, struct wlr_color_transform* transform
-) {
-  if (scene_buffer->decode_transform == transform) {
-    return;
-  }
-
-  if (transform != NULL) {
-    wlr_color_transform_ref(transform);
-  }
-  if (scene_buffer->decode_transform != NULL) {
-    wlr_color_transform_unref(scene_buffer->decode_transform);
-  }
-  scene_buffer->decode_transform = transform;
-  scene_node_update(&scene_buffer->node, NULL);
-}
-
 void wlr_scene_buffer_set_primaries(struct wlr_scene_buffer* scene_buffer, enum wlr_color_named_primaries primaries) {
   if (scene_buffer->primaries == primaries) {
     return;
@@ -1693,53 +1417,6 @@ void wlr_scene_buffer_set_primaries(struct wlr_scene_buffer* scene_buffer, enum 
 
   scene_buffer->primaries = primaries;
   scene_node_update(&scene_buffer->node, NULL);
-}
-
-void wlr_scene_buffer_set_luminance_multiplier(struct wlr_scene_buffer* scene_buffer, float multiplier) {
-  assert(isfinite(multiplier) && multiplier > 0.0f);
-  if (scene_buffer->luminance_multiplier == multiplier) {
-    return;
-  }
-
-  scene_buffer->luminance_multiplier = multiplier;
-  scene_node_update(&scene_buffer->node, NULL);
-}
-
-void wlr_scene_buffer_set_custom_primaries(
-    struct wlr_scene_buffer* scene_buffer, const struct wlr_color_primaries* primaries
-) {
-  bool enabled = primaries != NULL;
-  if (scene_buffer->has_custom_primaries == enabled
-      && (!enabled || memcmp(&scene_buffer->custom_primaries, primaries, sizeof(*primaries)) == 0)) {
-    return;
-  }
-  scene_buffer->has_custom_primaries = enabled;
-  scene_buffer->custom_primaries = enabled ? *primaries : (struct wlr_color_primaries){0};
-  scene_node_update(&scene_buffer->node, NULL);
-}
-
-void wlr_scene_buffer_set_luminances(
-    struct wlr_scene_buffer* scene_buffer, const struct wlr_color_luminances* luminances, bool absolute
-) {
-  struct wlr_color_luminances value = luminances != NULL ? *luminances : (struct wlr_color_luminances){0};
-  if (memcmp(&scene_buffer->luminances, &value, sizeof(value)) == 0 && scene_buffer->absolute_luminance == absolute) {
-    return;
-  }
-  scene_buffer->luminances = value;
-  scene_buffer->absolute_luminance = absolute;
-  scene_node_update(&scene_buffer->node, NULL);
-}
-
-void wlr_scene_buffer_copy_color(struct wlr_scene_buffer* dst, const struct wlr_scene_buffer* src) {
-  wlr_scene_buffer_set_transfer_function(dst, src->transfer_function);
-  wlr_scene_buffer_set_transfer_function_power(dst, src->transfer_function_power);
-  wlr_scene_buffer_set_decode_transform(dst, src->decode_transform);
-  wlr_scene_buffer_set_primaries(dst, src->primaries);
-  wlr_scene_buffer_set_custom_primaries(dst, src->has_custom_primaries ? &src->custom_primaries : NULL);
-  wlr_scene_buffer_set_luminances(dst, &src->luminances, src->absolute_luminance);
-  wlr_scene_buffer_set_luminance_multiplier(dst, src->luminance_multiplier);
-  wlr_scene_buffer_set_color_encoding(dst, src->color_encoding);
-  wlr_scene_buffer_set_color_range(dst, src->color_range);
 }
 
 void wlr_scene_buffer_set_color_encoding(
@@ -1759,29 +1436,6 @@ void wlr_scene_buffer_set_color_range(struct wlr_scene_buffer* scene_buffer, enu
   }
 
   scene_buffer->color_range = color_range;
-  scene_node_update(&scene_buffer->node, NULL);
-}
-
-inline void wlr_scene_buffer_set_corner_radius(struct wlr_scene_buffer* scene_buffer, int radii) {
-  wlr_scene_buffer_set_corner_radii(scene_buffer, corner_radii_all(radii));
-}
-
-void wlr_scene_buffer_set_corner_radii(struct wlr_scene_buffer* scene_buffer, struct fx_corner_radii corner_radii) {
-  if (fx_corner_radii_eq(scene_buffer->corners, corner_radii)) {
-    return;
-  }
-
-  scene_buffer->corners = corner_radii;
-  scene_node_update(&scene_buffer->node, NULL);
-}
-
-void wlr_scene_buffer_set_corner_box(struct wlr_scene_buffer* scene_buffer, const struct wlr_box* box) {
-  const struct wlr_box next = box != NULL ? *box : (struct wlr_box){0};
-  if (wlr_box_equal(&scene_buffer->corner_box, &next)) {
-    return;
-  }
-
-  scene_buffer->corner_box = next;
   scene_node_update(&scene_buffer->node, NULL);
 }
 
@@ -1998,32 +1652,6 @@ void wlr_scene_node_for_each_buffer(
   scene_node_for_each_scene_buffer(node, 0, 0, user_iterator, user_data);
 }
 
-static void destroy_input_transparency(struct wlr_addon* addon) {
-  wlr_addon_finish(addon);
-  free(addon);
-}
-
-static const struct wlr_addon_interface input_transparency_impl = {
-    .name = "wlr_scene.input_transparency",
-    .destroy = destroy_input_transparency,
-};
-
-bool wlr_scene_node_set_input_transparent(struct wlr_scene_node* node, bool transparent) {
-  struct wlr_addon* addon = wlr_addon_find(&node->addons, NULL, &input_transparency_impl);
-  if (transparent && addon == NULL) {
-    addon = calloc(1, sizeof(*addon));
-    if (addon == NULL) {
-      return false;
-    }
-    wlr_addon_init(addon, &node->addons, NULL, &input_transparency_impl);
-    scene_node_note_input(node);
-  } else if (!transparent && addon != NULL) {
-    destroy_input_transparency(addon);
-    scene_node_note_input(node);
-  }
-  return true;
-}
-
 struct node_at_data {
   const struct wlr_scene_node* excluded;
   double lx, ly;
@@ -2034,49 +1662,12 @@ struct node_at_data {
 static bool
 scene_node_at_iterator(struct wlr_scene_node* node, int lx, int ly, const pixman_region32_t* acc_clip, void* data) {
   struct node_at_data* at_data = data;
-  if (scene_node_is_dim_rect(node)) {
-    return false;
-  }
 
-  for (struct wlr_scene_node* ancestor = node; ancestor != NULL;
-       ancestor = ancestor->parent ? &ancestor->parent->node : NULL) {
-    if (ancestor == at_data->excluded || wlr_addon_find(&ancestor->addons, NULL, &input_transparency_impl) != NULL) {
-      return false;
-    }
-  }
+  double rx = at_data->lx;
+  double ry = at_data->ly;
 
-  if (acc_clip != NULL && !pixman_region32_contains_point(acc_clip, floor(at_data->lx), floor(at_data->ly), NULL)) {
-    // Clipped away: the point falls through to whatever is below.
+  if (scene_node_input_hidden(node, at_data->excluded) || !scene_node_map_point(node, lx, ly, acc_clip, &rx, &ry)) {
     return false;
-  }
-
-  const struct scene_presentation map = scene_presentation_transform(node);
-  double rx = (at_data->lx - map.x) / map.scale_x - lx;
-  double ry = (at_data->ly - map.y) / map.scale_y - ly;
-  int width, height;
-  scene_node_get_size(node, &width, &height);
-  if (rx < 0 || ry < 0 || rx >= width || ry >= height) {
-    return false;
-  }
-  if (map.active) {
-    int cx = lx, cy = ly;
-    for (struct wlr_scene_node* ancestor = node; ancestor != NULL;
-         ancestor = ancestor->parent != NULL ? &ancestor->parent->node : NULL) {
-      pixman_region32_t clip;
-      pixman_region32_init(&clip);
-      const struct scene_presentation ancestor_map = scene_presentation_transform(ancestor);
-      const bool outside = scene_node_logical_clip(ancestor, cx, cy, &clip)
-          && !pixman_region32_contains_point(
-                               &clip, floor((at_data->lx - ancestor_map.x) / ancestor_map.scale_x),
-                               floor((at_data->ly - ancestor_map.y) / ancestor_map.scale_y), NULL
-          );
-      pixman_region32_fini(&clip);
-      if (outside) {
-        return false;
-      }
-      cx -= ancestor->x;
-      cy -= ancestor->y;
-    }
   }
 
   if (node->type == WLR_SCENE_NODE_BUFFER) {
@@ -2085,24 +1676,7 @@ scene_node_at_iterator(struct wlr_scene_node* node, int lx, int ly, const pixman
     if (scene_buffer->point_accepts_input && !scene_buffer->point_accepts_input(scene_buffer, &rx, &ry)) {
       return false;
     }
-  } else if (node->type == WLR_SCENE_NODE_RECT) {
-    struct wlr_scene_rect* rect = wlr_scene_rect_from_node(node);
-    if (!rect->accepts_input) {
-      return false;
-    } else if (
-        !wlr_box_empty(&rect->clipped_region.area)
-        && wlr_box_contains_point(&rect->clipped_region.area, rx, ry) != rect->clipped_region.inside
-    ) {
-      // The retained side of the clip also owns input.
-      return false;
-    }
-  } else if (
-      node->type == WLR_SCENE_NODE_BORDER
-      || node->type == WLR_SCENE_NODE_SHADOW
-      || node->type == WLR_SCENE_NODE_OPTIMIZED_BLUR
-      || node->type == WLR_SCENE_NODE_BLUR
-  ) {
-    // Disable interaction
+  } else if (!scene_node_shape_accepts_point(node, rx, ry)) {
     return false;
   }
 
@@ -2136,28 +1710,8 @@ struct wlr_scene_node* wlr_scene_node_at_excluding(
   return NULL;
 }
 
-static float
-get_luminance_multiplier(const struct wlr_color_luminances* src_lum, const struct wlr_color_luminances* dst_lum) {
+float get_luminance_multiplier(const struct wlr_color_luminances* src_lum, const struct wlr_color_luminances* dst_lum) {
   return (dst_lum->reference / src_lum->reference) * (src_lum->max / dst_lum->max);
-}
-
-bool scene_blur_node_effective(
-    struct wlr_scene* scene, const struct wlr_scene_blur* blur, struct blur_data* effective
-) {
-  if (blur->alpha <= 0.0f
-      || blur->strength <= 0.0f
-      || (blur->has_shell_material && (!blur->shell.blur || blur->shell.tint[3] >= 1.0f))) {
-    return false;
-  }
-  struct blur_data data =
-      blur->strength < 1.0f ? blur_data_apply_strength(&scene->blur_data, blur->strength) : scene->blur_data;
-  if (!is_scene_blur_enabled(&data)) {
-    return false;
-  }
-  if (effective != NULL) {
-    *effective = data;
-  }
-  return true;
 }
 
 void scene_entry_render(struct render_list_entry* entry, const struct render_data* data) {
@@ -2177,8 +1731,7 @@ void scene_entry_render(struct render_list_entry* entry, const struct render_dat
   pixman_region32_copy(&render_region, entry->capture_visible != NULL ? entry->capture_visible : &node->visible);
   pixman_region32_translate(&render_region, -data->logical.x, -data->logical.y);
   logical_to_buffer_coords(&render_region, data, true);
-  const struct scene_presentation presentation = scene_presentation_transform(node);
-  if (presentation.active) {
+  if (scene_presentation_transform(node).active) {
     scene_presentation_clip(node, data, &render_region);
   }
   pixman_region32_intersect(&render_region, &render_region, &data->damage);
@@ -2202,7 +1755,6 @@ void scene_entry_render(struct render_list_entry* entry, const struct render_dat
       .y = y,
   };
   scene_node_get_size(node, &dst_box.width, &dst_box.height);
-  const struct wlr_box logical_dst_box = dst_box;
   transform_node_box(&dst_box, data, node);
 
   pixman_region32_t opaque;
@@ -2211,80 +1763,18 @@ void scene_entry_render(struct render_list_entry* entry, const struct render_dat
   logical_to_buffer_coords(&opaque, data, false);
   pixman_region32_subtract(&opaque, &render_region, &opaque);
 
-  enum wl_output_transform node_transform = wlr_output_transform_compose(WL_OUTPUT_TRANSFORM_NORMAL, data->transform);
-
-  struct wlr_scene* scene = data->output->scene;
-  struct scene_light* light =
-      node->type == WLR_SCENE_NODE_RECT && data->effects != NULL && data->effects->light_layer != NULL
-      ? scene_light_from_node(node)
-      : NULL;
   switch (node->type) {
   case WLR_SCENE_NODE_TREE:
     assert(false);
     break;
-  case WLR_SCENE_NODE_RECT:;
-    if (light != NULL) {
-      if (light->source != NULL && light->source->shaders[FX_SLOT_BORDER_EFFECT] != NULL) {
-        fx_render_pass_add_effect_light(
-            fx_pass, data->capture_exclusion && data->effect_capture ? light->capture_cache : light->cache,
-            &light->source->parameters[FX_SLOT_BORDER_EFFECT].light, &dst_box, &render_region
-        );
-      }
-      break;
-    }
-    struct wlr_scene_rect* scene_rect = wlr_scene_rect_from_node(node);
-    struct fx_corner_radii rect_corners = scene_rect->corners;
-
-    fx_corner_radii_transform(node_transform, &rect_corners);
-
-    struct wlr_box rect_clipped_region_box = scene_rect->clipped_region.area;
-    struct fx_corner_radii rect_clipped_corners = scene_rect->clipped_region.corners;
-
-    // Node relative -> Root relative
-    rect_clipped_region_box.x += x;
-    rect_clipped_region_box.y += y;
-
-    transform_node_box(&rect_clipped_region_box, data, node);
-    fx_corner_radii_transform(node_transform, &rect_clipped_corners);
-
-    struct fx_render_rect_options rect_options = {
-        .base =
-            {
-                .box = dst_box,
-                .color =
-                    {
-                        .r = scene_rect->color[0],
-                        .g = scene_rect->color[1],
-                        .b = scene_rect->color[2],
-                        .a = scene_rect->color[3],
-                    },
-                .clip = &render_region,
-            },
-        .clipped_region = {
-            .area = rect_clipped_region_box,
-            .corners = fx_corner_radii_scale(rect_clipped_corners, data->scale),
-            .inside = scene_rect->clipped_region.inside,
-        },
-    };
-
-    // TODO: Use the base wlr_render_pass_add_rect as a fast-path in the future
-    if (!fx_corner_radii_is_empty(&rect_corners)) {
-      struct fx_render_rounded_rect_options rounded_rect_options = {
-          .base = rect_options.base,
-          .corners = fx_corner_radii_scale(rect_corners, data->scale),
-          .clipped_region = rect_options.clipped_region,
-      };
-      fx_render_pass_add_rounded_rect(fx_pass, &rounded_rect_options);
-    } else {
-      fx_render_pass_add_rect(fx_pass, &rect_options);
-    }
+  case WLR_SCENE_NODE_RECT:
+    render_rect_entry(entry, data, &dst_box, &render_region);
     break;
   case WLR_SCENE_NODE_BORDER:
-    render_border_entry(node, data, fx_pass, &render_region, dst_box, x, y, node_transform);
+    render_border_entry(entry, data, &dst_box, &render_region);
     break;
   case WLR_SCENE_NODE_BUFFER:;
     struct wlr_scene_buffer* scene_buffer = wlr_scene_buffer_from_node(node);
-    struct fx_corner_radii buffer_corners = scene_buffer->corners;
 
     if (scene_buffer->is_single_pixel_buffer
         && scene_buffer->transfer_function == 0
@@ -2320,147 +1810,24 @@ void scene_entry_render(struct render_list_entry* entry, const struct render_dat
       break;
     }
 
-    enum wl_output_transform transform = wlr_output_transform_invert(scene_buffer->transform);
-    transform = wlr_output_transform_compose(transform, data->transform);
-
-    // A corner box lives in scene coordinates, so its radii follow the
-    // output transform alone. Radii on the buffer's own quad follow the
-    // buffer transform too.
-    const bool continuous = scene_buffer->continuous_sampling;
-    struct wlr_fbox sampling_box = {0};
-    struct wlr_fbox sampling_clip_box = {0};
-    struct wlr_box corner_box = scene_buffer->corner_box;
-    const bool has_corner_box = !wlr_box_empty(&corner_box);
-    if (continuous) {
-      sampling_box = node_sampling_box(&logical_dst_box, data, &presentation);
-      if (has_corner_box || !fx_corner_radii_is_empty(&buffer_corners)) {
-        dst_box = presentation_bounds(&sampling_box, true);
-      }
-    }
-    if (has_corner_box) {
-      // Node relative -> Root relative
-      corner_box.x += x;
-      corner_box.y += y;
-      if (continuous) {
-        sampling_clip_box = node_sampling_box(&corner_box, data, &presentation);
-      }
-      transform_node_box(&corner_box, data, node);
-      fx_corner_radii_transform(node_transform, &buffer_corners);
-    } else {
-      if (continuous && !fx_corner_radii_is_empty(&buffer_corners)) {
-        sampling_clip_box = sampling_box;
-      }
-      fx_corner_radii_transform(transform, &buffer_corners);
-    }
-
-    // Scene buffers use zero for unset colorimetry. Resolve that implicit
-    // sRGB state before calling the strict named-primaries converter.
-    enum wlr_color_named_primaries named_primaries = scene_buffer->primaries;
-    if (named_primaries == 0) {
-      named_primaries = WLR_COLOR_NAMED_PRIMARIES_SRGB;
-    }
-    struct wlr_color_primaries primaries;
-    if (scene_buffer->has_custom_primaries) {
-      primaries = scene_buffer->custom_primaries;
-    } else {
-      wlr_color_primaries_from_named(&primaries, named_primaries);
-    }
-
-    struct wlr_color_luminances src_lum, srgb_lum;
-    // Unspecified SDR resolves to sRGB only for this luminance lookup. The
-    // renderer still receives zero so it can pick the pass's SDR curve.
-    enum wlr_color_transfer_function source_tf = scene_buffer->transfer_function;
-    if (source_tf == 0) {
-      source_tf = WLR_COLOR_TRANSFER_FUNCTION_SRGB;
-    }
-    wlr_color_transfer_function_get_default_luminance(source_tf, &src_lum);
-    if (scene_buffer->luminances.reference > 0.0f) {
-      src_lum = scene_buffer->luminances;
-    }
-    if (scene_buffer->luminances.reference == 0.0f
-        && scene_buffer->transfer_function == WLR_COLOR_TRANSFER_FUNCTION_ST2084_PQ
-        && data->output->sdr_white_level > 0.0f) {
-      src_lum.reference = data->output->sdr_white_level;
-    }
-    wlr_color_transfer_function_get_default_luminance(WLR_COLOR_TRANSFER_FUNCTION_SRGB, &srgb_lum);
-    // Custom descriptions anchor their black at blend zero and reference white
-    // at blend one. Keep the established default conversion for named content.
-    float luminance_multiplier = scene_buffer->luminances.reference > 0.0f
-        ? (src_lum.max - src_lum.min) / (src_lum.reference - src_lum.min)
-        : get_luminance_multiplier(&src_lum, &srgb_lum);
-    luminance_multiplier *= scene_buffer->luminance_multiplier;
-    // Absolute content (Windows-scRGB) keeps 1.0 at 80 cd/m² whatever
-    // sdr_white is, so undo the output's reference white.
-    if (scene_buffer->absolute_luminance && data->hdr && data->output->sdr_white_level > 0.0f) {
-      struct wlr_color_luminances pq_lum;
-      wlr_color_transfer_function_get_default_luminance(WLR_COLOR_TRANSFER_FUNCTION_ST2084_PQ, &pq_lum);
-      luminance_multiplier *= pq_lum.reference / data->output->sdr_white_level;
-    }
-
-    struct wlr_fbox src_box, sample_box;
-    scene_buffer_sampling_source(scene_buffer, dst_box, transform, &src_box, &sample_box);
-    const struct wlr_fbox crop = scene_buffer->sampling_source_crop;
-    if (!wlr_fbox_empty(&crop)) {
-      // Keep the base texture's texel alignment and sampling bounds, not those of the moving crop.
-      src_box.x += crop.x * src_box.width;
-      src_box.y += crop.y * src_box.height;
-      src_box.width *= crop.width;
-      src_box.height *= crop.height;
-    }
-
-    struct fx_render_texture_options tex_options = {
-        .base =
-            (struct wlr_render_texture_options){
-                .texture = texture,
-                .src_box = src_box,
-                .dst_box = dst_box,
-                .transform = transform,
-                .clip = &render_region, // Render with the smaller region, clipping CSD
-                .alpha = &scene_buffer->opacity,
-                .filter_mode = scene_buffer->filter_mode,
-                .blend_mode = !data->output->scene->calculate_visibility || !pixman_region32_empty(&opaque)
-                    ? WLR_RENDER_BLEND_MODE_PREMULTIPLIED
-                    : WLR_RENDER_BLEND_MODE_NONE,
-                .transfer_function = scene_buffer->transfer_function,
-                .primaries = &primaries,
-                .color_encoding = scene_buffer->color_encoding,
-                .color_range = scene_buffer->color_range,
-                .luminance_multiplier = &luminance_multiplier,
-                .wait_timeline = scene_buffer->wait_timeline,
-                .wait_point = scene_buffer->wait_point,
-            },
-        .clip_box = has_corner_box ? &corner_box : &dst_box,
-        .corners = fx_corner_radii_scale(buffer_corners, data->scale),
-        .clipped_region = {0},
-        .sample_box = sample_box,
-        .sampling_box = sampling_box,
-        .sampling_clip_box = sampling_clip_box,
-        .luminances = scene_buffer->luminances.reference > 0.0f ? &scene_buffer->luminances : NULL,
-        .map_hdr_to_sdr = !data->hdr
-            && (source_tf == WLR_COLOR_TRANSFER_FUNCTION_ST2084_PQ
-                || scene_buffer->absolute_luminance
-                || src_lum.max > src_lum.reference),
-        .transfer_function_power = scene_buffer->transfer_function_power,
-        .decode_transform = scene_buffer->decode_transform,
-    };
+    struct scene_buffer_draw draw;
+    scene_buffer_draw_init(&draw, entry, data, &dst_box);
+    draw.options.base.texture = texture;
+    draw.options.base.clip = &render_region; // Render with the smaller region, clipping CSD
+    draw.options.base.blend_mode = !data->output->scene->calculate_visibility || !pixman_region32_empty(&opaque)
+        ? WLR_RENDER_BLEND_MODE_PREMULTIPLIED
+        : WLR_RENDER_BLEND_MODE_NONE;
 
     // TODO: Use the base wlr_render_pass_add_texture as a fast-path in the future
-    fx_render_pass_add_texture(fx_pass, &tex_options);
+    fx_render_pass_add_texture(fx_pass, &draw.options);
 
-    if (!data->suppress_sample
-        && (!data->sampled_earlier
-            || (data->capture_exclusion && !(scene_buffer->capture_outputs & (UINT64_C(1) << data->output->index))))
-        && data->backdrop_group == NULL
-        && !workspace_repeated(node, data)) {
+    if (render_emits_sample(scene_buffer, data)) {
       struct wlr_scene_output_sample_event sample_event = {
           .output = data->output,
           .direct_scanout = false,
           .release_timeline = data->output->in_timeline,
           .release_point = data->output->in_point,
       };
-      if (data->capture_exclusion && data->effect_capture) {
-        scene_buffer->capture_outputs |= UINT64_C(1) << data->output->index;
-      }
       wl_signal_emit_mutable(&scene_buffer->events.output_sample, &sample_event);
     }
 
@@ -2468,7 +1835,7 @@ void scene_entry_render(struct render_list_entry* entry, const struct render_dat
       wlr_render_pass_add_rect(
           data->render_pass,
           &(struct wlr_render_rect_options){
-              .box = dst_box,
+              .box = draw.options.base.dst_box,
               .color = {.r = 0, .g = 0.3, .b = 0, .a = 0.3},
               .clip = &opaque,
           }
@@ -2476,81 +1843,18 @@ void scene_entry_render(struct render_list_entry* entry, const struct render_dat
     }
     break;
   case WLR_SCENE_NODE_SHADOW:
-    render_shadow_entry(node, data, fx_pass, &render_region, dst_box, x, y, node_transform);
+    render_shadow_entry(entry, data, &dst_box, &render_region);
     break;
   case WLR_SCENE_NODE_OPTIMIZED_BLUR:
-    render_optimized_blur_entry(node, data, fx_pass, scene, dst_box);
+    render_optimized_blur_entry(entry, data, &dst_box);
     break;
   case WLR_SCENE_NODE_BLUR:
-    render_blur_entry(node, data, fx_pass, scene, &render_region, dst_box, x, y, node_transform);
+    render_blur_entry(entry, data, &dst_box, &render_region);
     break;
   }
 
   pixman_region32_fini(&opaque);
   pixman_region32_fini(&render_region);
-}
-
-bool scene_entries_opaque_above(const struct render_data* data, int index, const pixman_region32_t* area) {
-  bool covered = false;
-  pixman_region32_t opaque;
-  pixman_region32_init(&opaque);
-  for (int i = 0; i < index && !covered; i++) {
-    const struct render_list_entry* entry = &data->entries[i];
-    pixman_region32_clear(&opaque);
-    scene_node_opaque_region(data->effects, entry->node, entry->x, entry->y, &opaque);
-    pixman_region32_intersect(&opaque, &opaque, &entry->node->visible);
-    pixman_region32_translate(&opaque, -data->output->x, -data->output->y);
-    logical_to_buffer_coords(&opaque, data, false);
-    pixman_region32_intersect(&opaque, &opaque, area);
-    covered = pixman_region32_not_empty(&opaque);
-  }
-  pixman_region32_fini(&opaque);
-  return covered;
-}
-
-uint64_t scene_entries_beneath_key(const struct render_data* data, int index, int reach) {
-  pixman_region32_t area;
-  pixman_region32_init(&area);
-  pixman_region32_copy(&area, &data->entries[index].node->visible);
-  pixman_region32_translate(&area, -data->output->x, -data->output->y);
-  logical_to_buffer_coords(&area, data, false);
-  wlr_region_expand(&area, &area, reach);
-  pixman_region32_t visible;
-  pixman_region32_init(&visible);
-  // FNV-1a over the beneath nodes in drawing order.
-  uint64_t key = 0xcbf29ce484222325ull;
-  for (int i = index + 1; i < data->entry_count; i++) {
-    const struct render_list_entry* entry = &data->entries[i];
-    pixman_region32_copy(&visible, &entry->node->visible);
-    // An effect draws past its node, so it can reach the blur from further away.
-    const int expand = data->effects != NULL ? scene_node_effect_expand(entry->node) : 0;
-    if (expand > 0) {
-      wlr_region_expand(&visible, &visible, expand);
-    }
-    pixman_region32_translate(&visible, -data->output->x, -data->output->y);
-    logical_to_buffer_coords(&visible, data, false);
-    pixman_region32_intersect(&visible, &visible, &area);
-    if (pixman_region32_not_empty(&visible)) {
-      key = (key ^ (uint64_t)(uintptr_t)entry->node) * 0x100000001b3ull;
-    }
-  }
-  pixman_region32_fini(&visible);
-  pixman_region32_fini(&area);
-  return key;
-}
-
-bool node_belongs_to(struct wlr_scene_node* node, struct wlr_scene_node* ancestor) {
-  for (; node != NULL; node = node->parent != NULL ? &node->parent->node : NULL) {
-    if (node == ancestor) {
-      return true;
-    }
-  }
-  return false;
-}
-
-bool region_touches_box(const pixman_region32_t* region, const struct wlr_box* box) {
-  const pixman_box32_t rect = {.x1 = box->x, .y1 = box->y, .x2 = box->x + box->width, .y2 = box->y + box->height};
-  return pixman_region32_contains_rectangle(region, &rect) != PIXMAN_REGION_OUT;
 }
 
 static void scene_handle_linux_dmabuf_v1_destroy(struct wl_listener* listener, void* data) {
@@ -2660,8 +1964,7 @@ static void scene_output_update_geometry(struct wlr_scene_output* scene_output, 
 }
 
 // A committed buffer acknowledges its damage, or all pending damage when it carries none.
-static void
-scene_output_acknowledge_damage(struct wlr_scene_output* scene_output, const struct wlr_output_state* state) {
+void scene_output_acknowledge_damage(struct wlr_scene_output* scene_output, const struct wlr_output_state* state) {
   if (state->committed & WLR_OUTPUT_STATE_DAMAGE) {
     pixman_region32_subtract(
         &scene_output->pending_commit_damage, &scene_output->pending_commit_damage, &state->damage
@@ -2670,37 +1973,6 @@ scene_output_acknowledge_damage(struct wlr_scene_output* scene_output, const str
     pixman_region32_fini(&scene_output->pending_commit_damage);
     pixman_region32_init(&scene_output->pending_commit_damage);
   }
-}
-
-void wlr_scene_set_live_blur_cache_for_test(struct wlr_scene* scene, bool enabled) {
-  scene->live_blur_cache_disabled = !enabled;
-}
-
-size_t wlr_scene_output_live_blur_reuses_for_test(struct wlr_scene_output* scene_output) {
-  return scene_output->live_blur_cache != NULL ? scene_output->live_blur_cache->reuses : 0;
-}
-
-void wlr_scene_output_damage_whole_for_test(struct wlr_scene_output* scene_output) {
-  scene_output_damage_whole(scene_output);
-}
-
-void wlr_scene_output_acknowledge_damage_for_test(
-    struct wlr_scene_output* scene_output, const struct wlr_output_state* state
-) {
-  scene_output_acknowledge_damage(scene_output, state);
-}
-
-static void scene_output_set_repeat_buffer(struct wlr_scene_output* scene_output, struct wlr_buffer* buffer) {
-  if (buffer == scene_output->repeat_buffer) {
-    return;
-  }
-  if (buffer != NULL) {
-    wlr_buffer_lock(buffer);
-  }
-  if (scene_output->repeat_buffer != NULL) {
-    wlr_buffer_unlock(scene_output->repeat_buffer);
-  }
-  scene_output->repeat_buffer = buffer;
 }
 
 static void scene_output_handle_commit(struct wl_listener* listener, void* data) {
@@ -2880,15 +2152,7 @@ void wlr_scene_output_destroy(struct wlr_scene_output* scene_output) {
 
   wl_signal_emit_mutable(&scene_output->events.destroy, NULL);
 
-  if (scene_output->output->renderer != NULL && wlr_renderer_is_fx(scene_output->output->renderer)) {
-    struct fx_renderer* renderer = fx_get_renderer(scene_output->output->renderer);
-    struct fx_framebuffer* buffer;
-    wl_list_for_each(buffer, &renderer->buffers, link) {
-      if (buffer->capture_policy_owner == scene_output) {
-        buffer->capture_policy_owner = NULL;
-      }
-    }
-  }
+  capture_policy_forget_output(scene_output);
 
   scene_node_output_update(&scene_output->scene->tree.node, &scene_output->scene->outputs, scene_output, NULL);
 
@@ -2945,24 +2209,6 @@ void wlr_scene_output_set_position(struct wlr_scene_output* scene_output, int lx
   scene_output_update_geometry(scene_output, false);
 }
 
-void wlr_scene_output_set_direct_scanout_enabled(struct wlr_scene_output* scene_output, bool enabled) {
-  if (scene_output->direct_scanout_enabled == enabled) {
-    return;
-  }
-
-  scene_output->direct_scanout_enabled = enabled;
-  scene_output_damage_whole(scene_output);
-}
-
-enum wlr_scene_direct_scanout_status
-wlr_scene_output_direct_scanout_status(const struct wlr_scene_output* scene_output) {
-  return scene_output->direct_scanout_status;
-}
-
-struct wlr_scene_buffer* wlr_scene_output_direct_scanout_buffer(const struct wlr_scene_output* scene_output) {
-  return scene_output->direct_scanout_buffer;
-}
-
 bool scene_node_invisible(struct wlr_scene_node* node) {
   if (node->type == WLR_SCENE_NODE_TREE) {
     return true;
@@ -3011,46 +2257,6 @@ struct render_list_constructor_data {
   int effect_expand;
 };
 
-bool node_in_drag_animation(struct wlr_scene_node* node) {
-  for (; node != NULL; node = node->parent != NULL ? &node->parent->node : NULL) {
-    const struct scene_animation* animation = scene_animation_get(node);
-    if (animation != NULL && animation->shaders[FX_SLOT_DRAG] != NULL) {
-      return true;
-    }
-  }
-  return false;
-}
-
-static bool scene_buffer_matches_background(struct wlr_scene_buffer* scene_buffer, const float background[static 4]) {
-  if (!scene_buffer->is_single_pixel_buffer
-      || scene_buffer->transfer_function != 0
-      || scene_buffer->transfer_function_power > 0.0f
-      || scene_buffer->decode_transform != NULL
-      || scene_buffer->has_custom_primaries
-      || scene_buffer->luminances.reference > 0.0f
-      || scene_buffer->luminance_multiplier != 1.0f
-      || scene_buffer->absolute_luminance
-      || scene_buffer->opacity != 1.0
-      || !fx_corner_radii_is_empty(&scene_buffer->corners)) {
-    return false;
-  }
-  for (size_t i = 0; i < 4; i++) {
-    float component = (float)scene_buffer->single_pixel_buffer_color[i] / (float)UINT32_MAX;
-    if (component != background[i]) {
-      return false;
-    }
-  }
-  return true;
-}
-
-static bool scene_rect_matches_background(struct wlr_scene_rect* scene_rect, const float background[static 4]) {
-  return background[3] == 1.f
-      && memcmp(scene_rect->color, background, sizeof(scene_rect->color)) == 0
-      && fx_corner_radii_is_empty(&scene_rect->corners)
-      && fx_corner_radii_is_empty(&scene_rect->clipped_region.corners)
-      && wlr_box_empty(&scene_rect->clipped_region.area);
-}
-
 static bool construct_render_list_iterator(
     struct wlr_scene_node* node, int lx, int ly, const pixman_region32_t* acc_clip, void* _data
 ) {
@@ -3060,39 +2266,15 @@ static bool construct_render_list_iterator(
     return false;
   }
 
-  bool cull_background = data->cull_background;
-  if (cull_background && (node->type == WLR_SCENE_NODE_RECT || node->type == WLR_SCENE_NODE_BUFFER)) {
-    // Conservative fractional occlusion leaves lower nodes drawing at the edges,
-    // so a clear at the beginning of the pass cannot replace this node there.
-    const struct scene_presentation presentation = scene_presentation_transform(node);
-    cull_background = !presentation.active;
-  }
-
-  // The clear paints the scene's background color, so a rect that matches it
+  // The clear paints the scene's background color, so a node that matches it
   // exactly renders nothing the clear would not. Skip it, and everything it
   // covers, except under fractional scale where the damage region is expanded
-  // and the rect has to be drawn to cover the seam.
-  if (node->type == WLR_SCENE_NODE_RECT
-      && cull_background
+  // and the node has to be drawn to cover the seam.
+  if (data->cull_background
       && (!data->fractional_scale || data->render_list->size == 0)
+      && scene_node_matches_background(node, data->background_color)
       && !(data->persistent_effects && effect_over_node(node) != NULL)) {
-    struct wlr_scene_rect* rect = wlr_scene_rect_from_node(node);
-
-    if (scene_rect_matches_background(rect, data->background_color)) {
-      return false;
-    }
-  }
-
-  // Same for a single-pixel buffer of that color
-  if (node->type == WLR_SCENE_NODE_BUFFER
-      && cull_background
-      && (!data->fractional_scale || data->render_list->size == 0)
-      && !(data->persistent_effects && effect_over_node(node) != NULL)) {
-    struct wlr_scene_buffer* scene_buffer = wlr_scene_buffer_from_node(node);
-
-    if (scene_buffer_matches_background(scene_buffer, data->background_color)) {
-      return false;
-    }
+    return false;
   }
 
   pixman_region32_t intersection;
@@ -3175,12 +2357,7 @@ static void scene_buffer_send_dmabuf_feedback(
 static bool color_management_is_scanout_allowed(
     const struct wlr_output_image_description* img_desc, const struct wlr_scene_buffer* buffer
 ) {
-  if (buffer->luminance_multiplier != 1.0f
-      || buffer->has_custom_primaries
-      || buffer->luminances.reference > 0.0f
-      || buffer->absolute_luminance
-      || buffer->transfer_function_power > 0.0f
-      || buffer->decode_transform != NULL) {
+  if (scene_buffer_has_custom_color(buffer)) {
     return false;
   }
 
@@ -3220,32 +2397,6 @@ enum scene_direct_scanout_result {
   SCANOUT_SUCCESS,
 };
 
-// A topmost opaque buffer covering the whole output hides every entry below it.
-// Keep direct scan-out eligible when stale blur/backdrop entries remain in the
-// render list, as long as they cannot contribute a pixel.
-static bool scene_entry_is_opaque_full_output(const struct render_data* data, const struct render_list_entry* entry) {
-  struct wlr_scene_node* node = entry->node;
-  if (node->type != WLR_SCENE_NODE_BUFFER) {
-    return false;
-  }
-  const struct wlr_box output_box = data->logical;
-  const pixman_box32_t output_region = {
-      .x1 = output_box.x,
-      .y1 = output_box.y,
-      .x2 = output_box.x + output_box.width,
-      .y2 = output_box.y + output_box.height,
-  };
-  if (pixman_region32_contains_rectangle(&node->visible, &output_region) != PIXMAN_REGION_IN) {
-    return false;
-  }
-  pixman_region32_t opaque;
-  pixman_region32_init(&opaque);
-  scene_node_opaque_region(data->effects, node, entry->x, entry->y, &opaque);
-  const bool opaque_output = pixman_region32_contains_rectangle(&opaque, &output_region) == PIXMAN_REGION_IN;
-  pixman_region32_fini(&opaque);
-  return opaque_output;
-}
-
 static enum scene_direct_scanout_result scene_entry_try_direct_scanout(
     struct render_list_entry* entry, struct wlr_output_state* state, const struct render_data* data,
     enum wlr_scene_direct_scanout_status* status
@@ -3253,28 +2404,8 @@ static enum scene_direct_scanout_result scene_entry_try_direct_scanout(
   struct wlr_scene_output* scene_output = data->output;
   struct wlr_scene_node* node = entry->node;
 
-  const struct scene_presentation presentation = scene_presentation_transform(node);
-  if (data->transient_effects || data->persistent_visible || presentation.active) {
-    *status = WLR_SCENE_DIRECT_SCANOUT_EFFECTS;
-    return SCANOUT_INELIGIBLE;
-  }
-
-  if (node->type != WLR_SCENE_NODE_BUFFER) {
-    *status = WLR_SCENE_DIRECT_SCANOUT_NO_CANDIDATE;
-    return SCANOUT_INELIGIBLE;
-  }
-  // Direct scanout bypasses node->visible, so a node cropped by an ancestor
-  // tree clip has to be composited instead. A no-op clip leaves the visible
-  // region covering the whole node, which stays eligible.
-  struct wlr_box node_box = {.x = entry->x, .y = entry->y};
-  scene_node_get_size(node, &node_box.width, &node_box.height);
-
-  pixman_region32_t node_region;
-  pixman_region32_init_rect(&node_region, node_box.x, node_box.y, node_box.width, node_box.height);
-  bool fully_visible = pixman_region32_equal(&node_region, &node->visible);
-  pixman_region32_fini(&node_region);
-  if (!fully_visible) {
-    *status = WLR_SCENE_DIRECT_SCANOUT_CROPPED;
+  *status = scene_entry_scanout_status(entry, data);
+  if (*status != WLR_SCENE_DIRECT_SCANOUT_ACTIVE) {
     return SCANOUT_INELIGIBLE;
   }
 
@@ -3539,27 +2670,6 @@ cleanup_transforms:
   return result;
 }
 
-void render_background(
-    struct wlr_render_pass* render_pass, const struct wlr_scene* scene, const struct wlr_buffer* buffer,
-    const pixman_region32_t* clip, enum wlr_render_blend_mode blend_mode
-) {
-  wlr_render_pass_add_rect(
-      render_pass,
-      &(struct wlr_render_rect_options){
-          .box = {.width = buffer->width, .height = buffer->height},
-          .color =
-              {
-                  .r = scene->background_color[0],
-                  .g = scene->background_color[1],
-                  .b = scene->background_color[2],
-                  .a = scene->background_color[3],
-              },
-          .blend_mode = blend_mode,
-          .clip = clip,
-      }
-  );
-}
-
 static void rebuild_render_list(
     struct wlr_scene_node* root, struct wlr_box* walk_box, struct render_list_constructor_data* list_con,
     struct render_data* render_data
@@ -3569,95 +2679,6 @@ static void rebuild_render_list(
   array_realloc(list_con->render_list, list_con->render_list->size);
   render_data->entries = list_con->render_list->data;
   render_data->entry_count = list_con->render_list->size / sizeof(*render_data->entries);
-}
-
-// Marks which effects draw in this frame's render list: persistent slots (and output effects) set
-// `persistent_visible`, bounded transient slots set `transient_effects`. Returns whether an in-place slot is visible,
-// the only thing that makes a pending capture differ from the display.
-static bool scene_entries_classify_effects(
-    struct render_data* data, const struct scene_output_effects* output_effects, bool persistent_effects,
-    bool bounded_effects, bool capture_pending
-) {
-  bool in_place_visible = false;
-  data->persistent_visible = false;
-  if (persistent_effects) {
-    for (int i = 0; i < data->entry_count; i++) {
-      struct scene_animation* animation = effect_over_node(data->entries[i].node);
-      if (animation == NULL || !animation->persistent) {
-        continue;
-      }
-      data->persistent_visible = true;
-      in_place_visible = animation->in_place;
-      if (in_place_visible || !capture_pending) {
-        break;
-      }
-    }
-  }
-  if (output_effects_active(output_effects)) {
-    data->persistent_visible = true;
-    in_place_visible = true;
-  }
-  if (bounded_effects && !data->transient_effects) {
-    for (int i = 0; i < data->entry_count; i++) {
-      const struct scene_animation* animation = effect_over_node(data->entries[i].node);
-      if (animation != NULL && animation->bounded) {
-        data->transient_effects = true;
-        break;
-      }
-    }
-  }
-  return in_place_visible;
-}
-
-// Renders the frame's compositions: with `unfiltered_pass`, first the unfiltered capture (saved as the effect capture),
-// then the display over it. Sets `capture_failed` when the capture could not be saved. Returns whether the software
-// cursors are already drawn, which leaves the frame without output effects.
-static bool scene_output_render_compositions(
-    struct wlr_scene_output* scene_output, const struct wlr_scene_output_state_options* options,
-    struct wlr_render_pass* render_pass, struct wlr_buffer* buffer, struct fx_gles_render_pass* fx_pass,
-    struct render_data* data, struct scene_output_effects* output_effects, bool unfiltered_pass, bool capture_exclusion,
-    bool* capture_failed
-) {
-  struct wlr_output* output = scene_output->output;
-  bool cursors_drawn = false;
-  if (unfiltered_pass) {
-    struct render_data clean = *data;
-    clean.effect_capture = true;
-    clean.include_capture_effects = capture_exclusion && (output_effects == NULL || output_effects->in_capture);
-    if (capture_exclusion) {
-      *capture_failed = !render_capture_exclusion(&clean, options);
-    } else {
-      render_workspace_scene(options, &clean);
-    }
-    if (!*capture_failed) {
-      render_output_effects(output_effects, &clean);
-      *capture_failed = capture_exclusion && fx_pass->animation_failed;
-    }
-    wlr_output_add_software_cursors_to_render_pass(output, render_pass, &data->damage);
-    render_output_zoom(output_effects, &clean);
-    if (!*capture_failed && fx_render_pass_save_effect_capture(fx_pass)) {
-      fx_pass->output_buffer->effect_capture_owner = scene_output;
-      // Start the display composition from the background again.
-      render_background(render_pass, scene_output->scene, buffer, &data->damage, WLR_RENDER_BLEND_MODE_NONE);
-      data->sampled_earlier = true;
-      render_workspace_scene(options, data);
-    } else {
-      *capture_failed |= capture_exclusion;
-      if (capture_exclusion) {
-        // A failed capture must not replace the local scene with the filtered
-        // composition. Imports of this protected buffer will fail closed.
-        fx_pass->animation_failed = false;
-        render_background(render_pass, scene_output->scene, buffer, &data->damage, WLR_RENDER_BLEND_MODE_NONE);
-        data->sampled_earlier = true;
-        render_workspace_scene(options, data);
-      } else {
-        cursors_drawn = true;
-      }
-    }
-  } else {
-    render_workspace_scene(options, data);
-  }
-  return cursors_drawn;
 }
 
 static bool scene_output_build_state(
@@ -3786,36 +2807,10 @@ static bool scene_output_build_state(
 
   struct fx_offscreen_buffers* fbos = fx_offscreen_buffers_lookup(output);
   const bool capture_exclusion = options->capture_exclusion;
-  const bool defer_scratch_retirement =
-      options->defer_scratch_retirement && is_scene_blur_enabled(&scene_output->scene->blur_data);
   struct scene_blur_usage blur_usage = scene_entries_classify_blur(scene_output->scene, effects, list_data, list_len);
-  const bool has_optimized_blur = fbos != NULL && fbos->optimized_blur_buffer != NULL && fbos->optimized_blur_valid;
-  const bool has_optimized_no_blur = fbos != NULL && fbos->optimized_no_blur_buffer != NULL;
-  const bool need_optimized_uncull = blur_usage.has_optimized_consumer
-      && (!has_optimized_blur || (blur_usage.has_partial_optimized && !has_optimized_no_blur));
-  struct wlr_box rebuild_box = {0};
-  const bool rebuild_optimized_blur = need_optimized_uncull
-      && scene_output_mark_optimized_blur_dirty(
-                                          &render_data.logical, &scene_output->scene->tree.node, false, &rebuild_box
-      );
+  struct wlr_box rebuild_box;
+  const bool rebuild_optimized_blur = scene_output_revive_optimized_blur(&render_data, fbos, &blur_usage, &rebuild_box);
   if (rebuild_optimized_blur) {
-    // Un-cull backdrop nodes beneath the settled or evicted optimized blur
-    // before building the render list so this frame captures the needed backdrop.
-    const int pad = render_data.scale > 0.0f
-        ? (int)ceilf((float)blur_data_calc_size(&scene_output->scene->blur_data) / render_data.scale)
-        : 0;
-    rebuild_box.x -= pad;
-    rebuild_box.y -= pad;
-    rebuild_box.width += 2 * pad;
-    rebuild_box.height += 2 * pad;
-    if (!wlr_box_intersection(&rebuild_box, &rebuild_box, &render_data.logical)) {
-      rebuild_box = render_data.logical;
-    }
-    pixman_region32_t logical_region;
-    pixman_region32_init_rect(&logical_region, rebuild_box.x, rebuild_box.y, rebuild_box.width, rebuild_box.height);
-    scene_update_region(scene_output->scene, &logical_region);
-    pixman_region32_fini(&logical_region);
-
     rebuild_render_list(&scene_output->scene->tree.node, &list_walk_box, &list_con, &render_data);
     list_data = render_data.entries;
     list_len = render_data.entry_count;
@@ -3842,9 +2837,7 @@ static bool scene_output_build_state(
     memcpy(render_data.audio, output_effects->audio, sizeof(render_data.audio));
   }
 
-  const bool in_place_visible = scene_entries_classify_effects(
-      &render_data, output_effects, persistent_effects, bounded_effects, capture_pending
-  );
+  const bool in_place_visible = scene_entries_classify_effects(&render_data, output_effects, capture_pending);
   // Kept border-effect results are buffers the size of their drawn box; an
   // output that shows no persistent effect has no use for them.
   if (persistent_effects && !render_data.persistent_visible) {
@@ -3854,25 +2847,10 @@ static bool scene_output_build_state(
     scene_effects_drop_unlisted_results(effects, output, render_data.entries, render_data.entry_count);
   }
 
-  bool capture_unavailable = capture_exclusion && scene_output->scene->capture_policy_failed;
   render_data.capture_exclusion = capture_exclusion;
-  bool unfiltered_pass = !capture_unavailable
-      && (capture_exclusion
-          || (capture_pending && in_place_visible && (output_effects == NULL || !output_effects->in_capture)));
-  if (unfiltered_pass && output_effects == NULL) {
-    output_effects = scene_output_effects_get(scene_output, true);
-    unfiltered_pass = output_effects != NULL;
-    capture_unavailable |= capture_exclusion && !unfiltered_pass;
-  }
-  if (output_effects != NULL) {
-    if (output_effects->capture_was_pending && !capture_pending) {
-      // The capture ended: its histories and buffers go with it.
-      scene_reset_capture_histories(scene_output->scene, output);
-      output_effects_release_capture(scene_output);
-    }
-    output_effects->capture_was_pending = capture_pending;
-  }
-  if (unfiltered_pass) {
+  struct capture_composition capture =
+      scene_output_begin_capture(scene_output, options, in_place_visible, &output_effects);
+  if (capture.unfiltered) {
     // The display composition redraws everything the unfiltered one drew.
     scene_output_damage_whole(scene_output);
   }
@@ -3928,25 +2906,9 @@ static bool scene_output_build_state(
   // - There are no color transforms that need to be applied
   // - Damage highlight debugging is not enabled
   enum scene_direct_scanout_result scanout_result = SCANOUT_INELIGIBLE;
-  enum wlr_scene_direct_scanout_status scanout_status;
-  // The policy comes first: an output with scanout turned off reports that, whatever else is on screen.
-  if (!scene_output->scene->direct_scanout || !scene_output->direct_scanout_enabled) {
-    scanout_status = WLR_SCENE_DIRECT_SCANOUT_DISABLED;
-  } else if (options->capture_sdr || options->capture_exclusion) {
-    scanout_status = WLR_SCENE_DIRECT_SCANOUT_CAPTURE;
-  } else if (
-      options->color_transform != NULL
-      || render_gamma_lut
-      || scene_output_hdr_white_point_active(scene_output, output_pending_image_description(output, state))
-  ) {
-    scanout_status = WLR_SCENE_DIRECT_SCANOUT_COLOR;
-  } else if (list_len == 0) {
-    scanout_status = WLR_SCENE_DIRECT_SCANOUT_NO_CANDIDATE;
-  } else if (list_len > 1 && !scene_entry_is_opaque_full_output(&render_data, &list_data[0])) {
-    scanout_status = WLR_SCENE_DIRECT_SCANOUT_COMPOSITED;
-  } else if (debug_damage == WLR_SCENE_DEBUG_DAMAGE_HIGHLIGHT) {
-    scanout_status = WLR_SCENE_DIRECT_SCANOUT_DEBUG_DAMAGE;
-  } else {
+  enum wlr_scene_direct_scanout_status scanout_status =
+      scene_output_scanout_status(&render_data, state, options, render_gamma_lut);
+  if (scanout_status == WLR_SCENE_DIRECT_SCANOUT_ACTIVE) {
     scanout_result = scene_entry_try_direct_scanout(&list_data[0], state, &render_data, &scanout_status);
   }
   scene_output->direct_scanout_status = scanout_status;
@@ -3976,7 +2938,9 @@ static bool scene_output_build_state(
       fx_offscreen_buffers_invalidate_blend(output);
       struct fx_offscreen_buffers* fbos = fx_offscreen_buffers_lookup(output);
       if (fbos != NULL) {
-        fx_scratch_end_frame(fbos, defer_scratch_retirement ? UINT32_MAX : FX_SCRATCH_IDLE_FRAME_LIMIT);
+        fx_scratch_end_frame(
+            fbos, scene_output_defers_scratch(scene_output, options) ? UINT32_MAX : FX_SCRATCH_IDLE_FRAME_LIMIT
+        );
         fx_offscreen_buffers_age_optimized_blur(fbos, false, false, FX_OFFSCREEN_IDLE_FRAME_LIMIT);
       }
     }
@@ -3993,31 +2957,7 @@ static bool scene_output_build_state(
     return true;
   }
 
-  // Nothing changed since the last committed composition, for example only
-  // the cursor plane moved: present that buffer again. KMS still needs a
-  // commit to move the plane, but composing an identical frame costs a render
-  // pass and, on NVIDIA, a driver wait for it.
-  struct wlr_swapchain* repeat_swapchain = options->swapchain != NULL ? options->swapchain : output->swapchain;
-  if (scene_output->repeat_buffer != NULL
-      // A newer composition that was never committed already consumed the ring damage.
-      && scene_output->repeat_buffer == scene_output->composed_buffer
-      && repeat_swapchain != NULL
-      && wlr_swapchain_has_buffer(repeat_swapchain, scene_output->repeat_buffer)
-      && pixman_region32_empty(&scene_output->pending_commit_damage)
-      // Damage added to the ring alone, such as a requested full repaint,
-      // must still be composed.
-      && pixman_region32_empty(&scene_output->damage_ring.current)
-      && (state->committed & ~WLR_OUTPUT_STATE_DAMAGE) == 0
-      && !rebuild_optimized_blur
-      // Screencopy and image capture wait for a freshly composed frame.
-      && output->attach_render_locks == 0
-      && !options->capture_sdr
-      && !options->effect_capture_pending
-      && !capture_exclusion
-      && options->workspace_from == NULL
-      && options->workspace_to == NULL
-      && options->color_transform == scene_output->prev_supplied_color_transform
-      && gamma_lut == scene_output->prev_gamma_lut_color_transform) {
+  if (!rebuild_optimized_blur && scene_output_can_repeat(scene_output, state, options, gamma_lut)) {
     // A repeat renders nothing, as if no frame had come, so it leaves the
     // scratch pool alone: aging it here would evict the effect working set
     // while only the pointer moves, and the next composition would allocate
@@ -4085,22 +3025,8 @@ static bool scene_output_build_state(
       .signal_point = scene_output->in_point,
   };
 
-  const bool blur_composition = wlr_renderer_is_fx(output->renderer)
-      && (is_scene_blur_enabled(&scene_output->scene->blur_data) || (effects != NULL && effects->backdrop > 0))
-      && (blur_samples_composition(
-              scene_output, buffer, &blur_usage, pass_options.color_transform != NULL,
-              unfiltered_pass || render_data.transient_effects || render_data.persistent_visible
-          )
-          || (unfiltered_pass && capture_exclusion && capture_list_has_blur(scene_output, render_data.logical)));
-
-  struct wlr_render_pass* render_pass;
-  if (wlr_renderer_is_fx(output->renderer)) {
-    render_pass = blur_composition ? fx_renderer_begin_offscreen_output_buffer_pass(output, buffer, &pass_options)
-                                   : fx_renderer_begin_output_buffer_pass(output, buffer, &pass_options);
-  } else {
-    render_pass = wlr_renderer_begin_buffer_pass(output->renderer, buffer, &pass_options);
-  }
-
+  struct wlr_render_pass* render_pass =
+      scene_output_begin_pass(&render_data, buffer, &pass_options, &capture, &blur_usage);
   if (render_pass == NULL) {
     wlr_buffer_unlock(buffer);
 
@@ -4117,51 +3043,20 @@ static bool scene_output_build_state(
   struct fx_gles_render_pass* fx_pass = fx_get_render_pass(render_pass);
   // Kept live blur is tracked only through damage. A frame that may change what blur nodes sample without
   // damage, or that draws the scene more than once, drops it.
-  render_data.live_blur_cache = blur_composition
+  render_data.live_blur_cache = blur_usage.samples_composition
       && (effects == NULL || scene_effects_tracked_by_damage(effects))
       && !output_effects_active(output_effects)
       && !render_data.transient_effects
-      && !unfiltered_pass
+      && !capture.unfiltered
       && !capture_pending
       && options->workspace_from == NULL
       && !options->capture_sdr
       && debug_damage == WLR_SCENE_DEBUG_DAMAGE_NONE
       && !scene_output->scene->live_blur_cache_disabled;
   scene_live_blur_cache_begin_frame(&render_data);
-  fx_pass->require_animation_success = options->require_animation_success || options->workspace_from != NULL;
-  if (fx_pass->require_animation_success) {
-    // Discard errors predating this composition; only this frame may reject it.
-    while (glGetError() != GL_NO_ERROR) {
-    }
-  }
-  fx_pass->skip_optimized_no_blur = !blur_usage.has_partial_optimized;
-  fx_pass->defer_scratch_retirement = defer_scratch_retirement;
-  fx_pass->output_buffer->capture_sdr = options->capture_sdr && fx_pass->has_color_transform;
-  bool should_compensate_blur = scene_output_prepare_blur_damage(
-      scene_output, state, buffer, fx_pass, &render_data, &blur_usage, fbos, rebuild_optimized_blur, &rebuild_box,
-      blur_composition
+  struct fx_framebuffer* blur_saved_pixels = scene_output_prepare_pass(
+      &render_data, state, options, &blur_usage, fbos, rebuild_optimized_blur ? &rebuild_box : NULL
   );
-
-  if (fx_pass->has_blur || render_data.transient_effects || render_data.persistent_visible) {
-    TRACY_ZONE_START_N("fx_render_pass_init_offscreen_buffers");
-    TRACY_ZONE_TEXT(output->name, strlen(output->name));
-    const bool initialized = fx_render_pass_init_offscreen_buffers(render_pass, output);
-    TRACY_ZONE_END;
-    if (!initialized) {
-      fx_pass->animation_failed = true;
-      fx_pass->has_blur = false;
-      should_compensate_blur = false;
-    }
-  }
-  struct fx_framebuffer* blur_saved_pixels = NULL;
-  if (should_compensate_blur) {
-    // Capture the padding pixels around the blur where artifacts will be drawn
-    // and draw them back after rendering the scene.
-    blur_saved_pixels = fx_render_pass_blur_saved_pixels_buffer(fx_pass);
-    if (blur_saved_pixels != NULL) {
-      fx_render_pass_read_to_buffer(fx_pass, &fx_pass->blur_padding_region, blur_saved_pixels, fx_pass->buffer);
-    }
-  }
 
   pixman_region32_t background;
   pixman_region32_init(&background);
@@ -4204,7 +3099,7 @@ static bool scene_output_build_state(
 
   pixman_region32_t covered;
   pixman_region32_init(&covered);
-  if (!unfiltered_pass && !capture_exclusion) {
+  if (!capture.unfiltered && !capture_exclusion) {
     render_data.covered_marker = scene_output_covered_bottom(&render_data, &blur_usage, fx_pass, &covered);
     if (render_data.covered_marker != NULL) {
       render_data.covered = &covered;
@@ -4219,12 +3114,7 @@ static bool scene_output_build_state(
 
   // The capture composition samples eligible buffers. The display then adds
   // sampling notifications for protected buffers omitted from capture.
-  bool cursors_drawn = false;
-  bool capture_failed = capture_unavailable;
-  cursors_drawn = scene_output_render_compositions(
-      scene_output, options, render_pass, buffer, fx_pass, &render_data, output_effects, unfiltered_pass,
-      capture_exclusion, &capture_failed
-  );
+  const bool cursors_drawn = scene_output_render_compositions(options, &render_data, output_effects, &capture);
   render_data.covered = NULL;
   pixman_region32_fini(&covered);
   for (int i = list_len - 1; i >= 0; i--) {
@@ -4293,7 +3183,7 @@ static bool scene_output_build_state(
   // capture guard after submission, before committing it to protocol consumers.
   output_buffer->capture_policy_owner = scene_output;
   output_buffer->capture_protected = capture_exclusion || umbrielfx_scene_has_capture_exclusion(scene_output->scene);
-  if (capture_failed) {
+  if (capture.failed) {
     fx_framebuffer_release_effect_capture(output_buffer);
   }
   if (!submitted) {
@@ -4323,30 +3213,6 @@ static bool scene_output_build_state(
 
   TRACY_MARK_FRAME;
   return true;
-}
-
-struct wlr_render_pass*
-wlr_scene_output_begin_final_pass(struct wlr_scene_output* scene_output, struct wlr_output_state* state) {
-  struct wlr_output* output = scene_output->output;
-  if (scene_output->combined_color_transform == NULL) {
-    // An HDR output without a composed frame cannot safely display raw SDR pixels.
-    return output->image_description == NULL ? wlr_output_begin_render_pass(output, state, NULL) : NULL;
-  }
-
-  if (!wlr_output_configure_primary_swapchain(output, state, &output->swapchain)) {
-    return NULL;
-  }
-  struct wlr_buffer* buffer = wlr_swapchain_acquire(output->swapchain);
-  if (buffer == NULL) {
-    return NULL;
-  }
-  const struct wlr_buffer_pass_options options = {.color_transform = scene_output->combined_color_transform};
-  struct wlr_render_pass* pass = fx_renderer_begin_output_buffer_pass(output, buffer, &options);
-  if (pass != NULL) {
-    wlr_output_state_set_buffer(state, buffer);
-  }
-  wlr_buffer_unlock(buffer);
-  return pass;
 }
 
 bool wlr_scene_output_build_state(

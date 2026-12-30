@@ -20,7 +20,7 @@ UMBRIEL_TEST(roundedRingIncludesRasterMargin) {
   constexpr int kHeight = 120;
   constexpr int kThickness = 4;
   constexpr int kExtent = kThickness + 1;
-  const auto ring = makeBorderRing(kWidth, kHeight, 10, kThickness, 0);
+  const auto ring = makeBorderRing(kWidth, kHeight, {10, kThickness, 0});
 
   CHECK_EQ(ring.box.x, -kExtent);
   CHECK_EQ(ring.box.y, -kExtent);
@@ -33,7 +33,7 @@ UMBRIEL_TEST(ringHoleMatchesTheWindow) {
   constexpr int kHeight = 120;
   constexpr int kThickness = 4;
   constexpr int kExtent = kThickness + 1;
-  const auto ring = makeBorderRing(kWidth, kHeight, 10, kThickness, 0);
+  const auto ring = makeBorderRing(kWidth, kHeight, {10, kThickness, 0});
 
   CHECK_EQ(ring.hole.x, kExtent);
   CHECK_EQ(ring.hole.y, kExtent);
@@ -43,7 +43,7 @@ UMBRIEL_TEST(ringHoleMatchesTheWindow) {
 
 UMBRIEL_TEST(ringUsesSmoothNestedRadii) {
   constexpr int kRadius = 8;
-  const auto ring = makeBorderRing(200, 120, kRadius, 1, 8);
+  const auto ring = makeBorderRing(200, 120, {kRadius, 1, 8});
 
   CHECK_EQ(static_cast<int>(ring.outer.top_left), kRadius);
   CHECK_EQ(static_cast<int>(ring.seam.top_right), 4);
@@ -52,7 +52,7 @@ UMBRIEL_TEST(ringUsesSmoothNestedRadii) {
 }
 
 UMBRIEL_TEST(squareRingKeepsSquareOuterEdge) {
-  const auto ring = makeBorderRing(200, 120, 0, 4, 0);
+  const auto ring = makeBorderRing(200, 120, {0, 4, 0});
 
   CHECK_EQ(static_cast<int>(ring.outer.top_left), 0);
   CHECK_EQ(static_cast<int>(ring.outer.bottom_right), 0);
@@ -61,8 +61,8 @@ UMBRIEL_TEST(squareRingKeepsSquareOuterEdge) {
 }
 
 UMBRIEL_TEST(paddingGrowsTheRingBoxAroundTheSameHole) {
-  const auto plain = makeBorderRing(200, 120, 10, 4, 0);
-  const auto padded = makeBorderRing(200, 120, 10, 4, 0, 16);
+  const auto plain = makeBorderRing(200, 120, {10, 4, 0});
+  const auto padded = makeBorderRing(200, 120, {10, 4, 0, 16});
   CHECK_EQ(padded.box.x, plain.box.x - 16);
   CHECK_EQ(padded.box.y, plain.box.y - 16);
   CHECK_EQ(padded.box.width, plain.box.width + 32);
@@ -76,7 +76,7 @@ UMBRIEL_TEST(paddingGrowsTheRingBoxAroundTheSameHole) {
 }
 
 UMBRIEL_TEST(paddingAloneSetsTheExtentOfARinglessBorder) {
-  const auto ring = makeBorderRing(200, 120, 0, 0, 0, 12);
+  const auto ring = makeBorderRing(200, 120, {0, 0, 0, 12});
   CHECK_EQ(ring.box.x, -12);
   CHECK_EQ(ring.box.y, -12);
   CHECK_EQ(ring.box.width, 224);
@@ -99,7 +99,7 @@ UMBRIEL_TEST(seamCornersSquareOnlyTheEdgeTheChromeReachesPast) {
 }
 
 UMBRIEL_TEST(aFramedRingWrapsItsChromeAndKeepsEveryCornerRound) {
-  const auto ring = makeFrameRing(200, 120, ChromeFrame{.extension = {.left = 30}, .insideBorder = true}, 10, 4, 0, 0);
+  const auto ring = makeFrameRing(200, 120, ChromeFrame{.extension = {.left = 30}, .insideBorder = true}, {10, 4});
   CHECK_EQ(ring.box.x, -30 - 5);
   CHECK_EQ(ring.box.width, 230 + 10);
   CHECK_EQ(ring.hole.x, 5);
@@ -108,7 +108,7 @@ UMBRIEL_TEST(aFramedRingWrapsItsChromeAndKeepsEveryCornerRound) {
 }
 
 UMBRIEL_TEST(aJoinedRingStaysAroundTheContentAndSquaresItsSeam) {
-  const auto ring = makeFrameRing(200, 120, ChromeFrame{.extension = {.right = 30}}, 10, 4, 0, 0);
+  const auto ring = makeFrameRing(200, 120, ChromeFrame{.extension = {.right = 30}}, {10, 4});
   CHECK_EQ(ring.box.x, -5);
   CHECK_EQ(ring.box.width, 200 + 10);
   CHECK_EQ(ring.outer.top_left, 10);
@@ -119,8 +119,8 @@ UMBRIEL_TEST(aJoinedRingStaysAroundTheContentAndSquaresItsSeam) {
 }
 
 UMBRIEL_TEST(negativePaddingIsClampedToZero) {
-  const auto plain = makeBorderRing(200, 120, 10, 4, 0);
-  const auto negative = makeBorderRing(200, 120, 10, 4, 0, -8);
+  const auto plain = makeBorderRing(200, 120, {10, 4, 0});
+  const auto negative = makeBorderRing(200, 120, {10, 4, 0, -8});
   CHECK_EQ(negative.box.x, plain.box.x);
   CHECK_EQ(negative.box.width, plain.box.width);
   CHECK_EQ(negative.hole.x, plain.hole.x);

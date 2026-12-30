@@ -115,15 +115,17 @@ UMBRIEL_TEST(presentationMotionKeepsAlignedEndpointsAndRetargets) {
   const wlr_box output{100, -20, 1706, 1066};
   const wlr_box from{110, -10, 100, 100};
   const wlr_box to{111, -9, 101, 101};
-  const wlr_fbox nearEnd = umbriel::interpolatePresentationBox(from, to, 0.999, 0.999, scale, output, 2560, 1600);
+  const wlr_fbox nearEnd = umbriel::interpolatePresentationBox({from, to}, 0.999, 0.999, {output, scale, 2560, 1600});
   CHECK_EQ(std::lround((nearEnd.x - output.x) * scale), 17);
   CHECK_EQ(std::lround((nearEnd.y - output.y) * scale), 17);
-  const wlr_fbox resumed = umbriel::interpolatePresentationBox(to, output, 0, 0, scale, output, 2560, 1600, &nearEnd);
+  const wlr_fbox resumed =
+      umbriel::interpolatePresentationBox({to, output}, 0, 0, {output, scale, 2560, 1600}, &nearEnd);
   CHECK(sameBox(resumed, nearEnd));
-  const wlr_fbox full = umbriel::interpolatePresentationBox(to, output, 0.99999, 0.99999, scale, output, 2560, 1600);
+  const wlr_fbox full =
+      umbriel::interpolatePresentationBox({to, output}, 0.99999, 0.99999, {output, scale, 2560, 1600});
   CHECK_EQ(std::lround((full.x + full.width - output.x) * scale), 2560);
   CHECK_EQ(std::lround((full.y + full.height - output.y) * scale), 1600);
-  CHECK(sameBox(umbriel::interpolatePresentationBox(to, output, 1, 1, scale, output, 2560, 1600), output));
+  CHECK(sameBox(umbriel::interpolatePresentationBox({to, output}, 1, 1, {output, scale, 2560, 1600}), output));
 }
 
 UMBRIEL_TEST(presentationMoveKeepsLogicalSize) {
@@ -133,7 +135,8 @@ UMBRIEL_TEST(presentationMoveKeepsLogicalSize) {
   const wlr_box from{308, 46, 920, 896};
   const wlr_box to{-350, 46, 920, 896};
   for (const double progress : {0.25, 0.5, 0.999}) {
-    const wlr_fbox box = umbriel::interpolatePresentationBox(from, to, progress, progress, scale, output, 1920, 1200);
+    const wlr_fbox box =
+        umbriel::interpolatePresentationBox({from, to}, progress, progress, {output, scale, 1920, 1200});
     CHECK_EQ(box.width, 920.0);
     CHECK_EQ(box.height, 896.0);
   }
@@ -150,8 +153,8 @@ UMBRIEL_TEST(presentationMoveKeepsTouchingTilesSealed) {
     const wlr_box toB{0, 0, 427, 480};
     for (int step = 1; step < 20; ++step) {
       const double p = step * 0.05;
-      const wlr_fbox a = umbriel::interpolatePresentationBox(fromA, toA, p, p, scale, output, 1280, 720);
-      const wlr_fbox b = umbriel::interpolatePresentationBox(fromB, toB, p, p, scale, output, 1280, 720);
+      const wlr_fbox a = umbriel::interpolatePresentationBox({fromA, toA}, p, p, {output, scale, 1280, 720});
+      const wlr_fbox b = umbriel::interpolatePresentationBox({fromB, toB}, p, p, {output, scale, 1280, 720});
       CHECK_EQ(std::lround((a.x + a.width - output.x) * scale), std::lround((b.x - output.x) * scale));
     }
   }
@@ -165,8 +168,8 @@ UMBRIEL_TEST(presentationMoveKeepsTouchingTilesSealed) {
     const wlr_box toB{0, 0, 342, 576};
     for (int step = 1; step < 20; ++step) {
       const double p = step * 0.05;
-      const wlr_fbox a = umbriel::interpolatePresentationBox(fromA, toA, p, p, scale, output, 1280, 720);
-      const wlr_fbox b = umbriel::interpolatePresentationBox(fromB, toB, p, p, scale, output, 1280, 720);
+      const wlr_fbox a = umbriel::interpolatePresentationBox({fromA, toA}, p, p, {output, scale, 1280, 720});
+      const wlr_fbox b = umbriel::interpolatePresentationBox({fromB, toB}, p, p, {output, scale, 1280, 720});
       CHECK_EQ(std::lround((a.x + a.width - output.x) * scale), std::lround((b.x - output.x) * scale));
     }
   }
@@ -180,8 +183,8 @@ UMBRIEL_TEST(presentationMoveKeepsTouchingTilesSealed) {
     const wlr_box toB{0, 0, 853, 241};
     for (int step = 1; step < 20; ++step) {
       const double p = step * 0.05;
-      const wlr_fbox a = umbriel::interpolatePresentationBox(fromA, toA, p, p, scale, output, 1280, 720);
-      const wlr_fbox b = umbriel::interpolatePresentationBox(fromB, toB, p, p, scale, output, 1280, 720);
+      const wlr_fbox a = umbriel::interpolatePresentationBox({fromA, toA}, p, p, {output, scale, 1280, 720});
+      const wlr_fbox b = umbriel::interpolatePresentationBox({fromB, toB}, p, p, {output, scale, 1280, 720});
       CHECK_EQ(std::lround((a.y + a.height - output.y) * scale), std::lround((b.y - output.y) * scale));
     }
   }
@@ -202,11 +205,11 @@ UMBRIEL_TEST(presentationMixedResizeAndMoveKeepsTouchingTilesSealed) {
     for (int step = 1; step < 100; ++step) {
       const double p = step * 0.01;
       const wlr_fbox a =
-          umbriel::interpolatePresentationBox(fromA, toA, p, p, scale, output, 1280, 720, nullptr, false, true);
+          umbriel::interpolatePresentationBox({fromA, toA}, p, p, {output, scale, 1280, 720}, nullptr, {.x = false});
       const wlr_fbox b =
-          umbriel::interpolatePresentationBox(fromB, toB, p, p, scale, output, 1280, 720, nullptr, false, true);
+          umbriel::interpolatePresentationBox({fromB, toB}, p, p, {output, scale, 1280, 720}, nullptr, {.x = false});
       const wlr_fbox c =
-          umbriel::interpolatePresentationBox(fromC, toC, p, p, scale, output, 1280, 720, nullptr, false, true);
+          umbriel::interpolatePresentationBox({fromC, toC}, p, p, {output, scale, 1280, 720}, nullptr, {.x = false});
       CHECK_EQ(std::lround((a.x + a.width - output.x) * scale), std::lround((b.x - output.x) * scale));
       CHECK_EQ(std::lround((b.x + b.width - output.x) * scale), std::lround((c.x - output.x) * scale));
     }
@@ -220,9 +223,9 @@ UMBRIEL_TEST(presentationMixedResizeAndMoveKeepsTouchingTilesSealed) {
     for (int step = 1; step < 20; ++step) {
       const double p = step * 0.05;
       const wlr_fbox b =
-          umbriel::interpolatePresentationBox(fromB, toB, p, p, scale, output, 1280, 720, nullptr, false, true);
+          umbriel::interpolatePresentationBox({fromB, toB}, p, p, {output, scale, 1280, 720}, nullptr, {.x = false});
       const wlr_fbox a =
-          umbriel::interpolatePresentationBox(fromA, toA, p, p, scale, output, 1280, 720, nullptr, false, true);
+          umbriel::interpolatePresentationBox({fromA, toA}, p, p, {output, scale, 1280, 720}, nullptr, {.x = false});
       CHECK_EQ(std::lround((b.x + b.width - output.x) * scale), std::lround((a.x - output.x) * scale));
     }
   }

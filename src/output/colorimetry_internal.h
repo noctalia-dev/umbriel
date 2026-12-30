@@ -42,11 +42,4 @@ namespace umbriel::color_detail {
   // their whites drift apart; identity is returned for degenerate whites.
   void bradfordAdapt(const double fromXyz[3], const double toXyz[3], double out[9]);
 
-  // Structural bounds validation for raw ICC bytes before any parser touches
-  // them: header size/magic/version, tag-table counts, offset+length overflow,
-  // curv/para counts and legacy LUT lengths. Empty result means these checks passed.
-  // Client profiles are untrusted and can run to 32 MB, so this gate is what
-  // keeps malformed offsets and counts away from the parsers.
-  [[nodiscard]] std::string iccStructureError(std::span<const uint8_t> data);
-
 } // namespace umbriel::color_detail

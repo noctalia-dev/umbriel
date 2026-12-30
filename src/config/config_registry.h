@@ -67,6 +67,14 @@ namespace umbriel::registry {
 
   template <typename T> using Fields = std::vector<Field<T>>;
 
+  // Adds the keys declared over a base of T.
+  template <typename T, typename Base> void append(Fields<T>& fields, const Fields<Base>& inherited) {
+    static_assert(std::is_base_of_v<Base, T>);
+    for (const Field<Base>& field : inherited) {
+      fields.push_back({.key = field.key, .read = field.read, .describe = field.describe});
+    }
+  }
+
   // Reads every field, so each mistake is reported, and returns whether none rejected the entry.
   template <typename T> bool readFields(Section& section, const Fields<T>& fields, T& target, ReadContext& context) {
     bool kept = true;

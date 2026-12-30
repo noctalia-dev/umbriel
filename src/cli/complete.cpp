@@ -1,14 +1,14 @@
 #include "cli/complete.h"
 
 #include "cli/cli_words.h"
+#include "config/action_specs.h"
 #include "config/config.h"
+#include "config/effect_actions.h"
 #include "config/effects.h"
 #include "config/fields.h"
-#include "config/keybind_parse.h"
 #include "config/window_position.h"
-#include "server/ipc.h"
-#include "server/ipc_commands.h"
-#include "view/window_region.h"
+#include "config/window_region.h"
+#include "core/ipc_commands.h"
 
 #include <algorithm>
 #include <array>
@@ -25,7 +25,8 @@ namespace umbriel {
       std::vector<std::string_view> positional;
       // Every complete argument word, including the flag words and values that `positional` drops.
       std::span<const std::string> words;
-      std::string_view pendingFlag;
+      // The value flag whose value is being typed, or 0.
+      unsigned pendingFlag = 0;
       unsigned seenFlags = 0;
       // A word the grammar refuses leaves no completable position, because the parser rejects the whole argument list.
       bool rejected = false;
@@ -42,25 +43,25 @@ namespace umbriel {
           state.positional.push_back(word);
           continue;
         }
-        const unsigned mask = actionFlagMask(word);
-        if (mask == 0 || (allowed & mask) == 0) {
+        const ActionFlagSpec* flag = findActionFlag(word);
+        if (flag == nullptr || (allowed & flag->mask) == 0) {
           state.rejected = true;
           return state;
         }
         // A flag twice is a line the parser refuses, so the position after it has no vocabulary.
-        if ((state.seenFlags & mask) != 0) {
+        if ((state.seenFlags & flag->mask) != 0) {
           state.rejected = true;
           return state;
         }
-        if (!actionFlagTakesValue(mask)) {
-          state.seenFlags |= mask;
+        if (!flag->takesValue) {
+          state.seenFlags |= flag->mask;
           continue;
         }
         if (index + 1 >= words.size()) {
-          state.pendingFlag = word;
+          state.pendingFlag = flag->mask;
           return state;
         }
-        state.seenFlags |= mask;
+        state.seenFlags |= flag->mask;
         ++index;
       }
       return state;
@@ -145,7 +146,7 @@ namespace umbriel {
         if (const ActionSpec* spec = findActionSpec(words[actionIndex]); spec != nullptr) {
           analysis.form = Form::MsgArgument;
           analysis.action = spec;
-          analysis.args = scanArgs(completeArgs(actionIndex + 1), actionAllowedFlags(spec->argKind));
+          analysis.args = scanArgs(completeArgs(actionIndex + 1), actionArgSpec(spec->argKind).flags);
         } else {
           analysis.form = Form::Nothing;
         }
@@ -185,12 +186,7 @@ namespace umbriel {
         analysis.form = position == 1 ? Form::CompletionsShell : Form::Nothing;
         return analysis;
       }
-      if (const IpcCommandSpec* spec = findIpcCommand(first); spec != nullptr) {
-        // The Config group is reached as `config <sub>`; its request name alone is a line the dispatch refuses.
-        if (spec->group == IpcCommandGroup::Config) {
-          analysis.form = Form::Nothing;
-          return analysis;
-        }
+      if (const IpcCommandSpec* spec = findCliCommand(first); spec != nullptr) {
         analysis.form = Form::IpcCommand;
         analysis.command = spec;
         const IpcArgCompletion& completion = spec->completion;
@@ -242,73 +238,10 @@ namespace umbriel {
       };
     }
 
-    // The most positional words a kind's parser reads, or nullopt when it reads an unbounded tail (`spawn`). One word
-    // past this leaves the grammar with nothing, so a position beyond it offers no flags either.
-    std::optional<size_t> actionPositionalArity(ActionArgKind kind) {
-      switch (kind) {
-      case ActionArgKind::Screenshot:
-      case ActionArgKind::None:
-        return 0;
-      case ActionArgKind::Command:
-        // `spawn` hands its whole tail to a shell, so no word count is surplus.
-        return std::nullopt;
-      case ActionArgKind::LayoutMode:
-        // A mode, or `toggle` followed by the modes it cycles through, so the count varies with the list.
-        return std::nullopt;
-      case ActionArgKind::WindowSwitcher:
-      case ActionArgKind::WindowMoveBy:
-        return 2;
-      case ActionArgKind::WindowMoveTo:
-        return 3;
-      case ActionArgKind::WorkspaceMoveToOutput:
-        // A destination, then at most one workspace selector.
-        return 2;
-      case ActionArgKind::Submap:
-      case ActionArgKind::Fraction:
-      case ActionArgKind::FractionDelta:
-      case ActionArgKind::ArrangeLayout:
-      case ActionArgKind::Workspace:
-      case ActionArgKind::WorkspaceSwitch:
-      case ActionArgKind::WorkspaceDestination:
-      case ActionArgKind::WorkspaceReturnHome:
-      case ActionArgKind::Output:
-      case ActionArgKind::ScreenshotOutput:
-      case ActionArgKind::OptionalOutput:
-      case ActionArgKind::OptionalScratchpad:
-      case ActionArgKind::WindowId:
-      case ActionArgKind::OptionalWindowId:
-      case ActionArgKind::WindowRegion:
-      case ActionArgKind::ColumnDisplay:
-      case ActionArgKind::Index:
-      case ActionArgKind::SkipConfirmation:
-      case ActionArgKind::OverviewMode:
-      case ActionArgKind::WindowEffectSet:
-      case ActionArgKind::WindowEffectCycle:
-      case ActionArgKind::ScreenEffectSet:
-      case ActionArgKind::ScreenEffectCycle:
-      case ActionArgKind::CursorEffectSet:
-      case ActionArgKind::CursorEffectCycle:
-      case ActionArgKind::SdrWhite:
-      case ActionArgKind::WindowOpacitySet:
-      case ActionArgKind::WindowOpacityModify:
-        return 1;
-      }
-      return std::nullopt;
-    }
-
     // Where a workspace kind reads its positional selector, or nullopt for a kind that takes none.
-    constexpr std::optional<size_t> workspacePositionalIndex(ActionArgKind kind) {
-      switch (kind) {
-      case ActionArgKind::Workspace:
-      case ActionArgKind::WorkspaceSwitch:
-      case ActionArgKind::WorkspaceDestination:
-      case ActionArgKind::WorkspaceReturnHome:
-        return 0;
-      case ActionArgKind::WorkspaceMoveToOutput:
-        return 1;
-      default:
-        return std::nullopt;
-      }
+    std::optional<size_t> workspacePositionalIndex(const ActionArgSpec& args) {
+      const auto* const found = std::ranges::find(args.fields, "workspace");
+      return found == args.fields.end() ? std::nullopt : std::optional<size_t>(found - args.fields.begin());
     }
 
     CompletionOutcome completeScreenshotArguments(
@@ -439,12 +372,13 @@ namespace umbriel {
       };
 
       // Disjoint workspace selector: bare positional is always a global name; `--index` is always a local position.
-      const std::optional<size_t> workspaceIndex = workspacePositionalIndex(spec.argKind);
+      const ActionArgSpec argSpec = actionArgSpec(spec.argKind);
+      const std::optional<size_t> workspaceIndex = workspacePositionalIndex(argSpec);
       const bool workspaceByIndex = (args.seenFlags & kActionFlagIndex) != 0;
       const bool workspaceByName = workspaceIndex.has_value() && args.positional.size() > *workspaceIndex;
       const bool returnAll = (args.seenFlags & kActionFlagAll) != 0;
-      const std::optional<size_t> arity = actionPositionalArity(spec.argKind);
-      const bool tooManyPositionals = arity.has_value() && args.positional.size() > *arity;
+      // One word past the kind's last leaves the grammar with nothing, so a position beyond it offers no flags either.
+      const bool tooManyPositionals = argSpec.maxWords && args.positional.size() > *argSpec.maxWords;
       const bool bothSelectors =
           (workspaceByName && workspaceByIndex) || (returnAll && (workspaceByName || workspaceByIndex));
 
@@ -453,17 +387,16 @@ namespace umbriel {
         if (args.rejected || tooManyPositionals || bothSelectors) {
           return CompletionOutcome::Candidates;
         }
-        if (!args.pendingFlag.empty()) {
-          const unsigned pending = actionFlagMask(args.pendingFlag);
-          if (pending == kActionFlagOutput) {
+        if (args.pendingFlag != 0) {
+          if (args.pendingFlag == kActionFlagOutput) {
             emitAll(values.outputs.items(), "output");
-          } else if (pending == kActionFlagWindow) {
+          } else if (args.pendingFlag == kActionFlagWindow) {
             emitAll(values.windows.items(), "window");
           }
           return CompletionOutcome::Candidates;
         }
         if (isFlagWord(partial)) {
-          const unsigned flags = actionAllowedFlags(spec.argKind);
+          const unsigned flags = argSpec.flags;
           const bool outputReachable = !workspaceIndex.has_value() || workspaceByIndex;
           if ((flags & kActionFlagOutput) != 0 && (args.seenFlags & kActionFlagOutput) == 0 && outputReachable) {
             emit(kActionFlagOutputWord, "target output");
@@ -678,13 +611,10 @@ namespace umbriel {
       emit(completion::kCliVersionShortFlag, "print the version");
       emit(completion::kCliVersionUpperFlag, "print the version");
       emit(completion::kCliVersionFlag, "print the version");
-      for (const IpcCommandSpec& spec : ipcCommands()) {
-        // The Config group is spelled `config <sub>` on the command line, so `config-replace`'s neighbours must not be
-        // offered as words no dispatch reaches.
-        if (spec.group == IpcCommandGroup::Config) {
-          continue;
+      for (const IpcCommandSpec& spec : kIpcCommands) {
+        if (findCliCommand(spec.name) != nullptr) {
+          emit(spec.name, spec.description);
         }
-        emit(spec.name, spec.description);
       }
     }
 
@@ -708,7 +638,7 @@ namespace umbriel {
       const size_t comma = word.rfind(',');
       const std::string_view prefix = comma == std::string_view::npos ? std::string_view{} : word.substr(0, comma + 1);
       const std::string_view partial = comma == std::string_view::npos ? word : word.substr(comma + 1);
-      for (const std::string_view name : Ipc::kEventNames) {
+      for (const std::string_view name : kIpcEventNames) {
         if (name.starts_with(partial)) {
           sink(std::string(prefix) + std::string(name), "event");
         }
@@ -724,8 +654,8 @@ namespace umbriel {
           sink(completion::kCliConfigSchema, "list every configuration key");
         }
         // The Config group's commands, offered under the subcommand words the dispatch accepts.
-        for (const IpcCommandSpec& spec : ipcCommands()) {
-          if (spec.group != IpcCommandGroup::Config || !spec.name.starts_with(kConfigCommandPrefix)) {
+        for (const IpcCommandSpec& spec : kIpcCommands) {
+          if (spec.group != IpcCommandGroup::Config) {
             continue;
           }
           const std::string_view word = spec.name.substr(kConfigCommandPrefix.size());

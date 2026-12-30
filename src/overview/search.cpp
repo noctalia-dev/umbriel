@@ -1,6 +1,6 @@
 #include "overview/search.h"
 
-#include "input/event_time.h"
+#include "core/event_time.h"
 #include "umbriel-overview-search-v1-server-protocol.h"
 
 #include <glib.h>

@@ -1,5 +1,5 @@
 #include "check.h"
-#include "config/config.h"
+#include "config/rules.h"
 #include "view/decoration.h"
 
 // clang-format off
@@ -35,12 +35,13 @@ UMBRIEL_TEST(windowRuleOpacityDoesNotAttenuateBlur) {
 
   umbriel::ResolvedWindowRule rule;
   rule.blur = true;
-  umbriel::ViewDecoration decoration;
+  umbriel::ViewDecoration decoration{nullptr};
   decoration.applyRule(rule, {});
 
   const wlr_box box{0, 0, 100, 100};
   decoration.updateBlur(
-      &scene->tree, nullptr, box, box, corner_radii_none(), nullptr, 0.8F, 1.0F, decoration.blurOptions()
+      &scene->tree, nullptr, {.node = box, .surface = box, .corners = corner_radii_none(), .surfaceOpacity = 0.8F},
+      1.0F, decoration.blurOptions()
   );
 
   wlr_scene_blur* blur = onlyBlurChild(scene->tree);
@@ -63,12 +64,13 @@ UMBRIEL_TEST(transitionOpacityStillAttenuatesBlur) {
 
   umbriel::ResolvedWindowRule rule;
   rule.blur = true;
-  umbriel::ViewDecoration decoration;
+  umbriel::ViewDecoration decoration{nullptr};
   decoration.applyRule(rule, {});
 
   const wlr_box box{0, 0, 100, 100};
   decoration.updateBlur(
-      &scene->tree, nullptr, box, box, corner_radii_none(), nullptr, 0.4F, 0.5F, decoration.blurOptions()
+      &scene->tree, nullptr, {.node = box, .surface = box, .corners = corner_radii_none(), .surfaceOpacity = 0.4F},
+      0.5F, decoration.blurOptions()
   );
 
   wlr_scene_blur* blur = onlyBlurChild(scene->tree);

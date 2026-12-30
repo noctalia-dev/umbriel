@@ -1,6 +1,9 @@
 // Exercise the real scene-surface listeners with two scenes sharing a surface.
 // No renderer or running desktop is required.
 #undef NDEBUG
+#include "umbrielfx/types/scene/input.h"
+#include "umbrielfx/types/scene/output.h"
+#include "umbrielfx/types/scene/update.h"
 #include "umbrielfx/types/wlr_scene.h"
 
 #include <assert.h>

@@ -1,26 +1,41 @@
 #pragma once
 
+#include "xwayland/managed_geometry.h"
+
 #include <cstdint>
+#include <functional>
 #include <memory>
+#include <optional>
+#include <utility>
 #include <wayland-server-core.h>
 
 struct wlr_xwayland_surface;
 
 namespace umbriel {
 
-  class Server;
-  class View;
   class Xwayland;
   class XwaylandUnmanaged;
 
   // One X11 window for its whole lifetime. While it has a wl_surface, an override-redirect window or one typed as a
-  // context menu, notification, tooltip, dropdown, or drag icon is an XwaylandUnmanaged, and any other window is a
-  // View; a window whose type or override-redirect flag changes swaps wrappers without changing the Wayland surface's
-  // mapped state.
+  // context menu, notification, tooltip, dropdown, or drag icon is an XwaylandUnmanaged, and any other window is
+  // reported to whoever manages windows; a window whose type or override-redirect flag changes swaps between the two
+  // without changing the Wayland surface's mapped state.
   class XwaylandWindow {
   public:
-    XwaylandWindow(Server& server, Xwayland& owner, wlr_xwayland_surface* xsurface);
-    // Detaches without touching the view: it only runs at server teardown, after the registry deleted every view.
+    // What the manager of a window hears about it while it is associated and managed.
+    struct Managed {
+      // The window type or the size hints changed.
+      std::function<void()> classificationChanged;
+      // The X screen moved relative to the layout.
+      std::function<void()> screenMoved;
+      // The window lost its surface, or became a popup.
+      std::function<void()> ended;
+      // Whether captures leave the window out.
+      std::function<bool()> captureBlocked;
+    };
+
+    XwaylandWindow(Xwayland& owner, wlr_xwayland_surface* xsurface);
+    // Detaches without telling the manager: it only runs at server teardown, after the managed windows are gone.
     ~XwaylandWindow();
 
     XwaylandWindow(const XwaylandWindow&) = delete;
@@ -28,6 +43,11 @@ namespace umbriel {
 
     // The X screen moved relative to the layout: re-place the wrapper's window.
     void syncGeometry();
+    Xwayland& owner() const { return m_owner; }
+    // The manager takes the window it was offered, until the association ends or it lets go first.
+    void manage(Managed managed) { m_managed = std::move(managed); }
+    void release() { m_managed.reset(); }
+    ManagedXwaylandGeometry& geometry() { return m_geometry; }
     // An event-stream barrier completed for one map of this window.
     void handleXwmSync(uint64_t serial);
     void refreshCaptureProtection();
@@ -53,7 +73,6 @@ namespace umbriel {
     void destroyWrapper();
     void removeListeners();
 
-    Server& m_server;
     Xwayland& m_owner;
     wlr_xwayland_surface* m_xsurface = nullptr;
     // Client geometry is in X11 pixels. Managed layout configures must not overwrite the rectangle a late popup owns.
@@ -63,7 +82,8 @@ namespace umbriel {
       uint16_t width;
       uint16_t height;
     } m_clientGeometry;
-    View* m_view = nullptr;
+    std::optional<Managed> m_managed;
+    ManagedXwaylandGeometry m_geometry;
     bool m_captureBlockedBeforePopup = false;
     std::unique_ptr<XwaylandUnmanaged> m_unmanaged;
     wl_listener m_associate{};

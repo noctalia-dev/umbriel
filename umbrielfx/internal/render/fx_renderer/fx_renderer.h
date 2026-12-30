@@ -282,10 +282,8 @@ struct fx_renderer {
   struct {
     struct quad_shader quad;
     struct quad_shader quad_clip;
-    struct quad_grad_shader quad_grad;
     struct quad_round_shader quad_round;
     struct border_shader border;
-    struct quad_grad_round_shader quad_grad_round;
 
     struct tex_shader tex_rgba;
     struct tex_shader tex_rgbx;
@@ -320,6 +318,7 @@ struct fx_renderer {
   bool content_decode_fallback_logged;
   // Set only through the matching fx_renderer_fail_*_for_test functions.
   bool fail_target_copies_for_test;
+  bool fail_blur_sources_for_test;
   bool fail_effect_capture_for_test;
   bool fail_animation_capture_for_test;
   // Set only through fx_renderer_split_blur_composite_for_test.
@@ -351,6 +350,10 @@ struct fx_lut_texture {
   float dim;
 };
 
+// The texture sampling a LUT or ICC transform, uploaded once per renderer and freed with the transform. `decode`
+// samples an ICC transform on encoded input. Null when it cannot be uploaded.
+struct fx_lut_texture*
+fx_lut_texture_get(struct fx_renderer* renderer, struct wlr_color_transform* transform, bool decode);
 void fx_lut_texture_destroy(struct fx_lut_texture* lut);
 
 #endif

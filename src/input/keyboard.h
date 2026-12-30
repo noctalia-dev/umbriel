@@ -1,8 +1,8 @@
 #pragma once
 
-#include "config/config.h"
+#include "config/keybind.h"
 
-#include <span>
+#include <cstdint>
 #include <string>
 #include <string_view>
 #include <unordered_set>
@@ -12,14 +12,17 @@
 struct wlr_input_device;
 struct wlr_input_method_keyboard_grab_v2;
 struct wlr_keyboard;
+struct wlr_keyboard_key_event;
 
 namespace umbriel {
 
-  class Server;
+  class KeyRouter;
+  class Keyboards;
 
+  // One keyboard device: its keymap and layout, the keys down on it, and the bind it repeats.
   class Keyboard {
   public:
-    Keyboard(Server& server, wlr_input_device* device);
+    Keyboard(Keyboards& owner, KeyRouter& router, wlr_input_device* device);
     ~Keyboard();
 
     Keyboard(const Keyboard&) = delete;
@@ -43,37 +46,42 @@ namespace umbriel {
     // Select a layout by its position in this keymap: 1-based, or from the end when negative.
     // False when this physical keyboard has no such group.
     bool setLayoutByIndex(int index);
-    // Keycodes whose press a compositor bind consumed, so neither half of the
+
+    // Keycodes whose press the compositor consumed, so neither half of the
     // event reaches clients. A focus enter must exclude them: the client never
     // saw the press and will never see the release.
     const std::unordered_set<uint32_t>& consumedKeycodes() const { return m_consumedKeycodes; }
+    void consume(uint32_t keycode) { m_consumedKeycodes.insert(keycode); }
+    void unconsume(uint32_t keycode) { m_consumedKeycodes.erase(keycode); }
+    void consumeHeldKeys();
     // Forget consumed keys whose release will never arrive, for example after a
     // VT switch. Otherwise the stale entry swallows a later, unrelated release.
     void forgetConsumedKeycodes() { m_consumedKeycodes.clear(); }
-    void prepareInputCapture(bool ending);
+    // Lets go of every key the input method was given, when it will not see the releases.
+    void releaseHeldKeysTo(wlr_input_method_keyboard_grab_v2& grab) const;
+
+    // Runs `bind` again at the keyboard's repeat rate until the key is released, if it is one that repeats.
+    void armRepeat(const Keybind& bind, uint32_t keycode);
+    void cancelRepeat();
+    void cancelRepeatOf(uint32_t keycode);
 
   private:
     static void onModifiers(wl_listener* listener, void* data);
     static void onKey(wl_listener* listener, void* data);
     static void onDestroy(wl_listener* listener, void* data);
+    static int onRepeatTimer(void* data);
 
     void handleModifiers();
-    void handleKey(void* data);
-    void handleDestroy();
+    void handleKey(const wlr_keyboard_key_event& event);
     void setLayout(xkb_layout_index_t group);
     // Report a real effective-group transition. Initial setup, config reloads,
     // and compositor-driven synchronization update the tracked index directly.
     void notifyLayoutIfChanged();
-    // The input-method grab for this keyboard, or null when none applies. Always null while locked, so an IME cannot
-    // keylog the lock screen.
-    wlr_input_method_keyboard_grab_v2* activeInputMethodGrab() const;
-    void armRepeat(const Keybind& bind, uint32_t keycode);
-    void cancelRepeat();
-    static int onRepeatTimer(void* data);
 
-    Server* m_server = nullptr;
-    wlr_keyboard* m_keyboard = nullptr;
-    bool m_virtual = false;
+    Keyboards& m_owner;
+    KeyRouter& m_router;
+    wlr_keyboard* m_keyboard;
+    bool m_virtual;
     std::string m_deviceName;
     bool m_syncingLayout = false;
     xkb_layout_index_t m_lastNotifiedLayout = XKB_LAYOUT_INVALID;
@@ -87,7 +95,6 @@ namespace umbriel {
     uint32_t m_repeatKeycode = 0;
     int m_repeatIntervalMs = 0;
     bool m_repeatArmed = false;
-    // Keycodes whose press a keybind consumed, so the release is withheld from the focused client too.
     std::unordered_set<uint32_t> m_consumedKeycodes;
     std::unordered_set<uint32_t> m_pressedKeycodes;
   };

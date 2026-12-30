@@ -22,7 +22,11 @@ The root `meson.build` pulls this directory in with `subdir('umbrielfx')` and li
 meson test -C build --suite umbrielfx
 ```
 
-Renderer creation owns a DRM file descriptor, which no suite test can check without a GPU. `tests/renderer.c` builds as the `umbrielfx-renderer-test` tool for that, run by `just gpu-test`. Run it after a wlroots bump and after any change to `render/egl.c` or the `fx_renderer_create_*` entry points: it is the only check that catches a renderer that leaks the descriptor, adopts a descriptor it should have duplicated, or stops working once a sibling renderer is destroyed.
+Renderer creation owns a DRM file descriptor, which no suite test can check without a GPU. `tests/renderer.c` builds as the `umbrielfx-renderer-test` tool for that, run by `just gpu-test`. Run it after a wlroots bump and after any change to `render/egl.c`, `render/egl_gbm.c` or the `fx_renderer_create_*` entry points: it is the only check that catches a renderer that leaks the descriptor, adopts a descriptor it should have duplicated, or stops working once a sibling renderer is destroyed.
+
+## Review status
+
+Umbriel's additions are only partially inspected, not audited. Treat their error paths as unproven until a test covers them.
 
 ## Constraints
 

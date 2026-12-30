@@ -1,7 +1,7 @@
 #pragma once
 
-#include "input/gesture_physics.h"
-#include "input/swipe_tracker.h"
+#include "core/gesture_physics.h"
+#include "core/swipe_tracker.h"
 
 #include <cmath>
 #include <cstdint>

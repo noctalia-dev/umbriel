@@ -5,11 +5,12 @@
 struct wlr_scene_tree;
 
 namespace umbriel {
-  class Server;
+  class DesktopOutputs;
+  class SessionState;
 
   class Cheatsheet {
   public:
-    Cheatsheet(Server& server, wlr_scene_tree* parent);
+    Cheatsheet(const DesktopOutputs& outputs, const SessionState& session, wlr_scene_tree* parent);
     ~Cheatsheet();
 
     Cheatsheet(const Cheatsheet&) = delete;
@@ -23,9 +24,11 @@ namespace umbriel {
     void relayout();
 
   private:
+    bool allowed() const;
     void render();
 
-    Server& m_server;
+    const DesktopOutputs& m_outputs;
+    const SessionState& m_session;
     wlr_scene_tree* m_parent;
     wlr_scene_tree* m_tree = nullptr;
     bool m_showWhenConfigReady = false;

@@ -3,6 +3,7 @@
 #include <array>
 #include <chrono>
 #include <cstdint>
+#include <functional>
 #include <list>
 #include <string>
 
@@ -12,12 +13,12 @@ struct wlr_buffer;
 struct _cairo_surface;
 
 namespace umbriel {
-  class Overview;
   class View;
 
   class AppIcons {
   public:
-    AppIcons(Overview& overview, wl_event_loop* loop);
+    // `loaded` runs once an icon that a lookup had to leave out can be had.
+    AppIcons(wl_event_loop* loop, std::function<void()> loaded);
     ~AppIcons();
     AppIcons(const AppIcons&) = delete;
     AppIcons& operator=(const AppIcons&) = delete;
@@ -42,8 +43,8 @@ namespace umbriel {
     void start(Entry& entry);
     static int onReadable(int fd, uint32_t mask, void* data);
     void finish(bool complete);
-    Overview& m_overview;
     wl_event_loop* m_loop;
+    std::function<void()> m_loaded;
     std::list<Entry> m_entries;
     Entry* m_pending = nullptr;
     wl_event_source* m_source = nullptr;

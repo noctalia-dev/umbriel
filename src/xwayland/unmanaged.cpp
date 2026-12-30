@@ -1,10 +1,7 @@
 #include "xwayland/unmanaged.h"
 
-#include "input/seat.h"
+#include "core/seat_focus.h"
 #include "scene/surface_shape.h"
-#include "server/keyboards.h"
-#include "server/server.h"
-#include "view/view.h"
 #include "wlr.h"
 #include "xwayland/xwayland.h"
 
@@ -28,9 +25,11 @@ namespace umbriel {
 
   } // namespace
 
-  XwaylandUnmanaged::XwaylandUnmanaged(Server& server, wlr_xwayland_surface* xsurface, bool captureBlocked)
-      : m_server(server), m_xsurface(xsurface), m_captureBlockedBeforePopup(captureBlocked) {
-    m_tree = wlr_scene_tree_create(server.sceneRoots().tree(SceneRoot::XwaylandUnmanaged));
+  XwaylandUnmanaged::XwaylandUnmanaged(
+      Xwayland& owner, wlr_scene_tree* parent, SeatFocus& seat, wlr_xwayland_surface* xsurface, bool captureBlocked
+  )
+      : m_owner(owner), m_seat(seat), m_xsurface(xsurface), m_tree(wlr_scene_tree_create(parent)),
+        m_captureBlockedBeforePopup(captureBlocked) {
     wlr_scene_node_set_enabled(&m_tree->node, false);
     wlr_scene_subsurface_tree_create(m_tree, xsurface->surface);
     syncPosition();
@@ -52,7 +51,7 @@ namespace umbriel {
     m_commit.notify = onCommit;
     wl_signal_add(&xsurface->surface->events.commit, &m_commit);
     m_shapeChanged.notify = onShapeChanged;
-    wl_signal_add(server.xwayland()->shapeChanged(), &m_shapeChanged);
+    wl_signal_add(owner.shapeChanged(), &m_shapeChanged);
     if (xsurface->surface->mapped) {
       handleMap();
     }
@@ -87,26 +86,9 @@ namespace umbriel {
   }
 
   void XwaylandUnmanaged::refreshCaptureProtection() {
-    // X11 popup parent links can form chains of unmanaged surfaces.
-    auto* parent = m_xsurface->parent;
-    for (unsigned depth = 0; parent != nullptr && depth < 64; ++depth, parent = parent->parent) {
-      for (const auto& view : m_server.views()) {
-        if (view != nullptr && view->xwaylandSurface() == parent) {
-          (void)umbrielfx_scene_node_set_capture_excluded(
-              &m_tree->node, m_captureBlockedBeforePopup || view->captureBlocked()
-          );
-          return;
-        }
-      }
-    }
-    // X11 clients may omit parent information. With no reliable owner, omit
-    // unmanaged surfaces whenever an X11 view is protected rather than guessing
-    // from titles, focus, or client-supplied PIDs.
-    bool blocked = m_captureBlockedBeforePopup;
-    for (const auto& view : m_server.views()) {
-      blocked |= view != nullptr && view->xwaylandSurface() != nullptr && view->captureBlocked();
-    }
-    (void)umbrielfx_scene_node_set_capture_excluded(&m_tree->node, blocked);
+    (void)umbrielfx_scene_node_set_capture_excluded(
+        &m_tree->node, m_captureBlockedBeforePopup || m_owner.popupCaptureBlocked(*m_xsurface)
+    );
   }
 
   void XwaylandUnmanaged::onSetGeometry(wl_listener* listener, void* /*data*/) {
@@ -142,7 +124,7 @@ namespace umbriel {
 
   void XwaylandUnmanaged::updateShape() {
     wlr_surface* surface = m_xsurface->surface;
-    applySurfaceTreeShape(&m_tree->node, surface, m_server.xwayland()->surfaceShape(surface));
+    applySurfaceTreeShape(&m_tree->node, surface, m_owner.surfaceShape(surface));
   }
 
   void XwaylandUnmanaged::handleMap() {
@@ -150,7 +132,7 @@ namespace umbriel {
     syncPosition();
     // Association property reads can buffer ConfigureNotify in libxcb without leaving the XWM fd readable.
     // Keep the first frame hidden until the XWM has dispatched those events, rather than showing stale geometry.
-    m_pendingXwmSync = m_server.xwayland()->requestXwmSync(m_xsurface);
+    m_pendingXwmSync = m_owner.requestXwmSync(m_xsurface);
   }
 
   void XwaylandUnmanaged::handleXwmSync(uint64_t serial) {
@@ -161,21 +143,19 @@ namespace umbriel {
     syncPosition();
     wlr_scene_node_set_enabled(&m_tree->node, true);
     wlr_scene_node_raise_to_top(&m_tree->node);
-    if (!takesKeyboard(m_xsurface)
-        || m_server.sessionLocked()
-        || m_server.focus().exclusiveKeyboardLayer() != nullptr) {
+    if (!takesKeyboard(m_xsurface) || !m_owner.keyboardAvailable()) {
       return;
     }
     // A menu that takes the keyboard: the window it belongs to keeps its activated chrome, as with an xdg popup.
-    wlr_seat* seat = m_server.seat()->wlr();
+    wlr_seat* seat = m_seat.seat();
     if (seat->drag == nullptr && wlr_seat_keyboard_has_grab(seat)) {
       wlr_seat_keyboard_end_grab(seat);
     }
-    m_server.keyboards().notifyEnter(m_xsurface->surface);
+    m_seat.enter(m_xsurface->surface);
     // An override-redirect window sets X input focus itself; a managed one waits for the window manager. The
     // activated window reclaims it when it takes the seat back.
     if (!m_xsurface->override_redirect) {
-      m_server.xwayland()->activateSurface(m_xsurface, true);
+      m_owner.activateSurface(m_xsurface, true);
     }
   }
 
@@ -193,20 +173,15 @@ namespace umbriel {
   }
 
   void XwaylandUnmanaged::releaseKeyboard() {
-    wlr_seat* seat = m_server.seat()->wlr();
-    if (m_xsurface->surface == nullptr || seat->keyboard_state.focused_surface != m_xsurface->surface) {
-      return;
-    }
-    m_server.focus().restoreActivatedViewKeyboardFocus();
-    if (seat->keyboard_state.focused_surface == m_xsurface->surface) {
-      m_server.focus().clearKeyboardFocus();
+    if (m_xsurface->surface != nullptr && m_seat.surface() == m_xsurface->surface) {
+      m_owner.popupReleasedKeyboard(m_xsurface->surface);
     }
   }
 
   void XwaylandUnmanaged::handleSetGeometry() { syncPosition(); }
 
   void XwaylandUnmanaged::syncPosition() {
-    const XwaylandRegion region = m_server.xwayland()->outputs().regionAtX(m_xsurface->x, m_xsurface->y);
+    const XwaylandRegion region = m_owner.outputs().regionAtX(m_xsurface->x, m_xsurface->y);
     wlr_scene_node_set_position(&m_tree->node, region.toLayoutX(m_xsurface->x), region.toLayoutY(m_xsurface->y));
     if (region.scale != m_scale) {
       m_scale = region.scale;

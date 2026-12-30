@@ -3,14 +3,19 @@
 #include "render/fx_renderer/corner_shape.h"
 #include "render/fx_renderer/effect.h"
 #include "render/fx_renderer/fx_renderer.h"
+#include "types/scene/blur_damage.h"
 #include "types/scene/clip.h"
 #include "types/scene/effects.h"
 #include "types/scene/live_blur_cache.h"
 #include "types/scene/presentation.h"
+#include "types/scene/workspace_render.h"
 #include "types/wlr_scene.h"
 #include "umbrielfx/render/pass.h"
+#include "umbrielfx/types/scene/blur.h"
+#include "umbrielfx/types/scene/border.h"
+#include "umbrielfx/types/scene/clip.h"
+#include "umbrielfx/types/scene/shadow.h"
 #include "umbrielfx/types/wlr_scene.h"
-#include "util/array.h"
 
 #include <math.h>
 #include <pixman.h>
@@ -319,9 +324,14 @@ static void blur_mask_pass_region(
 }
 
 void render_border_entry(
-    struct wlr_scene_node* node, const struct render_data* data, struct fx_gles_render_pass* fx_pass,
-    pixman_region32_t* render_region, struct wlr_box dst_box, int x, int y, enum wl_output_transform node_transform
+    const struct render_list_entry* entry, const struct render_data* data, const struct wlr_box* node_box,
+    pixman_region32_t* render_region
 ) {
+  struct wlr_scene_node* node = entry->node;
+  struct fx_gles_render_pass* fx_pass = fx_get_render_pass(data->render_pass);
+  const int x = entry->x - data->logical.x;
+  const int y = entry->y - data->logical.y;
+  struct wlr_box dst_box = *node_box;
   struct wlr_scene_border* scene_border = wlr_scene_border_from_node(node);
   struct wlr_box border_clipped_region_box = scene_border->clipped_region.area;
   struct fx_corner_radii border_clipped_corners = scene_border->clipped_region.corners;
@@ -347,9 +357,9 @@ void render_border_entry(
     dst_box = presentation_bounds(&continuous_dst, true);
   }
   transform_node_box(&border_clipped_region_box, data, node);
-  fx_corner_radii_transform(node_transform, &border_clipped_corners);
-  fx_corner_radii_transform(node_transform, &border_seam_corners);
-  fx_corner_radii_transform(node_transform, &border_outer_corners);
+  fx_corner_radii_transform(data->transform, &border_clipped_corners);
+  fx_corner_radii_transform(data->transform, &border_seam_corners);
+  fx_corner_radii_transform(data->transform, &border_outer_corners);
 
   fx_render_pass_add_border(
       fx_pass,
@@ -383,17 +393,15 @@ void render_border_entry(
   );
 }
 
-struct clipped_fregion shadow_clip_shape(
-    struct wlr_scene_shadow* shadow, const struct render_data* data, int x, int y,
-    enum wl_output_transform node_transform
-) {
+struct clipped_fregion
+shadow_clip_shape(struct wlr_scene_shadow* shadow, const struct render_data* data, int x, int y) {
   // Node relative -> Root relative
   struct wlr_box area = shadow->clipped_region.area;
   area.x += x;
   area.y += y;
   transform_node_box(&area, data, &shadow->node);
   struct fx_corner_radii corners = shadow->clipped_region.corners;
-  fx_corner_radii_transform(node_transform, &corners);
+  fx_corner_radii_transform(data->transform, &corners);
   return (struct clipped_fregion){
       .area = area,
       .corners = fx_corner_radii_scale(corners, data->scale),
@@ -402,9 +410,13 @@ struct clipped_fregion shadow_clip_shape(
 }
 
 void render_shadow_entry(
-    struct wlr_scene_node* node, const struct render_data* data, struct fx_gles_render_pass* fx_pass,
-    pixman_region32_t* render_region, struct wlr_box dst_box, int x, int y, enum wl_output_transform node_transform
+    const struct render_list_entry* entry, const struct render_data* data, const struct wlr_box* node_box,
+    pixman_region32_t* render_region
 ) {
+  struct wlr_scene_node* node = entry->node;
+  struct fx_gles_render_pass* fx_pass = fx_get_render_pass(data->render_pass);
+  const int x = entry->x - data->logical.x;
+  const int y = entry->y - data->logical.y;
   struct wlr_scene_shadow* scene_shadow = wlr_scene_shadow_from_node(node);
 
   // Preserve the caster offset before snapping the shared content anchor.
@@ -426,8 +438,8 @@ void render_shadow_entry(
       .offset_x = continuous_caster.x + continuous_caster.width * 0.5 - continuous_hole.x - continuous_hole.width * 0.5,
       .offset_y =
           continuous_caster.y + continuous_caster.height * 0.5 - continuous_hole.y - continuous_hole.height * 0.5,
-      .box = dst_box,
-      .clipped_region = shadow_clip_shape(scene_shadow, data, x, y, node_transform),
+      .box = *node_box,
+      .clipped_region = shadow_clip_shape(scene_shadow, data, x, y),
       .blur_sigma = scene_shadow->blur_sigma * data->scale,
       .corner_radius = scene_shadow->corner_radius * data->scale,
       .color =
@@ -443,13 +455,14 @@ void render_shadow_entry(
 }
 
 void render_optimized_blur_entry(
-    struct wlr_scene_node* node, const struct render_data* data, struct fx_gles_render_pass* fx_pass,
-    struct wlr_scene* scene, struct wlr_box dst_box
+    const struct render_list_entry* entry, const struct render_data* data, const struct wlr_box* dst_box
 ) {
+  struct wlr_scene* scene = data->output->scene;
+  struct fx_gles_render_pass* fx_pass = fx_get_render_pass(data->render_pass);
   if (!data->has_optimized_blur_consumer || (data->capture_exclusion && data->effect_capture)) {
     return;
   }
-  struct wlr_scene_optimized_blur* scene_blur = wlr_scene_optimized_blur_from_node(node);
+  struct wlr_scene_optimized_blur* scene_blur = wlr_scene_optimized_blur_from_node(entry->node);
   // Re-render the optimized blur buffer when needed. Retry rendering
   // until there's a visible blur_node. A stale cache waits for a dirty mark.
   if (fx_pass->has_blur && is_scene_blur_enabled(&scene->blur_data) && scene_blur->dirty) {
@@ -463,9 +476,9 @@ void render_optimized_blur_entry(
                      .transform = transform,
                      .alpha = &opacity,
                      .blend_mode = WLR_RENDER_BLEND_MODE_NONE,
-                     .dst_box = dst_box,
+                     .dst_box = *dst_box,
                  },
-             .clip_box = &dst_box,
+             .clip_box = dst_box,
              .discard_transparent = false,
              .clipped_region = {0}},
         .blur_data = &scene->blur_data,
@@ -527,10 +540,15 @@ void scene_blur_clip_to_drawn(
 }
 
 void render_blur_entry(
-    struct wlr_scene_node* node, const struct render_data* data, struct fx_gles_render_pass* fx_pass,
-    struct wlr_scene* scene, pixman_region32_t* render_region, struct wlr_box dst_box, int x, int y,
-    enum wl_output_transform node_transform
+    const struct render_list_entry* entry, const struct render_data* data, const struct wlr_box* node_box,
+    pixman_region32_t* render_region
 ) {
+  struct wlr_scene_node* node = entry->node;
+  struct fx_gles_render_pass* fx_pass = fx_get_render_pass(data->render_pass);
+  const int x = entry->x - data->logical.x;
+  const int y = entry->y - data->logical.y;
+  struct wlr_scene* scene = data->output->scene;
+  struct wlr_box dst_box = *node_box;
   struct wlr_scene_blur* blur = wlr_scene_blur_from_node(node);
   struct scene_animation* backdrop = scene_backdrop_animation(data->effects, node);
   if (backdrop != NULL
@@ -599,13 +617,13 @@ void render_blur_entry(
   struct wlr_texture* tex = NULL;
 
   struct fx_corner_radii blur_corners = blur->corners;
-  fx_corner_radii_transform(node_transform, &blur_corners);
+  fx_corner_radii_transform(data->transform, &blur_corners);
   struct wlr_box blur_clip_box = blur->clipped_region.area;
   struct fx_corner_radii blur_clip_corners = blur->clipped_region.corners;
   blur_clip_box.x += x;
   blur_clip_box.y += y;
   transform_node_box(&blur_clip_box, data, node);
-  fx_corner_radii_transform(node_transform, &blur_clip_corners);
+  fx_corner_radii_transform(data->transform, &blur_clip_corners);
   const struct clipped_fregion blur_clipped_region = {
       .area = blur_clip_box,
       .corners = fx_corner_radii_scale(blur_clip_corners, data->scale),
@@ -686,7 +704,7 @@ void render_blur_entry(
       .shell_scale = data->scale,
       .shell_width = blur->width,
       .shell_height = blur->height,
-      .shell_transform = node_transform,
+      .shell_transform = data->transform,
       .backdrop = backdrop != NULL ? &backdrop_effect : NULL,
       .tex_options =
           {

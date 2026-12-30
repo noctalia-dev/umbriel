@@ -15,11 +15,11 @@ To choose per application or per layout, use the `title_bar` key in [Appearance 
 | Mode           | Behavior                                                                |
 | -------------- | ----------------------------------------------------------------------- |
 | `"off"`        | No title bar (the default).                                             |
-| `"negotiated"` | Show only when the app asks for server-side decorations.                |
+| `"negotiated"` | Show only when the app negotiates server-side decorations.              |
 | `"on"`         | Follow the app's decoration request; show when it states no preference. |
 | `"forced"`     | Always show, whatever the app asks.                                     |
 
-Some apps let the compositor choose who draws the window controls. They draw their own in `"off"` and leave them to Umbriel in the other modes, and follow a change without a restart.
+Some Wayland apps let the compositor decide who draws the window controls. With [`prefer_no_csd = true`](appearance.md#windows) (the default), these apps leave the controls to Umbriel. Setting the mode to `"off"` globally or in a window rule leaves these windows without a title bar or buttons.
 
 `"negotiated"` leaves apps that draw their own headerbar, or open frameless windows on purpose, without a bar. X11 windows follow their decoration hints in both `"on"` and `"negotiated"`. Popups never get a bar.
 

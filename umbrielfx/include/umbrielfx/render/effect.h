@@ -7,7 +7,6 @@
 #include <umbrielfx/render/audio.h>
 #include <wlr/util/box.h>
 
-struct wlr_output_state;
 struct wlr_renderer;
 struct wlr_scene;
 struct wlr_scene_node;
@@ -265,18 +264,10 @@ void wlr_scene_output_set_effect_pointer(struct wlr_scene_output* output, double
 // policy. A factor <= 1 removes the zoom.
 void wlr_scene_output_set_zoom(struct wlr_scene_output* output, double factor, double u, double v);
 
-// Exist for tests/effects.c: damage the whole output, and acknowledge a built
-// state's damage the way a commit of its buffer does.
-void wlr_scene_output_damage_whole_for_test(struct wlr_scene_output* scene_output);
-void wlr_scene_output_acknowledge_damage_for_test(
-    struct wlr_scene_output* scene_output, const struct wlr_output_state* state
-);
-// Exist for tests/effects.c: draw every live blur without levels kept from earlier frames, and count the live
-// blur draws that composited a kept level instead of blurring.
-void wlr_scene_set_live_blur_cache_for_test(struct wlr_scene* scene, bool enabled);
-size_t wlr_scene_output_live_blur_reuses_for_test(struct wlr_scene_output* scene_output);
 // Exists for tests/effects.c: makes fx_render_pass_read_to_buffer fail as if its source could not be sampled.
 void fx_renderer_fail_target_copies_for_test(struct wlr_renderer* renderer, bool fail);
+// Exists for tests/color.c: makes every blur level fail as if its source could not be sampled.
+void fx_renderer_fail_blur_sources_for_test(struct wlr_renderer* renderer, bool fail);
 // Exists for tests/effects.c: makes saving an unfiltered effect capture fail.
 void fx_renderer_fail_effect_capture_for_test(struct wlr_renderer* renderer, bool fail);
 // Exists for tests/effects.c and the animation-capture-fail harness IPC: makes every animation capture fail.

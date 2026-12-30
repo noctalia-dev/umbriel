@@ -1,5 +1,7 @@
 #include "check.h"
+#include "core/vblank.h"
 #include "output/frame_schedule.h"
+#include "scene/effect_cadence.h"
 
 using umbriel::frameRetryDelayMs;
 using umbriel::OutputFrameFollowup;

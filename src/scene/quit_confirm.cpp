@@ -2,12 +2,10 @@
 
 #include "config/config.h"
 #include "core/color.h"
-#include "input/global_shortcuts_controller.h"
-#include "input/input_capture.h"
-#include "output/output.h"
 #include "scene/border_rect.h"
+#include "scene/desktop_output.h"
+#include "scene/desktop_outputs.h"
 #include "scene/text_buffer.h"
-#include "server/server.h"
 #include "wlr.h"
 
 #include <algorithm>
@@ -15,6 +13,7 @@
 #include <format>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace {
 
@@ -28,70 +27,56 @@ namespace {
 
 namespace umbriel {
 
-  QuitConfirm::QuitConfirm(Server& server, wlr_scene_tree* parent) : m_server(server), m_parent(parent) {}
+  QuitConfirm::QuitConfirm(const DesktopOutputs& outputs, wlr_scene_tree* parent)
+      : m_outputs(outputs), m_parent(parent), m_content(Question{}) {}
 
   QuitConfirm::~QuitConfirm() { hide(); }
 
-  void QuitConfirm::show(Kind kind) {
-    if (GlobalShortcuts* shortcuts = m_server.globalShortcuts()) {
-      shortcuts->suspend();
-    }
-    if (InputCapture* capture = m_server.inputCapture(); capture != nullptr && capture->active()) {
-      capture->suspend();
-    }
-    m_kind = kind;
+  void QuitConfirm::show(Question question) {
+    m_content = std::move(question);
     render();
   }
 
-  void QuitConfirm::showInputEmulation(std::string_view application) {
-    m_application = application;
-    show(Kind::InputEmulation);
-  }
-
-  void QuitConfirm::showInputCapture(std::string_view application, uint32_t persistMode) {
-    m_application = application;
-    m_inputCapturePersistMode = persistMode;
-    show(Kind::InputCapture);
-  }
-
-  void QuitConfirm::showGlobalShortcuts(
+  void QuitConfirm::showShortcuts(
       std::string_view application, std::span<const GlobalShortcutRegistration> shortcuts, bool editing
   ) {
-    m_application = application;
-    m_editingShortcuts = editing;
-    m_shortcuts.assign(shortcuts.begin(), shortcuts.end());
-    m_shortcutLayout.reset();
-    m_shortcutPage = 0;
-    show(Kind::GlobalShortcuts);
+    m_content = ShortcutReview{
+        .application = std::string(application),
+        .shortcuts = {shortcuts.begin(), shortcuts.end()},
+        .editing = editing,
+        .layout = {},
+    };
+    render();
   }
 
-  bool QuitConfirm::updateShortcutLayout() {
-    wlr_output* output = m_server.preferredOutput();
-    const Output* owner = m_server.outputFromWlr(output);
+  bool QuitConfirm::updateLayout(ShortcutReview& review) const {
+    wlr_output* output = m_outputs.preferredWlr();
+    const DesktopOutput* owner = DesktopOutput::from(output);
     if (output == nullptr || owner == nullptr || !output->enabled) {
-      m_shortcutLayout.reset();
-      m_shortcutPage = 0;
+      review.layout.reset();
+      review.page = 0;
       return true;
     }
     const auto area = owner->usableArea();
     const std::array bounds{area.x, area.y, area.width, area.height};
     const double scale = output->scale;
-    if (m_shortcutLayout && m_shortcutOutput == output && m_shortcutArea == bounds && m_shortcutScale == scale) {
+    if (review.layout && review.output == output && review.area == bounds && review.scale == scale) {
       return false;
     }
-    m_shortcutOutput = output;
-    m_shortcutArea = bounds;
-    m_shortcutScale = scale;
-    m_shortcutPage = 0;
-    m_shortcutLayout = layoutShortcutApproval(
-        m_application, m_shortcuts, area.width - 2 * kMargin, area.height - 2 * kMargin,
-        std::max(1.0, std::ceil(scale)), m_editingShortcuts
+    review.output = output;
+    review.area = bounds;
+    review.scale = scale;
+    review.page = 0;
+    review.layout = layoutShortcutApproval(
+        review.application, review.shortcuts, area.width - 2 * kMargin, area.height - 2 * kMargin,
+        std::max(1.0, std::ceil(scale)), review.editing
     );
     return true;
   }
 
-  bool QuitConfirm::refreshShortcutApproval() {
-    if (m_kind != Kind::GlobalShortcuts || !updateShortcutLayout()) {
+  bool QuitConfirm::refreshShortcuts() {
+    auto* review = std::get_if<ShortcutReview>(&m_content);
+    if (review == nullptr || !updateLayout(*review)) {
       return false;
     }
     render();
@@ -99,27 +84,32 @@ namespace umbriel {
   }
 
   bool QuitConfirm::shortcutPageFinal() const {
-    return m_shortcutLayout && m_shortcutLayout->pages.at(m_shortcutPage).final;
+    const auto* review = std::get_if<ShortcutReview>(&m_content);
+    return review != nullptr && review->layout && review->layout->pages.at(review->page).final;
+  }
+
+  size_t QuitConfirm::shortcutPage() const {
+    const auto* review = std::get_if<ShortcutReview>(&m_content);
+    return review != nullptr ? review->page : 0;
+  }
+
+  size_t QuitConfirm::shortcutPages() const {
+    const auto* review = std::get_if<ShortcutReview>(&m_content);
+    return review != nullptr && review->layout ? review->layout->pages.size() : 0;
   }
 
   void QuitConfirm::advanceShortcutPage() {
-    if (!m_shortcutLayout || shortcutPageFinal()) {
+    auto* review = std::get_if<ShortcutReview>(&m_content);
+    if (review == nullptr || !review->layout || shortcutPageFinal()) {
       return;
     }
-    ++m_shortcutPage;
+    ++review->page;
     render();
   }
 
   void QuitConfirm::hide() {
-    if (m_tree != nullptr) {
-      m_shadow.reset();
-      wlr_scene_node_destroy(&m_tree->node);
-      m_tree = nullptr;
-    }
-    m_shortcuts.clear();
-    m_shortcutLayout.reset();
-    m_shortcutPage = 0;
-    m_shortcutOutput = nullptr;
+    destroyPanel();
+    m_content = Question{};
   }
 
   bool QuitConfirm::relayout() {
@@ -130,27 +120,38 @@ namespace umbriel {
     return !visible();
   }
 
-  void QuitConfirm::render() {
-    // Destroy previous subtree.
+  void QuitConfirm::destroyPanel() {
     if (m_tree != nullptr) {
       m_shadow.reset();
       wlr_scene_node_destroy(&m_tree->node);
       m_tree = nullptr;
     }
-    if (m_kind == Kind::GlobalShortcuts) {
-      renderShortcutApproval();
+  }
+
+  void QuitConfirm::render() {
+    destroyPanel();
+#ifdef UMBRIEL_HARNESS
+    if (m_failForTest) {
       return;
     }
+#endif
+    if (auto* review = std::get_if<ShortcutReview>(&m_content)) {
+      renderReview(*review);
+    } else {
+      renderQuestion(std::get<Question>(m_content));
+    }
+  }
 
+  void QuitConfirm::renderQuestion(const Question& question) {
     // Determine output scale and dimensions.
-    wlr_output* output = m_server.preferredOutput();
+    wlr_output* output = m_outputs.preferredWlr();
     double scale = 1.0;
     int outputLogicalWidth = 0;
     wlr_box outputBox{};
     bool haveOutput = false;
     if (output != nullptr) {
       scale = std::max(1.0, std::ceil(static_cast<double>(output->scale)));
-      wlr_output_layout_get_box(m_server.outputLayout(), output, &outputBox);
+      wlr_output_layout_get_box(m_outputs.layout(), output, &outputBox);
       outputLogicalWidth = outputBox.width;
       haveOutput = true;
     }
@@ -162,50 +163,12 @@ namespace umbriel {
     }
 
     const auto& colors = config().colors;
-    const auto& accent = m_kind == Kind::SessionQuit ? colors.error : colors.warning;
-    const std::string headingColor = rgbaHex(accent);
-    const std::string textColor = rgbaHex(colors.textPrimary);
-
-    const std::string_view heading = m_kind == Kind::InputCapture ? "Allow input capture?"
-        : m_kind == Kind::InputEmulation                          ? "Allow desktop control?"
-        : m_kind == Kind::SessionQuit                             ? "Quit Umbriel?"
-                                                                  : "Allow screencast target changes?";
-    std::string_view captureChoices = "Enter allows this capture session.\n"
-                                      "Any other key or click denies it.";
-    if (m_inputCapturePersistMode == 1) {
-      captureChoices = "Enter allows once.\n"
-                       "R remembers approval while the application runs.\n"
-                       "Any other key or click denies it.";
-    } else if (m_inputCapturePersistMode == 2) {
-      captureChoices = "Enter allows once.\n"
-                       "R remembers approval until you revoke it.\n"
-                       "Any other key or click denies it.";
-    }
-    const std::string detail = m_kind == Kind::InputCapture
-        ? std::format(
-              "A client requesting capture for '{}' wants to send your input to another application.\n"
-              "The application label is supplied by the requester.\n\n"
-              "{}\n\n"
-              "Press Ctrl+Alt+Escape to stop capture and restore local control.",
-              m_application, captureChoices
-          )
-        : m_kind == Kind::InputEmulation
-        ? std::format(
-              "An X11 application claiming to be '{}' wants to control your pointer and keyboard.\n"
-              "Enter allows it for this Umbriel session; Escape denies it.",
-              m_application
-          )
-        : m_kind == Kind::SessionQuit
-        ? "Enter confirms; any other key or click cancels"
-        : "This can reveal another window or screen. Enter confirms; any other key or click cancels";
-    std::string markup =
-        std::format("<span size='14pt' weight='bold' foreground='{}'>{}</span>", headingColor, heading);
-    markup += std::format(
-        "{}<span foreground='{}'>{}</span>", m_kind == Kind::InputCapture ? "\n\n" : "\n", textColor,
-        escapeMarkup(detail)
-    );
     TextBufferResult rendered = renderTextBuffer({
-        .markup = std::move(markup),
+        .markup = std::format(
+            "<span size='14pt' weight='bold' foreground='{}'>{}</span>\n<span foreground='{}'>{}</span>",
+            rgbaHex(question.destructive ? colors.error : colors.warning), escapeMarkup(question.heading),
+            rgbaHex(colors.textPrimary), escapeMarkup(question.detail)
+        ),
         .font = "monospace 11",
         .maxWidth = maxTextWidth,
         .padding = kPadding,
@@ -219,36 +182,37 @@ namespace umbriel {
       return;
     }
 
-    renderPanel(rendered, outputBox, haveOutput);
+    renderPanel(rendered, outputBox, haveOutput, question.destructive);
   }
 
-  void QuitConfirm::renderShortcutApproval() {
-    updateShortcutLayout();
-    if (!m_shortcutLayout) {
+  void QuitConfirm::renderReview(ShortcutReview& review) {
+    updateLayout(review);
+    if (!review.layout) {
       return;
     }
-    auto params = m_shortcutLayout->pageParams(m_shortcutPage);
+    auto params = review.layout->pageParams(review.page);
     params.markup = std::format("<span foreground='{}'>{}</span>", rgbaHex(config().colors.textPrimary), params.markup);
     auto rendered = renderTextBuffer(params);
     if (rendered.buffer == nullptr) {
       return;
     }
-    if (rendered.logicalWidth > m_shortcutLayout->width || rendered.logicalHeight > m_shortcutLayout->height) {
+    if (rendered.logicalWidth > review.layout->width || rendered.logicalHeight > review.layout->height) {
       wlr_buffer_drop(rendered.buffer);
       return;
     }
-    const wlr_box area{m_shortcutArea[0], m_shortcutArea[1], m_shortcutArea[2], m_shortcutArea[3]};
-    renderPanel(rendered, area, true);
+    const wlr_box area{review.area[0], review.area[1], review.area[2], review.area[3]};
+    renderPanel(rendered, area, true, false);
   }
 
-  void QuitConfirm::renderPanel(TextBufferResult rendered, const wlr_box& outputBox, bool haveOutput) {
+  void
+  QuitConfirm::renderPanel(TextBufferResult rendered, const wlr_box& outputBox, bool haveOutput, bool destructive) {
     m_tree = wlr_scene_tree_create(m_parent);
     if (m_tree == nullptr) {
       wlr_buffer_drop(rendered.buffer);
       return;
     }
     const auto& colors = config().colors;
-    const auto& accent = m_kind == Kind::SessionQuit ? colors.error : colors.warning;
+    const auto& accent = destructive ? colors.error : colors.warning;
 
     // Shadow, colored border, rounded panel, then text.
     const int cornerRadius = config().appearance.cornerRadius;
@@ -259,11 +223,11 @@ namespace umbriel {
     wlr_scene_border* panelBorder = wlr_scene_border_create(m_tree, borderColor, borderColor);
     if (panelBorder == nullptr) {
       wlr_buffer_drop(rendered.buffer);
-      hide();
+      destroyPanel();
       return;
     }
     applyBorderGeometry(
-        panelBorder, makeBorderRing(rendered.logicalWidth, rendered.logicalHeight, cornerRadius, kBorderWidth, 0),
+        panelBorder, makeBorderRing(rendered.logicalWidth, rendered.logicalHeight, {cornerRadius, kBorderWidth}),
         kBorderWidth, 0
     );
 
@@ -273,7 +237,7 @@ namespace umbriel {
         wlr_scene_rect_create(m_tree, rendered.logicalWidth, rendered.logicalHeight, panelColor);
     if (panelRect == nullptr) {
       wlr_buffer_drop(rendered.buffer);
-      hide();
+      destroyPanel();
       return;
     }
     wlr_scene_rect_set_corner_radius(panelRect, nestedRadius(cornerRadius, kBorderWidth));
@@ -287,7 +251,7 @@ namespace umbriel {
       wlr_scene_buffer_set_dest_size(sceneBuf, rendered.logicalWidth, rendered.logicalHeight);
       sceneBuf->point_accepts_input = [](wlr_scene_buffer*, double*, double*) -> bool { return false; };
     } else {
-      hide();
+      destroyPanel();
       return;
     }
 

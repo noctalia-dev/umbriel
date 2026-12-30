@@ -1,8 +1,13 @@
 #include "types/scene/live_blur_cache.h"
 
 #include "render/fx_renderer/fx_renderer.h"
+#include "types/scene/blur_damage.h"
+#include "types/scene/effects.h"
+#include "types/scene/visibility.h"
 #include "types/wlr_scene.h"
+#include "umbrielfx/render/fx_renderer/fx_offscreen_buffers.h"
 #include "umbrielfx/render/pass.h"
+#include "umbrielfx/types/scene/blur.h"
 #include "umbrielfx/types/wlr_scene.h"
 
 #include <math.h>
@@ -196,6 +201,39 @@ static struct live_blur_cache_entry* entry_add(struct wlr_scene_output* scene_ou
   return entry;
 }
 
+// Identifies the render list entries drawn beneath entry `index` whose visible regions come within `reach` buffer
+// pixels of its own, in drawing order.
+static uint64_t entries_beneath_key(const struct render_data* data, int index, int reach) {
+  pixman_region32_t area;
+  pixman_region32_init(&area);
+  pixman_region32_copy(&area, &data->entries[index].node->visible);
+  pixman_region32_translate(&area, -data->output->x, -data->output->y);
+  logical_to_buffer_coords(&area, data, false);
+  wlr_region_expand(&area, &area, reach);
+  pixman_region32_t visible;
+  pixman_region32_init(&visible);
+  // FNV-1a over the beneath nodes in drawing order.
+  uint64_t key = 0xcbf29ce484222325ull;
+  for (int i = index + 1; i < data->entry_count; i++) {
+    const struct render_list_entry* entry = &data->entries[i];
+    pixman_region32_copy(&visible, &entry->node->visible);
+    // An effect draws past its node, so it can reach the blur from further away.
+    const int expand = data->effects != NULL ? scene_node_effect_expand(entry->node) : 0;
+    if (expand > 0) {
+      wlr_region_expand(&visible, &visible, expand);
+    }
+    pixman_region32_translate(&visible, -data->output->x, -data->output->y);
+    logical_to_buffer_coords(&visible, data, false);
+    pixman_region32_intersect(&visible, &visible, &area);
+    if (pixman_region32_not_empty(&visible)) {
+      key = (key ^ (uint64_t)(uintptr_t)entry->node) * 0x100000001b3ull;
+    }
+  }
+  pixman_region32_fini(&visible);
+  pixman_region32_fini(&area);
+  return key;
+}
+
 struct live_blur_cache_entry* scene_live_blur_cache_entry(
     const struct render_data* data, struct wlr_scene_blur* blur, const struct blur_data* effective
 ) {
@@ -224,7 +262,7 @@ struct live_blur_cache_entry* scene_live_blur_cache_entry(
   const int index = entry_index(data, blur);
   struct blur_data sample = *effective;
   const uint64_t beneath =
-      index < data->entry_count ? scene_entries_beneath_key(data, index, blur_data_calc_size(&sample)) : 0;
+      index < data->entry_count ? entries_beneath_key(data, index, blur_data_calc_size(&sample)) : 0;
   if (!wlr_box_equal(&entry->box, &box)
       || entry->beneath != beneath
       || entry->scale != data->scale
@@ -266,6 +304,25 @@ static void texels_for_pixels(
   pixman_region32_intersect_rect(texels, texels, 0, 0, level_width, level_height);
 }
 
+// Whether a render list entry drawn above entry `index` is opaque somewhere in `area` (buffer coordinates).
+static bool entries_opaque_above(const struct render_data* data, int index, const pixman_region32_t* area) {
+  bool covered = false;
+  pixman_region32_t opaque;
+  pixman_region32_init(&opaque);
+  for (int i = 0; i < index && !covered; i++) {
+    const struct render_list_entry* entry = &data->entries[i];
+    pixman_region32_clear(&opaque);
+    scene_node_opaque_region(data->effects, entry->node, entry->x, entry->y, &opaque);
+    pixman_region32_intersect(&opaque, &opaque, &entry->node->visible);
+    pixman_region32_translate(&opaque, -data->output->x, -data->output->y);
+    logical_to_buffer_coords(&opaque, data, false);
+    pixman_region32_intersect(&opaque, &opaque, area);
+    covered = pixman_region32_not_empty(&opaque);
+  }
+  pixman_region32_fini(&opaque);
+  return covered;
+}
+
 bool scene_live_blur_cache_covered(const struct render_data* data, int index, const pixman_region32_t* pixels) {
   bool covered = false;
   pixman_region32_t sampled, part;
@@ -290,7 +347,7 @@ bool scene_live_blur_cache_covered(const struct render_data* data, int index, co
       continue;
     }
     wlr_region_expand(&part, &part, blur_data_calc_size(&effective));
-    covered = scene_entries_opaque_above(data, i, &part);
+    covered = entries_opaque_above(data, i, &part);
     pixman_region32_union(&sampled, &sampled, &part);
   }
   pixman_region32_fini(&part);

@@ -4,6 +4,7 @@
 #include "types/fx/clipped_region.h"
 #include "types/scene/render.h"
 
+struct wlr_scene_shadow;
 struct fx_gles_render_pass;
 
 // Adds to `pass` the output pixels that a buffer at (x, y) in the layout fills with alpha at or above `ignore_alpha`
@@ -13,26 +14,8 @@ void scene_buffer_mask_pass_region(
     float ignore_alpha, pixman_region32_t* pass
 );
 
-void render_border_entry(
-    struct wlr_scene_node* node, const struct render_data* data, struct fx_gles_render_pass* fx_pass,
-    pixman_region32_t* render_region, struct wlr_box dst_box, int x, int y, enum wl_output_transform node_transform
-);
-
 // The shape a shadow at (x, y) from the output is cut out by, in buffer pixels, before its clip_outset grows it.
-struct clipped_fregion shadow_clip_shape(
-    struct wlr_scene_shadow* shadow, const struct render_data* data, int x, int y,
-    enum wl_output_transform node_transform
-);
-
-void render_shadow_entry(
-    struct wlr_scene_node* node, const struct render_data* data, struct fx_gles_render_pass* fx_pass,
-    pixman_region32_t* render_region, struct wlr_box dst_box, int x, int y, enum wl_output_transform node_transform
-);
-
-void render_optimized_blur_entry(
-    struct wlr_scene_node* node, const struct render_data* data, struct fx_gles_render_pass* fx_pass,
-    struct wlr_scene* scene, struct wlr_box dst_box
-);
+struct clipped_fregion shadow_clip_shape(struct wlr_scene_shadow* shadow, const struct render_data* data, int x, int y);
 
 // Narrows `region`, in buffer coordinates, to the pixels the clip region of a blur node at (x, y) from the output lets
 // it draw. Damage planning uses it too, so the plan covers exactly the drawn pixels.
@@ -40,10 +23,23 @@ void scene_blur_clip_to_drawn(
     struct wlr_scene_node* node, const struct render_data* data, int x, int y, pixman_region32_t* region
 );
 
+// Each draws one entry over `node_box`, its transformed box, within `render_region`. A blur narrows the region to
+// what its own shape covers.
+void render_border_entry(
+    const struct render_list_entry* entry, const struct render_data* data, const struct wlr_box* node_box,
+    pixman_region32_t* render_region
+);
+void render_shadow_entry(
+    const struct render_list_entry* entry, const struct render_data* data, const struct wlr_box* node_box,
+    pixman_region32_t* render_region
+);
 void render_blur_entry(
-    struct wlr_scene_node* node, const struct render_data* data, struct fx_gles_render_pass* fx_pass,
-    struct wlr_scene* scene, pixman_region32_t* render_region, struct wlr_box dst_box, int x, int y,
-    enum wl_output_transform node_transform
+    const struct render_list_entry* entry, const struct render_data* data, const struct wlr_box* node_box,
+    pixman_region32_t* render_region
+);
+// Renders the output's optimized blur when the node is dirty and something in the frame samples it.
+void render_optimized_blur_entry(
+    const struct render_list_entry* entry, const struct render_data* data, const struct wlr_box* dst_box
 );
 
 #endif

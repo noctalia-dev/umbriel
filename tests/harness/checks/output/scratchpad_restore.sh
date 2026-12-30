@@ -6,6 +6,7 @@ set -euo pipefail
 
 readonly POINTER="${UMBRIEL_POINTER_CLIENT:-./build-debug/tests/pointer-client}"
 readonly LAYER_CLIENT="${UMBRIEL_LAYER_CLIENT:-./build-debug/tests/layer-client}"
+readonly CLIENT="${UMBRIEL_UNMAP_CLIENT:-./build-debug/tests/unmap-client}"
 readonly OUTPUT_LAYOUT_W=2560
 readonly OUTPUT_LAYOUT_H=720
 readonly SCRATCHPAD=restore
@@ -240,4 +241,107 @@ if ! shows_scratchpad HEADLESS-2; then
   exit 1
 fi
 
-echo "a scratchpad returned from output loss with its floating and maximized geometry intact"
+# A window rule moves a window from one pad to another while the first pad's output is gone. The window then answers to
+# the pad it is in: the return of the first pad's output must not move it, unless the second pad waits for it as well.
+readonly TRANSFER_CONFIG='
+[[scratchpad]]
+name = "other"
+
+[[window_rule]]
+match.title = "^transfer-"
+default_floating = true
+default_floating_size_px = { width = 300, height = 200 }
+
+[[window_rule]]
+match.title = "^moved-out$"
+default_scratchpad = "other"'
+
+box_of() { "$UMBRIEL" windows --json | jq -r --arg title "$1" '.[] | select(.title == $title) | "\(.x) \(.y)"'; }
+id_of() { "$UMBRIEL" windows --json | jq -r --arg title "$1" '.[] | select(.title == $title) | .id'; }
+pad_of() { "$UMBRIEL" windows --json | jq -r --arg title "$1" '.[] | select(.title == $title) | .scratchpad'; }
+
+wait_for_pad() {
+  for _ in $(seq 80); do
+    [[ $(pad_of "$1") == "$2" ]] && return 0
+    sleep 0.05
+  done
+  echo "window '$1' never joined scratchpad '$2': $("$UMBRIEL" windows --json)"
+  return 1
+}
+
+wait_for_title() {
+  for _ in $(seq 80); do
+    [[ -n $(id_of "$1") ]] && return 0
+    sleep 0.05
+  done
+  echo "window '$1' never appeared: $("$UMBRIEL" windows --json)"
+  return 1
+}
+
+wait_for_box() {
+  local title=$1 expected=$2 message=$3
+  "$UMBRIEL" settle
+  if [[ $(box_of "$title") != "$expected" ]]; then
+    echo "$message: expected=$expected got=$(box_of "$title"): $("$UMBRIEL" windows --json)"
+    return 1
+  fi
+}
+
+# Puts a window at 100,80 of HEADLESS-2 in the restore pad, then takes that output away. Another pad named third is
+# shown there and leaves with it.
+lose_output_with_window() {
+  local title=$1 control=$2 shown_pad=${3:-}
+  move_pointer_to_output HEADLESS-2
+  mkfifo "$control"
+  exec {control_fd}<> "$control"
+  TITLE_AFTER_MAP=moved-out "$CLIENT" "$title" 300 200 < "$control" > "$control.log" 2>&1 &
+  CLIENT_PID=$!
+  wait_for_title "$title"
+  "$UMBRIEL" msg window-move-to top_left 100 80 > /dev/null
+  "$UMBRIEL" msg window-move-to-scratchpad "$SCRATCHPAD" > /dev/null
+  wait_for_pad "$title" "$SCRATCHPAD"
+  "$UMBRIEL" settle
+  HOME_BOX=$(box_of "$title")
+  if [[ -n $shown_pad ]]; then
+    "$UMBRIEL" msg scratchpad-toggle "$shown_pad" > /dev/null
+  fi
+  "$UMBRIEL" output-destroy HEADLESS-2 > /dev/null
+  "$UMBRIEL" settle
+}
+
+return_output() {
+  if [[ $("$UMBRIEL" output-create HEADLESS-2) != HEADLESS-2 ]]; then
+    echo "HEADLESS-2 did not come back"
+    return 1
+  fi
+}
+
+write_config "$TRANSFER_CONFIG"
+"$UMBRIEL" msg config-reload > /dev/null
+
+# The other pad is at home on HEADLESS-1, so the window stays there.
+lose_output_with_window transfer-stays "$UMBRIEL_RUNTIME_DIR/transfer-stays"
+printf 't\n' >&"$control_fd"
+wait_for_pad moved-out other
+"$UMBRIEL" settle
+stayed=$(box_of moved-out)
+return_output
+wait_for_box moved-out "$stayed" "a window that left the pad moved when the pad's output returned"
+kill "$CLIENT_PID"
+exec {control_fd}>&-
+wait_for_count 1
+
+# The other pad is shown on HEADLESS-2 and leaves with it, so the window goes home with that pad.
+move_pointer_to_output HEADLESS-2
+"$CLIENT" transfer-peer 300 200 > "$UMBRIEL_RUNTIME_DIR/transfer-peer.log" 2>&1 &
+wait_for_title transfer-peer
+"$UMBRIEL" msg window-move-to-scratchpad other > /dev/null
+wait_for_pad transfer-peer other
+lose_output_with_window transfer-returns "$UMBRIEL_RUNTIME_DIR/transfer-returns" other
+"$UMBRIEL" msg window-move-to top_left 500 300 --window "$(id_of transfer-returns)" > /dev/null
+printf 't\n' >&"$control_fd"
+wait_for_pad moved-out other
+return_output
+wait_for_box moved-out "$HOME_BOX" "a window that joined another displaced pad did not go back with it"
+
+echo "a scratchpad returned from output loss with its geometry intact, and a window that changed pads followed its new one"

@@ -24,7 +24,7 @@ struct live_blur_cache_entry {
   // What the kept texels were blurred for: the node's output-local logical box, the output geometry and the
   // blur's passes and radius. Any change drops the kept pixels.
   struct wlr_box box;
-  // The nodes beneath within reach, in drawing order (scene_entries_beneath_key).
+  // The nodes beneath within reach, in drawing order (entries_beneath_key).
   uint64_t beneath;
   float scale;
   enum wl_output_transform transform;

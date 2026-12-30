@@ -1,4 +1,4 @@
-#include "view/window_region.h"
+#include "config/window_region.h"
 
 #include "check.h"
 
