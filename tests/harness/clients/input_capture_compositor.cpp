@@ -23,6 +23,7 @@ extern "C" {
 #include <stdexcept>
 #include <string>
 #include <unistd.h>
+#include <utility>
 
 namespace {
   constexpr wlr_keyboard_impl kKeyboardImpl{.name = "capture test backend", .led_update = nullptr};
@@ -37,8 +38,8 @@ namespace {
       wl_signal_emit_mutable(&server.backend()->events.new_input, &m_pointer.base);
     }
     ~PhysicalInput() {
-      wlr_pointer_finish(&m_pointer);
-      wlr_keyboard_finish(&m_keyboard);
+      unplugPointer();
+      unplugKeyboard();
     }
     PhysicalInput(const PhysicalInput&) = delete;
     PhysicalInput& operator=(const PhysicalInput&) = delete;
@@ -123,6 +124,16 @@ namespace {
         };
         wl_signal_emit_mutable(&m_pointer.events.axis, &event);
         frame();
+      } else if (action == "unplug") {
+        std::string device;
+        words >> device;
+        if (device == "pointer") {
+          unplugPointer();
+        } else if (device == "keyboard") {
+          unplugKeyboard();
+        } else {
+          throw std::runtime_error("unplug requires pointer or keyboard");
+        }
       } else if (action == "mark") {
         std::string marker;
         words >> marker;
@@ -190,6 +201,17 @@ namespace {
     bool failed() const { return m_failed; }
 
   private:
+    // No later command may use the unplugged device.
+    void unplugPointer() {
+      if (std::exchange(m_pointerPlugged, false)) {
+        wlr_pointer_finish(&m_pointer);
+      }
+    }
+    void unplugKeyboard() {
+      if (std::exchange(m_keyboardPlugged, false)) {
+        wlr_keyboard_finish(&m_keyboard);
+      }
+    }
     void key(uint32_t code, wl_keyboard_key_state state) {
       wlr_keyboard_key_event event{
           .time_msec = ++m_time,
@@ -204,6 +226,8 @@ namespace {
     umbriel::Server& m_server;
     wlr_keyboard m_keyboard{};
     wlr_pointer m_pointer{};
+    bool m_keyboardPlugged = true;
+    bool m_pointerPlugged = true;
     std::string m_pending;
     uint32_t m_time = 0;
     bool m_failed = false;

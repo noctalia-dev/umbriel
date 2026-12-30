@@ -200,6 +200,8 @@ export UMBRIEL_OUTPUT_MANAGEMENT_CLIENT="$CLIENT_DIR/output-management-client"
 export UMBRIEL_PIXEL_PROBE="$CLIENT_DIR/pixel-probe"
 export UMBRIEL_CAPTURE_CLIENT="$CLIENT_DIR/capture-client"
 export UMBRIEL_GLOBAL_SHORTCUTS_CLIENT="$CLIENT_DIR/global-shortcuts-client"
+export UMBRIEL_INPUT_CAPTURE_CLIENT="$CLIENT_DIR/input-capture-client"
+export UMBRIEL_INPUT_CAPTURE_COMPOSITOR="$CLIENT_DIR/input-capture-compositor"
 export UMBRIEL_HARNESS_LIB="$HARNESS_DIR/lib.sh"
 export UMBRIEL=$BINARY
 

@@ -53,6 +53,7 @@ namespace umbriel {
     void removeKeyboard(wlr_keyboard* keyboard);
     void updateKeymap(wlr_keyboard* keyboard);
     void addPointer(const wlr_input_device* device) { m_pointers.insert(device); }
+    // Ends a capture that has the pointer.
     void removePointer(const wlr_input_device* device);
     bool observesPointer(const wlr_input_device* device) const { return m_pointers.contains(device); }
     void updateOutputs();

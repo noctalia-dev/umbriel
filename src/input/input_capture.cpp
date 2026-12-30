@@ -174,6 +174,10 @@ namespace umbriel {
     for (const auto& session : m_sessions) {
       session->forgetAbsoluteDevice(device);
     }
+    // The device can go with a button held, and its release will never come.
+    if (capturesPointer()) {
+      suspend();
+    }
   }
 
   void InputCapture::updateOutputs() {
