@@ -1,8 +1,6 @@
 #include "overview/overview.h"
 
-#include "scene/cheatsheet.h"
 #include "server/actions/handlers.h"
-#include "server/overlays.h"
 #include "server/server.h"
 
 namespace umbriel::actions {
@@ -11,14 +9,6 @@ namespace umbriel::actions {
     bool wantsSpread(const Keybind& bind) {
       const auto* mode = payloadIf<OverviewModeArg>(bind);
       return mode != nullptr && mode->spread;
-    }
-
-    // Runs `command` on the cheatsheet, which exists once startup finished.
-    bool onCheatsheet(Server& server, void (Cheatsheet::*command)()) {
-      if (Cheatsheet* sheet = server.overlays().cheatsheet()) {
-        (sheet->*command)();
-      }
-      return true;
     }
   } // namespace
 
@@ -53,15 +43,18 @@ namespace umbriel::actions {
   }
 
   bool toggleCheatsheet(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
-    return onCheatsheet(server, &Cheatsheet::toggle);
+    server.overlays().cheatsheet().toggle();
+    return true;
   }
 
   bool openCheatsheet(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
-    return onCheatsheet(server, &Cheatsheet::show);
+    server.overlays().cheatsheet().show();
+    return true;
   }
 
   bool closeCheatsheet(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
-    return onCheatsheet(server, &Cheatsheet::hide);
+    server.overlays().cheatsheet().hide();
+    return true;
   }
 
 } // namespace umbriel::actions

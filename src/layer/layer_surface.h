@@ -4,8 +4,10 @@
 #include "config/rules.h"
 #include "core/animatable.h"
 #include "core/animated_value.h"
+#include "core/session_context.h"
 #include "scene/glass_shape.h"
 #include "scene/node.h"
+#include "scene/scene_context.h"
 #include "scene/surface_blur.h"
 
 #include <wayland-server-core.h>
@@ -18,15 +20,21 @@ struct wlr_xdg_popup;
 
 namespace umbriel {
 
+  class BackgroundEffectManager;
   class DesktopOutput;
-  class Server;
+  class LayerSurfaces;
+  class ShellMaterial;
 
   class LayerSurface : public SceneNode, public Animatable {
   public:
     // Resolve a layer owner through subsurfaces and nested XDG popups.
     static LayerSurface* fromSurface(wlr_surface* surface);
 
-    LayerSurface(Server& server, wlr_layer_surface_v1* layerSurface);
+    // Leaves layerSurface() null when the surface has nowhere to appear, and tells the client.
+    LayerSurface(
+        LayerSurfaces& owner, wlr_layer_surface_v1* layerSurface, SceneContext context, SessionContext session,
+        ShellMaterial& material, BackgroundEffectManager& backgroundEffects
+    );
     ~LayerSurface() override;
 
     LayerSurface(const LayerSurface&) = delete;
@@ -78,15 +86,19 @@ namespace umbriel {
     void handleNewPopup(void* data);
     void reparentToLayer(uint32_t layer);
     void syncPopupTree();
-    // Tell an open overview to re-resolve this output's mirrored background stack.
     void notifyDesktopStack();
+    void resolveRule(uint32_t layer);
     void updateBlur();
     void stopBackdropClock();
     void updateCaptureProtection();
     void applyFadeAlpha();
     void beginCloseAnimation(wlr_scene_tree* tree);
 
-    Server* m_server = nullptr;
+    LayerSurfaces& m_owner;
+    SceneContext m_context;
+    SessionContext m_session;
+    ShellMaterial& m_material;
+    BackgroundEffectManager& m_backgroundEffects;
     wlr_layer_surface_v1* m_layerSurface = nullptr;
     wlr_scene_layer_surface_v1* m_scene = nullptr;
     wlr_scene_tree* m_popupTree = nullptr;

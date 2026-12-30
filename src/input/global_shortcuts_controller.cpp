@@ -6,7 +6,6 @@
 #include "input/global_shortcuts_input.h"
 #include "input/global_shortcuts_store.h"
 #include "input/input_capture.h"
-#include "server/overlays.h"
 #include "server/server.h"
 #include "wlr.h"
 

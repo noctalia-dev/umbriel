@@ -8,7 +8,6 @@
 #include "input/keyboard_layout.h"
 #include "input/seat.h"
 #include "server/keyboards.h"
-#include "server/overlays.h"
 #include "server/server.h"
 #include "wlr.h"
 #include "xwayland/xwayland.h"

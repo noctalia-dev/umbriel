@@ -3,25 +3,19 @@
 #include "config/store.h"
 #include "core/log.h"
 #include "core/process.h"
-#include "input/cursor.h"
-#include "input/eis.h"
-#include "input/gestures.h"
-#include "input/global_shortcuts_controller.h"
-#include "input/input_capture.h"
-#include "input/seat.h"
+#include "core/session_state.h"
+#include "core/state_events.h"
 #include "lock/locked_hint.h"
 #include "lock/session_lock.h"
-#include "output/output.h"
-#include "overview/overview.h"
-#include "server/ipc.h"
-#include "server/overlays.h"
+#include "scene/desktop_outputs.h"
+#include "scene/scene_roots.h"
+#include "server/permissions.h"
 #include "server/screenshot.h"
-#include "server/server.h"
-#include "view/view.h"
+#include "server/session_isolation.h"
 #include "wlr.h"
-#include "workspace/workspace.h"
 
 #include <memory>
+#include <utility>
 
 namespace umbriel {
 
@@ -29,16 +23,22 @@ namespace umbriel {
     constexpr Logger kLog("server");
   } // namespace
 
-  LockController::LockController(Server& server) : m_server(server) {}
+  LockController::LockController(
+      SceneContext scene, SessionContext session, SessionIsolation& isolation, Permissions& permissions,
+      Screenshots& screenshots, Hooks hooks
+  )
+      : m_scene(scene), m_sessionContext(session), m_isolation(isolation), m_permissions(permissions),
+        m_screenshots(screenshots), m_hooks(std::move(hooks)) {}
 
   LockController::~LockController() = default;
 
-  void LockController::connect(wlr_session_lock_manager_v1* manager) {
-    m_blank = wlr_scene_rect_create(m_server.sceneRoots().tree(SceneRoot::Lock), 0, 0, config().colors.backdrop.data());
+  void LockController::connect(wl_display* display) {
+    m_display = display;
+    m_blank = wlr_scene_rect_create(m_scene.roots.tree(SceneRoot::Lock), 0, 0, config().colors.backdrop.data());
     wlr_scene_rect_set_corner_radius(m_blank, 0);
     wlr_scene_node_set_enabled(&m_blank->node, false);
     m_newLock.notify = onNewLock;
-    wl_signal_add(&manager->events.new_lock, &m_newLock);
+    wl_signal_add(&wlr_session_lock_manager_v1_create(display)->events.new_lock, &m_newLock);
   }
 
   void LockController::disconnect() { wl_list_remove(&m_newLock.link); }
@@ -51,7 +51,7 @@ namespace umbriel {
   }
 
   bool LockController::startLogin(const char* executable) {
-    return m_greeter.start(m_server.display(), executable, GreeterProcess::Mode::Login, [this] { m_server.stop(); });
+    return m_greeter.start(m_display, executable, GreeterProcess::Mode::Login, [this] { m_hooks.endCompositor(); });
   }
 
   const char* LockController::hintOwner() const {
@@ -69,20 +69,18 @@ namespace umbriel {
       ++m_cycle;
     }
     m_state = state;
-    m_server.stateEvents().changed(StateEvent::SessionLock);
+    m_sessionContext.events.changed(StateEvent::SessionLock);
   }
 
   bool LockController::request(std::string* error) {
     if (m_state != State::Unlocked) {
       return true;
     }
-    if (m_server.sessionState().stopping()
-        || !m_greeter.start(
-            m_server.display(), resolveExecutable("pollen-greeter"), GreeterProcess::Mode::Lock, [this] {
-              kLog.error("greeter exited before securing the session");
-              setState(State::Unlocked);
-            }
-        )) {
+    if (m_sessionContext.state.stopping()
+        || !m_greeter.start(m_display, resolveExecutable("pollen-greeter"), GreeterProcess::Mode::Lock, [this] {
+             kLog.error("greeter exited before securing the session");
+             setState(State::Unlocked);
+           })) {
       if (error != nullptr) {
         *error = "session lock unavailable";
       }
@@ -100,7 +98,7 @@ namespace umbriel {
   }
 
   void LockController::begin(wlr_session_lock_v1* lock) {
-    if (m_server.sessionState().stopping()
+    if (m_sessionContext.state.stopping()
         || m_session != nullptr
         || !m_greeter.accept(wl_resource_get_client(lock->resource))) {
       kLog.info("denying session lock; one is already active");
@@ -111,109 +109,57 @@ namespace umbriel {
     if (m_state == State::Unlocked) {
       setState(State::Pending);
     }
-    m_server.screenshots().cancel();
-    m_server.permissions().failGlobalShortcuts();
-    if (m_server.globalShortcuts() != nullptr) {
-      m_server.globalShortcuts()->suspend();
-    }
-    if (m_server.inputCapture() != nullptr) {
-      m_server.inputCapture()->suspend();
-    }
-    if (m_server.permissions().captureApprovalPending()) {
-      m_server.permissions().dismissConfirmation();
-    }
+    m_screenshots.cancel();
+    m_permissions.suspendInputSharing();
 
-    m_session = std::make_unique<SessionLock>(m_server, lock, m_hint.get());
-    m_server.sessionState().setLocking(true);
-    m_server.updateDrmLeaseState();
+    m_session = std::make_unique<SessionLock>(
+        lock, wl_display_get_event_loop(m_display), m_hint.get(), m_scene, m_sessionContext,
+        SessionLock::Hooks{
+            .presenting = [this] { activate(); },
+            .locked = [this] { setState(State::Locked); },
+            .unlocked = [this] { unlock(); },
+            .destroyed = [this] { release(); },
+            .visibilityChanged = [this] { m_hooks.visibilityChanged(); },
+        }
+    );
+    m_hooks.lockHeld(true);
     m_session->start();
   }
 
-  void LockController::activate(SessionLock* lock) {
-    if (m_session.get() != lock) {
-      return;
-    }
-
-    if (!m_server.sessionState().hidden()) {
+  void LockController::activate() {
+    // A new client can take over a session whose previous one crashed while it was locked.
+    if (!m_sessionContext.state.hidden()) {
       if (m_greeter.active()) {
         m_greeter.activated();
       }
-      m_focusOutput.clear();
-      if (View* focused = View::fromSurface(m_server.seatFocus().surface())) {
-        if (Workspace* workspace = focused->workspace(); workspace != nullptr && workspace->group() != nullptr) {
-          if (const DesktopOutput* output = workspace->group()->output(); output != nullptr) {
-            m_focusOutput = output->wlr()->name;
-          }
-        }
-      }
-
-      m_server.permissions().dismissConfirmation();
-      if (m_server.inputCapture() != nullptr) {
-        m_server.inputCapture()->suspend();
-      }
-      if (m_server.globalShortcuts() != nullptr) {
-        m_server.globalShortcuts()->suspend();
-      }
-      if (m_server.eisInput() != nullptr) {
-        m_server.eisInput()->setSessionLocked(true);
-      }
-      m_server.sessionState().hide();
-      m_server.effects().setSuspended(true);
-      m_server.effects().applyOutputEffects();
-      // While the window under the pointer can still hear that its swipe ended.
-      m_server.gestures()->cancelActive();
-      m_server.overview()->forceClose();
-      m_server.overlays().hideForLock();
-      m_server.cursor()->grab().reset();
-      m_server.cursor()->constraints().clear();
-      m_server.focus().clearNormalFocus();
-      m_server.updateIdleInhibit();
+      m_permissions.setSessionHidden(true);
+      m_isolation.hideForLock();
     }
 
     updateBlank();
     setBlankEnabled(true);
-    m_server.sceneRoots().raiseLock();
   }
 
   void LockController::unlock() {
     if (m_greeter.login()) {
-      m_server.stop();
+      m_hooks.endCompositor();
       return;
     }
     // The unlocking client still needs its sync reply. Detach before it disconnects.
     m_greeter.stop();
-    m_server.sessionState().reveal();
-    if (m_server.eisInput() != nullptr) {
-      m_server.eisInput()->setSessionLocked(false);
-    }
-    m_server.effects().setSuspended(false);
-    m_server.effects().applyOutputEffects();
-    for (const auto& output : m_server.outputs().all()) {
-      if (output->effectEligible() > 0) {
-        output->scheduleEffectFrame();
-      }
-    }
-    m_server.updateIdleInhibit();
+    m_isolation.reveal();
+    m_permissions.setSessionHidden(false);
     setBlankEnabled(false);
-    // The cursor need not sit on the output that had focus, so restore the
-    // remembered one. refocus() then keeps that output's active workspace, which
-    // is what makes unlocking on an empty workspace stay there.
-    DesktopOutput* output = m_focusOutput.empty() ? nullptr : m_server.desktopOutputs().named(m_focusOutput);
-    m_focusOutput.clear();
-    m_server.focus().refocus(output);
+    m_isolation.returnFocus();
     setState(State::Unlocked);
   }
 
-  void LockController::remove(SessionLock* lock) {
-    if (m_session.get() != lock) {
-      return;
-    }
+  void LockController::release() {
     m_session.reset();
     m_greeter.lockDestroyed();
-    m_server.sessionState().setLocking(false);
-    m_server.updateDrmLeaseState();
-    if (!m_server.sessionState().hidden()) {
-      m_server.sceneRoots().setEnabled(SceneRoot::Lock, false);
+    m_hooks.lockHeld(false);
+    if (!m_sessionContext.state.hidden()) {
+      m_scene.roots.setEnabled(SceneRoot::Lock, false);
       if (!m_greeter.active()) {
         setState(State::Unlocked);
       }
@@ -221,10 +167,10 @@ namespace umbriel {
   }
 
   void LockController::setBlankEnabled(bool enabled) {
-    m_server.sceneRoots().setEnabled(SceneRoot::Lock, enabled);
+    m_scene.roots.setEnabled(SceneRoot::Lock, enabled);
     wlr_scene_node_set_enabled(&m_blank->node, enabled);
     if (enabled) {
-      m_server.sceneRoots().raiseLock();
+      m_scene.roots.raiseLock();
     }
   }
 
@@ -232,7 +178,7 @@ namespace umbriel {
   // expose content that the lock exists to hide.
   void LockController::updateBlank() {
     wlr_box layoutBox{};
-    wlr_output_layout_get_box(m_server.desktopOutputs().layout(), nullptr, &layoutBox);
+    wlr_output_layout_get_box(m_scene.outputs.layout(), nullptr, &layoutBox);
     if (layoutBox.width <= 0 || layoutBox.height <= 0) {
       return;
     }

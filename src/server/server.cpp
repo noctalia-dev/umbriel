@@ -32,7 +32,6 @@
 #include "scene/effect_registry.h"
 #include "scene/hint_rect.h"
 #include "scene/scene_context.h"
-#include "scene/screenshot_selection.h"
 #include "scene/update_batch.h"
 #include "server/actions/navigation.h"
 #include "server/actions/targets.h"
@@ -46,7 +45,6 @@
 #include "server/ipc.h"
 #include "server/keyboards.h"
 #include "server/output_region_capture_protocol.h"
-#include "server/overlays.h"
 #include "server/permissions.h"
 #include "server/pointer_devices.h"
 #include "server/pointer_warp_protocol.h"
@@ -59,6 +57,7 @@
 #include "server/tablet_devices.h"
 #include "server/toplevel_icon_protocol.h"
 #include "server/touch_devices.h"
+#include "view/popup.h"
 #include "view/view.h"
 #include "wlr.h"
 #include "workspace/scratchpad.h"
@@ -96,136 +95,6 @@ namespace umbriel {
 
     constexpr Logger kLog("server");
     constexpr size_t kWaylandClientBufferSize = 1024 * 1024;
-    // Security-context clients only receive reviewed, ordinary application
-    // protocols. New globals stay unavailable until they are classified here.
-    // [[security_context_rule]] widens the set for matching clients.
-    constexpr std::array<std::string_view, 35> kAllowedSecurityContextGlobals{
-        "wl_shm",
-        "wl_drm",
-        "zwp_linux_dmabuf_v1",
-        "wp_linux_drm_syncobj_manager_v1",
-        "wl_compositor",
-        "wl_subcompositor",
-        "wl_data_device_manager",
-        "zwp_primary_selection_device_manager_v1",
-        "wp_viewporter",
-        "wp_fractional_scale_manager_v1",
-        "wp_alpha_modifier_v1",
-        "wp_presentation",
-        "wp_tearing_control_manager_v1",
-        "wp_content_type_manager_v1",
-        "wl_output",
-        "wp_color_manager_v1",
-        "xdg_wm_base",
-        "xdg_toplevel_tag_manager_v1",
-        "xdg_toplevel_drag_manager_v1",
-        "zxdg_exporter_v2",
-        "xdg_wm_dialog_v1",
-        "zxdg_decoration_manager_v1",
-        "org_kde_kwin_server_decoration_manager",
-        "zwp_relative_pointer_manager_v1",
-        "zwp_pointer_constraints_v1",
-        "wp_pointer_warp_v1",
-        "zwp_pointer_gestures_v1",
-        "zwp_tablet_manager_v2",
-        "zwp_idle_inhibit_manager_v1",
-        "zwp_keyboard_shortcuts_inhibit_manager_v1",
-        "xdg_activation_v1",
-        "wl_seat",
-        "wp_cursor_shape_manager_v1",
-        "zwp_text_input_manager_v3",
-        "ext_background_effect_manager_v1",
-    };
-
-    bool isAllowedSecurityContextGlobal(std::string_view interface) {
-      return std::ranges::find(kAllowedSecurityContextGlobals, interface) != kAllowedSecurityContextGlobals.end();
-    }
-
-    struct ClientGlobalPolicy {
-      wl_listener destroy{};
-      bool advertiseDecorationManagers = true;
-      bool advertisePrimarySelection = true;
-      // Resolved on first use: security-context metadata is attached after the client-created signal.
-      std::optional<std::vector<std::string>> securityContextGlobals;
-      std::optional<bool> advertiseScreenshots;
-    };
-
-    void onClientGlobalPolicyDestroy(wl_listener* listener, void* /*data*/) {
-      ClientGlobalPolicy* policy;
-      policy = wl_container_of(listener, policy, destroy);
-      wl_list_remove(&policy->destroy.link);
-      delete policy;
-    }
-
-    ClientGlobalPolicy* attachClientGlobalPolicy(wl_client* client) {
-      auto* policy = new ClientGlobalPolicy{};
-      policy->advertiseDecorationManagers = config().appearance.preferNoCsd;
-      policy->advertisePrimarySelection = config().input.middleClickPaste;
-      policy->destroy.notify = onClientGlobalPolicyDestroy;
-      wl_client_add_destroy_listener(client, &policy->destroy);
-      return policy;
-    }
-
-    ClientGlobalPolicy* clientGlobalPolicy(const wl_client* client) {
-      wl_listener* listener =
-          wl_client_get_destroy_listener(const_cast<wl_client*>(client), onClientGlobalPolicyDestroy);
-      if (listener == nullptr) {
-        return attachClientGlobalPolicy(const_cast<wl_client*>(client));
-      }
-      ClientGlobalPolicy* policy;
-      policy = wl_container_of(listener, policy, destroy);
-      return policy;
-    }
-
-    void onClientCreated(wl_listener* /*listener*/, void* data) {
-      attachClientGlobalPolicy(static_cast<wl_client*>(data));
-    }
-
-    bool filterGlobal(const wl_client* client, const wl_global* global, void* data) {
-      auto* server = static_cast<Server*>(data);
-      const wl_interface* interface = wl_global_get_interface(global);
-      if (interface == nullptr) {
-        return true;
-      }
-      const std::string_view interfaceName(interface->name);
-      // A global filter is consulted both when a global is advertised and when
-      // it is bound, so each client's decisions must remain stable for its
-      // entire connection.
-      ClientGlobalPolicy* policy = clientGlobalPolicy(client);
-      if (interfaceName == "umbriel_screen_capture_manager_v1" || interfaceName == "umbriel_screenshot_handler_v1") {
-        if (!policy->advertiseScreenshots.has_value()) {
-          policy->advertiseScreenshots = ScreenshotProtocol::admits(client, server->clientSecurityContext(client));
-        }
-        return *policy->advertiseScreenshots;
-      }
-      if (const wlr_security_context_v1_state* context = server->clientSecurityContext(client);
-          context != nullptr && !isAllowedSecurityContextGlobal(interfaceName)) {
-        // Nested contexts stay blocked unconditionally: per-app grants are only
-        // trustworthy while labels originate from unrestricted clients.
-        if (interfaceName == "wp_security_context_manager_v1") {
-          return false;
-        }
-        if (!policy->securityContextGlobals) {
-          policy->securityContextGlobals =
-              securityContextRuleGlobals(config(), context->sandbox_engine, context->app_id);
-        }
-        if (std::ranges::find(*policy->securityContextGlobals, interfaceName)
-            == policy->securityContextGlobals->end()) {
-          return false;
-        }
-      }
-      if (interfaceName == "zwp_primary_selection_device_manager_v1") {
-        return policy->advertisePrimarySelection;
-      }
-      if (interfaceName == "zxdg_decoration_manager_v1" || interfaceName == "org_kde_kwin_server_decoration_manager") {
-        return policy->advertiseDecorationManagers;
-      }
-      if (interfaceName == "zxdg_output_manager_v1" && server->xwayland() != nullptr) {
-        return server->xwayland()->advertiseOutputManager(client, global);
-      }
-      return true;
-    }
-
     void applyConfiguredEnvironment() {
       for (const auto& [name, value] : config().environment.variables) {
         if (setenv(name.c_str(), value.c_str(), 1) != 0) {
@@ -240,9 +109,8 @@ namespace umbriel {
     if (m_sessionState.stopping()) {
       return;
     }
-    if (active && m_globalShortcuts != nullptr) {
-      m_permissions->failGlobalShortcuts();
-      m_globalShortcuts->suspend();
+    if (active) {
+      m_permissions->suspendGlobalShortcuts();
     }
     const uint32_t capabilities = active ? m_inputCapture->capabilities() : m_inputCaptureCapabilities;
     m_inputCaptureCapabilities = active ? capabilities : 0;
@@ -272,6 +140,20 @@ namespace umbriel {
     return m_displayGpuAllocators.get(outputBackend, m_allocator, m_renderer);
   }
 
+  SessionContext Server::sessionContext() {
+    return {.state = m_sessionState, .seat = m_seatFocus, .events = m_stateEvents};
+  }
+
+  SceneContext Server::sceneContext() {
+    return {
+        .outputs = m_desktopOutputs,
+        .roots = *m_sceneRoots,
+        .clock = m_animations,
+        .effects = m_effects,
+        .closeSnapshots = m_closeSnapshots,
+    };
+  }
+
   bool Server::physicalInputDevice(const wlr_input_device* device) const {
     return device != nullptr
         && (m_eisInput == nullptr || !m_eisInput->ownsDevice(device))
@@ -285,16 +167,7 @@ namespace umbriel {
     self->updateDrmLeaseState();
     if (!self->m_session->active) {
       self->m_screenshots->cancel();
-      self->m_permissions->failGlobalShortcuts();
-      if (self->m_globalShortcuts != nullptr) {
-        self->m_globalShortcuts->suspend();
-      }
-      if (self->m_inputCapture != nullptr) {
-        self->m_inputCapture->suspend();
-      }
-      if (self->m_permissions->captureApprovalPending()) {
-        self->m_permissions->dismissConfirmation();
-      }
+      self->m_permissions->suspendInputSharing();
     }
   }
 
@@ -302,13 +175,6 @@ namespace umbriel {
     if (m_drmLeaseManager != nullptr) {
       m_drmLeaseManager->setActive(m_sessionState.interactive());
     }
-  }
-
-  const wlr_security_context_v1_state* Server::clientSecurityContext(const wl_client* client) const {
-    if (m_securityContextManager == nullptr) {
-      return nullptr;
-    }
-    return wlr_security_context_manager_v1_lookup_client(m_securityContextManager, client);
   }
 
   ContentType Server::surfaceContentType(wlr_surface* surface) const {
@@ -379,11 +245,7 @@ namespace umbriel {
             m_sessionState,
             {
                 .stop = [this] { stop(); },
-                .hideDesktop =
-                    [this] {
-                      m_sessionState.hide();
-                      m_focus->clearNormalFocus();
-                    },
+                .hideDesktop = [this] { m_isolation->hideForExit(); },
                 .showExitFrame =
                     [this] {
                       for (const auto& output : m_outputs.all()) {
@@ -403,8 +265,6 @@ namespace umbriel {
       throw std::runtime_error("failed to register Wayland protocol logger");
     }
     wl_display_set_default_max_buffer_size(m_display, kWaylandClientBufferSize);
-    m_clientCreated.notify = onClientCreated;
-    wl_display_add_client_created_listener(m_display, &m_clientCreated);
 
     m_backendManager = BackendManager::create(m_display, config().drm);
     if (m_backendManager == nullptr) {
@@ -473,11 +333,10 @@ namespace umbriel {
     if (wlr_primary_selection_v1_device_manager_create(m_display) == nullptr) {
       throw std::runtime_error("failed to create primary-selection manager");
     }
-    m_securityContextManager = wlr_security_context_manager_v1_create(m_display);
-    if (m_securityContextManager == nullptr) {
-      throw std::runtime_error("failed to create security-context manager");
-    }
-    wl_display_set_global_filter(m_display, filterGlobal, this);
+    m_clientPolicy =
+        std::make_unique<ClientPolicy>(m_display, [this](const wl_client* client, const wl_global* global) {
+          return m_xwayland == nullptr || m_xwayland->advertiseOutputManager(client, global);
+        });
     m_drmLeaseManager = std::make_unique<DrmLeaseManager>(m_display, m_backend);
     updateDrmLeaseState();
     wlr_viewporter_create(m_display);
@@ -527,25 +386,41 @@ namespace umbriel {
     m_shellMaterial = std::make_unique<ShellMaterial>(m_display);
     applyConfiguredBlur(m_scene);
     m_sceneLayout = wlr_scene_attach_output_layout(m_scene, m_desktopOutputs.layout());
-    wlr_scene_set_background_color(m_scene, config().colors.backdrop.data());
-
-    m_backdrop = wlr_scene_rect_create(&m_scene->tree, 0, 0, config().colors.backdrop.data());
-    wlr_scene_rect_set_corner_radius(m_backdrop, 0);
     m_sceneRoots = std::make_unique<SceneRoots>(m_scene);
-    wlr_scene_node_lower_to_bottom(&m_backdrop->node);
     m_insertHint = std::make_unique<HintRect>(m_animations, m_sceneRoots->tree(SceneRoot::Drag));
     m_scratchpadManager.emplace(*this, m_sceneRoots->tree(SceneRoot::Scratchpads));
     m_hitTest.emplace(m_scene, m_sessionState, m_desktopOutputs, *m_scratchpadManager, m_pointerHold);
+    m_layers.emplace(
+        sceneContext(), sessionContext(), *m_shellMaterial, *m_backgroundEffect,
+        LayerSurfaces::Hooks{
+            .takesKeyboard =
+                [this](wlr_surface* from) {
+                  if (View* previous = View::fromSurface(from)) {
+                    m_focus->noteSeatHandoffToLayer(previous);
+                  }
+                  m_focus->deactivateViews();
+                },
+            .keyboardReleased = [this] { m_focus->refocus(); },
+            .visibilityChanged = [this] { updateIdleInhibit(); },
+            .desktopStackChanged =
+                [this](DesktopOutput* output) {
+                  if (m_overview.alive()) {
+                    m_overview->onDesktopLayerChanged(output);
+                  }
+                },
+            .popupOpened =
+                [this](wlr_xdg_popup* popup, wlr_scene_tree* parent) { new Popup(popup, parent, nullptr, this); },
+        }
+    );
     const Desktop desktop{
         .views = m_registry,
-        .layers = m_layers,
+        .layers = *m_layers,
         .workspaces = m_workspaceInventory,
         .scratchpads = m_scratchpadManager.ref(),
         .overview = m_overview.ref(),
     };
     m_focus.emplace(
-        SessionContext{.state = m_sessionState, .seat = m_seatFocus, .events = m_stateEvents}, m_desktopOutputs,
-        desktop, wl_display_get_event_loop(m_display),
+        sessionContext(), m_desktopOutputs, desktop, wl_display_get_event_loop(m_display),
         FocusManager::PointerHooks{
             .cancelSceneRefocus = [this] { m_cursor->cancelSceneRefocus(); },
             .invalidateHover = [this] { m_cursor->invalidateHoverFocus(); },
@@ -562,8 +437,18 @@ namespace umbriel {
             .windowsChanged = [this] { m_stateEvents.changed(StateEvent::Windows); },
         }
     );
-    m_overlays = std::make_unique<Overlays>(*this, m_sceneRoots->tree(SceneRoot::Overlays));
-    m_permissions = std::make_unique<Permissions>(*this);
+    m_overlays.emplace(
+        m_sceneRoots->tree(SceneRoot::Overlays), wl_display_get_event_loop(m_display), m_desktopOutputs, m_sessionState,
+        m_screenshotSelection.ref(),
+        Overlays::Hooks{
+            .confirmationPressed = [this] { m_permissions->handlePointerPress(); },
+            .confirmationLost = [this] { m_permissions->handleDialogLost(); },
+        }
+    );
+    m_chrome.emplace(m_scene, m_desktopOutputs, *m_overlays);
+    m_permissions.emplace(sessionContext(), m_overlays->confirmation(), m_bindings, [this] {
+      m_runtime.requestExit();
+    });
     m_pointers = std::make_unique<PointerDevices>(*this);
     m_switches = std::make_unique<Switches>(*this);
     m_touchDevices = std::make_unique<TouchDevices>(*this);
@@ -624,9 +509,7 @@ namespace umbriel {
         m_serverDecorationManager, WLR_SERVER_DECORATION_MANAGER_MODE_SERVER
     );
 
-    m_layerShell = wlr_layer_shell_v1_create(m_display, 4);
-    m_newLayerSurface.notify = onNewLayerSurface;
-    wl_signal_add(&m_layerShell->events.new_surface, &m_newLayerSurface);
+    m_layers->connect(m_display);
 
     m_foreignToplevelManager = wlr_foreign_toplevel_manager_v1_create(m_display);
     m_extForeignToplevelList = wlr_ext_foreign_toplevel_list_v1_create(m_display, 1);
@@ -634,9 +517,6 @@ namespace umbriel {
     m_workspaceManager = wlr_ext_workspace_manager_v1_create(m_display, 1);
     m_workspaceCommit.notify = onWorkspaceCommit;
     wl_signal_add(&m_workspaceManager->events.commit, &m_workspaceCommit);
-
-    wlr_session_lock_manager_v1* lockManager = wlr_session_lock_manager_v1_create(m_display);
-    m_lock.connect(lockManager);
 
     m_relativePointerManager = wlr_relative_pointer_manager_v1_create(m_display);
     m_pointerConstraints = wlr_pointer_constraints_v1_create(m_display);
@@ -689,6 +569,31 @@ namespace umbriel {
     );
     m_gestures = std::make_unique<Gestures>(*this);
     m_overview.emplace(*this);
+    m_isolation.emplace(
+        m_sessionState, sceneContext(), *m_focus, *m_overview, *m_overlays,
+        SessionIsolation::Hooks{
+            .cancelGestures = [this] { m_gestures->cancelActive(); },
+            .releasePointer =
+                [this] {
+                  m_cursor->grab().reset();
+                  m_cursor->constraints().clear();
+                },
+            .visibilityChanged = [this] { updateIdleInhibit(); },
+        }
+    );
+    m_lock.emplace(
+        sceneContext(), sessionContext(), *m_isolation, *m_permissions, *m_screenshots,
+        LockController::Hooks{
+            .lockHeld =
+                [this](bool held) {
+                  m_sessionState.setLocking(held);
+                  updateDrmLeaseState();
+                },
+            .visibilityChanged = [this] { updateIdleInhibit(); },
+            .endCompositor = [this] { stop(); },
+        }
+    );
+    m_lock->connect(m_display);
     m_targets = std::make_unique<ActionTargets>(desktop, *m_focus, m_desktopOutputs, *m_cursor->wlr());
     m_navigation = std::make_unique<Navigation>(desktop, *m_focus, *m_cursor, m_desktopOutputs);
     m_configReload = std::make_unique<ConfigReload>(
@@ -728,8 +633,8 @@ namespace umbriel {
   }
 
   void Server::createScreenshots() {
-    const auto scope = [this] { return screenshotScope(m_sessionState, m_lock.session(), m_session); };
-    m_screenshotSelection = std::make_unique<ScreenshotSelection>(
+    const auto scope = [this] { return screenshotScope(m_sessionState, m_lock->session(), m_session); };
+    m_screenshotSelection.emplace(
         m_sceneRoots->tree(SceneRoot::Overlays), *m_cursor->wlr(),
         ScreenshotSelection::Hooks{
             .input =
@@ -759,21 +664,23 @@ namespace umbriel {
             .copy = [this](int image) { setClipboardImage(m_seat->wlr(), m_display, image); },
             .admits = [this](
                           const wl_client* client
-                      ) { return ScreenshotProtocol::admits(client, clientSecurityContext(client)); },
+                      ) { return ScreenshotProtocol::admits(client, m_clientPolicy->securityContext(client)); },
         }
     );
   }
 
   Server::~Server() {
     m_runtime.clearEnvironment();
-    m_lock.stopGreeter();
+    m_lock->stopGreeter();
     m_screenshots->cancel();
     m_sessionState.stop();
     updateDrmLeaseState();
+    m_permissions->setGlobalShortcuts(nullptr);
     if (m_globalShortcuts != nullptr) {
       m_globalShortcuts.reset();
       wl_display_flush_clients(m_display);
     }
+    m_permissions->setInputCapture(nullptr);
     m_inputCapture.reset();
     m_captureScaleProtocol.reset();
     m_outputRegionCaptureProtocol.reset();
@@ -794,7 +701,6 @@ namespace umbriel {
       wl_protocol_logger_destroy(m_protocolLogger);
       m_protocolLogger = nullptr;
     }
-    wl_list_remove(&m_clientCreated.link);
     wl_list_remove(&m_newOutput.link);
     wl_list_remove(&m_newInput.link);
     wl_list_remove(&m_newXdgToplevel.link);
@@ -804,8 +710,8 @@ namespace umbriel {
     wl_list_remove(&m_newXdgPopup.link);
     wl_list_remove(&m_newXdgDecoration.link);
     wl_list_remove(&m_newLegacyDecoration.link);
-    wl_list_remove(&m_newLayerSurface.link);
-    m_lock.disconnect();
+    m_layers->disconnect();
+    m_lock->disconnect();
     wl_list_remove(&m_newPointerConstraint.link);
     wl_list_remove(&m_newVirtualKeyboard.link);
     wl_list_remove(&m_newVirtualPointer.link);
@@ -831,13 +737,14 @@ namespace umbriel {
     // Each snapshot destroys its own scene tree.
     m_closeSnapshots.clear();
     m_overview.reset();
-    m_lock.clear();
-    m_layers.clear();
+    m_lock->clear();
+    m_layers->clear();
     m_focus->cancelHoverRaise();
     m_registry.clear();
     // After the views, which hold listeners on X11 surfaces, and before the seat, which unmanaged X11 windows release
     // keyboard focus through. The Xwayland client itself goes with the other Wayland clients below.
     m_xwayland.reset();
+    m_permissions->setInputEmulation(nullptr);
     m_eisInput.reset();
     m_keyboards.reset();
     m_shortcutsInhibitors.clearManual();
@@ -868,6 +775,7 @@ namespace umbriel {
       }
     }
     wl_display_destroy_clients(m_display);
+    m_clientPolicy.reset();
     m_toplevelIconProtocol.reset();
     m_drmLeaseManager.reset();
     m_colorManager.reset();
@@ -882,6 +790,7 @@ namespace umbriel {
     m_permissions.reset();
     // Chrome components destroy scene nodes in their destructors, so they must go before the scene tree does; otherwise
     // the destructor body frees the nodes and the member destructors touch already-freed memory.
+    m_chrome.reset();
     m_overlays.reset();
     m_displacement.reset();
     m_scratchpadManager.reset();
@@ -922,21 +831,12 @@ namespace umbriel {
     m_sessionState.setLogin();
     m_outputs.setGreeterLayout(readGreeterLayout(std::getenv("UMBRIEL_GREETER_OUTPUTS")));
     unsetenv("UMBRIEL_GREETER_OUTPUTS");
-    wl_display_set_global_filter(
-        m_display,
-        [](const wl_client*, const wl_global* global, void*) {
-          const std::string_view name = wl_global_get_interface(global)->name;
-          return name == "ext_session_lock_manager_v1"
-              || name == "zxdg_output_manager_v1"
-              || isAllowedSecurityContextGlobal(name);
-        },
-        nullptr
-    );
+    m_clientPolicy->restrictToGreeter();
     if (!startBackend()) {
       return false;
     }
     m_sessionState.started();
-    return m_lock.startLogin(executable);
+    return m_lock->startLogin(executable);
   }
 
   bool Server::startBackend() {
@@ -1048,16 +948,10 @@ namespace umbriel {
     }
 
     m_inputCapture = std::make_unique<InputCapture>(*this);
-    m_inputCapture->setAuthorize([this](uint64_t id, std::string_view name, uint32_t persistMode) {
-      m_permissions->requestInputCapture(id, name, persistMode);
-    });
-    m_inputCapture->setAuthorizationCancelled([this](uint64_t id) { m_permissions->cancelInputCapture(id); });
+    m_permissions->setInputCapture(m_inputCapture.get());
     m_inputCapture->setActiveChanged([this](bool active) { inputCaptureStateChanged(active); });
     m_globalShortcuts = std::make_unique<GlobalShortcuts>(*this);
-    m_globalShortcuts->setAuthorize([this](auto id, auto application, const auto& bind) {
-      m_permissions->requestGlobalShortcuts(id, application, bind);
-    });
-    m_globalShortcuts->setAuthorizationCancelled([this](auto id) { m_permissions->cancelGlobalShortcuts(id); });
+    m_permissions->setGlobalShortcuts(m_globalShortcuts.get());
     for (const auto& keyboard : m_keyboards->all()) {
       for (size_t index = 0; index < keyboard->wlr()->num_keycodes; ++index) {
         m_globalShortcuts->observeKey(keyboard.get(), keyboard->wlr()->keycodes[index], 0, true);
@@ -1075,20 +969,9 @@ namespace umbriel {
       m_eisInput->setAuthenticate([this](pid_t peer) {
         return m_xwayland != nullptr && m_xwayland->authenticateInputPeer(peer);
       });
-      m_eisInput->setAuthorize([this](uint64_t id, std::string_view name) {
-        m_permissions->requestInputEmulation(id, name);
-      });
-      m_eisInput->setAuthorizationCancelled([this](uint64_t id) { m_permissions->cancelInputEmulation(id); });
+      m_permissions->setInputEmulation(m_eisInput.get());
       m_xwayland = std::make_unique<Xwayland>(
-          m_display, m_compositor,
-          SceneContext{
-              .outputs = m_desktopOutputs,
-              .roots = *m_sceneRoots,
-              .clock = m_animations,
-              .effects = m_effects,
-              .closeSnapshots = m_closeSnapshots,
-          },
-          SessionContext{.state = m_sessionState, .seat = m_seatFocus, .events = m_stateEvents}, m_layers,
+          m_display, m_compositor, sceneContext(), sessionContext(), *m_layers,
           Xwayland::Hooks{
               .windowAnnounced = [this](
                                      Xwayland& owner, wlr_xwayland_surface* surface
@@ -1117,6 +1000,7 @@ namespace umbriel {
           kLog.error("Xwayland could not expose its EIS input socket; X11 applications will not work");
         }
         m_xwayland.reset();
+        m_permissions->setInputEmulation(nullptr);
         m_eisInput.reset();
       }
     }
@@ -1128,7 +1012,7 @@ namespace umbriel {
       return false;
     }
     if (!m_nested && m_session != nullptr && m_backendManager->native()) {
-      m_lock.createHint(loop);
+      m_lock->createHint(loop);
     }
     applyConfiguredEnvironment();
 
@@ -1156,7 +1040,9 @@ namespace umbriel {
       });
       m_configWatcher->watch(configWatchPaths());
     }
-    m_overlays->start(config().general.showCheatsheet);
+    if (config().general.showCheatsheet) {
+      m_overlays->cheatsheet().showOnStartup();
+    }
     showConfigDiagnostics();
     if (!m_runtime.reportReady()) {
       return false;
@@ -1198,12 +1084,12 @@ namespace umbriel {
             },
         .backdropChanged =
             [this] {
-              markDirty(Dirty::Backdrop);
+              m_chrome->markDirty(Dirty::Backdrop);
               if (m_sessionState.hidden()) {
-                m_lock.updateBlank();
+                m_lock->updateBlank();
               }
             },
-        .chromeStale = [this](Dirty what) { markDirty(what); },
+        .chromeStale = [this](Dirty what) { m_chrome->markDirty(what); },
         .loadEnded =
             [this] {
               showConfigDiagnostics();
@@ -1225,34 +1111,7 @@ namespace umbriel {
           "general.xwayland is enabled, but the Xwayland server could not be created; X11 applications will not work";
       diagnostics.push_back(std::move(diagnostic));
     }
-    m_overlays->showDiagnostics(diagnostics);
-  }
-
-  void Server::markDirty(Dirty what) {
-    m_dirty |= what;
-    // Recording is only useful if a frame follows, so ask for one. Marking work
-    // that nothing then flushes would simply never happen.
-    for (const auto& output : m_outputs.all()) {
-      if (output->wlr() != nullptr) {
-        wlr_output_schedule_frame(output->wlr());
-      }
-    }
-  }
-
-  void Server::flushChrome(Dirty fromOutput) {
-    const Dirty pending = fromOutput | std::exchange(m_dirty, Dirty::None);
-    if (has(pending, Dirty::Banner)) {
-      m_overlays->relayoutBanner();
-    }
-    if (has(pending, Dirty::Backdrop)) {
-      updateBackdrop();
-    }
-    if (has(pending, Dirty::Cheatsheet)) {
-      m_overlays->relayoutCheatsheet();
-    }
-    if (has(pending, Dirty::QuitConfirm)) {
-      m_overlays->relayoutConfirmation();
-    }
+    m_overlays->banner().show(diagnostics);
   }
 
   int Server::onTerminateSignal(int signal, void* data) {
@@ -1293,34 +1152,14 @@ namespace umbriel {
 
   void Server::stop() {
     m_sessionState.stop();
-    m_lock.stopGreeter();
-    m_permissions->failGlobalShortcuts();
-    if (m_globalShortcuts != nullptr) {
-      m_globalShortcuts->suspend();
-      wl_display_flush_clients(m_display);
-    }
+    m_lock->stopGreeter();
+    m_permissions->suspendGlobalShortcuts();
+    wl_display_flush_clients(m_display);
     updateDrmLeaseState();
     wl_display_terminate(m_display);
   }
 
   uint32_t Server::modKey() const { return config().general.modMask(); }
-
-  std::string_view Server::modKeyName() const {
-    if (!config().general.modKey) {
-      return m_nested ? "Alt" : "Super";
-    }
-    switch (*config().general.modKey) {
-    case ModifierKey::Super:
-      return "Super";
-    case ModifierKey::Alt:
-      return "Alt";
-    case ModifierKey::Control:
-      return "Ctrl";
-    case ModifierKey::Shift:
-      return "Shift";
-    }
-    return "Super";
-  }
 
   void Server::setEffectLightLayer(bool present) {
     // Effects can ask before the scene exists.

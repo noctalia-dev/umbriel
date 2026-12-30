@@ -203,7 +203,7 @@ namespace umbriel {
       : SceneNode(SceneNodeKind::View), m_server(&server), m_toplevel(toplevel), m_decoration(&server.effects()),
         m_effects(server.effects()) {
     if (const wlr_security_context_v1_state* context =
-            server.clientSecurityContext(wl_resource_get_client(toplevel->resource));
+            server.clientPolicy().securityContext(wl_resource_get_client(toplevel->resource));
         context != nullptr) {
       m_sandboxEngine = ruleText(context->sandbox_engine);
     }

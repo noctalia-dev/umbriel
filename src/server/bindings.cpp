@@ -15,7 +15,6 @@
 #include "scene/desktop_output.h"
 #include "server/actions.h"
 #include "server/keyboards.h"
-#include "server/overlays.h"
 #include "server/server.h"
 #include "view/view.h"
 #include "wlr.h"

@@ -3,10 +3,11 @@
 #include "config/action_specs.h"
 #include "config/config.h"
 #include "core/color.h"
+#include "core/session_state.h"
 #include "scene/border_rect.h"
 #include "scene/cheatsheet_rows.h"
+#include "scene/desktop_outputs.h"
 #include "scene/text_buffer.h"
-#include "server/server.h"
 #include "wlr.h"
 
 #include <algorithm>
@@ -438,13 +439,17 @@ namespace {
 
 namespace umbriel {
 
-  Cheatsheet::Cheatsheet(Server& server, wlr_scene_tree* parent) : m_server(server), m_parent(parent) {}
+  Cheatsheet::Cheatsheet(const DesktopOutputs& outputs, const SessionState& session, wlr_scene_tree* parent)
+      : m_outputs(outputs), m_session(session), m_parent(parent) {}
 
   Cheatsheet::~Cheatsheet() { hide(); }
 
+  // The binds it lists do nothing while the session is hidden, nor at the login screen.
+  bool Cheatsheet::allowed() const { return !m_session.hidden() && !m_session.login(); }
+
   void Cheatsheet::show() {
     m_showWhenConfigReady = false;
-    if (m_server.sessionState().hidden()) {
+    if (!allowed()) {
       return;
     }
     render();
@@ -484,7 +489,7 @@ namespace umbriel {
         return;
       }
       m_showWhenConfigReady = false;
-      if (config().general.showCheatsheet && !m_server.sessionState().hidden()) {
+      if (config().general.showCheatsheet && allowed()) {
         render();
       }
       return;
@@ -505,13 +510,13 @@ namespace umbriel {
     m_tree = wlr_scene_tree_create(m_parent);
 
     // Read the preferred output's geometry.
-    wlr_output* output = m_server.desktopOutputs().preferredWlr();
+    wlr_output* output = m_outputs.preferredWlr();
     double scale = 1.0;
     wlr_box outputBox{};
     bool haveOutput = false;
     if (output != nullptr) {
       scale = std::max(1.0, std::ceil(static_cast<double>(output->scale)));
-      wlr_output_layout_get_box(m_server.desktopOutputs().layout(), output, &outputBox);
+      wlr_output_layout_get_box(m_outputs.layout(), output, &outputBox);
       haveOutput = true;
     }
 
@@ -536,7 +541,7 @@ namespace umbriel {
       });
     }
 
-    Chrome chrome = renderChrome(configFileMissing(), m_server.modKeyName(), scale, palette);
+    Chrome chrome = renderChrome(configFileMissing(), config().general.modKeyName(), scale, palette);
     TextBufferResult& titleBuf = chrome.title;
     TextBufferResult& footerBuf = chrome.footer;
 

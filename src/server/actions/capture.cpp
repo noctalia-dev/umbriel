@@ -1,4 +1,4 @@
-#include "output/output.h"
+#include "scene/desktop_outputs.h"
 #include "server/actions/handlers.h"
 #include "server/actions/targets.h"
 #include "server/server.h"
@@ -39,7 +39,7 @@ namespace umbriel::actions {
     if (output == nullptr) {
       return reject(error, requested.empty() ? "no focused output" : "unknown output: " + requested);
     }
-    return server.permissions().setScreenCastOutput(*Output::from(output), error);
+    return server.permissions().setScreenCastOutput(*output, error);
   }
 
   bool castFocusedWindow(Server& server, const Keybind& /*bind*/, std::string* error) {

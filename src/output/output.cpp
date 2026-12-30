@@ -27,7 +27,6 @@
 #include "scene/node.h"
 #include "scene/surface_colors.h"
 #include "server/ipc.h"
-#include "server/overlays.h"
 #include "server/server.h"
 #include "view/view.h"
 #include "wlr.h"
@@ -315,7 +314,7 @@ namespace umbriel {
 
     m_startupFrame = server.runtime().handoff().startupFrame(&server.scene()->tree, output->name);
     if (m_startupFrame.node) {
-      wlr_scene_node_place_above(m_startupFrame.node, &server.backdrop()->node);
+      wlr_scene_node_place_above(m_startupFrame.node, &server.chrome().backdrop()->node);
       // The greeter keeps its public background for prompt recovery. A desktop may never start a wallpaper client.
       if (!server.sessionState().login()) {
         constexpr int kStartupFrameTimeoutMs = 5000;
@@ -813,7 +812,7 @@ namespace umbriel {
         && (!m_server->sessionState().hidden() || m_server->sessionState().login())) {
       m_startupFrame.place(box);
       wlr_scene_node_place_above(wallpaper, &mask->node);
-      return FrameMask(mask, FrameMaskDeleter{wallpaper, &m_server->backdrop()->node});
+      return FrameMask(mask, FrameMaskDeleter{wallpaper, &m_server->chrome().backdrop()->node});
     }
     return FrameMask(mask);
   }
@@ -2113,7 +2112,7 @@ namespace umbriel {
       workspaceGroup()->flushArrange();
     }
     // Server-wide chrome is flushed by whichever output frames first; each step is idempotent and cheap.
-    m_server->flushChrome(pending);
+    m_server->chrome().flush(pending);
   }
 
   void Output::updateFullscreenStack() {

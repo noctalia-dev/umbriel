@@ -1,34 +1,52 @@
 #pragma once
 
+#include "core/session_context.h"
 #include "lock/greeter_process.h"
+#include "scene/scene_context.h"
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <wayland-server-core.h>
 
 struct wlr_scene_rect;
-struct wlr_session_lock_manager_v1;
 struct wlr_session_lock_v1;
 
 namespace umbriel {
   class LockedHint;
-  class Server;
+  class Permissions;
+  class Screenshots;
+  class SessionIsolation;
   class SessionLock;
 
-  // Decides when the session is locked, hides it while it is, and runs the greeter that unlocks it. SessionLock is the
-  // protocol side of one lock.
+  // Decides when the session is locked and covers it, and runs the greeter that unlocks it. SessionLock is the protocol
+  // side of one lock, SessionIsolation hides the desktop.
   class LockController {
   public:
+    // Pending from the request until every output has presented the lock. The desktop is hidden sometime in between.
     enum class State : uint8_t { Unlocked, Pending, Locked };
 
-    explicit LockController(Server& server);
+    struct Hooks {
+      // A lock client took the session, or let go of it.
+      std::function<void(bool held)> lockHeld;
+      // Which surfaces the user can see changed.
+      std::function<void()> visibilityChanged;
+      // The login succeeded, or its greeter is gone.
+      std::function<void()> endCompositor;
+    };
+
+    LockController(
+        SceneContext scene, SessionContext session, SessionIsolation& isolation, Permissions& permissions,
+        Screenshots& screenshots, Hooks hooks
+    );
     ~LockController();
 
     LockController(const LockController&) = delete;
     LockController& operator=(const LockController&) = delete;
 
-    void connect(wlr_session_lock_manager_v1* manager);
+    // Serves ext_session_lock_v1. Without it no lock can be taken.
+    void connect(wl_display* display);
     void disconnect();
     void createHint(wl_event_loop* loop);
     void clear();
@@ -40,14 +58,11 @@ namespace umbriel {
     const char* hintOwner() const;
     // The lock a client holds, from its request until it goes away.
     SessionLock* session() const { return m_session.get(); }
+    // The opaque cover under the lock surfaces.
     wlr_scene_rect* blank() const { return m_blank; }
+    void updateBlank();
 
     [[nodiscard]] bool request(std::string* error);
-    void activate(SessionLock* lock);
-    void confirm() { setState(State::Locked); }
-    void unlock();
-    void remove(SessionLock* lock);
-    void updateBlank();
 
     [[nodiscard]] bool startLogin(const char* executable);
     bool login() const { return m_greeter.login(); }
@@ -57,20 +72,27 @@ namespace umbriel {
     static void onNewLock(wl_listener* listener, void* data);
 
     void begin(wlr_session_lock_v1* lock);
+    // The lock is ready to take the screen.
+    void activate();
+    void unlock();
+    // The client let go of its lock. Unless it unlocked, the session stays hidden behind the cover.
+    void release();
     void setState(State state);
     void setBlankEnabled(bool enabled);
 
-    Server& m_server;
+    SceneContext m_scene;
+    SessionContext m_sessionContext;
+    SessionIsolation& m_isolation;
+    Permissions& m_permissions;
+    Screenshots& m_screenshots;
+    Hooks m_hooks;
+    wl_display* m_display = nullptr;
     GreeterProcess m_greeter;
     std::unique_ptr<LockedHint> m_hint;
     std::unique_ptr<SessionLock> m_session;
     wlr_scene_rect* m_blank = nullptr;
     State m_state = State::Unlocked;
     uint64_t m_cycle = 0;
-    // Name of the output that held keyboard focus when the session locked, so
-    // unlocking restores focus there instead of wherever the cursor rests.
-    // Empty when no window was focused or that output is gone.
-    std::string m_focusOutput;
     wl_listener m_newLock{};
   };
 

@@ -48,6 +48,20 @@ namespace umbriel {
     return WLR_MODIFIER_LOGO;
   }
 
+  std::string_view GeneralConfig::modKeyName() const {
+    switch (modKey.value_or(nestedSession() ? ModifierKey::Alt : ModifierKey::Super)) {
+    case ModifierKey::Super:
+      return "Super";
+    case ModifierKey::Alt:
+      return "Alt";
+    case ModifierKey::Control:
+      return "Ctrl";
+    case ModifierKey::Shift:
+      return "Shift";
+    }
+    return "Super";
+  }
+
   namespace {
 
     // The keys a keybind written as a table takes besides its chord.

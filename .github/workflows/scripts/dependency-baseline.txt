@@ -29,16 +29,10 @@ input -> workspace
 input -> xwayland
 layer -> config
 layer -> core
-layer -> input
-layer -> overview
 layer -> scene
-layer -> server
-layer -> view
 layout -> config
 lock -> core
-lock -> input
 lock -> scene
-lock -> server
 output -> config
 output -> core
 output -> input
@@ -119,17 +113,12 @@ src/input/keyboard.cpp
 src/input/seat.cpp
 src/input/text_input.cpp
 src/input/toplevel_drag.cpp
-src/layer/layer_surface.cpp
-src/lock/session_lock.cpp
 src/output/output.cpp
 src/overview/mirrors.cpp
 src/overview/overview.cpp
 src/overview/spread.cpp
 src/overview/switcher.cpp
-src/scene/cheatsheet.cpp
-src/scene/config_banner.cpp
 src/scene/effect_registry.cpp
-src/scene/quit_confirm.cpp
 src/view/popup.cpp
 src/view/view.cpp
 src/view/view_animation.cpp

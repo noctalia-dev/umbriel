@@ -113,7 +113,7 @@ namespace umbriel {
     for (const auto& view : self->m_registry.all()) {
       view->refreshStartupRuleEffects();
     }
-    for (const auto& layer : self->m_layers.all()) {
+    for (const auto& layer : self->m_layers->all()) {
       layer->refreshStartupRuleEffects();
     }
     return 0;
@@ -185,7 +185,7 @@ namespace umbriel {
     m_renderer = newRenderer;
     m_allocator = newAllocator;
     m_effects.prepare(m_renderer);
-    for (const auto& layer : m_layers.all()) {
+    for (const auto& layer : m_layers->all()) {
       if (layer->mapped()) {
         layer->applyConfig();
       }
@@ -389,17 +389,6 @@ namespace umbriel {
     applyLegacyDecorationMode(decoration);
   }
 
-  void Server::onNewLayerSurface(wl_listener* listener, void* data) {
-    Server* self;
-    self = wl_container_of(listener, self, m_newLayerSurface);
-    auto surface = std::make_unique<LayerSurface>(*self, static_cast<wlr_layer_surface_v1*>(data));
-    if (surface->layerSurface() == nullptr) {
-      return;
-    }
-    self->m_layers.add(std::move(surface));
-    self->stateEvents().changed(StateEvent::Layers);
-  }
-
   void Server::onNewPointerConstraint(wl_listener* listener, void* data) {
     Server* self;
     self = wl_container_of(listener, self, m_newPointerConstraint);
@@ -600,21 +589,6 @@ namespace umbriel {
     notifyIdleActivity();
   }
 
-  void Server::updateBackdrop() {
-    wlr_box layoutBox{};
-    wlr_output_layout_get_box(m_desktopOutputs.layout(), nullptr, &layoutBox);
-    if (layoutBox.width <= 0 || layoutBox.height <= 0) {
-      return;
-    }
-    wlr_scene_set_background_color(m_scene, config().colors.backdrop.data());
-    wlr_scene_rect_set_color(m_backdrop, config().colors.backdrop.data());
-    wlr_scene_rect_set_size(m_backdrop, layoutBox.width, layoutBox.height);
-    wlr_scene_node_set_position(&m_backdrop->node, layoutBox.x, layoutBox.y);
-    for (const auto& output : m_outputs.all()) {
-      output->markBlurBackgroundDirty();
-    }
-  }
-
   void Server::onKeyboardFocusChange(wl_listener* listener, void* /*data*/) {
     Server* self;
     self = wl_container_of(listener, self, m_keyboardFocusChange);
@@ -661,14 +635,6 @@ namespace umbriel {
         m_focus->refocus(group != nullptr ? group->output() : nullptr);
       }
     }
-  }
-
-  void Server::removeLayerSurface(LayerSurface* layerSurface, wlr_output* output) {
-    m_layers.remove(*layerSurface);
-    if (DesktopOutput* arranged = DesktopOutput::from(output)) {
-      arranged->markDirty(Dirty::LayerArrange);
-    }
-    m_stateEvents.changed(StateEvent::Layers);
   }
 
 } // namespace umbriel

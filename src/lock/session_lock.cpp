@@ -1,14 +1,16 @@
 #include "lock/session_lock.h"
 
 #include "core/log.h"
-#include "input/seat.h"
+#include "core/seat_focus.h"
+#include "core/session_state.h"
 #include "lock/locked_hint.h"
 #include "scene/desktop_output.h"
-#include "server/keyboards.h"
-#include "server/server.h"
+#include "scene/desktop_outputs.h"
+#include "scene/scene_roots.h"
 #include "wlr.h"
 
 #include <algorithm>
+#include <utility>
 
 namespace umbriel {
 
@@ -17,8 +19,12 @@ namespace umbriel {
     constexpr int kSurfaceDeadlineMs = 3000;
   } // namespace
 
-  LockSurface::LockSurface(Server& server, wlr_session_lock_surface_v1* lockSurface, wlr_scene_tree* parent)
-      : SceneNode(SceneNodeKind::LockSurface), m_server(&server), m_lockSurface(lockSurface) {
+  LockSurface::LockSurface(
+      SessionLock& owner, wlr_session_lock_surface_v1* lockSurface, wlr_scene_tree* parent,
+      const DesktopOutputs& outputs, SeatFocus& seat
+  )
+      : SceneNode(SceneNodeKind::LockSurface), m_owner(owner), m_outputs(outputs), m_seat(seat),
+        m_lockSurface(lockSurface) {
     m_lockSurface->data = this;
     m_sceneTree = parent != nullptr ? wlr_scene_subsurface_tree_create(parent, m_lockSurface->surface) : nullptr;
     if (m_sceneTree == nullptr) {
@@ -61,7 +67,7 @@ namespace umbriel {
       return;
     }
 
-    wlr_seat* seat = m_server->seat()->wlr();
+    wlr_seat* seat = m_seat.seat();
     // Session lock takes the entire seat. Cancel any popup or drag keyboard
     // grab left by the unlocked desktop before delivering the lock surface's
     // enter, otherwise the first key can disappear into that stale grab.
@@ -74,8 +80,8 @@ namespace umbriel {
       return;
     }
 
-    m_server->seatFocus().enter(surface);
-    m_server->desktopOutputs().presentationChanged();
+    m_seat.enter(surface);
+    m_outputs.presentationChanged();
   }
 
   void LockSurface::configure() {
@@ -96,7 +102,7 @@ namespace umbriel {
 
     if (m_sceneTree != nullptr) {
       wlr_box layoutBox{};
-      wlr_output_layout_get_box(m_server->desktopOutputs().layout(), output, &layoutBox);
+      wlr_output_layout_get_box(m_outputs.layout(), output, &layoutBox);
       wlr_scene_node_set_position(&m_sceneTree->node, layoutBox.x, layoutBox.y);
     }
   }
@@ -127,21 +133,12 @@ namespace umbriel {
 
   void LockSurface::handleMap() {
     m_mapped = true;
-    if (SessionLock* lock = m_server->lock().session()) {
-      lock->surfaceMapped(this);
-      if (lock->presenting() || lock->locked()) {
-        focus();
-      }
-    }
-    m_server->updateIdleInhibit();
+    m_owner.surfaceMapped(*this);
   }
 
   void LockSurface::handleUnmap() {
     m_mapped = false;
-    if (SessionLock* lock = m_server->lock().session(); lock != nullptr && (lock->presenting() || lock->locked())) {
-      lock->focusMappedSurface();
-    }
-    m_server->updateIdleInhibit();
+    m_owner.surfaceUnmapped();
   }
 
   void LockSurface::handleDestroy() {
@@ -160,18 +157,19 @@ namespace umbriel {
     m_sceneTree = nullptr;
     m_mapped = false;
 
-    if (SessionLock* lock = m_server->lock().session()) {
-      lock->removeSurface(this);
-    }
+    m_owner.removeSurface(*this); // deletes this
   }
 
   void LockSurface::handleOutputCommit() { configure(); }
 
-  SessionLock::SessionLock(Server& server, wlr_session_lock_v1* lock, LockedHint* hint)
-      : m_server(&server), m_lock(lock), m_hint(hint) {
+  SessionLock::SessionLock(
+      wlr_session_lock_v1* lock, wl_event_loop* loop, LockedHint* hint, SceneContext scene, SessionContext session,
+      Hooks hooks
+  )
+      : m_scene(scene), m_session(session), m_hooks(std::move(hooks)), m_loop(loop), m_lock(lock), m_hint(hint) {
     m_lock->data = this;
 
-    m_sceneTree = wlr_scene_tree_create(m_server->sceneRoots().tree(SceneRoot::Lock));
+    m_sceneTree = wlr_scene_tree_create(m_scene.roots.tree(SceneRoot::Lock));
     if (m_sceneTree == nullptr) {
       kLog.error("failed to create session lock scene tree");
     } else {
@@ -208,8 +206,6 @@ namespace umbriel {
     }
   }
 
-  bool SessionLock::presenting() const { return !m_unlocked && m_phase == Phase::Presenting; }
-
   bool SessionLock::locked() const { return !m_unlocked && m_phase == Phase::Locked; }
 
   void SessionLock::start() {
@@ -218,16 +214,15 @@ namespace umbriel {
       return;
     }
 
-    m_surfaceDeadline =
-        wl_event_loop_add_timer(wl_display_get_event_loop(m_server->display()), onSurfaceDeadline, this);
+    m_surfaceDeadline = wl_event_loop_add_timer(m_loop, onSurfaceDeadline, this);
     if (m_surfaceDeadline == nullptr || wl_event_source_timer_update(m_surfaceDeadline, kSurfaceDeadlineMs) < 0) {
       kLog.error("failed to arm session lock surface deadline; using secure blank immediately");
       beginPresenting(true);
     }
   }
 
-  void SessionLock::removeSurface(LockSurface* surface) {
-    std::erase_if(m_surfaces, [surface](const std::unique_ptr<LockSurface>& entry) { return entry.get() == surface; });
+  void SessionLock::removeSurface(LockSurface& surface) {
+    std::erase_if(m_surfaces, [&surface](const auto& entry) { return entry.get() == &surface; });
     if (m_phase != Phase::WaitingForSurfaces) {
       focusMappedSurface();
     }
@@ -350,13 +345,15 @@ namespace umbriel {
   void SessionLock::handleNewSurface(void* data) {
     auto* lockSurface = static_cast<wlr_session_lock_surface_v1*>(data);
     kLog.debug("lock surface output={}", lockSurface->output != nullptr ? lockSurface->output->name : "(none)");
-    m_surfaces.push_back(std::make_unique<LockSurface>(*m_server, lockSurface, m_sceneTree));
+    m_surfaces.push_back(
+        std::make_unique<LockSurface>(*this, lockSurface, m_sceneTree, m_scene.outputs, m_session.seat)
+    );
   }
 
   void SessionLock::handleUnlock() {
     m_unlocked = true;
     kLog.info("session unlocked");
-    m_server->lock().unlock();
+    m_hooks.unlocked();
     if (m_hint != nullptr) {
       m_hint->setLocked(false);
     }
@@ -375,22 +372,33 @@ namespace umbriel {
     m_lock = nullptr;
     m_surfaces.clear();
 
-    const bool unlocked = m_unlocked;
-    Server* server = m_server;
-    if (!unlocked) {
-      if (server->sessionState().hidden()) {
+    if (!m_unlocked) {
+      if (m_session.state.hidden()) {
         kLog.warn("session lock client destroyed while locked; keeping session locked");
       } else {
         kLog.info("session lock client destroyed before lock confirmation");
       }
     }
-    server->lock().remove(this);
+    // The owner may destroy this object from within the hook.
+    const auto destroyed = std::move(m_hooks.destroyed);
+    destroyed();
   }
 
-  void SessionLock::surfaceMapped(LockSurface* /*surface*/) {
+  void SessionLock::surfaceMapped(LockSurface& surface) {
     if (m_phase == Phase::WaitingForSurfaces && surfacesReady()) {
       beginPresenting(false);
     }
+    if (!m_unlocked && m_phase != Phase::WaitingForSurfaces) {
+      surface.focus();
+    }
+    m_hooks.visibilityChanged();
+  }
+
+  void SessionLock::surfaceUnmapped() {
+    if (m_phase != Phase::WaitingForSurfaces) {
+      focusMappedSurface();
+    }
+    m_hooks.visibilityChanged();
   }
 
   void SessionLock::beginPresenting(bool deadlineExpired) {
@@ -408,7 +416,7 @@ namespace umbriel {
     if (m_sceneTree != nullptr) {
       wlr_scene_node_set_enabled(&m_sceneTree->node, true);
     }
-    m_server->lock().activate(this);
+    m_hooks.presenting();
     // Activation can commit an output before the blank covers it. Only later commits prove the lock.
     m_outputPresentations.clear();
     syncOutputPresentations();
@@ -426,7 +434,7 @@ namespace umbriel {
       DesktopOutput* output = DesktopOutput::from(presentation.output);
       return output == nullptr || !outputActive(*output);
     });
-    for (const DesktopOutput* output : m_server->desktopOutputs().all()) {
+    for (const DesktopOutput* output : m_scene.outputs.all()) {
       if (!outputActive(*output) || presentationFor(output->wlr()) != nullptr) {
         continue;
       }
@@ -447,7 +455,7 @@ namespace umbriel {
 
     wlr_session_lock_v1_send_locked(m_lock);
     m_phase = Phase::Locked;
-    m_server->lock().confirm();
+    m_hooks.locked();
     if (m_hint != nullptr) {
       m_hint->setLocked(true);
     }
@@ -466,8 +474,8 @@ namespace umbriel {
     if (surface != m_surfaces.end()) {
       (*surface)->focus();
     } else {
-      m_server->seatFocus().clear();
-      m_server->desktopOutputs().presentationChanged();
+      m_session.seat.clear();
+      m_scene.outputs.presentationChanged();
     }
   }
 
@@ -475,7 +483,7 @@ namespace umbriel {
     const wlr_output* wlrOutput = output.wlr();
     // The login compositor has no session to hide, so a display that cannot show frames must not block sign-in.
     // A user's lock keeps waiting: that display may still show the desktop.
-    if (m_server->sessionState().login() && output.framesStalled()) {
+    if (m_session.state.login() && output.framesStalled()) {
       return false;
     }
     return output.desktopEnabled()
@@ -487,7 +495,7 @@ namespace umbriel {
   }
 
   bool SessionLock::surfacesReady() const {
-    return std::ranges::all_of(m_server->desktopOutputs().all(), [this](const DesktopOutput* output) {
+    return std::ranges::all_of(m_scene.outputs.all(), [this](const DesktopOutput* output) {
       if (!outputActive(*output)) {
         return true;
       }

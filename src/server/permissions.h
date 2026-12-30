@@ -1,8 +1,10 @@
 #pragma once
 
-#include "input/global_shortcuts.h"
+#include "core/session_context.h"
+#include "server/permission_prompt.h"
 
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <span>
 #include <string>
@@ -10,20 +12,13 @@
 #include <unordered_set>
 
 namespace umbriel {
-  class Output;
-  class QuitConfirm;
-  class Server;
+  class Bindings;
+  class DesktopOutput;
+  class EisInput;
+  class GlobalShortcuts;
+  class InputCapture;
   class View;
   enum class KeybindAction;
-
-  enum class ScreenCastCommandKind : uint8_t {
-    Clear,
-    SetOutput,
-    SetWindow,
-    FollowWindow,
-    FollowOutput,
-    FollowStop,
-  };
 
   struct ScreenCastCommand {
     ScreenCastCommandKind kind = ScreenCastCommandKind::Clear;
@@ -31,44 +26,53 @@ namespace umbriel {
     uint64_t serial = 0;
   };
 
-  // Owns permission prompts: the dynamic screen cast target, input emulation, input capture, and global shortcut
-  // approvals, what the confirmation dialog means for each, and how a key press answers it.
+  // Owns permission prompts: quitting, the dynamic screen cast target, input emulation, input capture, and global
+  // shortcut approvals. Decides which may be asked now, what the confirmation dialog means for each, and which key
+  // presses answer it.
   class Permissions {
   public:
-    explicit Permissions(Server& server) : m_server(server) {}
+    Permissions(
+        SessionContext session, QuitConfirm& dialog, const Bindings& bindings, std::function<void()> endSession
+    );
 
     Permissions(const Permissions&) = delete;
     Permissions& operator=(const Permissions&) = delete;
 
+    // The endpoints whose clients ask for approval, each null while it does not exist. An endpoint is taken away before
+    // it is destroyed.
+    void setInputEmulation(EisInput* emulation);
+    void setInputCapture(InputCapture* capture);
+    void setGlobalShortcuts(GlobalShortcuts* shortcuts);
+
     const ScreenCastCommand& screenCastCommand() const { return m_screenCastCommand; }
     void setScreenCastActive(bool active);
-    void clearScreenCastTarget();
-    bool setScreenCastOutput(const Output& output, std::string* error = nullptr);
+    void clearScreenCastTarget() { overrideScreenCast(ScreenCastCommandKind::Clear); }
+    bool setScreenCastOutput(const DesktopOutput& output, std::string* error = nullptr);
     bool setScreenCastWindow(const View& view, std::string* error = nullptr);
     bool followScreenCastWindow(std::string* error = nullptr);
     bool followScreenCastOutput(std::string* error = nullptr);
-    void stopFollowingScreenCast();
+    void stopFollowingScreenCast() { overrideScreenCast(ScreenCastCommandKind::FollowStop); }
 
-    void requestInputEmulation(uint64_t id, std::string_view name);
-    void cancelInputEmulation(uint64_t id);
-    void requestInputCapture(uint64_t id, std::string_view name, uint32_t persistMode);
-    void cancelInputCapture(uint64_t id);
-    bool captureApprovalPending() const { return m_pendingCaptureId != 0; }
-    void requestGlobalShortcuts(uint64_t id, std::string_view application, const GlobalShortcutBind& bind);
+    // Ends the session once confirmed: the first request asks, a second one answers. `skipConfirmation` ends it at
+    // once. False while the dialog asks something else.
+    [[nodiscard]] bool requestSessionQuit(bool skipConfirmation);
     [[nodiscard]] bool requestGlobalShortcutEdit(GlobalShortcutEdit edit);
-    void cancelGlobalShortcuts(uint64_t id);
 
-    // Asks before ending the session.
-    void confirmSessionQuit();
-    void confirmScreenCastDynamic();
-    void confirmInputEmulation();
-    void confirmInputCapture(bool remember = false);
-    void confirmGlobalShortcuts();
-    void failGlobalShortcuts();
-    // Denies whatever the visible confirmation asks and hides it.
-    void dismissConfirmation();
+    // Stops global shortcuts, and the approval of new ones.
+    void suspendGlobalShortcuts();
+    // The desktop is going away: stops sharing input with clients, and the prompts about it.
+    void suspendInputSharing();
+    // The session was hidden, or shown again. Hiding denies whatever is asked.
+    void setSessionHidden(bool hidden);
+
+    // A pointer press while the dialog is up.
+    void handlePointerPress();
+    // The dialog no longer fits any output. What cannot be seen cannot be approved.
+    void handleDialogLost();
     // Whether `action` confirms the visible confirmation dialog.
     bool confirmsVisibleDialog(KeybindAction action) const;
+    // The dialog asks on behalf of a client.
+    bool approvalPending() const { return m_prompt && !std::holds_alternative<SessionQuitPrompt>(*m_prompt); }
 
     // A non-repeated key press while a confirmation is up. Enter or a matching press action confirms; input capture
     // also offers R to remember approval. Returns true when the press is consumed. Modifier-only presses are never
@@ -78,29 +82,61 @@ namespace umbriel {
         bool fromVirtualKeyboard
     );
     // A global shortcut approval is up: repeated presses must not reach anything.
-    bool swallowsKeyRepeat() const;
+    bool swallowsKeyRepeat() const { return shortcutsPending(); }
     // An approval that virtual keyboards must not be able to answer is up.
-    bool blocksVirtualKeyboard() const;
+    bool blocksVirtualKeyboard() const { return asks<InputCapturePrompt>() || shortcutsPending(); }
 
   private:
-    bool requestScreenCastCommand(ScreenCastCommandKind kind, std::string value, std::string* error);
-    void confirmDialog(bool rememberCapture = false);
-    QuitConfirm* confirmation() const;
-    // The prompt, with input taken back from clients so that it gets the answer.
-    QuitConfirm& openConfirmation();
+    // Why a prompt ends without approval: the user said no, or it can no longer be asked.
+    enum class Refusal : uint8_t { Denied, Unavailable };
 
-    Server& m_server;
+    void requestInputEmulation(uint64_t id, std::string_view name);
+    void cancelInputEmulation(uint64_t id);
+    void requestInputCapture(uint64_t id, std::string_view name, uint32_t persistMode);
+    void cancelInputCapture(uint64_t id);
+    void requestGlobalShortcuts(uint64_t id, std::string_view application, const GlobalShortcutBind& bind);
+    void cancelGlobalShortcuts(uint64_t id);
+    bool requestScreenCastCommand(ScreenCastCommandKind kind, std::string value, std::string* error);
+    void overrideScreenCast(ScreenCastCommandKind kind);
+    void publishScreenCast(ScreenCastCommandKind kind, std::string value);
+
+    template <typename T> bool asks() const { return m_prompt && std::holds_alternative<T>(*m_prompt); }
+    // The prompt a client's request `id` opened.
+    template <typename T> bool asksFor(uint64_t id) const { return asks<T>() && std::get<T>(*m_prompt).id == id; }
+    bool shortcutsPending() const { return asks<ShortcutSessionPrompt>() || asks<ShortcutEditPrompt>(); }
+    // Requests about the user's own input need the desktop on screen and that input here.
+    bool inputPromptAllowed() const;
+
+    // Show the dialog for `prompt`. False when it cannot be drawn, which refuses the prompt.
+    template <typename T> bool ask(T prompt);
+    bool askShortcuts(
+        PermissionPrompt prompt, std::string_view application, std::span<const GlobalShortcutRegistration> shortcuts,
+        bool editing
+    );
+    void takeInputBack();
+    // Takes the dialog down and returns what it asked.
+    PermissionPrompt closePrompt();
+    void refuse(Refusal refusal);
+
+    void confirm(bool rememberCapture = false);
+    void confirmInputEmulation();
+    void confirmInputCapture(bool remember);
+    void confirmGlobalShortcuts();
+
+    SessionContext m_session;
+    QuitConfirm& m_dialog;
+    const Bindings& m_bindings;
+    std::function<void()> m_endSession;
+    EisInput* m_emulation = nullptr;
+    InputCapture* m_capture = nullptr;
+    GlobalShortcuts* m_shortcuts = nullptr;
+    // Set exactly while the dialog is up.
+    std::optional<PermissionPrompt> m_prompt;
     ScreenCastCommand m_screenCastCommand;
-    std::optional<ScreenCastCommand> m_pendingScreenCastCommand;
     bool m_screenCastActive = false;
     bool m_screenCastDynamicConfirmed = false;
-    uint64_t m_pendingGlobalShortcutsId = 0;
-    std::optional<GlobalShortcutEdit> m_pendingGlobalShortcutEdit;
-    uint64_t m_pendingCaptureId = 0;
-    uint64_t m_pendingInputId = 0;
-    std::string m_pendingInputName;
-    std::unordered_set<std::string> m_allowedInputNames;
-    std::unordered_set<std::string> m_deniedInputNames;
+    std::unordered_set<std::string> m_allowedApplications;
+    std::unordered_set<std::string> m_deniedApplications;
   };
 
 } // namespace umbriel

@@ -1,8 +1,8 @@
 #pragma once
 #include "config/value_parse.h"
 #include "core/animation_clock.h"
-#include "core/dirty.h"
 #include "core/seat_focus.h"
+#include "core/session_context.h"
 #include "core/session_state.h"
 #include "core/state_events.h"
 #include "focus/focus_manager.h"
@@ -11,15 +11,20 @@
 #include "overview/overview.h"
 #include "scene/border_rect.h"
 #include "scene/close_snapshots.h"
+#include "scene/desktop_chrome.h"
 #include "scene/desktop_outputs.h"
 #include "scene/effect_registry.h"
+#include "scene/overlays.h"
+#include "scene/scene_context.h"
 #include "scene/scene_roots.h"
+#include "scene/screenshot_selection.h"
 #include "scene/surface_colors.h"
 #include "scene/surface_shadow.h"
 #include "server/application_launcher.h"
 #include "server/bindings.h"
 #include "server/capture_sessions.h"
 #include "server/client_frames.h"
+#include "server/client_policy.h"
 #include "server/config_reload.h"
 #include "server/display_gpu_allocators.h"
 #include "server/effects.h"
@@ -28,6 +33,7 @@
 #include "server/output_topology.h"
 #include "server/permissions.h"
 #include "server/screenshot.h"
+#include "server/session_isolation.h"
 #include "server/session_runtime.h"
 #include "server/shortcuts_inhibitors.h"
 #include "view/pointer_hold.h"
@@ -65,7 +71,6 @@ struct wlr_input_device;
 struct wlr_keyboard;
 struct wlr_keyboard_shortcuts_inhibit_manager_v1;
 struct wlr_keyboard_shortcuts_inhibitor_v1;
-struct wlr_layer_shell_v1;
 struct wlr_output;
 struct wlr_output_layout;
 struct wlr_pointer_constraints_v1;
@@ -78,11 +83,7 @@ struct wlr_scene_blur;
 struct wlr_scene_output_layout;
 struct wlr_scene_rect;
 struct wlr_scene_tree;
-struct wlr_security_context_manager_v1;
-struct wlr_security_context_v1_state;
 struct wlr_session;
-struct wlr_session_lock_manager_v1;
-struct wlr_session_lock_v1;
 struct wlr_surface;
 struct wlr_tablet;
 struct wlr_tablet_manager_v2;
@@ -142,7 +143,6 @@ namespace umbriel {
   class HintRect;
   class Keyboard;
   class KeyboardLeds;
-  class LayerSurface;
   class Output;
   class Overview;
   class Seat;
@@ -154,9 +154,7 @@ namespace umbriel {
   struct WorkspaceLaunchAnchor;
   class ScratchpadManager;
   class WorkspaceDisplacement;
-  class Overlays;
   class Screenshots;
-  class ScreenshotSelection;
   class PointerDevices;
   class Activation;
   class Keyboards;
@@ -205,9 +203,7 @@ namespace umbriel {
     wlr_allocator* displayGpuAllocator(wlr_backend* outputBackend);
     wlr_scene* scene() const { return m_scene; }
     ContentType surfaceContentType(wlr_surface* surface) const;
-    // The security-context metadata for a restricted client, or null for a
-    // client on the ordinary socket.
-    const wlr_security_context_v1_state* clientSecurityContext(const wl_client* client) const;
+    const ClientPolicy& clientPolicy() const { return *m_clientPolicy; }
     wlr_tearing_control_manager_v1* tearingControlManager() const { return m_tearingControlManager; }
     // True when any surface in the tree, subsurfaces included, carries the async tearing-control hint.
     bool surfaceTreeTearingAsync(wlr_surface* surface) const;
@@ -216,15 +212,15 @@ namespace umbriel {
     BackgroundEffectManager* backgroundEffect() const { return m_backgroundEffect.get(); }
     ShellMaterial& shellMaterial() const { return *m_shellMaterial; }
     SceneRoots& sceneRoots() const { return *m_sceneRoots; }
-    wlr_scene_rect* backdrop() const { return m_backdrop; }
+    DesktopChrome& chrome() { return *m_chrome; }
     ScratchpadManager* scratchpadManager() { return m_scratchpadManager.alive() ? &*m_scratchpadManager : nullptr; }
     const ScratchpadManager* scratchpadManager() const {
       return m_scratchpadManager.alive() ? &*m_scratchpadManager : nullptr;
     }
     Overview* overview() { return m_overview.alive() ? &*m_overview : nullptr; }
     const Overview* overview() const { return m_overview.alive() ? &*m_overview : nullptr; }
-    Overlays& overlays() const { return *m_overlays; }
-    Permissions& permissions() const { return *m_permissions; }
+    Overlays& overlays() { return *m_overlays; }
+    Permissions& permissions() { return *m_permissions; }
     Activation& activation() const { return *m_activation; }
     Keyboards& keyboards() const { return *m_keyboards; }
     TabletDevices& tabletDevices() const { return *m_tabletDevices; }
@@ -259,8 +255,8 @@ namespace umbriel {
     bool settled() const;
     Ipc* ipc() const { return m_ipc.get(); }
     HintRect& insertHint() const { return *m_insertHint; }
-    LockController& lock() { return m_lock; }
-    const LockController& lock() const { return m_lock; }
+    LockController& lock() { return *m_lock; }
+    const LockController& lock() const { return *m_lock; }
     Bindings& bindings() { return m_bindings; }
     ShortcutsInhibitors& shortcutsInhibitors() { return m_shortcutsInhibitors; }
     const ShortcutsInhibitors& shortcutsInhibitors() const { return m_shortcutsInhibitors; }
@@ -276,7 +272,6 @@ namespace umbriel {
     Gestures* gestures() const { return m_gestures.get(); }
     bool nested() const { return m_nested; }
     uint32_t modKey() const;
-    std::string_view modKeyName() const;
     ToplevelIconProtocol* toplevelIconProtocol() const { return m_toplevelIconProtocol.get(); }
 
     DesktopOutputs& desktopOutputs() { return m_desktopOutputs; }
@@ -290,15 +285,9 @@ namespace umbriel {
     // Registers a view created for a new toplevel of either shell role.
     View& adoptView(std::unique_ptr<View> view);
 
-    // Record that server-wide chrome became stale. Schedules a frame on every output; the first output to frame
-    // flushes it (see Output::flushDirty).
-    void markDirty(Dirty what);
-    // Rebuilds stale server-wide chrome: what markDirty recorded plus the chrome bits an output recorded for itself.
-    // Runs after the output's own layer and layout work, since the chrome sits over the result.
-    void flushChrome(Dirty fromOutput);
     Screenshots& screenshots() const { return *m_screenshots; }
     // The modal choice of an area, output or color, which input is handed to while it is up.
-    ScreenshotSelection& screenshotSelection() const { return *m_screenshotSelection; }
+    ScreenshotSelection& screenshotSelection() { return *m_screenshotSelection; }
     ApplicationLauncher& launcher() { return *m_launcher; }
     ConfigReload& configReload() const { return *m_configReload; }
     ActionTargets& targets() const { return *m_targets; }
@@ -310,8 +299,8 @@ namespace umbriel {
     PointerHold& pointerHold() { return m_pointerHold; }
     const PointerHold& pointerHold() const { return m_pointerHold; }
     const HitTest& hitTest() const { return *m_hitTest; }
-    LayerSurfaces& layers() { return m_layers; }
-    const LayerSurfaces& layers() const { return m_layers; }
+    LayerSurfaces& layers() { return *m_layers; }
+    const LayerSurfaces& layers() const { return *m_layers; }
     ClientFrames& clientFrames() { return m_clientFrames; }
     CaptureSessions& captureSessions() { return m_captureSessions; }
     const CaptureSessions& captureSessions() const { return m_captureSessions; }
@@ -319,7 +308,6 @@ namespace umbriel {
     const WorkspaceInventory& workspaceInventory() const { return m_workspaceInventory; }
     WorkspaceDisplacement& workspaceDisplacement() { return *m_displacement; }
     void removeView(View* view);
-    void removeLayerSurface(LayerSurface* layerSurface, wlr_output* output);
     // Offers leasable connectors only while the session can show them.
     void updateDrmLeaseState();
     // Continuations such as releases and repeats still reset the idle timer, but only a new press or motion may wake
@@ -328,10 +316,12 @@ namespace umbriel {
     void notifyInputActivity();
 
   private:
+    SessionContext sessionContext();
+    // Valid once the scene exists.
+    SceneContext sceneContext();
     bool startBackend();
     void createScreenshots();
     void inputCaptureStateChanged(bool active);
-    void updateBackdrop();
     static void onSessionActive(wl_listener* listener, void* data);
 
     static void
@@ -345,7 +335,6 @@ namespace umbriel {
     static void onNewXdgPopup(wl_listener* listener, void* data);
     static void onNewXdgDecoration(wl_listener* listener, void* data);
     static void onNewLegacyDecoration(wl_listener* listener, void* data);
-    static void onNewLayerSurface(wl_listener* listener, void* data);
     static void onNewPointerConstraint(wl_listener* listener, void* data);
     static void onNewVirtualKeyboard(wl_listener* listener, void* data);
     static void onPendingVirtualKeyboardKeymap(wl_listener* listener, void* data);
@@ -384,7 +373,7 @@ namespace umbriel {
     StateEvents m_stateEvents;
     SeatFocus m_seatFocus;
     // First, so that client resources destroyed with the display can still reach the capture protocol.
-    std::unique_ptr<ScreenshotSelection> m_screenshotSelection;
+    Late<ScreenshotSelection> m_screenshotSelection;
     std::unique_ptr<Screenshots> m_screenshots;
     wl_display* m_display = nullptr;
     wl_protocol_logger* m_protocolLogger = nullptr;
@@ -399,7 +388,6 @@ namespace umbriel {
     wlr_compositor* m_compositor = nullptr;
     wlr_scene* m_scene = nullptr;
     wlr_content_type_manager_v1* m_contentTypeManager = nullptr;
-    wlr_security_context_manager_v1* m_securityContextManager = nullptr;
     SurfaceColors m_surfaceColors;
     std::unique_ptr<ColorManager> m_colorManager;
     std::unique_ptr<CaptureScaleProtocol> m_captureScaleProtocol;
@@ -422,7 +410,6 @@ namespace umbriel {
     wlr_xdg_toplevel_tag_manager_v1* m_xdgToplevelTagManager = nullptr;
     wlr_xdg_decoration_manager_v1* m_xdgDecorationManager = nullptr;
     wlr_server_decoration_manager* m_serverDecorationManager = nullptr;
-    wlr_layer_shell_v1* m_layerShell = nullptr;
     wlr_foreign_toplevel_manager_v1* m_foreignToplevelManager = nullptr;
     wlr_ext_foreign_toplevel_list_v1* m_extForeignToplevelList = nullptr;
     wlr_tearing_control_manager_v1* m_tearingControlManager = nullptr;
@@ -446,8 +433,9 @@ namespace umbriel {
     std::unique_ptr<Activation> m_activation;
     wlr_gamma_control_manager_v1* m_gammaManager = nullptr;
     std::unique_ptr<SceneRoots> m_sceneRoots;
-    wlr_scene_rect* m_backdrop = nullptr;
-    LockController m_lock{*this};
+    std::unique_ptr<ClientPolicy> m_clientPolicy;
+    Late<SessionIsolation> m_isolation;
+    Late<LockController> m_lock;
     Bindings m_bindings{*this};
     ShortcutsInhibitors m_shortcutsInhibitors{*this};
 
@@ -461,8 +449,9 @@ namespace umbriel {
     std::unique_ptr<HintRect> m_insertHint;
     std::unique_ptr<ConfigWatcher> m_configWatcher;
     std::unique_ptr<Ipc> m_ipc;
-    std::unique_ptr<Overlays> m_overlays;
-    std::unique_ptr<Permissions> m_permissions;
+    Late<Overlays> m_overlays;
+    Late<DesktopChrome> m_chrome;
+    Late<Permissions> m_permissions;
 
     bool m_nested = false;
     SessionRuntime m_runtime;
@@ -485,7 +474,6 @@ namespace umbriel {
     // handler, so shutdown runs ordinary code instead of async-signal-safe code.
     wl_event_source* m_signalSources[2]{};
 
-    wl_listener m_clientCreated{};
     wl_listener m_newOutput{};
     wl_listener m_newInput{};
     wl_listener m_newXdgToplevel{};
@@ -495,7 +483,6 @@ namespace umbriel {
     wl_listener m_newXdgPopup{};
     wl_listener m_newXdgDecoration{};
     wl_listener m_newLegacyDecoration{};
-    wl_listener m_newLayerSurface{};
     wl_listener m_newPointerConstraint{};
     wl_listener m_newVirtualKeyboard{};
     wl_listener m_newVirtualPointer{};
@@ -511,12 +498,11 @@ namespace umbriel {
     std::unique_ptr<TouchDevices> m_touchDevices;
     std::unique_ptr<TabletDevices> m_tabletDevices;
     std::unique_ptr<Switches> m_switches;
-    Dirty m_dirty = Dirty::None;
     ViewRegistry m_registry;
     Late<FocusManager> m_focus;
     Late<HitTest> m_hitTest;
     PointerHold m_pointerHold;
-    LayerSurfaces m_layers;
+    Late<LayerSurfaces> m_layers;
   };
 
 } // namespace umbriel

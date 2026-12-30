@@ -16,7 +16,6 @@
 #include "scene/presentation_coords.h"
 #include "scene/screenshot_selection.h"
 #include "scene/ssd_frame.h"
-#include "server/overlays.h"
 #include "server/server.h"
 #include "view/view.h"
 #include "workspace/drop_target.h"
@@ -946,7 +945,7 @@ namespace umbriel {
     auto* seat = m_server->seat()->wlr();
     const auto* capture = m_server->inputCapture();
     if ((capture && capture->active())
-        || m_server->overlays().permissionVisible()
+        || m_server->permissions().approvalPending()
         || !wl_list_empty(&seat->touch_state.touch_points)) {
       return SelectionInput::Blocked;
     }

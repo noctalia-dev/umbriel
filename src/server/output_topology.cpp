@@ -256,7 +256,7 @@ namespace umbriel {
     if (hadRuntimeEffect && !m_server.sessionState().stopping()) {
       m_server.effects().prepare(m_server.renderer());
     }
-    m_server.markDirty(Dirty::Banner | Dirty::Cheatsheet | Dirty::QuitConfirm);
+    m_server.chrome().markDirty(Dirty::Banner | Dirty::Cheatsheet | Dirty::QuitConfirm);
     if (m_server.sessionState().hidden()) {
       m_server.lock().updateBlank();
     }
@@ -284,7 +284,7 @@ namespace umbriel {
     OutputTopology* self;
     self = wl_container_of(listener, self, m_layoutChange);
     self->m_server.screenshotSelection().cancel();
-    self->m_server.markDirty(Dirty::Backdrop);
+    self->m_server.chrome().markDirty(Dirty::Backdrop);
     // A neighbour appearing, moving, or resizing changes where every output's content clip has to sit, and the clip is
     // refreshed from arrangeLayers.
     for (const auto& output : self->m_outputs) {
@@ -479,7 +479,7 @@ namespace umbriel {
         m_server.workspaceDisplacement().evacuate(*entry.output, evacuationTarget(*entry.output));
       }
       m_server.workspaceDisplacement().scheduleRestore();
-      m_server.markDirty(Dirty::Banner | Dirty::Cheatsheet | Dirty::QuitConfirm);
+      m_server.chrome().markDirty(Dirty::Banner | Dirty::Cheatsheet | Dirty::QuitConfirm);
       if (m_server.sessionState().hidden()) {
         m_server.lock().updateBlank();
       }
@@ -531,7 +531,7 @@ namespace umbriel {
     }
     m_server.workspaceInventory().reconcileDeclared();
     m_server.workspaceDisplacement().scheduleRestore();
-    m_server.markDirty(Dirty::Backdrop | Dirty::Banner | Dirty::Cheatsheet | Dirty::QuitConfirm);
+    m_server.chrome().markDirty(Dirty::Backdrop | Dirty::Banner | Dirty::Cheatsheet | Dirty::QuitConfirm);
     if (m_server.sessionState().hidden()) {
       m_server.lock().updateBlank();
       m_server.sceneRoots().raiseLock();

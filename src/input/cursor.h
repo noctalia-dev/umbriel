@@ -276,6 +276,8 @@ namespace umbriel {
     // The window drag a press of `button` would start with the modifiers held now: a bound one, or the built-in
     // Mod+left and Mod+right.
     std::optional<WindowDrag> windowDragFor(uint32_t button) const;
+    // Whether a press runs a screenshot bind, which leaves the overlays in the picture.
+    bool startsScreenshot(uint32_t button) const;
     bool resizeDragReady() const;
     struct TiledEdgeHit {
       View* view = nullptr;

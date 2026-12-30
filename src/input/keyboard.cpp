@@ -14,7 +14,6 @@
 #include "overview/overview.h"
 #include "scene/screenshot_selection.h"
 #include "server/keyboards.h"
-#include "server/overlays.h"
 #include "server/server.h"
 #include "wlr.h"
 

@@ -4,8 +4,6 @@
 #include "input/cursor.h"
 #include "input/input_capture.h"
 #include "output/output.h"
-#include "scene/quit_confirm.h"
-#include "server/overlays.h"
 #include "server/server.h"
 #include "wlr.h"
 
@@ -130,10 +128,8 @@ namespace {
         words >> marker;
         std::println("mark {}", marker);
       } else if (action == "status") {
-        const auto* confirmation = m_server.overlays().confirmation();
         std::println(
-            "status confirmation={:d} active={:d} x={:.3f} y={:.3f}",
-            confirmation != nullptr && confirmation->visible(),
+            "status confirmation={:d} active={:d} x={:.3f} y={:.3f}", m_server.overlays().confirmationVisible(),
             m_server.inputCapture() != nullptr && m_server.inputCapture()->active(), m_server.cursor()->wlr()->x,
             m_server.cursor()->wlr()->y
         );
@@ -148,12 +144,11 @@ namespace {
       } else if (action == "shortcut-status") {
         std::string tag;
         words >> tag;
-        const auto* confirm = m_server.overlays().confirmation();
-        const bool visible =
-            confirm != nullptr && confirm->visible() && confirm->kind() == umbriel::QuitConfirm::Kind::GlobalShortcuts;
+        const auto& confirm = m_server.overlays().confirmation();
+        const bool visible = confirm.visible() && confirm.shortcutPages() > 0;
         std::println(
             "shortcut-status tag={} visible={} page={} pages={}", tag, visible,
-            visible ? confirm->shortcutPage() + 1 : 0, visible ? confirm->shortcutPages() : 0
+            visible ? confirm.shortcutPage() + 1 : 0, visible ? confirm.shortcutPages() : 0
         );
       } else if (action == "quit") {
         m_server.stop();

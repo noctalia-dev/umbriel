@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -24,6 +25,8 @@ namespace umbriel {
     // Super on DRM, Alt when running nested.
     std::optional<ModifierKey> modKey;
     uint32_t modMask() const;
+    // What the user calls that key.
+    std::string_view modKeyName() const;
     // Start wlroots' Xwayland server (lazily) for X11 app support. Requires restart.
     bool xwayland = true;
     // Present outputs to X11 clients at their physical resolution, so they render at native size instead of being

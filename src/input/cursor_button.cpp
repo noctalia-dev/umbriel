@@ -11,7 +11,6 @@
 #include "scene/desktop_output.h"
 #include "scene/screenshot_selection.h"
 #include "scene/ssd_frame.h"
-#include "server/overlays.h"
 #include "server/server.h"
 #include "view/view.h"
 #include "wlr.h"
@@ -44,6 +43,16 @@ namespace umbriel {
     }
   }
 
+  bool Cursor::startsScreenshot(uint32_t button) const {
+    if (!m_grab.isPassthrough()) {
+      return false;
+    }
+    const Bindings& bindings = m_server->bindings();
+    const uint32_t modifiers = bindings.modifiers();
+    return isScreenshotBind(bindings.matchMouse(button, modifiers))
+        || isScreenshotBind(bindings.matchMouse(button, modifiers, true));
+  }
+
   void Cursor::dispatchButton(const void* source, uint32_t timeMsec, uint32_t button, wl_pointer_button_state state) {
     const bool pressed = state == WL_POINTER_BUTTON_STATE_PRESSED;
     if (!pressed) {
@@ -65,7 +74,7 @@ namespace umbriel {
       m_server->notifyInputActivity();
       cancelHotCorner();
       m_server->bindings().cancelModifierTap();
-      if (m_server->overlays().dismissForPress(m_cursor->x, m_cursor->y, button)) {
+      if (m_server->overlays().dismissForPress(m_cursor->x, m_cursor->y, startsScreenshot(button))) {
         m_swallowedButtons.push_back(button);
         return;
       }
