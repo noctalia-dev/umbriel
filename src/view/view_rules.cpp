@@ -875,7 +875,6 @@ namespace umbriel {
       m_titleBarMode = titleBarMode;
       refreshTitleBar();
     }
-    syncXdgDecorationMode(titleBarMode.value_or(config().appearance.titleBar.mode));
     if (m_titleBarButtons != rule.titleBarButtons) {
       m_titleBarButtons = rule.titleBarButtons;
       syncTitleBarButtons();

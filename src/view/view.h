@@ -1259,8 +1259,7 @@ namespace umbriel {
     std::optional<bool> m_legacyDecorationPreference;
     std::optional<TitleBarMode> m_titleBarMode;
     bool wantsTitleBar(TitleBarMode mode) const;
-    // Sends the decoration mode when it differs from the last one sent.
-    void syncXdgDecorationMode(TitleBarMode mode);
+    void configureXdgDecoration();
     void refreshTitleBar();
     // A window rule's title_bar_buttons, which replaces [appearance.title_bar] buttons.
     std::optional<std::vector<TitleBarButton>> m_titleBarButtons;
