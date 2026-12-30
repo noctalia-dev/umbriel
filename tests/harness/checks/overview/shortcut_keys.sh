@@ -2,6 +2,7 @@
 # Overview shortcut keys focus the labeled card, close the overview, and never leak to clients. Multi-key labels use
 # sequential plain key presses, while disabling shortcuts leaves the overview open and continues swallowing input.
 set -euo pipefail
+source "$UMBRIEL_HARNESS_LIB"
 
 readonly BTN_LEFT=272
 readonly OUTPUT_W=1280
@@ -76,25 +77,16 @@ finish
 write_config
 "$UMBRIEL" msg overview-open > /dev/null
 finish
-# One virtual keyboard sends both keys, so the key after the overview closes reaches the client it focused. The pause
-# only has to outlast the clock-advance that finishes the close.
-"$POINTER" "$OUTPUT_W" "$OUTPUT_H" tap 4 pause 300 tap 30 &
-pointer_pid=$!
-for _ in $(seq 40); do
-  [[ $(focused_title) == shortcut-third ]] && break
-  sleep 0.025
-done
+# One virtual keyboard sends both keys, so the key after the overview closes reaches the client it focused. The closing
+# overview swallows keys, so the second one waits until the close has finished.
+pointer_hold "$OUTPUT_W" "$OUTPUT_H" tap 4 -- tap 30
 if [[ $(focused_title) != shortcut-third ]]; then
   echo "single-key shortcut did not focus the third card: $("$UMBRIEL" windows --json)"
   exit 1
 fi
 finish
-wait "$pointer_pid"
-for _ in $(seq 40); do
-  grep -q '^key 30 1$' "$THIRD_LOG" 2>/dev/null && break
-  sleep 0.05
-done
-if ! grep -q '^key 30 1$' "$THIRD_LOG" 2>/dev/null; then
+pointer_release
+if ! await_lines "$THIRD_LOG" 'key 30 1$' 1 0.05; then
   echo "keyboard focus was not restored after shortcut selection: $(< "$THIRD_LOG")"
   exit 1
 fi

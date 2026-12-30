@@ -7,6 +7,8 @@
 // and converts it into the panel's colorimetry.
 
 #include "config/config.h"
+#include "config/outputs.h"
+#include "scene/color_description.h"
 #include "wlr_color.h"
 
 #include <cstddef>
@@ -132,9 +134,6 @@ namespace umbriel {
     std::vector<std::string> warnings;
   };
 
-  // Refcounted transform ownership for one that outlives the object that built
-  // it: a description handed to clients and held by a scene buffer meanwhile.
-  using SharedColorTransform = std::shared_ptr<wlr_color_transform>;
   [[nodiscard]] SharedColorTransform shareColorTransform(wlr_color_transform* transform);
 
   // Which device classes the parser admits. Output characterization wants the
@@ -159,12 +158,6 @@ namespace umbriel {
   [[nodiscard]] std::optional<PanelColorimetry>
   panelColorimetryFromEdid(std::span<const uint8_t> edid, const wlr_color_primaries* defaultPrimaries);
 
-  // Raw ICC bytes advertised by get_information's icc_file for a characterized
-  // output. Shared because image descriptions snapshot the store: every
-  // information request on the same description must return the exact same
-  // data.
-  using IccProfileStore = std::shared_ptr<const std::vector<uint8_t>>;
-
   // Runs when the last copy of a store's payload dies. Client-created
   // descriptions attach one so their byte-budget charge follows the payload
   // itself: surface states and cached commits copy the store, so the client
@@ -182,5 +175,12 @@ namespace umbriel {
   // ICC (colorants + white + TRC) matching the panel colorimetry. A null panel
   // (inert) stores nothing, and so does a build without lcms2 (no synthesis).
   [[nodiscard]] IccProfileStore iccStoreForPanel(const PanelColorimetry* panel);
+
+  // Structural bounds validation for raw ICC bytes before any parser touches
+  // them: header size/magic/version, tag-table counts, offset+length overflow,
+  // curv/para counts and legacy LUT lengths. Empty result means these checks passed.
+  // Client profiles are untrusted and can run to 32 MB, so this gate is what
+  // keeps malformed offsets and counts away from the parsers.
+  [[nodiscard]] std::string iccStructureError(std::span<const uint8_t> data);
 
 } // namespace umbriel

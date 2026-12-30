@@ -1,4 +1,6 @@
 #define _GNU_SOURCE
+#include "umbrielfx/types/scene/clip.h"
+#include "umbrielfx/types/scene/guard.h"
 #include "umbrielfx/types/wlr_scene.h"
 
 #include <dlfcn.h>

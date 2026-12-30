@@ -6,12 +6,12 @@
 #include "check.h"
 #include "cli/cli_words.h"
 #include "cli/complete.h"
+#include "config/action_parse.h"
 #include "config/fields.h"
-#include "config/keybind_parse.h"
+#include "config/window_region.h"
+#include "core/ipc_commands.h"
 #include "input/input_capture.h"
 #include "server/ipc.h"
-#include "server/ipc_commands.h"
-#include "view/window_region.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -107,9 +107,13 @@ UMBRIEL_TEST(firstWordOffersCommandsActionsAndFlags) {
   CHECK(contains(candidates, "completions"));
   CHECK(contains(candidates, "complete"));
   CHECK(contains(candidates, "--version"));
-  for (const umbriel::IpcCommandSpec& spec : umbriel::ipcCommands()) {
-    // The Config group is reached as `config <sub>`, so its request names are not words the CLI accepts.
-    if (spec.group == umbriel::IpcCommandGroup::Config) {
+  for (const umbriel::IpcCommandSpec& spec : umbriel::kIpcCommands) {
+    // The Config group is reached as `config <sub>` and the Socket group by programs, so their request names are not
+    // words the CLI accepts. `subscribe` is a verb of its own.
+    if (spec.command == umbriel::IpcCommand::Subscribe) {
+      continue;
+    }
+    if (spec.group == umbriel::IpcCommandGroup::Config || spec.group == umbriel::IpcCommandGroup::Socket) {
       CHECK(!contains(candidates, spec.name));
       continue;
     }
@@ -122,7 +126,7 @@ UMBRIEL_TEST(configGroupCompletesTheWordsTheDispatchAccepts) {
   const std::vector<std::string> words = complete({"config", ""});
   CHECK(contains(words, "validate"));
   CHECK(contains(words, "schema"));
-  for (const umbriel::IpcCommandSpec& spec : umbriel::ipcCommands()) {
+  for (const umbriel::IpcCommandSpec& spec : umbriel::kIpcCommands) {
     if (spec.group != umbriel::IpcCommandGroup::Config) {
       continue;
     }
@@ -192,6 +196,24 @@ UMBRIEL_TEST(argumentVocabularyParsesThroughTheGrammar) {
   CHECK_EQ(arrangements.size(), umbriel::layoutModes().size() - 1);
   CHECK(!contains(arrangements, "stacking"));
   checkAllParse("workspace-arrange", arrangements);
+
+  const std::vector<std::string> opacitySet = complete({"msg", "window-set-opacity", ""}, values);
+  CHECK_EQ(opacitySet, std::vector<std::string>{std::string(umbriel::kOpacityResetWord)});
+  checkAllParse("window-set-opacity", opacitySet);
+  CHECK_EQ(complete({"msg", "window-set-opacity", "--"}, values), std::vector<std::string>{"--window"});
+  CHECK_EQ(
+      complete({"msg", "window-set-opacity", "--window", ""}, values),
+      (std::vector<std::string>{"foot:shell", "kitty:htop"})
+  );
+  CHECK(complete({"msg", "window-set-opacity", "0.5", "extra", "--"}, values).empty());
+
+  CHECK(complete({"msg", "window-modify-opacity", ""}, values).empty());
+  CHECK_EQ(complete({"msg", "window-modify-opacity", "--"}, values), std::vector<std::string>{"--window"});
+  CHECK_EQ(
+      complete({"msg", "window-modify-opacity", "--window", ""}, values),
+      (std::vector<std::string>{"foot:shell", "kitty:htop"})
+  );
+  CHECK(complete({"msg", "window-modify-opacity", "+0.1", "extra", "--"}, values).empty());
 }
 
 UMBRIEL_TEST(toggleSequenceOffersEachRemainingModeOnce) {
@@ -263,6 +285,7 @@ UMBRIEL_TEST(effectPositionsReadTheSlotKind) {
     return names.empty() ? std::string{} : names.front();
   };
   CHECK_EQ(first("effect-window-set"), std::string{"window"});
+  CHECK_EQ(first("effect-backdrop-cycle"), std::string{"backdrop"});
   CHECK_EQ(first("effect-border-set"), std::string{"border"});
   CHECK_EQ(first("effect-screen-set"), std::string{"screen"});
   CHECK_EQ(first("effect-cursor-set"), std::string{"cursor"});
@@ -496,8 +519,8 @@ UMBRIEL_TEST(argumentsStopWhenTheActionTakesNone) {
 
 UMBRIEL_TEST(subscribeCompletesEventsAndKeepsTheList) {
   const std::vector<std::string> all = complete({"subscribe", ""});
-  CHECK_EQ(all.size(), umbriel::Ipc::kEventNames.size());
-  for (const std::string_view name : umbriel::Ipc::kEventNames) {
+  CHECK_EQ(all.size(), umbriel::kIpcEventNames.size());
+  for (const std::string_view name : umbriel::kIpcEventNames) {
     CHECK(contains(all, name));
   }
   const std::vector<std::string> chained = complete({"subscribe", "theme,win"});

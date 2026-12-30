@@ -21,11 +21,27 @@ namespace umbriel {
   // equal progresses this is interpolateBox(from, to, progress). Unequal ones can make neighbours overlap mid-way.
   wlr_fbox interpolateBox(const wlr_box& from, const wlr_box& to, double positionProgress, double sizeProgress);
 
-  // Align motion endpoints on the output's pixel grid. A size that does not change stays logical, so only a resize
-  // stretches a buffer. Retargets retain the last fractional presentation.
+  // An output's logical box and the physical pixels it covers.
+  struct OutputGrid {
+    wlr_box box{};
+    double scale = 1.0;
+    int pixelWidth = 0;
+    int pixelHeight = 0;
+  };
+
+  // The axes a motion may treat as a move without a resize.
+  struct PureMove {
+    bool x = true;
+    bool y = true;
+  };
+
+  // Align resizing motion endpoints on the output's pixel grid. Pure-move axes (unchanged size across the motion)
+  // interpolate logical origins and keep their logical size so touching tiles share an exact displacement without
+  // stretching buffers. When a motion mixes resizes and moves on an axis, clear that axis in `allowed` so both sides
+  // of a shared edge use aligned endpoints. Retargets retain the last fractional presentation.
   wlr_fbox interpolatePresentationBox(
-      const wlr_box& from, const wlr_box& to, double positionProgress, double sizeProgress, double outputScale,
-      const wlr_box& outputBox, int outputPixelWidth, int outputPixelHeight, const wlr_fbox* presentedFrom = nullptr
+      const MotionBox& motion, double positionProgress, double sizeProgress, const OutputGrid& grid,
+      const wlr_fbox* presentedFrom = nullptr, PureMove allowed = {}
   );
 
   // True when some axis and order separates `a` and `b` on both sides of the transition, i.e. interpolating them with

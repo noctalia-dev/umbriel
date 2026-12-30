@@ -42,9 +42,14 @@ namespace umbriel {
   // command environment arguments. Environment expansion is disabled so the
   // shell receives the configured command byte-for-byte.
   // Failure is closed: this function exits without executing the application.
-  [[noreturn]] void execApplicationInScope(
-      const char* systemdRun, const char* unitArgument, const char* partOfProperty, const char* bindsToProperty,
-      const char* afterProperty, const ApplicationScopeEnvironmentArguments& environmentArguments, const char* command
-  );
+  struct ApplicationScope {
+    std::string systemdRun;
+    std::string partOf;
+    std::string bindsTo;
+    std::string after;
+    ApplicationScopeEnvironmentArguments environment;
+  };
+  [[noreturn]] void
+  execApplicationInScope(const ApplicationScope& scope, const char* unitArgument, const char* command);
 
 } // namespace umbriel

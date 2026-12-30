@@ -1,0 +1,232 @@
+#include "view/foreign_toplevel.h"
+
+#include "config/config.h"
+#include "core/log.h"
+#include "layer/layer_surface.h"
+#include "scene/desktop_output.h"
+#include "scene/desktop_outputs.h"
+#include "view/view.h"
+#include "wlr.h"
+#include "workspace/workspace.h"
+#include "workspace/workspace_group.h"
+
+#include <optional>
+
+namespace umbriel {
+
+  namespace {
+    constexpr Logger kLog("view");
+  } // namespace
+
+  ForeignToplevel::ForeignToplevel(
+      View& view, const DesktopOutputs& outputs, wlr_foreign_toplevel_manager_v1* manager,
+      wlr_ext_foreign_toplevel_list_v1* extList
+  )
+      : m_view(view), m_outputs(outputs), m_manager(manager), m_extList(extList) {}
+
+  void ForeignToplevel::announce() {
+    if (wlr_foreign_toplevel_manager_v1* manager = m_manager) {
+      m_handle = wlr_foreign_toplevel_handle_v1_create(manager);
+    }
+    if (m_handle != nullptr) {
+      m_handle->data = &m_view;
+      m_activate.notify = onActivate;
+      wl_signal_add(&m_handle->events.request_activate, &m_activate);
+      m_close.notify = onClose;
+      wl_signal_add(&m_handle->events.request_close, &m_close);
+      m_minimize.notify = onMinimize;
+      wl_signal_add(&m_handle->events.request_minimize, &m_minimize);
+      m_setRectangle.notify = onSetRectangle;
+      wl_signal_add(&m_handle->events.set_rectangle, &m_setRectangle);
+      m_destroy.notify = onDestroy;
+      wl_signal_add(&m_handle->events.destroy, &m_destroy);
+      syncIdentity();
+      syncState();
+    }
+    if (wlr_ext_foreign_toplevel_list_v1* list = m_extList) {
+      const wlr_ext_foreign_toplevel_handle_v1_state state = {
+          .title = m_view.role().title(), .app_id = m_view.role().appId()
+      };
+      m_ext = wlr_ext_foreign_toplevel_handle_v1_create(list, &state);
+    }
+    if (m_ext != nullptr) {
+      m_ext->data = &m_view;
+      m_extDestroy.notify = onExtDestroy;
+      wl_signal_add(&m_ext->events.destroy, &m_extDestroy);
+    }
+  }
+
+  void ForeignToplevel::withdraw() {
+    setOutput(nullptr);
+    clearRectangle();
+    if (m_handle != nullptr) {
+      removeListeners();
+      wlr_foreign_toplevel_handle_v1_destroy(m_handle);
+      m_handle = nullptr;
+    }
+    if (m_ext != nullptr) {
+      wl_list_remove(&m_extDestroy.link);
+      wlr_ext_foreign_toplevel_handle_v1_destroy(m_ext);
+      m_ext = nullptr;
+    }
+  }
+
+  const char* ForeignToplevel::identifier() const { return m_ext != nullptr ? m_ext->identifier : nullptr; }
+
+  void ForeignToplevel::enterOutput() {
+    const Workspace* workspace = m_view.ownWorkspace();
+    DesktopOutput* output =
+        workspace != nullptr && workspace->group() != nullptr ? workspace->group()->output() : nullptr;
+    setOutput(output != nullptr ? output : m_outputs.preferred());
+  }
+
+  void ForeignToplevel::removeListeners() {
+    for (wl_listener* listener : {&m_activate, &m_close, &m_minimize, &m_setRectangle, &m_destroy}) {
+      wl_list_remove(&listener->link);
+    }
+  }
+
+  void ForeignToplevel::syncIdentity() {
+    const char* title = m_view.role().title();
+    const char* appId = m_view.role().appId();
+    if (m_handle != nullptr) {
+      wlr_foreign_toplevel_handle_v1_set_title(m_handle, title != nullptr ? title : "");
+      wlr_foreign_toplevel_handle_v1_set_app_id(m_handle, appId != nullptr ? appId : "");
+    }
+    if (m_ext != nullptr) {
+      const wlr_ext_foreign_toplevel_handle_v1_state state = {.title = title, .app_id = appId};
+      wlr_ext_foreign_toplevel_handle_v1_update_state(m_ext, &state);
+    }
+  }
+
+  void ForeignToplevel::syncState() {
+    if (m_handle != nullptr) {
+      wlr_foreign_toplevel_handle_v1_set_maximized(m_handle, m_view.role().currentMaximized());
+      wlr_foreign_toplevel_handle_v1_set_fullscreen(m_handle, m_view.role().currentFullscreen());
+    }
+  }
+
+  void ForeignToplevel::setActivated(bool activated) {
+    if (m_handle != nullptr) {
+      wlr_foreign_toplevel_handle_v1_set_activated(m_handle, activated);
+    }
+  }
+
+  void ForeignToplevel::setMinimized(bool minimized) {
+    if (m_handle != nullptr) {
+      wlr_foreign_toplevel_handle_v1_set_minimized(m_handle, minimized);
+    }
+  }
+
+  void ForeignToplevel::setOutput(DesktopOutput* desktopOutput) {
+    wlr_output* output = desktopOutput != nullptr ? desktopOutput->wlr() : nullptr;
+    if (m_handle == nullptr || output == m_output) {
+      return;
+    }
+    if (m_output != nullptr) {
+      wlr_foreign_toplevel_handle_v1_output_leave(m_handle, m_output);
+    }
+    m_output = output;
+    if (m_output != nullptr) {
+      wlr_foreign_toplevel_handle_v1_output_enter(m_handle, m_output);
+    }
+  }
+
+  void ForeignToplevel::clearRectangle() {
+    if (m_rectangleSurface != nullptr) {
+      wl_list_remove(&m_rectangleSurfaceDestroy.link);
+      m_rectangleSurface = nullptr;
+    }
+  }
+
+  std::optional<wlr_box> ForeignToplevel::minimizeRectangle() const {
+    if (m_rectangleSurface == nullptr) {
+      return std::nullopt;
+    }
+    const LayerSurface* layer = LayerSurface::fromSurface(m_rectangleSurface);
+    // fromSurface also resolves popups and subsurfaces to their owner, whose origin is not theirs. A window is only
+    // drawn on its own output, so a panel elsewhere is no target.
+    if (layer == nullptr
+        || !layer->mapped()
+        || layer->layerSurface()->surface != m_rectangleSurface
+        || layer->output() != m_view.currentOutput()) {
+      return std::nullopt;
+    }
+    int x = 0;
+    int y = 0;
+    wlr_scene_node_coords(&layer->scene()->tree->node, &x, &y);
+    wlr_box box = m_rectangle;
+    box.x += x;
+    box.y += y;
+    return box;
+  }
+
+  void ForeignToplevel::handleActivate() {
+    if (!m_view.mapped()) {
+      return;
+    }
+    Workspace* workspace = m_view.workspace();
+    kLog.debug(
+        "foreign-toplevel activate app_id='{}' mapped={} visible={} workspace='{}' other_workspace={}",
+        m_view.role().appId() != nullptr ? m_view.role().appId() : "", m_view.mapped(), m_view.onActiveWorkspace(),
+        workspace != nullptr ? workspace->name() : "", workspace != nullptr && !workspace->active()
+    );
+    m_view.activation().activateForeign();
+  }
+
+  void ForeignToplevel::onActivate(wl_listener* listener, void* /*data*/) {
+    ForeignToplevel* self = wl_container_of(listener, self, m_activate); // NOLINT(modernize-use-auto)
+    self->handleActivate();
+  }
+
+  void ForeignToplevel::onClose(wl_listener* listener, void* /*data*/) {
+    ForeignToplevel* self = wl_container_of(listener, self, m_close); // NOLINT(modernize-use-auto)
+    self->m_view.role().close();
+  }
+
+  void ForeignToplevel::onMinimize(wl_listener* listener, void* data) {
+    ForeignToplevel* self = wl_container_of(listener, self, m_minimize); // NOLINT(modernize-use-auto)
+    if (!self->m_view.mapped()) {
+      return;
+    }
+    // Unminimizing shows the window where it was without focusing it; a foreign-toplevel client activates separately.
+    if (static_cast<wlr_foreign_toplevel_handle_v1_minimized_event*>(data)->minimized) {
+      self->m_view.minimize().request();
+    } else {
+      self->m_view.minimize().set(false);
+    }
+  }
+
+  void ForeignToplevel::onSetRectangle(wl_listener* listener, void* data) {
+    ForeignToplevel* self = wl_container_of(listener, self, m_setRectangle); // NOLINT(modernize-use-auto)
+    const auto& event = *static_cast<wlr_foreign_toplevel_handle_v1_set_rectangle_event*>(data);
+    self->clearRectangle();
+    // An empty rectangle withdraws the hint.
+    if (event.width <= 0 || event.height <= 0) {
+      return;
+    }
+    self->m_rectangleSurface = event.surface;
+    self->m_rectangle = {.x = event.x, .y = event.y, .width = event.width, .height = event.height};
+    self->m_rectangleSurfaceDestroy.notify = onRectangleSurfaceDestroy;
+    wl_signal_add(&event.surface->events.destroy, &self->m_rectangleSurfaceDestroy);
+  }
+
+  void ForeignToplevel::onDestroy(wl_listener* listener, void* /*data*/) {
+    ForeignToplevel* self = wl_container_of(listener, self, m_destroy); // NOLINT(modernize-use-auto)
+    self->removeListeners();
+    self->m_handle = nullptr;
+    self->m_output = nullptr;
+  }
+
+  void ForeignToplevel::onExtDestroy(wl_listener* listener, void* /*data*/) {
+    ForeignToplevel* self = wl_container_of(listener, self, m_extDestroy); // NOLINT(modernize-use-auto)
+    wl_list_remove(&self->m_extDestroy.link);
+    self->m_ext = nullptr;
+  }
+
+  void ForeignToplevel::onRectangleSurfaceDestroy(wl_listener* listener, void* /*data*/) {
+    ForeignToplevel* self = wl_container_of(listener, self, m_rectangleSurfaceDestroy); // NOLINT(modernize-use-auto)
+    self->clearRectangle();
+  }
+
+} // namespace umbriel

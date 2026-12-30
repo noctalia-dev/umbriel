@@ -1,14 +1,43 @@
 #include "types/scene/blur_damage.h"
 
+#include "render/fx_renderer/corner_shape.h"
 #include "render/fx_renderer/effect.h"
 #include "render/fx_renderer/fx_renderer.h"
+#include "types/scene/capture_box.h"
+#include "types/scene/clip.h"
+#include "types/scene/effect_damage.h"
 #include "types/scene/effects.h"
-#include "types/scene/render_animation.h"
+#include "types/scene/presentation.h"
+#include "types/scene/render_fx_nodes.h"
+#include "types/wlr_scene.h"
 #include "umbrielfx/render/pass.h"
+#include "umbrielfx/types/scene/blur.h"
+#include "umbrielfx/types/scene/clip.h"
 #include "umbrielfx/types/wlr_scene.h"
 
+#include <math.h>
 #include <pixman.h>
+#include <sys/param.h>
 #include <wlr/util/region.h>
+
+bool scene_blur_node_effective(
+    struct wlr_scene* scene, const struct wlr_scene_blur* blur, struct blur_data* effective
+) {
+  if (blur->alpha <= 0.0f
+      || blur->strength <= 0.0f
+      || (blur->has_shell_material && (!blur->shell.blur || blur->shell.tint[3] >= 1.0f))) {
+    return false;
+  }
+  struct blur_data data =
+      blur->strength < 1.0f ? blur_data_apply_strength(&scene->blur_data, blur->strength) : scene->blur_data;
+  if (!is_scene_blur_enabled(&data)) {
+    return false;
+  }
+  if (effective != NULL) {
+    *effective = data;
+  }
+  return true;
+}
 
 struct scene_blur_usage scene_entries_classify_blur(
     struct wlr_scene* scene, const struct scene_effects* effects, const struct render_list_entry* entries, int count
@@ -57,6 +86,7 @@ struct scene_blur_usage scene_entries_classify_blur(
   }
   return usage;
 }
+
 static bool apply_blur_region(
     struct wlr_scene_node* node, int sample_size, struct render_data* render_data,
     struct wlr_output_state* output_state, const pixman_region32_t* original_damage,
@@ -106,6 +136,7 @@ static bool apply_blur_region(
   pixman_region32_fini(&node_visible_region);
   return touched;
 }
+
 bool blur_samples_composition(
     struct wlr_scene_output* scene_output, struct wlr_buffer* buffer, const struct scene_blur_usage* usage, bool linear,
     bool reads_composition
@@ -124,6 +155,32 @@ bool blur_samples_composition(
       || !fx_renderer_sdr_direct_matches_composition(buffer)
       || (usage->has_optimized_consumer
           && !fx_renderer_optimized_blur_ready(scene_output->output, buffer, usage->has_partial_optimized));
+}
+
+// Whether the blur draws into a capture instead of the output's own buffer.
+static bool blur_node_in_suboutput_capture(
+    struct wlr_scene_node* node, const struct render_data* data, const struct fx_gles_render_pass* pass
+) {
+  if (data->effects == NULL) {
+    return false;
+  }
+  for (struct wlr_scene_node* cur = node->parent != NULL ? &node->parent->node : NULL; cur != NULL;
+       cur = cur->parent != NULL ? &cur->parent->node : NULL) {
+    const struct scene_animation* anc = scene_animation_get(cur);
+    if (anc == NULL) {
+      continue;
+    }
+    if (anc->isolation_group != NULL) {
+      return true;
+    }
+    for (unsigned slot = 0; slot < FX_ANIMATION_SLOTS; slot++) {
+      const struct fx_effect_shader* shader = anc->shaders[slot];
+      if (shader != NULL && shader->renderer == pass->buffer->renderer && !fx_slot_in_place(slot)) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 // A bottom-layer blur skips live drawing and saved-pixel compensation only when the
@@ -162,11 +219,12 @@ static bool scene_blur_is_live(
 // Grows the frame damage for blur: a full repaint the pass needs, a rebuilt optimized blur, and the padding around
 // live blur nodes whose samples reach damaged pixels. Returns whether the padding pixels must be saved and restored.
 bool scene_output_prepare_blur_damage(
-    struct wlr_scene_output* scene_output, struct wlr_output_state* state, struct wlr_buffer* buffer,
-    struct fx_gles_render_pass* fx_pass, struct render_data* data, const struct scene_blur_usage* blur_usage,
-    struct fx_offscreen_buffers* fbos, bool rebuild_optimized_blur, const struct wlr_box* rebuild_box,
-    bool blur_composition
+    struct render_data* data, struct wlr_output_state* state, const struct scene_blur_usage* blur_usage,
+    struct fx_offscreen_buffers* fbos, const struct wlr_box* rebuild_box
 ) {
+  struct wlr_scene_output* scene_output = data->output;
+  struct fx_gles_render_pass* fx_pass = fx_get_render_pass(data->render_pass);
+  const struct wlr_buffer* buffer = fx_pass->output_buffer->buffer;
   struct wlr_output* output = scene_output->output;
   const bool track_blur_damage = blur_usage->has_consumer;
   pixman_region32_t original_damage;
@@ -183,7 +241,7 @@ bool scene_output_prepare_blur_damage(
     }
     wlr_output_state_set_damage(state, &full_damage);
     pixman_region32_fini(&full_damage);
-  } else if (rebuild_optimized_blur) {
+  } else if (rebuild_box != NULL) {
     pixman_region32_t opt_damage;
     pixman_region32_init_rect(
         &opt_damage, rebuild_box->x - scene_output->x, rebuild_box->y - scene_output->y, rebuild_box->width,
@@ -238,7 +296,7 @@ bool scene_output_prepare_blur_damage(
         bool opt_touched = full_damage;
         if (!opt_touched) {
           opt_touched = apply_blur_region(node, blur_data_calc_size(&blur_data), data, state, &original_damage, NULL);
-          opt_touched |= rebuild_optimized_blur;
+          opt_touched |= rebuild_box != NULL;
         }
         if (opt_touched) {
           fx_pass->has_blur = true;
@@ -251,7 +309,7 @@ bool scene_output_prepare_blur_damage(
       if (backdrop != NULL) {
         fx_pass->has_blur = true;
         const int support = fx_effect_shader_backdrop_support(backdrop->shaders[FX_SLOT_WINDOW], data->scale);
-        if (!full_damage && support > 0 && blur_composition) {
+        if (!full_damage && support > 0 && blur_usage->samples_composition) {
           should_compensate_blur |=
               apply_blur_region(node, support, data, state, &original_damage, &blur_padding_region);
         }
@@ -266,7 +324,7 @@ bool scene_output_prepare_blur_damage(
         continue;
       }
 
-      if (!blur_composition) {
+      if (!blur_usage->samples_composition) {
         fx_pass->has_blur = true;
         continue;
       }
@@ -344,4 +402,177 @@ bool scene_output_mark_optimized_blur_dirty(
     }
   }
   return marked;
+}
+
+bool scene_output_revive_optimized_blur(
+    const struct render_data* data, const struct fx_offscreen_buffers* fbos, const struct scene_blur_usage* usage,
+    struct wlr_box* rebuild_box
+) {
+  *rebuild_box = (struct wlr_box){0};
+  const bool has_blur = fbos != NULL && fbos->optimized_blur_buffer != NULL && fbos->optimized_blur_valid;
+  const bool has_no_blur = fbos != NULL && fbos->optimized_no_blur_buffer != NULL;
+  struct wlr_scene* scene = data->output->scene;
+  if (!usage->has_optimized_consumer
+      || (has_blur && (!usage->has_partial_optimized || has_no_blur))
+      || !scene_output_mark_optimized_blur_dirty(&data->logical, &scene->tree.node, false, rebuild_box)) {
+    return false;
+  }
+  const int pad = data->scale > 0.0f ? (int)ceilf((float)blur_data_calc_size(&scene->blur_data) / data->scale) : 0;
+  rebuild_box->x -= pad;
+  rebuild_box->y -= pad;
+  rebuild_box->width += 2 * pad;
+  rebuild_box->height += 2 * pad;
+  if (!wlr_box_intersection(rebuild_box, rebuild_box, &data->logical)) {
+    *rebuild_box = data->logical;
+  }
+  pixman_region32_t logical_region;
+  pixman_region32_init_rect(&logical_region, rebuild_box->x, rebuild_box->y, rebuild_box->width, rebuild_box->height);
+  scene_update_region_collect(scene, &logical_region, NULL);
+  pixman_region32_fini(&logical_region);
+  return true;
+}
+
+// Whether the blur replaces every pixel well inside its box, whatever its window looks like.
+static bool blur_entry_is_solid(const struct render_list_entry* entry, const struct render_data* data) {
+  struct wlr_scene_blur* blur = wlr_scene_blur_from_node(entry->node);
+  const struct scene_presentation map = scene_presentation_transform(entry->node);
+  return blur->should_only_blur_bottom_layer
+      && blur->alpha >= 1.0f
+      && blur->strength >= 1.0f
+      && !blur->has_shell_material
+      && (wlr_box_empty(&blur->clipped_region.area) || blur->clipped_region.inside)
+      && wlr_scene_node_get_clip_region(entry->node) == NULL
+      && scene_blur_region_source(blur) == NULL
+      && map.scale_x == 1
+      && map.scale_y == 1
+      && !node_in_drag_animation(entry->node)
+      && (data->effects == NULL || effect_over_node(entry->node) == NULL);
+}
+
+// Narrows `solid` to where a masked blur is certain to pass its mask.
+static void blur_mask_solid_region(
+    const struct render_list_entry* entry, const struct render_data* data, pixman_region32_t* solid
+) {
+  struct wlr_scene_blur* blur = wlr_scene_blur_from_node(entry->node);
+  struct wlr_scene_buffer* mask = wlr_scene_blur_get_transparency_mask_source(blur);
+  if (mask == NULL || blur->ignore_alpha <= 0.0f) {
+    return;
+  }
+  // The mask is collected from the blur's own window.
+  const struct wlr_scene_tree* tree = mask->node.parent;
+  while (tree != NULL && tree != entry->node->parent) {
+    tree = tree->node.parent;
+  }
+  pixman_region32_t pass;
+  pixman_region32_init(&pass);
+  int x, y;
+  if (tree != NULL && wlr_scene_node_coords(&mask->node, &x, &y)) {
+    struct wlr_texture* tex = scene_buffer_get_texture(mask, data->output->output->renderer);
+    if (tex != NULL) {
+      scene_buffer_mask_pass_region(mask, tex, data, x, y, blur->ignore_alpha, &pass);
+    }
+  }
+  pixman_region32_intersect(solid, solid, &pass);
+  pixman_region32_fini(&pass);
+}
+
+const struct render_list_entry* scene_output_covered_bottom(
+    const struct render_data* data, const struct scene_blur_usage* usage, const struct fx_gles_render_pass* pass,
+    pixman_region32_t* covered
+) {
+  const struct wlr_scene* scene = data->output->scene;
+  // HDR output only: on SDR output, workspace switches did not measurably save power.
+  if (!data->hdr
+      || !usage->has_optimized_consumer
+      || !usage->has_optimized_marker
+      || usage->has_dirty_optimized_marker
+      || data->transient_effects
+      || (data->effects != NULL && data->effects->backdrop > 0)
+      || scene->background_color[3] < 1.0f
+      || !fx_render_pass_has_usable_optimized_blur(pass, pass->fx_offscreen_buffers)) {
+    return NULL;
+  }
+  pixman_region32_t live;
+  pixman_region32_init(&live);
+  if (data->effects != NULL) {
+    // An in-place effect may sample any pixel of its box before a kept blur above it is drawn.
+    struct scene_animation* animation;
+    wl_list_for_each(animation, &data->effects->animations, link) {
+      struct wlr_box box;
+      if (animation->in_place && animation_effect_box(animation, data, &box)) {
+        pixman_region32_union_rect(&live, &live, box.x, box.y, box.width, box.height);
+      }
+    }
+  }
+  const struct render_list_entry* marker = NULL;
+  for (int i = 0; i < data->entry_count; i++) {
+    const struct render_list_entry* entry = &data->entries[i];
+    if (entry->node->type == WLR_SCENE_NODE_OPTIMIZED_BLUR) {
+      marker = entry;
+      continue;
+    }
+    if (entry->node->type != WLR_SCENE_NODE_BLUR) {
+      continue;
+    }
+    const struct wlr_scene_blur* blur = wlr_scene_blur_from_node(entry->node);
+    struct blur_data effective;
+    if (!scene_blur_node_effective(data->output->scene, blur, &effective)) {
+      continue;
+    }
+    struct wlr_box box = {
+        .x = entry->x - data->logical.x, .y = entry->y - data->logical.y, .width = blur->width, .height = blur->height
+    };
+    if (marker != NULL || !blur_entry_is_solid(entry, data)) {
+      transform_node_box(&box, data, entry->node);
+      const int reach = blur_data_calc_size(&effective) + 2;
+      pixman_region32_union_rect(
+          &live, &live, box.x - reach, box.y - reach, box.width + 2 * reach, box.height + 2 * reach
+      );
+      continue;
+    }
+    struct fx_corner_radii radii = blur->corners;
+    if (blur->clipped_region.inside && !wlr_box_empty(&blur->clipped_region.area)) {
+      const struct fx_corner_radii inner = blur->clipped_region.corners;
+      radii = (struct fx_corner_radii){
+          MAX(radii.top_left, inner.top_left), MAX(radii.top_right, inner.top_right),
+          MAX(radii.bottom_right, inner.bottom_right), MAX(radii.bottom_left, inner.bottom_left)
+      };
+      struct wlr_box area = blur->clipped_region.area;
+      area.x += box.x;
+      area.y += box.y;
+      if (!wlr_box_intersection(&box, &box, &area)) {
+        continue;
+      }
+    }
+    const int radius = MAX(MAX(radii.top_left, radii.top_right), MAX(radii.bottom_left, radii.bottom_right));
+    const int corner = (int)ceilf(fx_smooth_corner_extent(radius, box.width, box.height) * data->scale);
+    transform_node_box(&box, data, entry->node);
+    // One pixel in, past antialiased and partially covered edges; the cross leaves the corners out.
+    pixman_region32_t solid;
+    pixman_region32_init(&solid);
+    const int inset = 1 + corner;
+    if (box.width > 2 && box.height > 2 * inset) {
+      pixman_region32_union_rect(&solid, &solid, box.x + 1, box.y + inset, box.width - 2, box.height - 2 * inset);
+    }
+    if (box.height > 2 && box.width > 2 * inset) {
+      pixman_region32_union_rect(&solid, &solid, box.x + inset, box.y + 1, box.width - 2 * inset, box.height - 2);
+    }
+    pixman_region32_t visible;
+    pixman_region32_init(&visible);
+    pixman_region32_copy(&visible, &entry->node->visible);
+    pixman_region32_translate(&visible, -data->logical.x, -data->logical.y);
+    logical_to_buffer_coords(&visible, data, false);
+    if (scene_presentation_transform(entry->node).active) {
+      // The visible region encloses a clip's fractional edge; the blur stops at the pixel that edge rounds to.
+      scene_presentation_clip(entry->node, data, &visible);
+    }
+    pixman_region32_intersect(&solid, &solid, &visible);
+    blur_mask_solid_region(entry, data, &solid);
+    pixman_region32_union(covered, covered, &solid);
+    pixman_region32_fini(&visible);
+    pixman_region32_fini(&solid);
+  }
+  pixman_region32_subtract(covered, covered, &live);
+  pixman_region32_fini(&live);
+  return pixman_region32_not_empty(covered) ? marker : NULL;
 }

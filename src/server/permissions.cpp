@@ -2,14 +2,13 @@
 
 #include "config/config.h"
 #include "core/log.h"
+#include "core/session_state.h"
+#include "core/state_events.h"
+#include "input/bindings.h"
 #include "input/eis.h"
 #include "input/global_shortcuts_controller.h"
 #include "input/input_capture.h"
-#include "output/output.h"
-#include "scene/quit_confirm.h"
-#include "server/ipc.h"
-#include "server/overlays.h"
-#include "server/server.h"
+#include "scene/desktop_output.h"
 #include "view/view.h"
 #include "wlr.h"
 
@@ -20,39 +19,137 @@ namespace umbriel {
 
   namespace {
     constexpr Logger kLog("server");
+    constexpr size_t kMaxApplicationName = 256;
 
-    bool showing(const QuitConfirm* confirm, QuitConfirm::Kind kind) {
-      return confirm != nullptr && confirm->visible() && confirm->kind() == kind;
+    bool reject(std::string* error, const char* message) {
+      if (error != nullptr) {
+        *error = message;
+      }
+      return false;
     }
+
+    template <typename... Ts> struct Overloaded : Ts... {
+      using Ts::operator()...;
+    };
   } // namespace
 
-  QuitConfirm* Permissions::confirmation() const { return m_server.overlays().confirmation(); }
+  Permissions::Permissions(
+      SessionContext session, QuitConfirm& dialog, const Bindings& bindings, Requesters requesters,
+      std::function<void()> endSession
+  )
+      : m_session(session), m_dialog(dialog), m_bindings(bindings), m_emulation(requesters.emulation),
+        m_capture(requesters.capture), m_shortcuts(requesters.shortcuts), m_endSession(std::move(endSession)) {}
 
-  void Permissions::confirmDialog(bool rememberCapture) {
-    switch (confirmation()->kind()) {
-    case QuitConfirm::Kind::SessionQuit:
-      m_server.requestSessionExit();
-      return;
-    case QuitConfirm::Kind::ScreenCastDynamic:
-      confirmScreenCastDynamic();
-      return;
-    case QuitConfirm::Kind::InputEmulation:
-      confirmInputEmulation();
-      return;
-    case QuitConfirm::Kind::InputCapture:
-      confirmInputCapture(rememberCapture);
-      return;
-    case QuitConfirm::Kind::GlobalShortcuts:
-      confirmGlobalShortcuts();
-      return;
+  bool Permissions::inputPromptAllowed() const { return m_session.state.interactive() && !m_capture.active(); }
+
+  void Permissions::takeInputBack() {
+    // The answer must reach the prompt, not a client that captured the input.
+    m_shortcuts.suspend();
+    if (m_capture.active()) {
+      m_capture.suspend();
     }
   }
 
-  bool Permissions::swallowsKeyRepeat() const { return showing(confirmation(), QuitConfirm::Kind::GlobalShortcuts); }
+  template <typename T> bool Permissions::ask(T prompt) {
+    takeInputBack();
+    QuitConfirm::Question asked = question(prompt);
+    m_prompt = std::move(prompt);
+    m_dialog.show(std::move(asked));
+    if (!m_dialog.visible()) {
+      refuse(Refusal::Unavailable);
+      return false;
+    }
+    return true;
+  }
 
-  bool Permissions::blocksVirtualKeyboard() const {
-    return showing(confirmation(), QuitConfirm::Kind::InputCapture)
-        || showing(confirmation(), QuitConfirm::Kind::GlobalShortcuts);
+  bool Permissions::askShortcuts(
+      PermissionPrompt prompt, std::string_view application, std::span<const GlobalShortcutRegistration> shortcuts,
+      bool editing
+  ) {
+    takeInputBack();
+    m_dialog.showShortcuts(application, shortcuts, editing);
+    m_prompt = std::move(prompt);
+    if (!m_dialog.visible()) {
+      refuse(Refusal::Unavailable);
+      return false;
+    }
+    return true;
+  }
+
+  PermissionPrompt Permissions::closePrompt() {
+    PermissionPrompt prompt = std::move(*std::exchange(m_prompt, std::nullopt));
+    m_dialog.hide();
+    return prompt;
+  }
+
+  void Permissions::refuse(Refusal refusal) {
+    if (!m_prompt) {
+      return;
+    }
+    // The dialog stays up until the client has its answer, so that no other request can open one from within.
+    const PermissionPrompt prompt = std::move(*std::exchange(m_prompt, std::nullopt));
+    std::visit(
+        Overloaded{
+            [](const SessionQuitPrompt&) {},
+            [](const ScreenCastPrompt&) {},
+            [](const ShortcutEditPrompt&) {},
+            [this, refusal](const InputEmulationPrompt& asked) {
+              if (refusal == Refusal::Denied) {
+                m_deniedApplications.insert(asked.application);
+              }
+              kLog.info("input permission denied id={} app='{}'", asked.id, printableApplication(asked.application));
+              m_emulation.authorizeClient(asked.id, false);
+            },
+            [this](const InputCapturePrompt& asked) { m_capture.authorizeSession(asked.id, false); },
+            [this, refusal](const ShortcutSessionPrompt& asked) {
+              m_shortcuts.authorizeSession(
+                  asked.id,
+                  refusal == Refusal::Denied ? GlobalShortcutsBridge::Authorization::Cancelled
+                                             : GlobalShortcutsBridge::Authorization::Failed
+              );
+            },
+        },
+        prompt
+    );
+    m_dialog.hide();
+  }
+
+  bool Permissions::requestSessionQuit(bool skipConfirmation, std::string* error) {
+    // While locked the dialog would be hidden behind the lock surface, so quit directly; the lock client's own UI is
+    // the confirmation there. The login screen has no session to lose.
+    if (!skipConfirmation && !m_session.state.hidden() && !m_session.state.login()) {
+      if (!m_prompt) {
+        return ask(SessionQuitPrompt{}) || reject(error, "the confirmation cannot be shown");
+      }
+      if (!asks<SessionQuitPrompt>()) {
+        return reject(error, "another confirmation is active");
+      }
+    }
+    m_endSession();
+    return true;
+  }
+
+  void Permissions::suspendGlobalShortcuts() {
+    if (shortcutsPending()) {
+      refuse(Refusal::Unavailable);
+    }
+    m_shortcuts.suspend();
+  }
+
+  void Permissions::suspendInputSharing() {
+    suspendGlobalShortcuts();
+    m_capture.suspend();
+    if (asks<InputCapturePrompt>()) {
+      refuse(Refusal::Denied);
+    }
+  }
+
+  void Permissions::setSessionHidden(bool hidden) {
+    if (hidden) {
+      refuse(Refusal::Denied);
+      suspendInputSharing();
+    }
+    m_emulation.setSessionLocked(hidden);
   }
 
   void Permissions::setScreenCastActive(bool active) {
@@ -61,80 +158,59 @@ namespace umbriel {
     }
     m_screenCastActive = active;
     m_screenCastDynamicConfirmed = false;
-    m_pendingScreenCastCommand.reset();
-    if (showing(confirmation(), QuitConfirm::Kind::ScreenCastDynamic)) {
-      confirmation()->hide();
+    if (asks<ScreenCastPrompt>()) {
+      closePrompt();
     }
   }
 
-  void Permissions::clearScreenCastTarget() {
-    if (showing(confirmation(), QuitConfirm::Kind::ScreenCastDynamic)) {
-      dismissConfirmation();
-    }
-    m_screenCastCommand.kind = ScreenCastCommandKind::Clear;
-    m_screenCastCommand.value.clear();
+  void Permissions::publishScreenCast(ScreenCastCommandKind kind, std::string value) {
+    m_screenCastCommand.kind = kind;
+    m_screenCastCommand.value = std::move(value);
     ++m_screenCastCommand.serial;
-    if (m_server.ipc() != nullptr) {
-      m_server.ipc()->notifyScreenCastChanged();
+    m_session.events.changed(StateEvent::ScreenCast);
+  }
+
+  void Permissions::overrideScreenCast(ScreenCastCommandKind kind) {
+    if (asks<ScreenCastPrompt>()) {
+      closePrompt();
     }
+    publishScreenCast(kind, {});
   }
 
   bool Permissions::requestScreenCastCommand(ScreenCastCommandKind kind, std::string value, std::string* error) {
     if (!m_screenCastActive) {
-      if (error != nullptr) {
-        *error = "no active screencast";
-      }
-      return false;
+      return reject(error, "no active screencast");
     }
 
-    ScreenCastCommand requested{.kind = kind, .value = std::move(value)};
-    if (config().screenCast.disableDynamicConfirmation || m_screenCastDynamicConfirmed) {
-      if (showing(confirmation(), QuitConfirm::Kind::ScreenCastDynamic)) {
-        dismissConfirmation();
+    // Repeating a target change while its warning is up confirms it.
+    const bool approved = config().screenCast.disableDynamicConfirmation || m_screenCastDynamicConfirmed;
+    if (approved || (asks<ScreenCastPrompt>() && !m_session.state.hidden())) {
+      if (asks<ScreenCastPrompt>()) {
+        closePrompt();
       }
-      m_screenCastCommand.kind = requested.kind;
-      m_screenCastCommand.value = std::move(requested.value);
-      ++m_screenCastCommand.serial;
-      if (m_server.ipc() != nullptr) {
-        m_server.ipc()->notifyScreenCastChanged();
-      }
+      m_screenCastDynamicConfirmed = m_screenCastDynamicConfirmed || !approved;
+      publishScreenCast(kind, std::move(value));
       return true;
     }
 
-    if (confirmation() == nullptr || m_server.sessionLocked()) {
-      if (error != nullptr) {
-        *error = "screencast target change confirmation is unavailable";
-      }
-      return false;
+    if (m_session.state.hidden()) {
+      return reject(error, "screencast target change confirmation is unavailable");
     }
-    if (confirmation()->visible()) {
-      if (confirmation()->kind() != QuitConfirm::Kind::ScreenCastDynamic) {
-        if (error != nullptr) {
-          *error = "another confirmation is active";
-        }
-        return false;
-      }
-      m_pendingScreenCastCommand = std::move(requested);
-      confirmScreenCastDynamic();
-      return true;
+    if (m_prompt) {
+      return reject(error, "another confirmation is active");
     }
-
-    m_pendingScreenCastCommand = std::move(requested);
-    confirmation()->show(QuitConfirm::Kind::ScreenCastDynamic);
-    return true;
+    return ask(ScreenCastPrompt{.kind = kind, .value = std::move(value)})
+        || reject(error, "the confirmation cannot be shown");
   }
 
-  bool Permissions::setScreenCastOutput(const Output& output, std::string* error) {
+  bool Permissions::setScreenCastOutput(const DesktopOutput& output, std::string* error) {
     return requestScreenCastCommand(ScreenCastCommandKind::SetOutput, output.wlr()->name, error);
   }
 
   bool Permissions::setScreenCastWindow(const View& view, std::string* error) {
-    const char* identifier = view.extForeignIdentifier();
+    const char* identifier = view.foreign().identifier();
     if (identifier == nullptr) {
-      if (error != nullptr) {
-        *error = "window has no capture identifier";
-      }
-      return false;
+      return reject(error, "window has no capture identifier");
     }
     return requestScreenCastCommand(ScreenCastCommandKind::SetWindow, identifier, error);
   }
@@ -147,277 +223,151 @@ namespace umbriel {
     return requestScreenCastCommand(ScreenCastCommandKind::FollowOutput, {}, error);
   }
 
-  void Permissions::confirmScreenCastDynamic() {
-    if (!m_screenCastActive || !m_pendingScreenCastCommand) {
-      dismissConfirmation();
-      return;
-    }
-    ScreenCastCommand requested = std::move(*m_pendingScreenCastCommand);
-    m_pendingScreenCastCommand.reset();
-    m_screenCastDynamicConfirmed = true;
-    if (confirmation() != nullptr) {
-      confirmation()->hide();
-    }
-    m_screenCastCommand.kind = requested.kind;
-    m_screenCastCommand.value = std::move(requested.value);
-    ++m_screenCastCommand.serial;
-    if (m_server.ipc() != nullptr) {
-      m_server.ipc()->notifyScreenCastChanged();
-    }
-  }
-
-  void Permissions::dismissConfirmation() {
-    m_pendingGlobalShortcutEdit.reset();
-    if (m_pendingGlobalShortcutsId != 0 && m_server.globalShortcuts() != nullptr) {
-      const auto id = std::exchange(m_pendingGlobalShortcutsId, 0);
-      m_server.globalShortcuts()->authorizeSession(id, GlobalShortcutsBridge::Authorization::Cancelled);
-    }
-    if (m_pendingCaptureId != 0 && m_server.inputCapture() != nullptr) {
-      const auto id = std::exchange(m_pendingCaptureId, 0);
-      m_server.inputCapture()->authorizeSession(id, false);
-    }
-    if (m_pendingInputId != 0) {
-      const auto id = std::exchange(m_pendingInputId, 0);
-      m_deniedInputNames.insert(m_pendingInputName);
-      kLog.info("input permission denied id={} app='{}'", id, m_pendingInputName);
-      m_pendingInputName.clear();
-      if (m_server.eisInput() != nullptr) {
-        m_server.eisInput()->authorizeClient(id, false);
-      }
-    }
-    if (showing(confirmation(), QuitConfirm::Kind::ScreenCastDynamic)) {
-      m_pendingScreenCastCommand.reset();
-    }
-    if (confirmation() != nullptr) {
-      confirmation()->hide();
-    }
-  }
-
   void Permissions::requestInputEmulation(uint64_t id, std::string_view name) {
-    const std::string application(name);
-    if ((config().input.x11InputAllow || m_allowedInputNames.contains(application)) && !m_server.sessionLocked()) {
-      m_server.eisInput()->authorizeClient(id, true);
+    std::string application(name);
+    if ((config().input.x11InputAllow || m_allowedApplications.contains(application)) && !m_session.state.hidden()) {
+      m_emulation.authorizeClient(id, true);
       return;
     }
     if (application.empty()
-        || application.size() > 256
-        || m_server.sessionLocked()
-        || m_deniedInputNames.contains(application)
-        || confirmation() == nullptr
-        || confirmation()->visible()) {
-      m_server.eisInput()->authorizeClient(id, false);
+        || application.size() > kMaxApplicationName
+        || m_session.state.hidden()
+        || m_deniedApplications.contains(application)
+        || m_dialog.visible()) {
+      m_emulation.authorizeClient(id, false);
       return;
     }
-    m_pendingInputId = id;
-    m_pendingInputName = application;
-    std::string displayName;
-    for (const unsigned char character : application) {
-      displayName += character >= 32 && character < 127 ? static_cast<char>(character) : '?';
-    }
-    kLog.info("input permission requested id={} app='{}'", id, displayName);
-    confirmation()->showInputEmulation(displayName);
+    kLog.info("input permission requested id={} app='{}'", id, printableApplication(application));
+    (void)ask(InputEmulationPrompt{.id = id, .application = std::move(application)});
   }
 
   void Permissions::confirmInputEmulation() {
-    if (m_pendingInputId == 0 || m_server.eisInput() == nullptr || m_server.sessionLocked()) {
-      dismissConfirmation();
+    if (m_session.state.hidden()) {
+      refuse(Refusal::Denied);
       return;
     }
-    const auto id = std::exchange(m_pendingInputId, 0);
-    m_allowedInputNames.insert(m_pendingInputName);
-    kLog.info("input permission granted id={} app='{}'", id, m_pendingInputName);
-    m_pendingInputName.clear();
-    confirmation()->hide();
-    m_server.eisInput()->authorizeClient(id, true);
+    const auto asked = std::get<InputEmulationPrompt>(closePrompt());
+    m_allowedApplications.insert(asked.application);
+    kLog.info("input permission granted id={} app='{}'", asked.id, printableApplication(asked.application));
+    m_emulation.authorizeClient(asked.id, true);
   }
 
   void Permissions::cancelInputEmulation(uint64_t id) {
-    if (id != m_pendingInputId) {
-      return;
-    }
-    m_pendingInputId = 0;
-    m_pendingInputName.clear();
-    if (confirmation() != nullptr && confirmation()->kind() == QuitConfirm::Kind::InputEmulation) {
-      confirmation()->hide();
+    if (asksFor<InputEmulationPrompt>(id)) {
+      closePrompt();
     }
   }
 
   void Permissions::requestInputCapture(uint64_t id, std::string_view name, uint32_t persistMode) {
-    if (m_server.stopping()
-        || m_server.sessionLock() != nullptr
-        || m_server.sessionLocked()
-        || (m_server.session() != nullptr && !m_server.session()->active)
-        || name.size() > 256
-        || confirmation() == nullptr
-        || confirmation()->visible()
-        || (m_server.inputCapture() != nullptr && m_server.inputCapture()->active())) {
-      m_server.inputCapture()->authorizeSession(id, false);
+    if (!inputPromptAllowed() || name.size() > kMaxApplicationName || m_dialog.visible()) {
+      m_capture.authorizeSession(id, false);
       return;
     }
-    m_pendingCaptureId = id;
-    std::string label;
-    for (const unsigned char character : name) {
-      label += character >= 32 && character < 127 ? static_cast<char>(character) : '?';
-    }
-    confirmation()->showInputCapture(label.empty() ? "Unknown application" : label, persistMode);
-    if (!confirmation()->visible()) {
-      dismissConfirmation();
-    }
+    (void)ask(InputCapturePrompt{.id = id, .application = std::string(name), .persistMode = persistMode});
   }
 
   void Permissions::confirmInputCapture(bool remember) {
-    if (m_pendingCaptureId == 0
-        || m_server.inputCapture() == nullptr
-        || m_server.sessionLock() != nullptr
-        || m_server.sessionLocked()
-        || (m_server.session() != nullptr && !m_server.session()->active)
-        || (remember && (confirmation() == nullptr || !confirmation()->canRememberInputCapture()))) {
-      dismissConfirmation();
+    if (!m_session.state.interactive()) {
+      refuse(Refusal::Denied);
       return;
     }
-    const auto id = std::exchange(m_pendingCaptureId, 0);
-    confirmation()->hide();
-    m_server.inputCapture()->authorizeSession(id, true, remember);
+    const auto asked = std::get<InputCapturePrompt>(closePrompt());
+    m_capture.authorizeSession(asked.id, true, remember);
   }
 
   void Permissions::cancelInputCapture(uint64_t id) {
-    if (m_pendingCaptureId != id) {
-      return;
-    }
-    m_pendingCaptureId = 0;
-    if (confirmation() != nullptr && confirmation()->kind() == QuitConfirm::Kind::InputCapture) {
-      confirmation()->hide();
+    if (asksFor<InputCapturePrompt>(id)) {
+      closePrompt();
     }
   }
 
   void Permissions::requestGlobalShortcuts(uint64_t id, std::string_view application, const GlobalShortcutBind& bind) {
-    if (m_server.stopping()
-        || m_server.sessionLock() != nullptr
-        || m_server.sessionLocked()
-        || (m_server.session() != nullptr && !m_server.session()->active)
-        || confirmation() == nullptr
-        || confirmation()->visible()
-        || m_pendingGlobalShortcutsId != 0
-        || (m_server.inputCapture() != nullptr && m_server.inputCapture()->active())) {
-      m_server.globalShortcuts()->authorizeSession(id, GlobalShortcutsBridge::Authorization::Failed);
+    if (!inputPromptAllowed() || m_dialog.visible()) {
+      m_shortcuts.authorizeSession(id, GlobalShortcutsBridge::Authorization::Failed);
       return;
     }
-    m_pendingGlobalShortcutsId = id;
-    confirmation()->showGlobalShortcuts(application, bind.shortcuts);
-    if (!confirmation()->visible()) {
-      failGlobalShortcuts();
-    }
+    askShortcuts(ShortcutSessionPrompt{.id = id}, application, bind.shortcuts, false);
   }
 
   bool Permissions::requestGlobalShortcutEdit(GlobalShortcutEdit edit) {
-    if (m_server.stopping()
-        || m_server.sessionLock() != nullptr
-        || m_server.sessionLocked()
-        || (m_server.session() != nullptr && !m_server.session()->active)
-        || confirmation() == nullptr
-        || confirmation()->visible()
-        || m_pendingGlobalShortcutsId != 0
-        || m_pendingGlobalShortcutEdit
-        || (m_server.inputCapture() != nullptr && m_server.inputCapture()->active())) {
+    if (!inputPromptAllowed() || m_dialog.visible()) {
       return false;
     }
-    m_pendingGlobalShortcutEdit = std::move(edit);
-    confirmation()->showGlobalShortcuts(
-        m_pendingGlobalShortcutEdit->application, m_pendingGlobalShortcutEdit->review, true
-    );
-    if (!confirmation()->visible()) {
-      failGlobalShortcuts();
-      return false;
-    }
-    return true;
+    const std::string application = edit.application;
+    const std::vector<GlobalShortcutRegistration> review = edit.review;
+    return askShortcuts(ShortcutEditPrompt{.edit = std::move(edit)}, application, review, true);
   }
 
   void Permissions::confirmGlobalShortcuts() {
-    if (m_pendingGlobalShortcutsId == 0 && !m_pendingGlobalShortcutEdit) {
+    if (!inputPromptAllowed()) {
+      refuse(Refusal::Unavailable);
       return;
     }
-    if (m_server.stopping()
-        || m_server.sessionLock() != nullptr
-        || m_server.sessionLocked()
-        || (m_server.session() != nullptr && !m_server.session()->active)
-        || (m_server.inputCapture() != nullptr && m_server.inputCapture()->active())
-        || confirmation() == nullptr
-        || !confirmation()->visible()
-        || confirmation()->kind() != QuitConfirm::Kind::GlobalShortcuts) {
-      failGlobalShortcuts();
-      return;
-    }
-    // Re-rendering can lose the dialog when no output fits it; a dialog the user cannot see cannot approve.
-    if (confirmation()->refreshShortcutApproval()) {
-      if (!confirmation()->visible()) {
-        failGlobalShortcuts();
+    // Rendering the review again can lose the dialog when no output fits it; a dialog the user cannot see cannot
+    // approve.
+    if (m_dialog.refreshShortcuts()) {
+      if (!m_dialog.visible()) {
+        refuse(Refusal::Unavailable);
       }
       return;
     }
-    if (!confirmation()->shortcutPageFinal()) {
-      confirmation()->advanceShortcutPage();
-      if (!confirmation()->visible()) {
-        failGlobalShortcuts();
+    if (!m_dialog.shortcutPageFinal()) {
+      m_dialog.advanceShortcutPage();
+      if (!m_dialog.visible()) {
+        refuse(Refusal::Unavailable);
       }
       return;
     }
-    if (auto edit = std::exchange(m_pendingGlobalShortcutEdit, std::nullopt)) {
-      confirmation()->hide();
-      if (!m_server.globalShortcuts()->approveEdit(*edit)) {
+    const PermissionPrompt prompt = closePrompt();
+    if (const auto* asked = std::get_if<ShortcutEditPrompt>(&prompt)) {
+      if (!m_shortcuts.approveEdit(asked->edit)) {
         kLog.warn("global shortcut edit no longer valid or could not be saved");
       }
       return;
     }
-    const auto id = std::exchange(m_pendingGlobalShortcutsId, 0);
-    confirmation()->hide();
-    m_server.globalShortcuts()->authorizeSession(id, GlobalShortcutsBridge::Authorization::Approved);
-  }
-
-  void Permissions::failGlobalShortcuts() {
-    if (m_pendingGlobalShortcutsId == 0 && !m_pendingGlobalShortcutEdit) {
-      return;
-    }
-    m_pendingGlobalShortcutEdit.reset();
-    const auto id = std::exchange(m_pendingGlobalShortcutsId, 0);
-    if (confirmation() != nullptr && confirmation()->kind() == QuitConfirm::Kind::GlobalShortcuts) {
-      confirmation()->hide();
-    }
-    if (m_server.globalShortcuts() != nullptr) {
-      m_server.globalShortcuts()->authorizeSession(id, GlobalShortcutsBridge::Authorization::Failed);
-    }
+    m_shortcuts.authorizeSession(
+        std::get<ShortcutSessionPrompt>(prompt).id, GlobalShortcutsBridge::Authorization::Approved
+    );
   }
 
   void Permissions::cancelGlobalShortcuts(uint64_t id) {
-    if (id != m_pendingGlobalShortcutsId) {
-      return;
-    }
-    m_pendingGlobalShortcutsId = 0;
-    if (confirmation() != nullptr && confirmation()->kind() == QuitConfirm::Kind::GlobalShortcuts) {
-      confirmation()->hide();
+    if (asksFor<ShortcutSessionPrompt>(id)) {
+      closePrompt();
     }
   }
 
-  void Permissions::stopFollowingScreenCast() {
-    if (showing(confirmation(), QuitConfirm::Kind::ScreenCastDynamic)) {
-      dismissConfirmation();
-    }
-    m_screenCastCommand.kind = ScreenCastCommandKind::FollowStop;
-    m_screenCastCommand.value.clear();
-    ++m_screenCastCommand.serial;
-    if (m_server.ipc() != nullptr) {
-      m_server.ipc()->notifyScreenCastChanged();
+  void Permissions::confirm(bool rememberCapture) {
+    std::visit(
+        Overloaded{
+            [this](const SessionQuitPrompt&) { m_endSession(); },
+            [this](const ScreenCastPrompt&) {
+              auto asked = std::get<ScreenCastPrompt>(closePrompt());
+              m_screenCastDynamicConfirmed = true;
+              publishScreenCast(asked.kind, std::move(asked.value));
+            },
+            [this](const InputEmulationPrompt&) { confirmInputEmulation(); },
+            [this, rememberCapture](const InputCapturePrompt&) { confirmInputCapture(rememberCapture); },
+            [this](const ShortcutSessionPrompt&) { confirmGlobalShortcuts(); },
+            [this](const ShortcutEditPrompt&) { confirmGlobalShortcuts(); },
+        },
+        *m_prompt
+    );
+  }
+
+  void Permissions::handlePointerPress() {
+    // A stray click must not deny desktop control; only Escape does.
+    if (!asks<InputEmulationPrompt>()) {
+      refuse(Refusal::Denied);
     }
   }
+
+  void Permissions::handleDialogLost() { refuse(Refusal::Unavailable); }
 
   bool Permissions::confirmsVisibleDialog(KeybindAction action) const {
-    const QuitConfirm* confirm = confirmation();
-    if (confirm == nullptr || !confirm->visible()) {
-      return false;
-    }
-    if (confirm->kind() == QuitConfirm::Kind::SessionQuit) {
+    if (asks<SessionQuitPrompt>()) {
       return action == KeybindAction::SessionQuit;
     }
-    return confirm->kind() == QuitConfirm::Kind::ScreenCastDynamic
+    return asks<ScreenCastPrompt>()
         && (action == KeybindAction::ScreenCastSetOutput
             || action == KeybindAction::ScreenCastSetWindow
             || action == KeybindAction::ScreenCastFollowWindow
@@ -428,40 +378,37 @@ namespace umbriel {
       std::span<const uint32_t> keysyms, uint32_t rawKeysym, uint32_t modifiers, bool modifierOnly, bool freshPress,
       bool fromVirtualKeyboard
   ) {
-    const QuitConfirm* confirm = confirmation();
-    if (confirm == nullptr || !confirm->visible() || modifierOnly) {
+    if (!m_prompt || modifierOnly) {
       return false;
     }
 
-    bool enterPressed = false;
-    bool rememberCapture = false;
-    for (const uint32_t keysym : keysyms) {
-      enterPressed = enterPressed || keysym == XKB_KEY_Return || keysym == XKB_KEY_KP_Enter;
-      if (!fromVirtualKeyboard && confirm->canRememberInputCapture() && (keysym == XKB_KEY_r || keysym == XKB_KEY_R)) {
-        rememberCapture = true;
-      }
-    }
-    if (rememberCapture) {
-      confirmDialog(true);
+    const auto pressed = [keysyms](auto... wanted) {
+      return std::ranges::any_of(keysyms, [=](uint32_t keysym) {
+        return ((keysym == static_cast<uint32_t>(wanted)) || ...);
+      });
+    };
+    const bool enterPressed = pressed(XKB_KEY_Return, XKB_KEY_KP_Enter);
+    if (const auto* capture = std::get_if<InputCapturePrompt>(&*m_prompt);
+        capture != nullptr && capture->canRemember() && !fromVirtualKeyboard && pressed(XKB_KEY_r, XKB_KEY_R)) {
+      confirm(true);
       return true;
     }
-    if (confirm->kind() == QuitConfirm::Kind::InputEmulation) {
+    if (asks<InputEmulationPrompt>()) {
       // Only Enter or Escape decide, so a stray key does not deny desktop control by accident.
-      const bool escapePressed = std::ranges::contains(keysyms, static_cast<uint32_t>(XKB_KEY_Escape));
       if (enterPressed) {
-        confirmInputEmulation();
-      } else if (escapePressed) {
-        dismissConfirmation();
+        confirm();
+      } else if (pressed(XKB_KEY_Escape)) {
+        refuse(Refusal::Denied);
       }
       return true;
     }
-    if (confirm->kind() == QuitConfirm::Kind::GlobalShortcuts) {
+    if (shortcutsPending()) {
       // Each page needs a fresh physical press; repeats and virtual keyboards cannot advance or approve.
       if (!fromVirtualKeyboard && freshPress) {
         if (enterPressed) {
-          confirmGlobalShortcuts();
+          confirm();
         } else {
-          dismissConfirmation();
+          refuse(Refusal::Denied);
         }
       }
       return true;
@@ -469,21 +416,21 @@ namespace umbriel {
 
     // Match without dispatching, preserving the screencast command whose warning is visible.
     for (const uint32_t keysym : keysyms) {
-      const Keybind* matched = m_server.matchKeybind(keysym, rawKeysym, modifiers);
-      if (confirm->kind() == QuitConfirm::Kind::SessionQuit
-          && isScreenshotBind(matched ? matched : m_server.matchKeybind(keysym, rawKeysym, modifiers, true))) {
+      const Keybind* matched = m_bindings.matchKey(keysym, rawKeysym, modifiers);
+      if (asks<SessionQuitPrompt>()
+          && isScreenshotBind(matched ? matched : m_bindings.matchKey(keysym, rawKeysym, modifiers, true))) {
         return false;
       }
       if (matched != nullptr && confirmsVisibleDialog(matched->action)) {
-        confirmDialog();
+        confirm();
         return true;
       }
     }
     if (enterPressed) {
-      confirmDialog();
-      return true;
+      confirm();
+    } else {
+      refuse(Refusal::Denied);
     }
-    dismissConfirmation();
     return true;
   }
 

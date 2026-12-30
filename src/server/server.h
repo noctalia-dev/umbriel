@@ -1,28 +1,70 @@
 #pragma once
-#include "config/change.h"
 #include "config/value_parse.h"
-#include "core/animation.h"
-#include "core/application_scope.h"
-#include "core/dirty.h"
-#include "input/pending_releases.h"
-#include "input/shortcuts_inhibit.h"
-#include "lock/greeter_process.h"
-#include "output/connector_hdr_state.h"
-#include "output/enable_overrides.h"
-#include "output/greeter_layout.h"
-#include "output/session_handoff.h"
+#include "core/animation_clock.h"
+#include "core/seat_focus.h"
+#include "core/session_context.h"
+#include "core/session_state.h"
+#include "core/state_events.h"
+#include "focus/desktop.h"
+#include "focus/focus_manager.h"
+#include "focus/hit_test.h"
+#include "input/bindings.h"
+#include "input/cursor.h"
+#include "input/eis.h"
+#include "input/gestures.h"
+#include "input/global_shortcuts_controller.h"
+#include "input/input_activity.h"
+#include "input/input_capture.h"
+#include "input/key_router.h"
+#include "input/keyboards.h"
+#include "input/pointer_devices.h"
+#include "input/seat.h"
+#include "input/shortcuts_inhibitors.h"
+#include "input/switches.h"
+#include "input/tablet_devices.h"
+#include "input/text_input.h"
+#include "input/touch_devices.h"
+#include "layer/layer_surfaces.h"
+#include "output/output_topology.h"
+#include "output/render_device.h"
+#include "overview/overview.h"
 #include "scene/border_rect.h"
+#include "scene/close_snapshots.h"
+#include "scene/desktop_chrome.h"
+#include "scene/desktop_outputs.h"
 #include "scene/effect_registry.h"
-#include "scene/effect_selection.h"
+#include "scene/overlays.h"
+#include "scene/scene_context.h"
+#include "scene/scene_roots.h"
+#include "scene/screenshot_selection.h"
+#include "scene/surface_colors.h"
 #include "scene/surface_shadow.h"
-#include "server/focus.h"
+#include "server/action_dispatcher.h"
+#include "server/application_launcher.h"
+#include "server/client_policy.h"
+#include "server/config_reload.h"
+#include "server/late.h"
+#include "server/lock_controller.h"
 #include "server/permissions.h"
-#include "server/scene_roots.h"
 #include "server/screenshot.h"
+#include "server/session_isolation.h"
+#include "server/session_runtime.h"
+#include "view/activation.h"
+#include "view/capture_protection.h"
+#include "view/capture_sessions.h"
+#include "view/client_frames.h"
+#include "view/effect_selections.h"
+#include "view/idle_inhibitors.h"
+#include "view/pointer_hold.h"
 #include "view/registry.h"
+#include "view/toplevel_icon_protocol.h"
+#include "view/view_services.h"
+#include "workspace/scratchpad.h"
+#include "workspace/workspace_displacement.h"
+#include "workspace/workspace_inventory.h"
+#include "workspace/workspace_protocol.h"
 
 #include <array>
-#include <chrono>
 #include <cstdint>
 #include <expected>
 #include <functional>
@@ -39,134 +81,44 @@
 
 struct wlr_allocator;
 struct wlr_backend;
-struct wlr_box;
 struct wlr_compositor;
 struct wlr_content_type_manager_v1;
-struct wlr_image_description_v1_data;
-struct wlr_ext_foreign_toplevel_handle_v1;
 struct wlr_ext_foreign_toplevel_list_v1;
-struct wlr_ext_foreign_toplevel_image_capture_source_manager_v1;
-struct wlr_ext_image_copy_capture_session_v1;
-struct wlr_ext_image_capture_source_v1;
 struct wlr_foreign_toplevel_manager_v1;
-struct wlr_idle_inhibit_manager_v1;
-struct wlr_idle_notifier_v1;
 struct wlr_input_device;
-struct wlr_keyboard;
-struct wlr_keyboard_shortcuts_inhibit_manager_v1;
-struct wlr_keyboard_shortcuts_inhibitor_v1;
-struct wlr_layer_shell_v1;
 struct wlr_output;
-struct wlr_output_layout;
-struct wlr_pointer_constraints_v1;
-struct wlr_pointer_gestures_v1;
-struct wlr_relative_pointer_manager_v1;
 struct wlr_renderer;
 struct wlr_scene;
-struct wlr_scene_buffer;
-struct wlr_scene_blur;
-struct wlr_scene_output_layout;
-struct wlr_scene_rect;
-struct wlr_scene_tree;
-struct wlr_security_context_manager_v1;
-struct wlr_security_context_v1_state;
 struct wlr_session;
-struct wlr_session_lock_manager_v1;
-struct wlr_session_lock_v1;
-struct wlr_surface;
-struct wlr_tablet;
-struct wlr_tablet_manager_v2;
-struct wlr_tablet_pad;
-struct wlr_tablet_v2_tablet;
-struct wlr_tablet_v2_tablet_pad;
 struct wlr_tearing_control_manager_v1;
-struct wlr_xdg_activation_v1;
-struct wlr_xdg_activation_token_v1;
-struct wlr_xdg_decoration_manager_v1;
-struct wlr_xdg_shell;
-struct wlr_xdg_toplevel_icon_manager_v1;
-struct wlr_xdg_toplevel_tag_manager_v1;
-struct wlr_server_decoration_manager;
-struct wlr_ext_workspace_group_handle_v1;
-struct wlr_ext_workspace_handle_v1;
-struct wlr_ext_workspace_manager_v1;
 struct wlr_gamma_control_manager_v1;
-struct wlr_output_manager_v1;
-struct wlr_output_configuration_v1;
-struct wlr_scene_tree;
-struct wlr_virtual_keyboard_manager_v1;
-struct wlr_virtual_pointer_manager_v1;
-struct wlr_virtual_pointer_v1;
 
 namespace umbriel {
-  enum class ContentType;
-  struct ConfigEffects;
 
-  // Slow tick that ferries wl_surface.frame callbacks to mapped toplevels that are off the rendered scene but could not
-  // be told they are suspended (X11 windows and xdg clients older than version 6). wlroots' scene helper only walks
-  // enabled scene nodes, so such a view otherwise never receives another frame_done and a client that gates its
-  // game/network loop on the frame callback stalls. A suspended view gets none: clients such as Firefox detect
-  // occlusion only from a long callback gap, and a slow tick reads as a slow display that drops video frames.
-  inline constexpr int kBackgroundFrameIntervalMs = 100;
-  // Longest a resizing reflow holds for its clients' redraw before it moves on without them.
-  inline constexpr double kRedrawWaitMs = 150.0;
-  // Longest a held close snapshot stays: a safety net well past kRedrawWaitMs, released by the switch before then.
-  inline constexpr double kMaxCloseHoldMs = 1000.0;
-
-  // The pid of the process owning a surface's Wayland connection, or -1 when the surface has no client or the kernel
-  // cannot represent that pid in the compositor's pid namespace.
-  pid_t surfaceClientPid(const wlr_surface* surface);
-
-  enum class WheelDirection;
-  struct Keybind;
-  struct GlobalShortcutBind;
-
-  class Cursor;
-  class EisInput;
-  class InputCapture;
-  class GlobalShortcuts;
+  class ActionTargets;
+  class Navigation;
   class BackendManager;
+  class BufferProtocols;
   class DrmLeaseManager;
   class FocusManager;
   class Xwayland;
   class ConfigWatcher;
-  class InputMethodRelay;
-  class Gestures;
   class ColorManager;
-  struct ColorDescription;
-  class DmabufImplicitBarrier;
+  class DesktopFrame;
   class BackgroundEffectManager;
-  class SyncobjAcquireBarrier;
-  class SyncobjBufferlessCommit;
-  class SyncobjSupersededRelease;
-  class SyncobjUnmapRelease;
-  class HintRect;
-  class Keyboard;
-  class KeyboardLeds;
-  class LayerSurface;
+  class ShellMaterial;
   class Output;
   class Overview;
-  class Seat;
-  class LockedHint;
-  class SessionLock;
   class View;
-  class Workspace;
-  class WorkspaceGroup;
-  struct DisplacedWorkspace;
-  struct OutputIdentity;
-  struct WorkspaceLaunchAnchor;
   class ScratchpadManager;
-  class Overlays;
-  class PointerDevices;
-  class Activation;
-  class Keyboards;
-  class Switches;
-  class TabletDevices;
-  class TouchDevices;
+  struct PopupServices;
+  class Screenshots;
   class Ipc;
   class CaptureScaleProtocol;
   class OutputRegionCaptureProtocol;
-  class ToplevelIconProtocol;
+  class PointerWarpProtocol;
+  class RendererRecovery;
+  class WindowProtocols;
 
   class Server {
   public:
@@ -180,783 +132,247 @@ namespace umbriel {
     bool startGreeter(const char* executable);
     void run();
     void stop();
-    void requestSessionExit();
-    bool stopping() const { return m_stopping; }
-    bool loginSession() const { return m_loginSession; }
+    SessionRuntime& runtime() { return m_runtime; }
+    SessionState& sessionState() { return m_sessionState; }
+    const SessionState& sessionState() const { return m_sessionState; }
+    StateEvents& stateEvents() { return m_stateEvents; }
+    SeatFocus& seatFocus() { return m_seatFocus; }
+    const SeatFocus& seatFocus() const { return m_seatFocus; }
 
     wl_display* display() const { return m_display; }
     wlr_compositor* compositor() const { return m_compositor; }
     // Null when general.xwayland is off or the Xwayland server could not be created.
     Xwayland* xwayland() const { return m_xwayland.get(); }
-    EisInput* eisInput() const { return m_eisInput.get(); }
-    InputCapture* inputCapture() const { return m_inputCapture.get(); }
-    GlobalShortcuts* globalShortcuts() const { return m_globalShortcuts.get(); }
-    bool physicalInputDevice(const wlr_input_device* device) const;
+    EisInput& eisInput() { return *m_eisInput; }
+    InputCapture& inputCapture() { return *m_inputCapture; }
+    GlobalShortcuts& globalShortcuts() { return *m_globalShortcuts; }
     wlr_backend* backend() const { return m_backend; }
     wlr_session* session() const { return m_session; }
-    wlr_renderer* renderer() const { return m_renderer; }
-    wlr_allocator* allocator() const { return m_allocator; }
+    RenderDevice& renderDevice() { return m_renderDevice; }
+    wlr_renderer* renderer() const { return m_renderDevice.renderer(); }
+    wlr_allocator* allocator() const { return m_renderDevice.allocator(); }
     wlr_scene* scene() const { return m_scene; }
-    ContentType surfaceContentType(wlr_surface* surface) const;
-    // The security-context metadata for a restricted client, or null for a
-    // client on the ordinary socket.
-    const wlr_security_context_v1_state* clientSecurityContext(const wl_client* client) const;
-    // True while a live cursor session is attached to a capture source of this output.
-    bool hasCopyCaptureFor(const wlr_output* output) const;
-    // True while a live image-copy session reads `output` as a whole.
-    bool outputCaptured(const wlr_output* output) const;
+    const ClientPolicy& clientPolicy() const { return *m_clientPolicy; }
     wlr_tearing_control_manager_v1* tearingControlManager() const { return m_tearingControlManager; }
-    // True when any surface in the tree, subsurfaces included, carries the async tearing-control hint.
-    bool surfaceTreeTearingAsync(wlr_surface* surface) const;
-    ColorManager* colorManager() const { return m_colorManager.get(); }
+    ColorManager& colorManager() const { return *m_colorManager; }
+    SurfaceColors& surfaceColors() { return m_surfaceColors; }
     BackgroundEffectManager* backgroundEffect() const { return m_backgroundEffect.get(); }
-    const ColorDescription* surfaceImageDescription(wlr_surface* surface) const;
-    const ColorDescription* surfaceTreeHdrDescription(wlr_surface* surface) const;
-    void updateColorPreferences();
-    SceneRoots& sceneRoots() const { return *m_sceneRoots; }
-    ScratchpadManager* scratchpadManager() const { return m_scratchpadManager.get(); }
-    Overview* overview() const { return m_overview.get(); }
-    Overlays& overlays() const { return *m_overlays; }
-    Permissions& permissions() const { return *m_permissions; }
-    Activation& activation() const { return *m_activation; }
-    Keyboards& keyboards() const { return *m_keyboards; }
-    TabletDevices& tabletDevices() const { return *m_tabletDevices; }
-    TouchDevices& touchDevices() const { return *m_touchDevices; }
-    // Creates the border light root once the scene exists, or destroys it and unregisters it from the scene.
-    void setEffectLightLayer(bool present);
-    // Devices created for an emulated-input (EIS) client join the seat like physical ones.
-    void addEmulatedKeyboard(wlr_input_device* device);
-    // Advertise keyboard and touch to clients when such devices exist.
-    void updateSeatCapabilities();
-    void addEmulatedPointer(wlr_input_device* device);
-    wlr_output_layout* outputLayout() const { return m_outputLayout; }
-    wlr_scene_output_layout* sceneLayout() const { return m_sceneLayout; }
-    InputMethodRelay* inputMethodRelay() const { return m_inputMethodRelay.get(); }
-    Seat* seat() const { return m_seat.get(); }
-    bool hasPopupGrab() const;
-    Cursor* cursor() const { return m_cursor.get(); }
+    ShellMaterial& shellMaterial() const { return *m_shellMaterial; }
+    SceneRoots& sceneRoots() { return *m_sceneRoots; }
+    const SceneRoots& sceneRoots() const { return *m_sceneRoots; }
+    DesktopChrome& chrome() { return *m_chrome; }
+    ScratchpadManager* scratchpadManager() { return m_scratchpadManager.alive() ? &*m_scratchpadManager : nullptr; }
+    const ScratchpadManager* scratchpadManager() const {
+      return m_scratchpadManager.alive() ? &*m_scratchpadManager : nullptr;
+    }
+    Overview* overview() { return m_overview.alive() ? &*m_overview : nullptr; }
+    const Overview* overview() const { return m_overview.alive() ? &*m_overview : nullptr; }
+    Overlays& overlays() { return *m_overlays; }
+    PointerDevices& pointers() { return *m_pointers; }
+    Permissions& permissions() { return *m_permissions; }
+    Activation& activation() { return *m_activation; }
+    Keyboards& keyboards() { return *m_keyboards; }
+    Seat* seat() { return m_seat.alive() ? &*m_seat : nullptr; }
+    const Seat* seat() const { return m_seat.alive() ? &*m_seat : nullptr; }
+    Cursor* cursor() { return m_cursor.alive() ? &*m_cursor : nullptr; }
+    const Cursor* cursor() const { return m_cursor.alive() ? &*m_cursor : nullptr; }
     EffectRegistry& effects() { return m_effects; }
     const EffectRegistry& effects() const { return m_effects; }
-    EffectSlot& cursorEffectSlot() { return m_cursorEffectSlot; }
-    const EffectSlot& cursorEffectSlot() const { return m_cursorEffectSlot; }
-    EffectHoldCounts effectHoldCounts(const EffectPool& pool, const EffectSlot* excluded = nullptr) const;
-    std::vector<std::string> runtimeEffectSelectors() const;
-    std::vector<View*> sortedEffectViews() const;
-    void resolveEffectSlot(EffectSlot& slot, EffectKind kind, bool active = true);
-    void resolveOutputEffect(Output& output);
-    void reconcileEffectSelections();
-    EffectSlotActionResult
-    applyEffectAction(EffectSlot& slot, EffectKind kind, EffectSlotAction action, std::string_view argument);
-    // Nested callbacks can change focus/rules while rendering. Such changes
-    // defer effect selection to the owning view's idle callback.
-    bool handlingOutputFrame() const { return m_outputFrameDepth != 0; }
-    void beginOutputFrame() { ++m_outputFrameDepth; }
-    void endOutputFrame() { --m_outputFrameDepth; }
+    EffectSelections& effectSelections() { return m_effectSelections; }
+    const EffectSelections& effectSelections() const { return m_effectSelections; }
 
-    // Central animation tick: advances every registered owner once per msec and
-    // reports whether anything is still animating.
-    bool tickAnimations(double nowMsec);
-    bool animationsActive() const;
-    bool animationsActiveFor(const Output* output) const;
-    bool windowCloseAnimationActiveFor(const Output* output) const;
+    AnimationClock& animations() { return m_animations; }
+    const AnimationClock& animations() const { return m_animations; }
+    CloseSnapshots& closeSnapshots() { return m_closeSnapshots; }
     // No animation is running, no workspace has an arrange waiting for the next frame, and every mapped window has
     // committed its latest configure.
     bool settled() const;
-    // Whole milliseconds on the clock every animation ticks from, for timers and effect time. It follows the monotonic
-    // clock unless a test build froze it.
-    uint64_t animationClockMsec() const;
-    // The animation clock, in fractional milliseconds, at a CLOCK_MONOTONIC instant such as an output's latest vblank.
-    // Frames tick from it, so motion steps keep sub-millisecond spacing.
-    double animationFrameClockMsec(double monotonicMsec) const;
-#ifdef UMBRIEL_HARNESS
-    void freezeAnimationClock();
-    // Moves a frozen clock forward and schedules a frame on every output. False when the clock is not frozen.
-    bool advanceAnimationClock(uint64_t ms);
-    // Continues from the frozen time, so animation time never runs backwards.
-    void resumeAnimationClock();
-    bool animationClockFrozen() const { return m_frozenAnimationClockMsec.has_value(); }
-    void emitRendererLostForTest();
-    [[nodiscard]] bool injectPlaneCursor(std::string_view spec, std::string* error);
-#endif
     Ipc* ipc() const { return m_ipc.get(); }
-    // Owners register themselves for the frame tick. The registry is kept in phase order, so the three traversals above
-    // never re-state which owners exist or in what order they run.
-    void registerAnimatable(Animatable* animatable);
-    void unregisterAnimatable(Animatable* animatable);
-    [[nodiscard]] HintRect& insertHint();
-    void hideInsertHint();
-    uint64_t uptimeMs() const;
-    enum class LockState : uint8_t { Unlocked, Pending, Locked };
-    uint64_t lockCycle() const { return m_lockCycle; }
-    LockState lockState() const { return m_lockState; }
-    const char* lockHintOwner() const;
-    [[nodiscard]] bool requestSessionLock(std::string* error);
-    SessionLock* sessionLock() const { return m_sessionLock.get(); }
-    ConnectorHdrState& connectorHdrState() { return m_connectorHdrState; }
-    bool sessionLocked() const { return m_sessionLocked; }
-    const std::string& activeSubmap() const {
-      static const std::string empty;
-      return m_activeSubmaps.empty() ? empty : m_activeSubmaps.back();
-    }
-    // Distinct from activeSubmap(): the stack can hold an entry whose name is
-    // empty, and the submap-reset action keys off depth, not the name.
-    bool inSubmap() const { return !m_activeSubmaps.empty(); }
-    void pushSubmap(const std::string& name);
-    void popSubmap();
+    LockController& lock() { return *m_lock; }
+    const LockController& lock() const { return *m_lock; }
+    Bindings& bindings() { return *m_bindings; }
+    ActionDispatcher& actions() { return *m_actions; }
+    ShortcutsInhibitors& shortcutsInhibitors() { return *m_shortcutsInhibitors; }
     wlr_foreign_toplevel_manager_v1* foreignToplevelManager() const { return m_foreignToplevelManager; }
     wlr_ext_foreign_toplevel_list_v1* extForeignToplevelList() const { return m_extForeignToplevelList; }
-    wlr_ext_workspace_manager_v1* workspaceManager() const { return m_workspaceManager; }
     wlr_gamma_control_manager_v1* gammaManager() const { return m_gammaManager; }
-    wlr_pointer_constraints_v1* pointerConstraints() const { return m_pointerConstraints; }
-    wlr_relative_pointer_manager_v1* relativePointerManager() const { return m_relativePointerManager; }
-    wlr_pointer_gestures_v1* pointerGestures() const { return m_pointerGestures; }
-    wlr_virtual_pointer_manager_v1* virtualPointerManager() const { return m_virtualPointerManager; }
-    wlr_tablet_manager_v2* tabletManager() const { return m_tabletManager; }
-    Gestures* gestures() const { return m_gestures.get(); }
+    Gestures* gestures() { return m_gestures.alive() ? &*m_gestures : nullptr; }
     bool nested() const { return m_nested; }
     uint32_t modKey() const;
-    std::string_view modKeyName() const;
-    ToplevelIconProtocol* toplevelIconProtocol() const { return m_toplevelIconProtocol.get(); }
 
-    // Read-only iteration over the registries. These replace the friend list: callers can walk the registry without
-    // reaching into Server's internals or being able to add to and remove from it.
-    std::span<const std::unique_ptr<Output>> outputs() const { return m_outputs; }
+    DesktopOutputs& desktopOutputs() { return m_desktopOutputs; }
+    const DesktopOutputs& desktopOutputs() const { return m_desktopOutputs; }
+    OutputTopology& outputs() { return *m_outputs; }
+    const OutputTopology& outputs() const { return *m_outputs; }
     std::span<const std::unique_ptr<View>> views() const { return m_registry.all(); }
     ViewRegistry& registry() { return m_registry; }
-    std::span<const std::unique_ptr<LayerSurface>> layerSurfaces() const { return m_layerSurfaces; }
     // Registers a view created for a new toplevel of either shell role.
     View& adoptView(std::unique_ptr<View> view);
 
-    // Runs a parsed action, whether a keybind, hot corner, overview shortcut, or IPC request triggered it.
-    bool executeAction(const Keybind& bind, std::string* error = nullptr, bool* cooldownBlocked = nullptr);
-    bool cooldownAllows(const Keybind& bind);
-    // Re-evaluates alone rules on every workspace whose arrange is still pending.
-    void refreshPendingAloneRules();
-    // Record that server-wide chrome became stale. Schedules a frame on every output; the first output to frame
-    // flushes it (see Output::flushDirty).
-    void markDirty(Dirty what);
-    // Rebuilds stale server-wide chrome: what markDirty recorded plus the chrome bits an output recorded for itself.
-    // Runs after the output's own layer and layout work, since the chrome sits over the result.
-    void flushChrome(Dirty fromOutput);
-    Screenshots& screenshots() { return m_screenshots; }
-    void spawn(
-        const char* command, const char* description = nullptr, bool withActivationToken = false, bool floating = false,
-        std::string_view scratchpad = {}, int stdinFd = -1
-    );
-    void handleConfigReload(const ConfigReloadResult& result);
-    [[nodiscard]] bool applyOutputPreview();
-    void acceptOutputPreview(ConfigReloadResult result);
-    // Re-evaluate application idle inhibitors after a surface's presentation
-    // visibility changes.
-    void updateIdleInhibit();
-    // Re-derive every toplevel's suspended state once the current dispatch settles, so a transition that hides and
-    // shows a window within one dispatch never reaches the client.
-    void scheduleSuspensionSync();
-    // Start the background frame tick after a change that can leave a window waiting on it. It stops by itself once no
-    // window does.
-    void armBackgroundFrameTimer();
-    // True while `view`'s client must keep drawing although its frame is hidden: an overview card or a toplevel capture
-    // draws its content off the shared scene, or a `background_render` rule asks for it.
-    bool viewRenderedOffscreen(const View& view) const;
-    // True while a live image-copy session reads `view`'s toplevel capture source.
-    bool viewCaptured(const View& view) const;
-    // Lock the next group on one physical keyboard, then synchronize matching
-    // named layouts across the remaining keyboards.
-    void notifyOverviewChanged();
-    void notifySubmapChanged();
-    // Paced windows-event notification: one snapshot per interval (see EventPacer), however many window-list-relevant
-    // changes happened.
-    void scheduleIpcWindowsEvent();
-    // Same pacing for the workspace list: layout mode, activation, names and membership all land in one payload,
-    // so a switch that renames, reindexes and reactivates emits once.
-    void scheduleIpcWorkspacesEvent();
-    // Same pacing for the layer-shell surface list.
-    void scheduleIpcLayersEvent();
-    // Same pacing for the output list.
-    void scheduleIpcOutputsEvent();
-
-    FocusManager& focus() { return m_focus; }
-    std::optional<Keybind> handleKeybind(uint32_t keysym, uint32_t rawKeysym, uint32_t modifiers);
-    // Match the selected trigger phase without dispatching, respecting lock and keyboard inhibition permissions.
-    const Keybind* matchKeybind(uint32_t keysym, uint32_t rawKeysym, uint32_t modifiers, bool onRelease = false) const;
-    // Mouse matching respects lock permissions but is unaffected by keyboard shortcut inhibition.
-    const Keybind* matchMouseBind(uint32_t button, uint32_t modifiers, bool onRelease = false) const;
-    bool releaseBindAllowed(const Keybind& bind) const;
-    PendingReleases& pendingReleases() { return m_pendingReleases; }
-    // Dispatch only after the release has been delivered/consumed and its interactive grab has ended. An action that
-    // would confirm the visible dialog is skipped: only presses confirm.
-    void executeReleaseBind(const void* source, uint32_t code);
-    // Combined state across independent keyboard devices. Media and brightness
-    // keys commonly come from a device separate from held modifiers. An input
-    // method's mirrored keyboard is not independent and is excluded.
-    uint32_t keyboardModifiers(bool includeCaptured = false) const;
-    bool keyboardShortcutsInhibited() const;
-    bool toggleKeyboardShortcutsInhibit();
-    // Reconcile existing client inhibitors after a window's rule or the user's override changes.
-    void refreshKeyboardShortcutsInhibitors();
-    bool handleWheelBind(WheelDirection direction, uint32_t modifiers);
-    // Null when no bind matched or its action declined. A throttled bind still
-    // returns its chord so the caller can consume the press.
-    std::optional<Keybind> handleMouseBind(uint32_t button, uint32_t modifiers, bool* actionExecuted = nullptr);
-    bool handleVtSwitch(uint32_t keysym, uint32_t modifiers);
-    void armModifierTap(const void* source, uint32_t keycode, std::span<const uint32_t> keysyms, uint32_t modifiers);
-    // Other input cancels modifier-only binds; explicit release bindings stay armed.
-    void cancelModifierTap() { m_pendingReleases.cancelForInput(); }
-    void arrangeLayers(wlr_output* output);
-    // Re-send every surface's output scale (views, layer surfaces, popups). Run after anything that changes an output's
-    // scale or moves surfaces between outputs outside setWorkspace; the notifies dedup, so extra calls are cheap.
-    void refreshSurfaceScales();
-    // Re-evaluate each output's policy after keyboard focus or a dynamic window rule changes.
-    void refreshOutputPolicies();
-    wlr_output* preferredOutput() const;
-    Output* outputFromWlr(wlr_output* output) const;
-    Output* outputFromName(const std::string& name) const;
-    // The output whose layout defaults a workspace inherits: its home output (live, or by configured name while
-    // absent), else the output holding it. A homed workspace keeps one layout wherever it moves or is evacuated.
-    OutputIdentity workspaceLayoutIdentity(const std::string& homeOutput, const Output* current) const;
-    // The output holding keyboard focus, or nullptr when focus is not on any
-    // output (no surface, or an unmapped workspace).
-    Output* focusedOutput() const;
-    // Immutable session-wide workspace identifier ("ws-1", "ws-2", ...).
-    std::string nextWorkspaceId();
-    const std::vector<std::unique_ptr<Workspace>>& unattachedWorkspaces() const { return m_unattachedWorkspaces; }
-    // Pure session-wide lookup of a live named workspace (attached or unattached). Never mutates or creates.
-    Workspace* findWorkspaceByName(std::string_view name) const;
-    bool isWorkspaceNameClaimed(std::string_view name) const;
-    // The lowest positive number no live or declared workspace uses as its name.
-    int lowestFreeWorkspaceNumber() const;
-    // Pure planner for materializing a declared or `--create` named workspace.
-    struct CreateWorkspacePlan {
-      std::string name;
-      WorkspaceOrigin origin = WorkspaceOrigin::RuntimeNamed;
-      bool persistent = false;
-      std::string homeOutput;
-      std::optional<int> order;
-      Output* targetOutput = nullptr;
-    };
-    [[nodiscard]] std::expected<CreateWorkspacePlan, std::string>
-    planNamedWorkspaceCreation(std::string_view name, bool allowUndeclaredCreate, Output* fallbackOutput) const;
-    [[nodiscard]] std::expected<Workspace*, std::string> materializeNamedWorkspace(const CreateWorkspacePlan& plan);
-    void reconcileDeclaredWorkspaces();
-    void reattachUnattachedWorkspaces();
-    bool returnWorkspaceHome(Workspace& workspace, std::string* error = nullptr);
-    size_t returnAllWorkspacesHome(std::string* error = nullptr);
-    Workspace* lastFocusedWorkspace() const { return m_lastFocusedWorkspace; }
-    void recordFocusedWorkspace(Workspace* workspace);
-    // Records the focused output's active workspace, which focus can reach without a workspace switch.
-    void syncFocusedWorkspace();
-    // Browsing in the overview counts as one switch, from the workspace it began on to `landed`: the workspaces passed
-    // through in between leave the history.
-    void beginWorkspaceBrowse();
-    void endWorkspaceBrowse(Workspace* landed);
-    void onWorkspaceDestroyed(Workspace* workspace);
-    // Pure lookup of a live named workspace across enabled outputs (and unattached workspaces).
-    [[nodiscard]] std::expected<Workspace*, std::string> resolveNamedWorkspace(
-        std::string_view name, WorkspaceGroup* preferred = nullptr, std::string_view output = {}
-    ) const;
-    // Acquire a temporary destination for an absent workspace, including when a scratchpad return outlives its refuge.
-    Workspace* displacedWorkspaceDestination(
-        const std::shared_ptr<const DisplacedWorkspace>& home, Output* preferred, Output* excluded = nullptr
-    );
-    wlr_box usableAreaAt(double lx, double ly) const;
-    void updateOutputManagerConfig();
-    // Change logical desktop membership through the same atomic transaction as
-    // wlr-output-management. Unlike DPMS, this displaces and restores views.
-    bool setOutputEnabled(Output& output, bool enabled);
-
-    // Create and destroy headless outputs at runtime, which is how a test drives a monitor being unplugged and coming
-    // back. `mode` sizes the new output and paces its frames; without one it starts at 1280x720. Returns the new
-    // output's name, or an empty string with `error` set.
-    std::string createHeadlessOutput(const std::string& name, std::optional<OutputMode> mode, std::string* error);
-    bool destroyOutput(const std::string& name, std::string* error);
-
-    void removeOutput(Output* output);
-    void reassignOutputViews(Output* source, Output* destination);
-    void scheduleDisplacedViewRestore();
+    Screenshots& screenshots() const { return *m_screenshots; }
+    // The modal choice of an area, output or color, which input is handed to while it is up.
+    ScreenshotSelection& screenshotSelection() { return *m_screenshotSelection; }
+    ApplicationLauncher& launcher() { return *m_launcher; }
+    ConfigReload& configReload() const { return *m_configReload; }
+    ActionTargets& targets() const { return *m_targets; }
+    Navigation& navigation() const { return *m_navigation; }
+    const ViewServices& viewServices() const { return *m_viewServices; }
+    PopupServices popupServices();
+    IdleInhibitors& idleInhibitors() { return *m_idleInhibitors; }
+    FocusManager& focus() { return *m_focus; }
+    PointerHold& pointerHold() { return m_pointerHold; }
+    const PointerHold& pointerHold() const { return m_pointerHold; }
+    const HitTest& hitTest() const { return *m_hitTest; }
+    LayerSurfaces& layers() { return *m_layers; }
+    const LayerSurfaces& layers() const { return *m_layers; }
+    ClientFrames& clientFrames() { return *m_clientFrames; }
+    const CaptureSessions& captureSessions() const { return *m_captureSessions; }
+    WorkspaceInventory& workspaceInventory() { return *m_workspaceInventory; }
+    const WorkspaceInventory& workspaceInventory() const { return *m_workspaceInventory; }
+    WorkspaceDisplacement& workspaceDisplacement() { return *m_displacement; }
     void removeView(View* view);
-    void removeLayerSurface(LayerSurface* layerSurface, wlr_output* output);
-    void removeSessionLock(SessionLock* lock);
-    void activateSessionLock(SessionLock* lock);
-    void confirmSessionLock() { setLockState(LockState::Locked); }
-    void unlockSession();
-    void updateLockBlank();
-    // Continuations such as releases and repeats still reset the idle timer, but only a new press or motion may wake
-    // outputs that were powered off through a DPMS action.
-    void notifyIdleActivity();
-    void notifyInputActivity();
-    // Input wake applies only when every configured output is powered off. A named DPMS action therefore remains in
-    // effect while another configured output is still awake.
-    void wakeDpmsOutputs();
-    void reconcileDynamicWorkspaces();
-    // Lets a caller other than View's own close animation drive the snapshot with its own duration/curve/style.
-    struct CloseSnapshotOverrides {
-      int durationMs = 0;
-      AnimationCurve curve{.easing = Easing::EaseOutCubic};
-      WindowAnimationStyle style = WindowAnimationStyle::Fade;
-      double scale = 0.8;
-      AnimationEvent event = AnimationEvent::WindowsOut;
-      // Show the captured frame unchanged, without any lifecycle, until releaseCloseSnapshot or kMaxCloseHoldMs.
-      bool held = false;
-    };
-    // `content` is the subtree holding the copied buffers (pass `tree` when there is no separate content tree). A
-    // positive `box` clips that subtree to the captured content extent. Returns kInvalidCloseSnapshot when the snapshot
-    // is dropped.
-    [[nodiscard]] CloseSnapshotId animateCloseSnapshot(
-        Output* output, wlr_scene_tree* tree, wlr_scene_tree* content, std::vector<BorderSnapshot> borders,
-        const wlr_box& box, std::optional<CloseSnapshotOverrides> overrides = std::nullopt, ShadowSnapshot shadow = {},
-        const ChromeFrame& frame = {}
-    );
-    // Place a snapshot's captured box at a canvas origin in output-root coordinates, or hide it while its workspace
-    // is not showing. Fractional offsets adjust the frozen presentation relative to capture time.
-    void presentCloseSnapshot(
-        CloseSnapshotId id, int canvasX, int canvasY, bool visible, double fractionalOffsetX = 0.0,
-        double fractionalOffsetY = 0.0
-    );
-    // Fold an owner's fade (a scratchpad's backdrop) into a snapshot's opacity, relative to the fade its capture
-    // already baked in. A reaped id is a no-op.
-    void setCloseSnapshotFade(CloseSnapshotId id, float fade);
-    // Record the owner's fade at capture time, so later fades restore what the capture froze instead of attenuating it
-    // a second time. A reaped id is a no-op.
-    void setCloseSnapshotFadeReference(CloseSnapshotId id, float reference);
-    // Move a snapshot's trees under `parent`, keeping its canvas coordinates. Used when the owner's tree is about to
-    // be destroyed.
-    void reparentCloseSnapshot(CloseSnapshotId id, wlr_scene_tree* parent);
-    // False once the snapshot has been reaped.
-    bool closeSnapshotAlive(CloseSnapshotId id) const;
-    // End a held snapshot; it is reaped at the end of the current animation tick.
-    void releaseCloseSnapshot(CloseSnapshotId id);
+    // Offers leasable connectors only while the session can show them.
+    // Takes over whether the native session is active, and what depends on it.
+    void syncSessionActive();
+    void updateDrmLeaseState();
 
   private:
+    SessionContext sessionContext();
+    SceneContext sceneContext();
     bool startBackend();
-    void finishGreeterLayout();
-    bool applyGreeterLayout(const GreeterLayout& layout);
-    void inputCaptureStateChanged(bool active);
-    void updateBackdrop();
+    void startXwayland();
+    void createScreenshots();
+    OverviewHooks overviewHooks();
+    void createInput(const Desktop& desktop);
+    Cursor::Hooks cursorHooks();
+    KeyRouter::Hooks keyRouterHooks();
+    // Lets clients capture input and register shortcuts, once a session runs.
+    void startInputSharing();
+    void inputCaptureChanged(bool active, uint32_t capabilities);
+    void addInputDevice(wlr_input_device* device);
+    // Advertise keyboard and touch to clients when such devices exist.
+    void updateSeatCapabilities();
+    void destroyInput();
+    void createViewServices(const Desktop& desktop);
+    void refreshScreenCast(wlr_output* captured);
     static void onSessionActive(wl_listener* listener, void* data);
-    void updateDrmLeaseState();
-    friend class Output;
 
-    static void
-    onProtocolMessage(void* data, wl_protocol_logger_type direction, const wl_protocol_logger_message* message);
     static void onNewOutput(wl_listener* listener, void* data);
     static void onNewInput(wl_listener* listener, void* data);
-    static void onNewXdgToplevel(wl_listener* listener, void* data);
-    static void onSetXdgToplevelIcon(wl_listener* listener, void* data);
-    static void onSetXdgToplevelTag(wl_listener* listener, void* data);
-    static void onNewXdgDialog(wl_listener* listener, void* data);
-    static void onNewXdgPopup(wl_listener* listener, void* data);
-    static void onNewXdgDecoration(wl_listener* listener, void* data);
-    static void onNewLegacyDecoration(wl_listener* listener, void* data);
-    static void onNewLayerSurface(wl_listener* listener, void* data);
-    static void onNewSessionLock(wl_listener* listener, void* data);
-    static void onNewPointerConstraint(wl_listener* listener, void* data);
-    static void onNewVirtualKeyboard(wl_listener* listener, void* data);
-    static void onPendingVirtualKeyboardKeymap(wl_listener* listener, void* data);
-    static void onPendingVirtualKeyboardDestroy(wl_listener* listener, void* data);
-    static void onNewVirtualPointer(wl_listener* listener, void* data);
-    static void onNewIdleInhibitor(wl_listener* listener, void* data);
-    static void onIdleInhibitorDestroy(wl_listener* listener, void* data);
-    static void onNewShortcutsInhibitor(wl_listener* listener, void* data);
-    bool clientShortcutsInhibitAllowed(wlr_surface* surface) const;
-    static void onShortcutsInhibitorDestroy(wl_listener* listener, void* data);
-    static void onNewImageCopySession(wl_listener* listener, void* data);
-    static void onImageCopySessionDestroy(wl_listener* listener, void* data);
-    void refreshCaptureRuleEffects(const wlr_ext_image_capture_source_v1* source);
-    void refreshScreenCastEffect(wlr_output* output);
-    static void onWorkspaceCommit(wl_listener* listener, void* data);
     static void onSetGamma(wl_listener* listener, void* data);
-    static void onOutputManagerApply(wl_listener* listener, void* data);
-    static void onOutputManagerTest(wl_listener* listener, void* data);
-    static void onOutputLayoutChange(wl_listener* listener, void* data);
-    static void onToplevelCaptureRequest(wl_listener* listener, void* data);
-    static void onRendererLost(wl_listener* listener, void* data);
-    static void onRendererRecoveryIdle(void* data);
-    static int onBackgroundFrameTimer(void* data);
-    static int onBackgroundRenderTimer(void* data);
-    // Send due callbacks and arm the shared timer for the earliest remaining deadline.
-    void dispatchBackgroundFrames();
     static int onStartupRulesTimer(void* data);
     static int onTerminateSignal(int signal, void* data);
     static void onKeyboardFocusChange(wl_listener* listener, void* data);
-    static void onDisplacedRestoreIdle(void* data);
-    static void onSuspensionSyncIdle(void* data);
 
-    void addOutput(wlr_output* output);
-    struct PendingVirtualKeyboard {
-      Server* server = nullptr;
-      wlr_keyboard* keyboard = nullptr;
-      wl_listener keymap{};
-      wl_listener destroy{};
-    };
-    static void destroyPendingVirtualKeyboard(PendingVirtualKeyboard* pending);
-    void setLockState(LockState state);
-    void beginSessionLock(wlr_session_lock_v1* lock);
-    void recreateRenderer();
-    bool applyConfig(const ConfigEffects& effects, bool preview = false);
+    ConfigReload::Hooks configReloadHooks();
+    OutputTopology::Hooks outputTopologyHooks();
+    std::unique_ptr<Output> createOutput(wlr_output* output);
+    void outputStateChanged(DesktopOutput& output);
     void showConfigDiagnostics();
-    void setLockBlankEnabled(bool enabled);
-    void handleWorkspaceCommit(void* data);
-    Workspace* workspaceFromHandle(wlr_ext_workspace_handle_v1* handle) const;
-    bool applyOutputManagerConfig(wlr_output_configuration_v1* config, bool testOnly);
-    bool commitOutputEnabled(Output& target, bool enabled);
-    bool initialOutputEnabled(const Output& output);
-    void rememberOutputEnableOverride(const Output& output, bool enabled);
-    void restoreDisplacedViews();
-    void refreshDisplacedWorkspace(Workspace& workspace);
-    WorkspaceGroup* workspaceGroupFromHandle(wlr_ext_workspace_group_handle_v1* handle) const;
 
-    struct IdleInhibitorWatch {
-      Server* server = nullptr;
-      wl_listener destroy{};
-    };
-    struct ShortcutsInhibitorWatch {
-      Server* server = nullptr;
-      wlr_keyboard_shortcuts_inhibitor_v1* inhibitor = nullptr;
-      // Preserve the user's manual deactivation while a rule temporarily prevents client inhibition.
-      bool requestedActive = true;
-      wl_listener destroy{};
-    };
-    struct ImageCopySessionWatch {
-      Server* server = nullptr;
-      // Owned by wlroots; freed at the end of session_destroy, after the destroy
-      // signal has been emitted. This listener runs during that emission and erases
-      // the watch, so the pointer stays valid for every use below.
-      wlr_ext_image_copy_capture_session_v1* session = nullptr;
-      // Identity only; never dereferenced, so output teardown order cannot dangle.
-      wlr_output* output = nullptr;
-      wl_listener destroy{};
-    };
-
-    Screenshots m_screenshots;
+    SessionState m_sessionState;
+    StateEvents m_stateEvents;
+    SeatFocus m_seatFocus;
+    // First, so that client resources destroyed with the display can still reach the capture protocol.
+    Late<ScreenshotSelection> m_screenshotSelection;
+    std::unique_ptr<Screenshots> m_screenshots;
     wl_display* m_display = nullptr;
-    wl_protocol_logger* m_protocolLogger = nullptr;
     std::unique_ptr<BackendManager> m_backendManager;
     std::unique_ptr<DrmLeaseManager> m_drmLeaseManager;
     wlr_backend* m_backend = nullptr;
-    SessionHandoff m_handoff;
     wlr_session* m_session = nullptr;
     wl_listener m_sessionActive{};
-    wlr_renderer* m_renderer = nullptr;
-    wlr_allocator* m_allocator = nullptr;
+    RenderDevice m_renderDevice;
+    std::unique_ptr<RendererRecovery> m_rendererRecovery;
     wlr_compositor* m_compositor = nullptr;
-    wlr_output_layout* m_outputLayout = nullptr;
     wlr_scene* m_scene = nullptr;
     wlr_content_type_manager_v1* m_contentTypeManager = nullptr;
-    wlr_security_context_manager_v1* m_securityContextManager = nullptr;
+    SurfaceColors m_surfaceColors;
     std::unique_ptr<ColorManager> m_colorManager;
     std::unique_ptr<CaptureScaleProtocol> m_captureScaleProtocol;
     std::unique_ptr<OutputRegionCaptureProtocol> m_outputRegionCaptureProtocol;
-    std::unique_ptr<ToplevelIconProtocol> m_toplevelIconProtocol;
-    std::unique_ptr<DmabufImplicitBarrier> m_dmabufImplicitBarrier;
+    std::unique_ptr<PointerWarpProtocol> m_pointerWarpProtocol;
+    Late<ToplevelIconProtocol> m_toplevelIconProtocol;
     std::unique_ptr<BackgroundEffectManager> m_backgroundEffect;
-    std::unique_ptr<SyncobjBufferlessCommit> m_syncobjBufferlessCommit;
-    std::unique_ptr<SyncobjAcquireBarrier> m_syncobjAcquireBarrier;
-    std::unique_ptr<SyncobjUnmapRelease> m_syncobjUnmapRelease;
-    std::unique_ptr<SyncobjSupersededRelease> m_syncobjSupersededRelease;
+    std::unique_ptr<ShellMaterial> m_shellMaterial;
+    std::unique_ptr<BufferProtocols> m_bufferProtocols;
     EffectRegistry m_effects;
-    EffectSelection m_effectSelection;
-    EffectSlot m_cursorEffectSlot;
-    unsigned m_outputFrameDepth = 0;
-    wlr_scene_output_layout* m_sceneLayout = nullptr;
-    wlr_xdg_shell* m_xdgShell = nullptr;
-    wlr_xdg_toplevel_icon_manager_v1* m_xdgToplevelIconManager = nullptr;
-    wlr_xdg_toplevel_tag_manager_v1* m_xdgToplevelTagManager = nullptr;
-    wlr_xdg_decoration_manager_v1* m_xdgDecorationManager = nullptr;
-    wlr_server_decoration_manager* m_serverDecorationManager = nullptr;
-    wlr_layer_shell_v1* m_layerShell = nullptr;
+    EffectSelections m_effectSelections;
+    std::unique_ptr<WindowProtocols> m_windowProtocols;
     wlr_foreign_toplevel_manager_v1* m_foreignToplevelManager = nullptr;
     wlr_ext_foreign_toplevel_list_v1* m_extForeignToplevelList = nullptr;
-    wlr_ext_foreign_toplevel_image_capture_source_manager_v1* m_toplevelCaptureSourceManager = nullptr;
     wlr_tearing_control_manager_v1* m_tearingControlManager = nullptr;
-    wlr_ext_workspace_manager_v1* m_workspaceManager = nullptr;
-    wlr_session_lock_manager_v1* m_sessionLockManager = nullptr;
-    uint64_t m_nextWorkspaceId = 1;
-    std::vector<std::unique_ptr<Workspace>> m_unattachedWorkspaces;
-    Workspace* m_currentFocusedWorkspace = nullptr;
-    Workspace* m_lastFocusedWorkspace = nullptr;
-    // The focused workspace history when overview browsing began; empty outside it.
-    struct WorkspaceBrowse {
-      Workspace* current = nullptr;
-      Workspace* last = nullptr;
-    };
-    std::optional<WorkspaceBrowse> m_workspaceBrowse;
-    wlr_pointer_constraints_v1* m_pointerConstraints = nullptr;
-    wlr_relative_pointer_manager_v1* m_relativePointerManager = nullptr;
-    wlr_pointer_gestures_v1* m_pointerGestures = nullptr;
-    wlr_virtual_keyboard_manager_v1* m_virtualKeyboardManager = nullptr;
-    wlr_virtual_pointer_manager_v1* m_virtualPointerManager = nullptr;
-    wlr_tablet_manager_v2* m_tabletManager = nullptr;
-    wlr_idle_inhibit_manager_v1* m_idleInhibitManager = nullptr;
-    wlr_keyboard_shortcuts_inhibit_manager_v1* m_shortcutsInhibitManager = nullptr;
-    wlr_idle_notifier_v1* m_idleNotifier = nullptr;
-    bool m_idleInhibited = false;
-    std::unique_ptr<Activation> m_activation;
+    AnimationClock m_animations;
+    CloseSnapshots m_closeSnapshots;
+    Late<ClientFrames> m_clientFrames;
+    Late<CaptureSessions> m_captureSessions;
+    Late<CaptureProtection> m_captureProtection;
+    DesktopOutputs m_desktopOutputs;
+    Late<WorkspaceProtocol> m_workspaceProtocol;
+    Late<WorkspaceInventory> m_workspaceInventory;
+    std::unique_ptr<DesktopFrame> m_desktopFrame;
+    Late<OutputTopology> m_outputs;
+    Late<IdleInhibitors> m_idleInhibitors;
+    Late<Activation> m_activation;
     wlr_gamma_control_manager_v1* m_gammaManager = nullptr;
-    wlr_output_manager_v1* m_outputManager = nullptr;
-    // Layout mutations emit synchronously. Hold manager publication until a
-    // multi-output transaction has reached its final logical state.
-    bool m_deferOutputManagerConfig = false;
-    std::unique_ptr<SceneRoots> m_sceneRoots;
-    wlr_scene_rect* m_lockBlank = nullptr;
-    wlr_scene_rect* m_backdrop = nullptr;
-    GreeterProcess m_greeter;
-    uint64_t m_lockCycle = 0;
-    LockState m_lockState = LockState::Unlocked;
-    // Input and scene isolation starts before the presentation barrier confirms the lock.
-    bool m_sessionLocked = false;
-    // Name of the output that held keyboard focus when the session locked, so
-    // unlocking restores focus there instead of wherever the cursor rests.
-    // Empty when no window was focused or that output is gone.
-    std::string m_lockFocusOutput;
-    struct BindCooldown {
-      std::string submap;
-      uint32_t modifiers = 0;
-      bool useMod = false;
-      bool modifierOnly = false;
-      bool onRelease = false;
-      uint32_t keysym = 0;
-      WheelDirection wheel{};
-      uint32_t mouseButton = 0;
-      std::chrono::steady_clock::time_point lastTriggered;
-    };
-    std::vector<BindCooldown> m_bindCooldowns;
-    std::vector<std::string> m_activeSubmaps;
-    // The last tick's instant: an output's earlier one is skipped, and several outputs can tick per vblank.
-    double m_lastAnimTickMsec = 0;
-    std::chrono::steady_clock::time_point m_startTime;
+    Late<SceneRoots> m_sceneRoots;
+    std::unique_ptr<ClientPolicy> m_clientPolicy;
+    Late<SessionIsolation> m_isolation;
+    Late<LockController> m_lock;
 
-    // A fading copy of a closed window's scene tree. Owns that tree and destroys it once the fade completes.
-    class CloseSnapshot : public Animatable {
-    public:
-      CloseSnapshot(
-          Server& server, CloseSnapshotId id, Output* output, wlr_scene_tree* tree, wlr_scene_tree* content,
-          std::vector<BorderSnapshot> borders, const wlr_box& box, int durationMs, const AnimationCurve& curve,
-          WindowAnimationStyle style, double scale, AnimationEvent event, ShadowSnapshot shadow,
-          const ChromeFrame& frame, bool held
-      );
-      ~CloseSnapshot() override;
-
-      CloseSnapshotId id() const { return m_id; }
-      void release() { m_held = false; }
-      // Place the captured box at a canvas origin in output-root coordinates, or hide it while its workspace is not
-      // showing.
-      void present(int canvasX, int canvasY, bool visible, double fractionalOffsetX, double fractionalOffsetY);
-      // Fold the owner's fade into this snapshot's opacity, without touching its own timeline.
-      void setPadFade(float fade);
-      // The owner's fade at capture time, which the captured nodes already carry.
-      void setFadeReference(float reference);
-      // Reparent the snapshot and its shadow under `parent`, keeping their content above the shadow.
-      void reparent(wlr_scene_tree* parent);
-
-      AnimationPhase animationPhase() const override { return AnimationPhase::Overlays; }
-      bool tickAnimations(double nowMsec) override;
-      bool hasActiveAnimations() const override { return m_held || m_alpha.animating() || m_slide.animating(); }
-      bool animatesOn(const Output* output) const override { return m_output == output; }
-      Output* windowCloseOutput() const {
-        return m_event == AnimationEvent::WindowsOut && !m_held ? m_output : nullptr;
-      }
-
-    private:
-      void applyPresentation();
-      void applyShrink(int width, int height);
-      // Push lifecycle alpha times the owner's fade into every captured node.
-      void applyOpacity();
-      // Recompute the owner's multiplier and push it, unless the snapshot is held as captured.
-      void applyFade();
-
-      Server* m_server = nullptr;
-      CloseSnapshotId m_id = kInvalidCloseSnapshot;
-      wlr_scene_tree* m_tree = nullptr;
-      wlr_scene_tree* m_content = nullptr;
-      Output* m_output = nullptr;
-      AnimatedValue m_alpha;
-      AnimationEvent m_event = AnimationEvent::WindowsOut;
-      // Slide style: vertical offset of the whole snapshot, 0 to 80.
-      AnimatedValue m_slide;
-      wlr_box m_captured{};
-      int m_canvasX = 0;
-      int m_canvasY = 0;
-      // Frozen node-local correction: x/y translation and width/height scale.
-      wlr_fbox m_capturedPresentation{0, 0, 1, 1};
-      wlr_fbox m_capturedShadowPresentation{0, 0, 1, 1};
-      double m_fractionalOffsetX = 0.0;
-      double m_fractionalOffsetY = 0.0;
-      bool m_visible = true;
-      // A snapshot under the output's background layer is part of the shared blur input until its final frame.
-      bool m_blurBackground = false;
-      // popin/zoom end scale; 1.0 = no shrink.
-      double m_shrinkTo = 1.0;
-      // Each copied buffer with its captured opacity, position and size relative to the content tree.
-      struct Buffer {
-        wlr_scene_buffer* node = nullptr;
-        float baseOpacity = 1.0F;
-        int x = 0;
-        int y = 0;
-        int width = 0;
-        int height = 0;
-      };
-      std::vector<Buffer> m_buffers;
-      struct Rect {
-        wlr_scene_rect* node = nullptr;
-        std::array<float, 4> color{};
-        wlr_box box{};
-        std::array<int, 4> radii{};
-      };
-      std::vector<Rect> m_rects;
-      struct Blur {
-        wlr_scene_blur* node = nullptr;
-        float baseAlpha = 1.0F;
-        wlr_box box{};
-        std::array<int, 4> radii{};
-      };
-      std::vector<Blur> m_blurs;
-      // The chrome the window shared its frame with when captured.
-      ChromeFrame m_frame;
-      // A held snapshot stays as captured until released, or until kMaxCloseHoldMs after its first tick.
-      bool m_held = false;
-      std::optional<double> m_heldSinceMsec;
-      std::vector<BorderSnapshot> m_borders;
-      ShadowSnapshot m_shadow;
-      bool m_retainedPersistent = false;
-      bool m_retainedInPlace = false;
-      bool m_retainedLight = false;
-      int m_shadowWidth = 0;
-      int m_shadowHeight = 0;
-      wlr_box m_shadowHole{};
-      // The owner's fade (a scratchpad backdrop) as last reported, and the fade its capture already carries. Their
-      // ratio is the multiplier the capture needs to follow the owner without attenuating it twice.
-      std::optional<float> m_padFade;
-      float m_fadeReference = 1.0F;
-      float m_fadeMultiplier = 1.0F;
-    };
-    // unique_ptr because the registry holds raw pointers to these: a vector of
-    // values would move them out from under it on reallocation.
-    std::vector<std::unique_ptr<CloseSnapshot>> m_closeSnapshots;
-    CloseSnapshotId m_nextCloseSnapshotId = 1;
-    std::vector<Animatable*> m_animatables;
-    std::vector<Animatable*> m_animatablesScratch;
-
-    std::unique_ptr<Seat> m_seat;
-    std::unique_ptr<InputMethodRelay> m_inputMethodRelay;
-    std::unique_ptr<Cursor> m_cursor;
-    std::unique_ptr<Gestures> m_gestures;
-    std::unique_ptr<LockedHint> m_lockedHint;
-    std::unique_ptr<SessionLock> m_sessionLock;
-    std::unique_ptr<Overview> m_overview;
-    std::unique_ptr<ScratchpadManager> m_scratchpadManager;
-    std::unique_ptr<HintRect> m_insertHint;
+    Late<ActionDispatcher> m_actions;
+    Late<InputActivity> m_inputActivity;
+    Late<InputCapture> m_inputCapture;
+    Late<ShortcutsInhibitors> m_shortcutsInhibitors;
+    Late<Bindings> m_bindings;
+    Late<GlobalShortcuts> m_globalShortcuts;
+    Late<Seat> m_seat;
+    Late<InputMethodRelay> m_inputMethodRelay;
+    Late<Cursor> m_cursor;
+    Late<Gestures> m_gestures;
+    Late<EisInput> m_eisInput;
+    Late<KeyRouter> m_keyRouter;
+    Late<Keyboards> m_keyboards;
+    Late<PointerDevices> m_pointers;
+    Late<TouchDevices> m_touchDevices;
+    Late<TabletDevices> m_tabletDevices;
+    Late<Switches> m_switches;
+    Late<Overview> m_overview;
+    Late<ScratchpadManager> m_scratchpadManager;
+    Late<WorkspaceDisplacement> m_displacement;
     std::unique_ptr<ConfigWatcher> m_configWatcher;
     std::unique_ptr<Ipc> m_ipc;
-#ifdef UMBRIEL_HARNESS
-    std::optional<uint64_t> m_frozenAnimationClockMsec;
-    int64_t m_animationClockOffsetMsec = 0;
-#endif
-    std::unique_ptr<Overlays> m_overlays;
-    std::unique_ptr<Permissions> m_permissions;
+    Late<Overlays> m_overlays;
+    Late<DesktopChrome> m_chrome;
+    Late<Permissions> m_permissions;
 
     bool m_nested = false;
-    bool m_stopping = false;
-    bool m_loginSession = false;
-    std::optional<GreeterLayout> m_greeterLayout;
-    wl_event_source* m_greeterLayoutIdle = nullptr;
-    bool m_applicationScopesRequired = false;
-    bool m_sessionShutdownAvailable = false;
-    bool m_sessionExitRequested = false;
-    int m_sessionExitResultFd = -1;
-    wl_event_source* m_sessionExitResultSource = nullptr;
-    std::string m_socketName;
-    std::string m_systemdRunExecutable;
-    std::string m_systemctlExecutable;
-    std::string m_dinitControlCommand;
-    std::function<bool()> m_clearActivationEnvironment;
-    std::string m_applicationScopePartOfProperty;
-    std::string m_applicationScopeBindsToProperty;
-    std::string m_applicationScopeAfterProperty;
-    SystemdControlEnvironment m_systemdControlEnvironment;
-    ApplicationScopeEnvironmentArguments m_applicationScopeEnvironmentArguments;
-    uint64_t m_nextApplicationScopeId = 1;
+    SessionRuntime m_runtime;
+    Late<ApplicationLauncher> m_launcher;
+    std::unique_ptr<ConfigReload> m_configReload;
+    std::unique_ptr<ActionTargets> m_targets;
+    std::unique_ptr<Navigation> m_navigation;
 
     std::unique_ptr<Xwayland> m_xwayland;
-    std::unique_ptr<EisInput> m_eisInput;
-    std::unique_ptr<InputCapture> m_inputCapture;
-    std::unique_ptr<GlobalShortcuts> m_globalShortcuts;
-    uint32_t m_inputCaptureCapabilities = 0;
-    wl_event_source* m_backgroundFrameTimer = nullptr;
-    bool m_backgroundFrameTimerArmed = false;
-    // Paces hidden `background_render` windows at their output's refresh rate; disarmed while none is hidden.
-    wl_event_source* m_backgroundRenderTimer = nullptr;
     // One-shot refresh when dynamic startup rules expire.
     wl_event_source* m_startupRulesTimer = nullptr;
-    wl_event_source* m_displacedRestoreIdle = nullptr;
-    wl_event_source* m_suspensionSyncIdle = nullptr;
-    // Coalesces renderer-loss notifications until their signal dispatch and
-    // active render calls have unwound.
-    wl_event_source* m_rendererRecoveryIdle = nullptr;
-    struct DisplacedWorkspaceSelection {
-      std::string outputName;
-      std::string workspaceName;
-      size_t workspaceIndex = 0;
-      bool workspaceNamed = false;
-    };
-    // Output objects do not survive physical hotplug, so selected workspaces
-    // wait here until the output with the same stable name returns.
-    std::vector<DisplacedWorkspaceSelection> m_displacedWorkspaceSelections;
-    // Name to give the next output the backend hands over, set while createHeadlessOutput is adding one.
-    std::string m_pendingOutputName;
     // SIGINT / SIGTERM, delivered on the event loop rather than in a signal
     // handler, so shutdown runs ordinary code instead of async-signal-safe code.
     wl_event_source* m_signalSources[2]{};
 
-    wl_listener m_clientCreated{};
     wl_listener m_newOutput{};
     wl_listener m_newInput{};
-    wl_listener m_newXdgToplevel{};
-    wl_listener m_setXdgToplevelIcon{};
-    wl_listener m_setXdgToplevelTag{};
-    wl_listener m_newXdgDialog{};
-    wl_listener m_newXdgPopup{};
-    wl_listener m_newXdgDecoration{};
-    wl_listener m_newLegacyDecoration{};
-    wl_listener m_newLayerSurface{};
-    wl_listener m_newSessionLock{};
-    wl_listener m_newPointerConstraint{};
-    wl_listener m_newVirtualKeyboard{};
-    wl_listener m_newVirtualPointer{};
-    wl_listener m_newIdleInhibitor{};
-    wl_listener m_newShortcutsInhibitor{};
-    wl_listener m_newImageCopySession{};
-    // Live ext-image-copy-capture sessions, the cursor-metadata pacing gate reads them per output, then
-    // per client, to find the cursor session attached to that output's source.
-    std::vector<std::unique_ptr<ImageCopySessionWatch>> m_imageCopySessions;
-    wl_listener m_workspaceCommit{};
     wl_listener m_setGamma{};
-    wl_listener m_outputManagerApply{};
-    wl_listener m_outputManagerTest{};
-    wl_listener m_outputLayoutChange{};
-    wl_listener m_toplevelCaptureRequest{};
-    wl_listener m_rendererLost{};
-    // Keyboard focus drives the IPC layer listing and which window may hold a pointer constraint.
+    // Keyboard focus drives the IPC layer listing.
     wl_listener m_keyboardFocusChange{};
 
-    std::vector<std::unique_ptr<Output>> m_outputs;
-    std::unique_ptr<Keyboards> m_keyboards;
-    std::vector<std::unique_ptr<ShortcutsInhibitorWatch>> m_shortcutsInhibitors;
-    ManualShortcutsInhibit m_manualShortcutsInhibit;
-    PendingReleases m_pendingReleases;
-    std::unique_ptr<PointerDevices> m_pointers;
-    std::unique_ptr<TouchDevices> m_touchDevices;
-    std::unique_ptr<TabletDevices> m_tabletDevices;
-    std::unique_ptr<Switches> m_switches;
-    // Output-management choices are session state. Preserve them across
-    // backend object recreation, without transferring a choice between
-    // different identified monitors. An output-policy config reload clears
-    // them.
-    OutputEnableOverrides m_outputEnableOverrides;
-    ConnectorHdrState m_connectorHdrState;
-    Dirty m_dirty = Dirty::None;
     ViewRegistry m_registry;
-    FocusManager m_focus{*this};
-    std::vector<std::unique_ptr<LayerSurface>> m_layerSurfaces;
+    Late<FocusManager> m_focus;
+    Late<HitTest> m_hitTest;
+    PointerHold m_pointerHold;
+    Late<LayerSurfaces> m_layers;
+    // What every window is built with.
+    Late<ViewServices> m_viewServices;
   };
 
 } // namespace umbriel

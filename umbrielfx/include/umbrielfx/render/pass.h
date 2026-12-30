@@ -105,45 +105,37 @@ void fx_render_pass_end_capture(
 );
 // Releases a reusable shadow caster texture and returns its scratch buffer to the pool.
 void fx_render_pass_release_shadow_caster(struct fx_gles_render_pass* pass, struct wlr_texture* caster);
-// `box` and `logical_box` are the node's boxes; `expand` (logical px) grows the
-// drawn rectangle on every side. `uv` in the program spans the drawn rectangle.
-void fx_render_pass_end_animation(
-    struct fx_gles_render_pass* pass, struct fx_effect_shader* shader, const struct fx_animation_parameters* parameters,
-    const struct wlr_box* box, const struct wlr_box* logical_box, enum wl_output_transform transform,
-    const pixman_region32_t* clip, int expand
-);
+struct fx_render_cast_shadow_options {
+  float softness;
+  // Physical offset from the caster to its shadow.
+  float offset_x, offset_y;
+  // Straight RGBA.
+  float color[4];
+  // The window's rounded shape in parent buffer pixels before `outline_outset`
+  // grows it, as in fx_render_box_shadow_options.
+  struct clipped_fregion outline;
+  float outline_outset;
+  const pixman_region32_t* clip;
+};
 
 // Consume the current capture as a shadow caster. Always restores the parent
 // target, including on allocation failure. When `out_caster` is non-NULL and
 // the shadow renders, ownership of the caster texture transfers to `*out_caster`
 // instead of destroying it (release via fx_render_pass_release_shadow_caster).
-// False requests the analytic fallback. `outline` is the window's rounded
-// shape in parent buffer pixels before `outline_outset` grows it, as in
-// fx_render_box_shadow_options.
+// False requests the analytic fallback.
 bool fx_render_pass_end_animation_shadow(
-    struct fx_gles_render_pass* pass, float softness, float offset_x, float offset_y, const float color[4],
-    const struct clipped_fregion* outline, float outline_outset, const pixman_region32_t* clip,
+    struct fx_gles_render_pass* pass, const struct fx_render_cast_shadow_options* options,
     struct wlr_texture** out_caster
 );
-
-struct fx_gradient {
-  float degree;
-  /* The full area the gradient fit too, for borders use the window size */
-  struct wlr_box range;
-  /* The center of the gradient, {0.5, 0.5} for normal*/
-  float origin[2];
-  /* 1 = Linear, 2 = Conic */
-  int linear;
-  /* Whether or not to blend the colors */
-  int blend;
-  int count;
-  float* colors;
-};
 
 struct fx_render_texture_options {
   struct wlr_render_texture_options base;
   const struct wlr_box* clip_box; // Used to clip csd. Ignored if NULL
   struct fx_corner_fradii corners;
+  // Multiplies the draw by this texture's alpha, placed at region_mask_box in render-buffer pixels. Ignored if NULL
+  struct wlr_texture* region_mask;
+  struct wlr_fbox region_mask_box;
+  enum wl_output_transform region_mask_transform;
   float discard_transparent; // discard pixels with alpha < this; 0.0 discards nothing
   struct clipped_fregion clipped_region;
   // Texels the draw may sample, in buffer coordinates. Duplicates edge texels
@@ -165,16 +157,14 @@ struct fx_render_texture_options {
   // Unrounded destination in render-buffer pixels, for texture coordinates and
   // filter footprint. Empty uses base.dst_box for both sampling and rasterization.
   struct wlr_fbox sampling_box;
+  // Unrounded clip rectangle in render-buffer pixels for continuous corner_alpha()
+  // edges (both rounded and straight) matching wlr_scene_border's sampling_hole.
+  struct wlr_fbox sampling_clip_box;
 };
 
 struct fx_render_rect_options {
   struct wlr_render_rect_options base;
   struct clipped_fregion clipped_region;
-};
-
-struct fx_render_rect_grad_options {
-  struct wlr_render_rect_options base;
-  struct fx_gradient gradient;
 };
 
 struct fx_render_rounded_rect_options {
@@ -187,18 +177,13 @@ struct fx_render_border_options {
   struct wlr_box box;
   const pixman_region32_t* clip;
   struct clipped_fregion clipped_region;
+  struct wlr_fbox sampling_hole;
   struct fx_corner_fradii seam_corners;
   struct fx_corner_fradii outer_corners;
   float inner_width;
   float outer_width;
   struct wlr_render_color inner_color;
   struct wlr_render_color outer_color;
-};
-
-struct fx_render_rounded_rect_grad_options {
-  struct wlr_render_rect_options base;
-  struct fx_gradient gradient;
-  struct fx_corner_fradii corners;
 };
 
 struct fx_render_box_shadow_options {
@@ -267,13 +252,6 @@ void fx_render_pass_add_texture(
 void fx_render_pass_add_rect(struct fx_gles_render_pass* render_pass, const struct fx_render_rect_options* options);
 
 /**
- * Render a rectangle with a gradient.
- */
-void fx_render_pass_add_rect_grad(
-    struct fx_gles_render_pass* render_pass, const struct fx_render_rect_grad_options* options
-);
-
-/**
  * Render a rounded rectangle.
  */
 void fx_render_pass_add_rounded_rect(
@@ -284,13 +262,6 @@ void fx_render_pass_add_rounded_rect(
  * Render a two-color rounded border.
  */
 void fx_render_pass_add_border(struct fx_gles_render_pass* render_pass, const struct fx_render_border_options* options);
-
-/**
- * Render a rounded rectangle with a gradient.
- */
-void fx_render_pass_add_rounded_rect_grad(
-    struct fx_gles_render_pass* render_pass, const struct fx_render_rounded_rect_grad_options* options
-);
 
 /**
  * Render a box shadow.

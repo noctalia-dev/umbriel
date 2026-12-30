@@ -1,7 +1,8 @@
 #include "output/output_zoom.h"
 
 #include "config/config.h"
-#include "output/output.h"
+#include "core/easing.h"
+#include "scene/desktop_output.h"
 
 extern "C" {
 #include <umbrielfx/render/effect.h>
@@ -35,6 +36,8 @@ namespace umbriel {
     m_factor.snap(target);
     apply();
   }
+
+  bool OutputZoom::animatesOn(const DesktopOutput* output) const { return output == m_output; }
 
   void OutputZoom::reset() {
     if (m_factor.target() > 1.0) {

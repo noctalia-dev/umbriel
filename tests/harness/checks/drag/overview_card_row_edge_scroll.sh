@@ -23,7 +23,7 @@ window_x() {
 cat >> "$UMBRIEL_CONFIG" <<'EOF'
 
 [output."HEADLESS-1"]
-workspaces = 2
+workspaces = 3
 
 [layout.scrolling]
 default_extent_fraction = 0.5
@@ -36,6 +36,8 @@ zoom = 0.5
 EOF
 "$UMBRIEL" msg config-reload > /dev/null
 
+"$UMBRIEL" msg workspace-switch --index 3 > /dev/null
+"$UMBRIEL" msg workspace-set-layout stacking > /dev/null
 count=0
 for ws in 1 2; do
   "$UMBRIEL" msg workspace-switch --index "$ws" > /dev/null
@@ -64,9 +66,8 @@ fi
 "$UMBRIEL" msg overview-open > /dev/null
 "$UMBRIEL" settle
 
-# The card comes from the active row (workspace 1). At zoom 0.5 rows step 396 px: the pointer at
-# y=650 rides inside workspace 2's band (576..936) and outside the filmstrip's bottom trigger zone
-# (y>690), while x=1279 is inside the strip's right edge zone.
+# Enter the right edge on stacking workspace 3, then pan workspace 2 under the stationary
+# pointer. Its strip must start moving while the vertical finger stream is still live.
 start_x=$(jq -r '.[] | select(.title == "card-row-1-1") | (.x + .w / 2 | round)' <<< "$windows")
 start_y=$(jq -r '.[] | select(.title == "card-row-1-1") | (.y + .h / 2 | round)' <<< "$windows")
 press_x=$((320 + start_x / 2))
@@ -74,12 +75,24 @@ press_y=$((180 + start_y / 2))
 
 pointer_hold "$OUTPUT_W" "$OUTPUT_H" \
   move "$press_x" "$press_y" press "$BTN_LEFT" move $((press_x + 20)) "$press_y" \
-  -- move 1279 650 mark atedge hold release "$BTN_LEFT"
+  -- axis horizontal -300 notch-horizontal -1 axis-stop horizontal mark outward hold \
+  axis horizontal -300 move 640 558 axis-stop horizontal mark crossing hold \
+  axis horizontal 300 axis-stop horizontal mark gap hold \
+  move 640 360 axis vertical 800 axis-stop vertical axis horizontal 300 axis-stop horizontal mark stacked hold \
+  move 1279 360 axis vertical -400 mark atedge hold axis-stop vertical release "$BTN_LEFT"
 
 windows=$("$UMBRIEL" windows --json)
 base_hover_x=$(window_x card-row-2-4 "$windows")
 base_active_x=$(window_x card-row-1-4 "$windows")
 echo "probe: post-detach baselines hovered row card-row-2-4 x=$base_hover_x, active row card-row-1-4 x=$base_active_x"
+
+for phase in outward crossing gap stacked; do
+  pointer_step "$phase"
+  "$UMBRIEL" settle
+  windows=$("$UMBRIEL" windows --json)
+  [[ $(window_x card-row-1-4 "$windows") == "$base_active_x" ]] || { echo "$phase moved active strip"; exit 1; }
+  [[ $(window_x card-row-2-4 "$windows") == "$base_hover_x" ]]
+done
 
 pointer_step atedge
 
@@ -104,7 +117,7 @@ if [[ $slid != true ]]; then
   exit 1
 fi
 
-if ((active_x > base_active_x + 10 || active_x < base_active_x - 10)); then
+if ((active_x != base_active_x)); then
   echo "RED: the edge scroll panned the ACTIVE row while the card hovered another: card-row-1-4 x $base_active_x -> $active_x"
   exit 1
 fi

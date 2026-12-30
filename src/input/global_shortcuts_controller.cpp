@@ -2,12 +2,12 @@
 
 #include "config/config.h"
 #include "core/log.h"
+#include "core/session_state.h"
+#include "input/bindings.h"
 #include "input/global_shortcuts_bridge.h"
 #include "input/global_shortcuts_input.h"
 #include "input/global_shortcuts_store.h"
 #include "input/input_capture.h"
-#include "server/overlays.h"
-#include "server/server.h"
 #include "wlr.h"
 
 #include <algorithm>
@@ -28,64 +28,78 @@ namespace umbriel {
   } // namespace
 
   struct GlobalShortcuts::Impl {
-    Server& server;
+    Hooks hooks;
     GlobalShortcutsRegistry registry;
     GlobalShortcutsStore store{GlobalShortcutsStore::defaultPath()};
     GlobalShortcutsBridge bridge;
     bool configured = false;
 
-    explicit Impl(Server& server) : server(server), bridge(server.display(), registry, store) {}
-
-    bool allowed() const {
-      return configured
-          && !server.stopping()
-          && !server.sessionLocked()
-          && server.sessionLock() == nullptr
-          && (server.session() == nullptr || server.session()->active)
-          && (server.inputCapture() == nullptr || !server.inputCapture()->active())
-          && !server.overlays().confirmationVisible()
-          && !server.inSubmap()
-          && !server.keyboardShortcutsInhibited();
-    }
+    Impl(wl_display* display, Hooks hooks) : hooks(std::move(hooks)), bridge(display, registry, store) {}
   };
 
-  GlobalShortcuts::GlobalShortcuts(Server& server) : m_impl(std::make_unique<Impl>(server)) { refreshConfig(); }
+  GlobalShortcuts::GlobalShortcuts(const SessionState& state, const InputCapture& capture, const Bindings& bindings)
+      : m_state(state), m_capture(capture), m_bindings(bindings) {}
   GlobalShortcuts::~GlobalShortcuts() = default;
 
+  void GlobalShortcuts::start(wl_display* display, Hooks hooks) {
+    m_impl = std::make_unique<Impl>(display, std::move(hooks));
+    m_impl->bridge.setAuthorize(m_impl->hooks.authorize);
+    m_impl->bridge.setAuthorizationCancelled(m_impl->hooks.authorizationCancelled);
+    refreshConfig();
+  }
+
+  void GlobalShortcuts::stop() { m_impl.reset(); }
+
+  bool GlobalShortcuts::allowed() const {
+    return m_impl != nullptr
+        && m_impl->configured
+        && m_state.interactive()
+        && !m_capture.active()
+        && !m_impl->hooks.promptVisible()
+        && m_bindings.applicationShortcutsAllowed();
+  }
+
   bool GlobalShortcuts::observeKey(const void* source, uint32_t keycode, uint32_t timeMsec, bool pressed) {
-    return m_impl->bridge.input().observeKey(source, keycode, timeMsec, pressed);
+    return m_impl != nullptr && m_impl->bridge.input().observeKey(source, keycode, timeMsec, pressed);
   }
 
   bool GlobalShortcuts::handlePress(
       const void* source, uint32_t keycode, uint32_t timeMsec, std::span<const xkb_keysym_t> keysyms,
       xkb_keysym_t rawKeysym, uint32_t modifiers
   ) {
-    return m_impl->allowed()
-        && m_impl->bridge.input().handlePress(source, keycode, timeMsec, keysyms, rawKeysym, modifiers);
+    return allowed() && m_impl->bridge.input().handlePress(source, keycode, timeMsec, keysyms, rawKeysym, modifiers);
   }
 
-  void GlobalShortcuts::forgetSource(const void* source) { m_impl->bridge.input().forgetSource(source, timeMsec()); }
-  void GlobalShortcuts::suspend() { m_impl->bridge.input().suspend(timeMsec()); }
+  void GlobalShortcuts::forgetSource(const void* source) {
+    if (m_impl != nullptr) {
+      m_impl->bridge.input().forgetSource(source, timeMsec());
+    }
+  }
 
-  void GlobalShortcuts::setAuthorize(GlobalShortcutsBridge::AuthorizationRequest request) {
-    m_impl->bridge.setAuthorize(std::move(request));
+  void GlobalShortcuts::suspend() {
+    if (m_impl != nullptr) {
+      m_impl->bridge.input().suspend(timeMsec());
+    }
   }
-  void GlobalShortcuts::setAuthorizationCancelled(GlobalShortcutsBridge::AuthorizationCancelled cancelled) {
-    m_impl->bridge.setAuthorizationCancelled(std::move(cancelled));
-  }
+
   void
   GlobalShortcuts::authorizeSession(GlobalShortcutSessionId id, GlobalShortcutsBridge::Authorization authorization) {
-    m_impl->bridge.authorizeSession(id, authorization);
+    if (m_impl != nullptr) {
+      m_impl->bridge.authorizeSession(id, authorization);
+    }
   }
 
   void GlobalShortcuts::refreshConfig() {
+    if (m_impl == nullptr) {
+      return;
+    }
     std::vector<GlobalShortcutTrigger> reserved;
     for (const auto& bind : config().keybinds) {
       if (bind.submap.empty() && !bind.modifierOnly && bind.mouseButton == 0 && bind.wheel == WheelDirection::None) {
-        reserved.push_back({bind.modifiers | (bind.useMod ? m_impl->server.modKey() : 0), bind.keysym});
+        reserved.push_back({bind.modifiers | (bind.useMod ? config().general.modMask() : 0), bind.keysym});
       }
     }
-    m_impl->configured = m_impl->registry.configure(config().globalShortcuts, reserved, m_impl->server.modKey());
+    m_impl->configured = m_impl->registry.configure(config().globalShortcuts, reserved, config().general.modMask());
     if (!m_impl->configured) {
       suspend();
       kLog.error("could not configure global shortcuts");

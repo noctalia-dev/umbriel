@@ -81,7 +81,9 @@ fi
 "$UMBRIEL" settle
 grim "$FRESH"
 read -r _ differing < <("$UMBRIEL_PIXEL_PROBE" "$IMAGE" diff "$FRESH")
-if ((differing != 0)); then
+# A GPU with compressed render targets can blend one edge pixel of a badge's label differently for the same draws. A
+# changed badge or card differs in far more.
+if ((differing > 4)); then
   echo "the live toggle left the overview differing from a fresh one by $differing pixels"
   exit 1
 fi

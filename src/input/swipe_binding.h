@@ -1,6 +1,6 @@
 #pragma once
 
-#include "config/config.h"
+#include "config/input.h"
 
 #include <cmath>
 #include <cstdint>
@@ -11,10 +11,10 @@ namespace umbriel {
   // Physical direction a touchpad swipe locked to.
   enum class SwipeDirection : uint8_t { Up, Down, Left, Right };
 
-  using SwipeSlots = Config::Input::Touchpad::SwipeDirections;
+  using SwipeSlots = InputConfig::Touchpad::SwipeDirections;
 
   // Slots configured for `fingers`, null for finger counts without slots: those swipes belong to the client.
-  inline const SwipeSlots* swipeSlots(const Config::Input::Touchpad::Gestures& gestures, uint32_t fingers) {
+  inline const SwipeSlots* swipeSlots(const InputConfig::Touchpad::Gestures& gestures, uint32_t fingers) {
     if (fingers == 3) {
       return &gestures.threeFinger;
     }

@@ -128,7 +128,8 @@ expect_measured() {
   done
 }
 
-# Closes the open window and measures the first frame of its fade.
+# Closes the open window and measures the start of its fade. A frozen clock ticks one frame, which may precede the unmap,
+# and a tick is what starts the fade, so advance the clock once the window is gone.
 measure_closing() {
   "$UMBRIEL" clock-freeze > /dev/null
   kill "$client"
@@ -137,6 +138,7 @@ measure_closing() {
     "$UMBRIEL" windows --json | jq -e --argjson window "$window" 'all(.[]; .id != $window.id)' > /dev/null && break
     sleep 0.025
   done
+  "$UMBRIEL" clock-advance 1 > /dev/null
   measure
   "$UMBRIEL" clock-resume > /dev/null
   "$UMBRIEL" settle > /dev/null
