@@ -136,7 +136,7 @@ namespace umbriel {
   using cursor_detail::tabBarHitAt;
 
   Cursor::Cursor(Server& server)
-      : m_server(&server), m_grab(server, *this), m_clientCursor(*this, server),
+      : m_server(&server), m_constraints(server, *this), m_grab(server, *this), m_clientCursor(*this, server),
         m_dragEdgeScroll(wl_display_get_event_loop(server.display()), [this] { return edgeScrollTargets(); }) {
     m_cursor = wlr_cursor_create();
     wlr_cursor_attach_output_layout(m_cursor, m_server->outputs().layout());
@@ -199,14 +199,6 @@ namespace umbriel {
     if (m_sceneRefocusIdle != nullptr) {
       wl_event_source_remove(m_sceneRefocusIdle);
     }
-    if (m_constraintUpdateIdle != nullptr) {
-      wl_event_source_remove(m_constraintUpdateIdle);
-    }
-    for (const auto& [_, watch] : m_constraintWatches) {
-      wl_list_remove(&watch->setRegion.link);
-      wl_list_remove(&watch->destroy.link);
-    }
-    m_constraintWatches.clear();
     if (m_sceneUpdate.link.next != nullptr) {
       wl_list_remove(&m_sceneUpdate.link);
     }
@@ -359,7 +351,7 @@ namespace umbriel {
     // receives leave and stops drawing hover state. A pointer constraint (a game's lock or confinement) owns that
     // focus instead: clearing it would strand the lock and churn leave/enter on every hide, so setPointerFocus keeps
     // focus on the constrained surface while hidden.
-    if (m_activeConstraint == nullptr) {
+    if (m_constraints.active() == nullptr) {
       clearPointerFocus();
     }
   }
@@ -374,7 +366,7 @@ namespace umbriel {
   }
 
   void Cursor::handleOutputLayoutChange() {
-    m_lockedMotion = {};
+    m_constraints.forgetDevices();
     if (!m_placedOnOutput && !wl_list_empty(&m_server->outputs().layout()->outputs)) {
       // Start on the first output's center rather than the layout origin corner.
       m_placedOnOutput = true;
@@ -829,29 +821,27 @@ namespace umbriel {
 
     sendRelativeMotion(event->time_msec, event->delta_x, event->delta_y, event->unaccel_dx, event->unaccel_dy);
 
-    if (refreshPointerLock()) {
+    if (m_constraints.refreshLock()) {
       m_hotEdge.reset();
-      rememberHintBeforeRelativeMotion();
+      m_constraints.noteRelativeMotion();
       return;
     }
 
     double dx = event->delta_x;
     double dy = event->delta_y;
-    if (m_activeConstraint != nullptr
-        && m_activeConstraint->type == WLR_POINTER_CONSTRAINT_V1_CONFINED
-        && !confineDelta(&dx, &dy)) {
+    if (!m_constraints.confine(&dx, &dy)) {
       m_hotEdge.reset();
       return;
     }
 
     const double requestedDx = dx;
     const double requestedDy = dy;
-    confineRuleDelta(&dx, &dy);
+    m_constraints.confineToRule(&dx, &dy);
     m_grab.promotePendingResize(m_cursor->x + dx, m_cursor->y + dy);
     const double oldX = m_cursor->x;
     const double oldY = m_cursor->y;
     wlr_cursor_move(m_cursor, &event->pointer->base, dx, dy);
-    if (m_activeConstraint == nullptr && dx == requestedDx && dy == requestedDy) {
+    if (m_constraints.active() == nullptr && dx == requestedDx && dy == requestedDy) {
       updateHotEdge(dx, dy, oldX, oldY);
     } else {
       m_hotEdge.reset();
@@ -868,16 +858,12 @@ namespace umbriel {
     double ly = 0;
     wlr_cursor_absolute_to_layout_coords(m_cursor, &event->pointer->base, event->x, event->y, &lx, &ly);
     if (m_server->screenshots().selecting()) {
-      if (m_lockedMotion.selectionOrigin) {
-        // Resume relative input from the device's last sample, without replaying the selection drag.
-        m_lockedMotion.positions[&event->pointer->base] = {lx, ly};
-        m_lockedMotion.hintBeforeRelative.reset();
-      }
+      m_constraints.selectionMotion(&event->pointer->base, lx, ly);
       wlr_cursor_warp_closest(m_cursor, &event->pointer->base, lx, ly);
       setCompositorCursor(m_server->screenshots().motion());
       return;
     }
-    const bool locked = refreshPointerLock();
+    const bool locked = m_constraints.refreshLock();
 
     if (InputCapture* capture = m_server->inputCapture(); capture != nullptr) {
       if (m_server->physicalInputDevice(&event->pointer->base)) {
@@ -892,7 +878,7 @@ namespace umbriel {
     }
 
     if (locked) {
-      sendLockedAbsoluteMotion(&event->pointer->base, event->time_msec, lx, ly);
+      m_constraints.lockedAbsoluteMotion(&event->pointer->base, event->time_msec, lx, ly);
       return;
     }
 
@@ -900,12 +886,10 @@ namespace umbriel {
     const double oldY = m_cursor->y;
     double dx = lx - m_cursor->x;
     double dy = ly - m_cursor->y;
-    if (m_activeConstraint != nullptr
-        && m_activeConstraint->type == WLR_POINTER_CONSTRAINT_V1_CONFINED
-        && !confineDelta(&dx, &dy)) {
+    if (!m_constraints.confine(&dx, &dy)) {
       return;
     }
-    confineRuleDelta(&dx, &dy);
+    m_constraints.confineToRule(&dx, &dy);
     m_grab.promotePendingResize(m_cursor->x + dx, m_cursor->y + dy);
     wlr_cursor_move(m_cursor, &event->pointer->base, dx, dy);
     processMotion(event->time_msec, oldX, oldY);
@@ -946,7 +930,7 @@ namespace umbriel {
         && m_server->lock().session() == nullptr
         && (m_server->session() == nullptr || m_server->session()->active)
         && !m_server->overlays().modalVisible()
-        && m_activeConstraint == nullptr
+        && m_constraints.active() == nullptr
         && !m_server->gestures()->movingContent()
         && (m_server->overview() == nullptr || !m_server->overview()->active())
         && !wlr_seat_keyboard_has_grab(m_server->seat()->wlr());
@@ -977,10 +961,7 @@ namespace umbriel {
       overview->cancelNavigation();
     }
     cancelHotCorner();
-    if (m_activeConstraint != nullptr) {
-      // Keep client focus and even one-shot locks intact while the selector borrows the cursor.
-      m_lockedMotion.selectionOrigin = PointerPosition{m_cursor->x, m_cursor->y};
-    } else {
+    if (!m_constraints.beginSelection()) {
       clearPointerFocus();
     }
     updateRegionCursor();
@@ -991,13 +972,11 @@ namespace umbriel {
       noteActivity();
       setCompositorCursor(m_server->screenshots().motion());
     } else {
-      if (const auto origin = std::exchange(m_lockedMotion.selectionOrigin, std::nullopt)) {
-        wlr_cursor_warp_closest(m_cursor, nullptr, origin->x, origin->y);
-      }
+      m_constraints.endSelection();
       setCompositorCursor(nullptr);
       refreshPointerFocus();
       // Also picks up a constraint requested while the selection held the pointer focus.
-      updateConstraintForSurface(m_server->seat()->wlr()->pointer_state.focused_surface);
+      m_constraints.update(m_server->seat()->wlr()->pointer_state.focused_surface);
     }
   }
 
@@ -1294,7 +1273,7 @@ namespace umbriel {
       const double sx = seat->pointer_state.sx + ((m_cursor->x - oldX) * scale);
       const double sy = seat->pointer_state.sy + ((m_cursor->y - oldY) * scale);
       wlr_seat_pointer_notify_motion(seat, timeMsec, sx, sy);
-      updateConstraintForSurface(seat->pointer_state.focused_surface);
+      m_constraints.update(seat->pointer_state.focused_surface);
       return;
     }
     updatePointerOutput(allowFocusChange);
@@ -1351,7 +1330,7 @@ namespace umbriel {
               : SsdFramePart::None
       );
     }
-    updateConstraintForSurface(surface);
+    m_constraints.update(surface);
     updateInteractiveCursor(view, &frameHit);
   }
 
@@ -1447,7 +1426,7 @@ namespace umbriel {
   bool Cursor::hoverKeepsFocus(View& view, bool afterStripScroll) const {
     // Keyboard focus is an escape from rule confinement. While the pointer remains inside that window, hover must not
     // immediately focus it again. A real re-entry (or a click) can still focus it.
-    if (ruleConstraintApplies(view)) {
+    if (m_constraints.ruleApplies(view)) {
       return true;
     }
     if (afterStripScroll) {
@@ -1580,7 +1559,7 @@ namespace umbriel {
     // Compositor warps and refreshes run while the cursor is hidden; none of them may hand pointer focus to the
     // surface under the invisible cursor. The constrained surface is the exception: the locking client keeps its
     // focus across hides so the lock is not stranded, but a warp elsewhere still releases it.
-    if (m_cursorHidden && (m_activeConstraint == nullptr || surface != m_activeConstraint->surface)) {
+    if (m_cursorHidden && (m_constraints.active() == nullptr || surface != m_constraints.active()->surface)) {
       clearPointerFocus();
       return;
     }
@@ -1708,7 +1687,7 @@ namespace umbriel {
       clearPointerFocus();
     }
     wlr_seat_pointer_notify_frame(m_server->seat()->wlr());
-    updateConstraintForSurface(surface);
+    m_constraints.update(surface);
     updateInteractiveCursor(view);
   }
 

@@ -121,7 +121,7 @@ namespace umbriel {
   void Cursor::processTabletMotion(
       uint32_t timeMsec, TabletToolState* state, wlr_tablet* tablet, const wlr_tablet_tool_axis_event* axis
   ) {
-    const bool locked = refreshPointerLock();
+    const bool locked = m_constraints.refreshLock();
     const double oldX = m_cursor->x;
     const double oldY = m_cursor->y;
     m_server->tabletDevices().remap();
@@ -171,11 +171,11 @@ namespace umbriel {
       setToolEmulating(state, true);
       if (relative) {
         if (axis != nullptr && (axis->dx != 0 || axis->dy != 0)) {
-          rememberHintBeforeRelativeMotion();
+          m_constraints.noteRelativeMotion();
           sendRelativeMotion(timeMsec, axis->dx, axis->dy, axis->dx, axis->dy);
         }
       } else if (axis == nullptr || (axis->updated_axes & (WLR_TABLET_TOOL_AXIS_X | WLR_TABLET_TOOL_AXIS_Y)) != 0) {
-        sendLockedAbsoluteMotion(&tablet->base, timeMsec, lx, ly);
+        m_constraints.lockedAbsoluteMotion(&tablet->base, timeMsec, lx, ly);
       }
       return;
     }

@@ -163,7 +163,7 @@ namespace umbriel {
       m_server.overview()->forceClose();
       m_server.overlays().hideForLock();
       m_server.cursor()->grab().reset();
-      m_server.cursor()->clearConstraint();
+      m_server.cursor()->constraints().clear();
       m_server.focus().clearNormalFocus();
       m_server.updateIdleInhibit();
     }

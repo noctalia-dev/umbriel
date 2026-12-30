@@ -415,7 +415,7 @@ namespace umbriel {
   void Server::onNewPointerConstraint(wl_listener* listener, void* data) {
     Server* self;
     self = wl_container_of(listener, self, m_newPointerConstraint);
-    self->m_cursor->handleNewConstraint(static_cast<wlr_pointer_constraint_v1*>(data));
+    self->m_cursor->constraints().add(static_cast<wlr_pointer_constraint_v1*>(data));
   }
 
   void Server::onNewVirtualKeyboard(wl_listener* listener, void* data) {
@@ -669,7 +669,7 @@ namespace umbriel {
     Server* self;
     self = wl_container_of(listener, self, m_keyboardFocusChange);
     // wlroots updates keyboard_state.focused_surface before emitting focus_change.
-    self->cursor()->syncConstraintWithKeyboardFocus();
+    self->cursor()->constraints().refresh();
     self->scheduleIpcLayersEvent();
   }
 

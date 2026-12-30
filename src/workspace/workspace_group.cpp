@@ -459,7 +459,7 @@ namespace umbriel {
       overview->onWorkspaceInventoryChanged(this);
     }
     if (relocatedViews > 0 || !activeSurvives) {
-      m_server->cursor()->clearConstraint();
+      m_server->cursor()->constraints().clear();
       m_server->focus().refocus();
     }
     kLog.info(
@@ -1164,7 +1164,7 @@ namespace umbriel {
     }
     activate(selected);
     m_server->workspaceInventory().recordFocused(selected);
-    m_server->cursor()->clearConstraint();
+    m_server->cursor()->constraints().clear();
     m_server->focus().refocus(m_output);
     m_server->cursor()->refocusAfterSceneChange();
   }
@@ -1179,13 +1179,13 @@ namespace umbriel {
     }
     if (fallback != nullptr) {
       activate(fallback, false);
-      m_server->cursor()->clearConstraint();
+      m_server->cursor()->constraints().clear();
       m_server->focus().refocus(m_output);
       return;
     }
     m_active->setActive(false);
     m_active = nullptr;
-    m_server->cursor()->clearConstraint();
+    m_server->cursor()->constraints().clear();
     m_server->focus().refocus(m_output);
   }
 
@@ -1426,7 +1426,7 @@ namespace umbriel {
         overview->onViewWorkspaceChanged(view);
       }
     }
-    m_server->cursor()->clearConstraint();
+    m_server->cursor()->constraints().clear();
     m_server->workspaceDisplacement().scheduleRestore();
     return true;
   }

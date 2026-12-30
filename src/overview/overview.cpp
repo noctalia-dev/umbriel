@@ -2311,7 +2311,7 @@ namespace umbriel {
     m_server->focus().clearKeyboardFocus();
     activateLiveTarget();
     m_server->cursor()->clearPointerFocus();
-    m_server->cursor()->clearConstraint();
+    m_server->cursor()->constraints().clear();
     m_server->cursor()->refreshInteractiveCursor();
 
     applyProgress();

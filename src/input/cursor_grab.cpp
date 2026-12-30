@@ -409,7 +409,7 @@ namespace umbriel {
     if (!tiled && (view->region() || view->floatingMaximized())) {
       options.deferUntilThreshold = true;
     }
-    m_cursor.clearConstraint();
+    m_cursor.constraints().clear();
     const bool pinned = !tiled && view->pinned();
     // A pinned window is floating, but it remembers whether it was tiled when
     // it got pinned, and that is where unpinning it puts it back.
@@ -504,7 +504,7 @@ namespace umbriel {
         m_cursor.refreshInteractiveCursor();
         return false;
       }
-      m_cursor.clearConstraint();
+      m_cursor.constraints().clear();
       if (view->maximizedToEdges()) {
         view->setMaximizedToEdges(false, false);
       }
@@ -538,7 +538,7 @@ namespace umbriel {
       m_cursor.refreshInteractiveCursor();
       return false;
     }
-    m_cursor.clearConstraint();
+    m_cursor.constraints().clear();
     if (view->maximizedToEdges()) {
       view->setMaximizedToEdges(false, false);
     }
@@ -715,7 +715,7 @@ namespace umbriel {
     if (!isPassthrough()) {
       reset();
     }
-    m_cursor.clearConstraint();
+    m_cursor.constraints().clear();
     m_grab = ScrollDragGrab{
         .button = button,
         .lastX = x(),
@@ -1344,7 +1344,7 @@ namespace umbriel {
     if (!config().input.tiledEdgeResize
         || m_server->focus().exclusiveKeyboardLayer() != nullptr
         || pointerFocusPinned()
-        || m_activeConstraint != nullptr) {
+        || m_constraints.active() != nullptr) {
       return std::nullopt;
     }
     auto [under, surface, sx, sy, layer] = m_server->focus().viewAt(m_cursor->x, m_cursor->y);

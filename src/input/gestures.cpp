@@ -739,7 +739,7 @@ namespace umbriel {
     }
     m_switchGroup->slideSettle(delta, velocity);
     if (delta != 0) {
-      m_server->cursor()->clearConstraint();
+      m_server->cursor()->constraints().clear();
       m_server->focus().refocus(m_output);
       m_server->cursor()->refocusAfterSceneChange();
     }

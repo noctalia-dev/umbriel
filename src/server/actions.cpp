@@ -1818,7 +1818,7 @@ namespace umbriel {
           return reject(error, transferError);
         }
         server.workspaceInventory().recordFocused(destinationWs);
-        server.cursor()->clearConstraint();
+        server.cursor()->constraints().clear();
         server.focus().refocus(preferred);
         server.cursor()->refocusAfterSceneChange();
         return true;

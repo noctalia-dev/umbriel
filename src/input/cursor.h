@@ -2,6 +2,7 @@
 #include "input/client_cursor.h"
 #include "input/drag_edge_scroll.h"
 #include "input/hot_edge.h"
+#include "input/pointer_constraints.h"
 #include "input/pointer_grab.h"
 #include "scene/ssd_frame_geometry.h"
 #include "scene/surface_hit.h"
@@ -10,7 +11,6 @@
 #include <memory>
 #include <optional>
 #include <string>
-#include <unordered_map>
 #include <utility>
 #include <vector>
 #include <wayland-server-core.h>
@@ -21,7 +21,6 @@ struct wl_event_source;
 struct wlr_input_device;
 struct wlr_output;
 struct wlr_pointer_axis_event;
-struct wlr_pointer_constraint_v1;
 struct wlr_seat_client;
 struct wlr_surface;
 struct wlr_tablet;
@@ -127,11 +126,7 @@ namespace umbriel {
     bool warpToView(View& view);
     // Where a view rests once pending arrangement settles, in layout coordinates.
     wlr_box viewTargetBox(View& view);
-    void handleNewConstraint(wlr_pointer_constraint_v1* constraint);
-    void clearConstraint();
-    // A pointer constraint belongs to the keyboard-focused window; re-evaluate it
-    // when that focus changes so a background game cannot trap the pointer.
-    void syncConstraintWithKeyboardFocus();
+    PointerConstraints& constraints() { return m_constraints; }
     // Honor a wp_pointer_warp_v1 request from the client that has pointer focus on `surface`.
     void warpPointerForClient(wlr_surface* surface, wlr_seat_client* seatClient, double sx, double sy, uint32_t serial);
     // Recompute compositor cursor (mod-held resize/move affordance, or active grab).
@@ -152,6 +147,13 @@ namespace umbriel {
     View* hoverRaiseTarget() const;
     // A keyboard escape from confinement must wait for an actual pointer re-entry before hover can refocus it.
     void releaseRuleConfinement(View& view);
+    // Sends the pointer and its visibility to the cursor effect, only while one is active.
+    void forwardEffectPointer() const;
+    // The pointer was warped without going through the motion pipeline.
+    void noteWarp();
+    void sendRelativeMotion(uint32_t timeMsec, double dx, double dy, double unaccelDx, double unaccelDy);
+    // Surface-local units per layout unit in `surface`: above 1 for an X11 window drawn at native resolution.
+    double surfaceScale(wlr_surface* surface) const;
     // Shows a cursor of the compositor's own; null hands it back to the client.
     void setCompositorCursor(const char* name);
     // Runs the motion pipeline where the pointer already is, without letting it change keyboard focus.
@@ -187,8 +189,6 @@ namespace umbriel {
     static void onButton(wl_listener* listener, void* data);
     static void onAxis(wl_listener* listener, void* data);
     static void onFrame(wl_listener* listener, void* data);
-    static void onConstraintSetRegion(wl_listener* listener, void* data);
-    static void onConstraintDestroy(wl_listener* listener, void* data);
     static void onTouchDown(wl_listener* listener, void* data);
     static void onTouchUp(wl_listener* listener, void* data);
     static void onTouchMotion(wl_listener* listener, void* data);
@@ -215,7 +215,6 @@ namespace umbriel {
     // Focus `target` and run a title bar gesture's action on it.
     void runTitleBarAction(View* target, const Keybind& bind);
     void handleFrame();
-    void handleConstraintDestroy();
     void handleTouchDown(void* data);
     void handleTouchUp(void* data);
     void handleTouchMotion(void* data);
@@ -228,7 +227,6 @@ namespace umbriel {
     void handleTabletToolButton(void* data);
 
     void warpTo(double lx, double ly, bool allowFocusChange);
-    void sendRelativeMotion(uint32_t timeMsec, double dx, double dy, double unaccelDx, double unaccelDy);
     void processMotion(
         uint32_t timeMsec, double oldX, double oldY, bool allowFocusChange = true, bool allowHotCorner = true
     );
@@ -301,8 +299,6 @@ namespace umbriel {
     static void onSceneUpdate(wl_listener* listener, void* data);
     static void onSceneInput(wl_listener* listener, void* data);
     void updateHideTimer();
-    // Sends the pointer and its visibility to the cursor effect, only while one is active.
-    void forwardEffectPointer() const;
     static int onHideTimer(void* data);
     void updateHotCorner();
     void cancelHotCorner();
@@ -312,42 +308,6 @@ namespace umbriel {
     bool fullscreenBlocksHotZone(const Output* output) const;
     void updateHotEdge(double dx, double dy, double oldX, double oldY);
     DragEdgeScroll::Targets edgeScrollTargets() const;
-    struct PointerPosition {
-      double x;
-      double y;
-      bool operator==(const PointerPosition&) const = default;
-    };
-    struct LockedMotion {
-      std::unordered_map<const wlr_input_device*, PointerPosition> positions;
-      std::optional<PointerPosition> hintBeforeRelative;
-      std::optional<PointerPosition> selectionOrigin;
-    };
-    struct ConstraintWatch {
-      Cursor* cursor = nullptr;
-      wlr_pointer_constraint_v1* constraint = nullptr;
-      wl_listener setRegion{};
-      wl_listener destroy{};
-    };
-    void handleConstraintWatchDestroy(ConstraintWatch* watch);
-    void scheduleConstraintUpdate();
-    static void onConstraintUpdateIdle(void* data);
-    void setActiveConstraint(wlr_pointer_constraint_v1* constraint);
-    void updateConstraintForSurface(wlr_surface* surface);
-    bool constraintSurfaceActive() const;
-    bool warpIntoConstraintRegion(wlr_pointer_constraint_v1* constraint);
-    bool refreshPointerLock();
-    std::optional<PointerPosition> constraintHintPosition(const wlr_pointer_constraint_v1* constraint) const;
-    void warpToConstraintHint(wlr_pointer_constraint_v1* constraint);
-    void rememberHintBeforeRelativeMotion();
-    void sendLockedAbsoluteMotion(const wlr_input_device* device, uint32_t timeMsec, double lx, double ly);
-    bool confineDelta(double* dx, double* dy) const;
-    // Surface-local units per layout unit in `surface`: above 1 for an X11 window drawn at native resolution.
-    double surfaceScale(wlr_surface* surface) const;
-    bool ruleConstraintApplies(View& view) const;
-    bool ruleConstraintEligible(View& view) const;
-    // Layout box the focused window's confine_pointer rule holds the pointer in, while the pointer is in it.
-    std::optional<wlr_box> ruleConfinementBounds() const;
-    void confineRuleDelta(double* dx, double* dy);
     TabletToolState* toolState(wlr_tablet_tool* tool);
     void setToolEmulating(TabletToolState* state, bool emulating);
     void processTabletMotion(
@@ -361,13 +321,7 @@ namespace umbriel {
     std::string m_xcursorTheme;
     std::string m_activeXcursorName;
     int m_xcursorSize = 0;
-    wlr_pointer_constraint_v1* m_activeConstraint = nullptr;
-    std::unordered_map<wlr_pointer_constraint_v1*, std::unique_ptr<ConstraintWatch>> m_constraintWatches;
-    LockedMotion m_lockedMotion;
-    // A stable map ID preserves keyboard escape when a focus-sensitive rule stops matching, without retaining a
-    // View pointer across unmap. Reloading config retires the escape so disabled rules cannot affect native input.
-    std::string m_ruleConfinementView;
-    uint64_t m_ruleConfinementGeneration = 0;
+    PointerConstraints m_constraints;
 
     PointerGrab m_grab;
     // Last layout output under the pointer; crossing heads updates seat focus like workspace switch.
@@ -394,7 +348,6 @@ namespace umbriel {
     View* m_hoverView = nullptr;
     bool m_sceneRefocusPending = false;
     wl_event_source* m_sceneRefocusIdle = nullptr;
-    wl_event_source* m_constraintUpdateIdle = nullptr;
     bool m_compositorOwnsCursor = false;
     bool m_cursorHidden = false;
     bool m_placedOnOutput = false;
