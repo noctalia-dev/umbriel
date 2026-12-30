@@ -13,7 +13,6 @@
 #include "core/scheduling.h"
 #include "lock/greeter_process.h"
 #include "scene/cheatsheet_rows.h"
-#include "server/ipc.h"
 #include "server/screenshot_worker.h"
 #include "server/server.h"
 

@@ -9,7 +9,6 @@
 #include "config/window_position.h"
 #include "config/window_region.h"
 #include "core/ipc_commands.h"
-#include "server/ipc.h"
 
 #include <algorithm>
 #include <array>
