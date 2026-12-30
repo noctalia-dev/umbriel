@@ -489,14 +489,14 @@ namespace umbriel {
     // A surface crossing outputs may need HDR even when its main output is
     // SDR. Include subsurfaces and layer clients through actual membership.
     wlr_output* selected = nullptr;
+    bool selectedHdr = false;
     wlr_surface_output* membership;
     wl_list_for_each(membership, &surface->current_outputs, link) {
       wlr_output* candidate = membership->output;
       const bool candidateHdr = descriptionForOutput(candidate).requiresHdrOutput;
-      if (selected == nullptr
-          || (!descriptionForOutput(selected).requiresHdrOutput && candidateHdr)
-          || (candidate == preferred && candidateHdr)) {
+      if (selected == nullptr || (!selectedHdr && candidateHdr) || (candidate == preferred && candidateHdr)) {
         selected = candidate;
+        selectedHdr = candidateHdr;
       }
     }
     if (selected == nullptr) {
