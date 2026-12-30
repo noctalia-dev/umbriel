@@ -87,6 +87,7 @@ namespace umbriel {
     bool named() const { return m_named; }
     WorkspaceOrigin origin() const { return m_declaration.origin; }
     bool persistent() const { return m_declaration.persistent; }
+    void setPersistent(bool persistent) { m_declaration.persistent = persistent; }
     const std::string& homeOutput() const { return m_declaration.homeOutput; }
     std::optional<int> order() const { return m_declaration.order; }
     struct OwnedOutputIdentity {
@@ -112,13 +113,18 @@ namespace umbriel {
     bool onPoweredOutput() const;
     void detachFromGroup();
     void attachToGroup(WorkspaceGroup& group, size_t index);
+    void transferTo(WorkspaceGroup& group, size_t index);
     bool transferred() const { return m_transferred; }
+    void setTransferred(bool transferred) { m_transferred = transferred; }
     size_t index() const { return m_index; }
     bool active() const { return m_active; }
     bool scratchpad() const { return m_scratchpad; }
     bool captureBlocked() const;
     void rememberCaptureContext();
     const std::shared_ptr<const DisplacedWorkspace>& displacedWorkspace() const { return m_displacedWorkspace; }
+    void setDisplacedWorkspace(std::shared_ptr<const DisplacedWorkspace> origin) {
+      m_displacedWorkspace = std::move(origin);
+    }
     std::shared_ptr<WorkspaceLaunchAnchor> reserveForLaunch() const { return m_launchAnchor; }
     bool launchReserved() const { return m_launchAnchor.use_count() > 1; }
     bool hasPendingLaunchView() const { return m_launchAnchor->pendingViews > 0; }
@@ -160,6 +166,8 @@ namespace umbriel {
     std::optional<LayoutMode> layoutModeOverride() const { return m_layoutModeOverride; }
     void overrideLayoutMode(LayoutMode mode);
     void clearLayoutModeOverride() { m_layoutModeOverride.reset(); }
+    // Adopts an override without laying out again, for a workspace that has no windows yet.
+    void restoreLayoutModeOverride(std::optional<LayoutMode> mode) { m_layoutModeOverride = mode; }
     View* focusedView() const { return m_focusedView; }
     wlr_scene_tree* viewLayer(bool tiled) const { return tiled ? m_tiledLayer : m_floatingLayer; }
     wlr_scene_tree* tileShadowLayer() const { return m_tileShadowLayer; }
@@ -393,6 +401,8 @@ namespace umbriel {
     // `tiled`: the snapshot is of a window in this workspace's tiled layer, so it fades in place under the floating
     // layer instead of over every window.
     void trackCloseSnapshot(CloseSnapshotId id, const wlr_box& outputBox, bool tiled);
+    // A scratchpad workspace reads its pad's visibility fade here, so every caller presents its snapshots the same way.
+    void syncCloseSnapshots();
     // Drop `view` from the running motion without touching its presentation; the caller now owns its box.
     void releaseLayoutMotion(View* view);
     // The running motion's progress, for the windows_move shader; null when no motion runs.
@@ -413,11 +423,8 @@ namespace umbriel {
     void resumeScrollHoverFocus() { m_scrollHoverFocusDeferred = false; }
 
   private:
-    void transferTo(WorkspaceGroup& group, size_t index);
     void syncFloatingLayer();
     bool hasMinimizeFadeAbove(const View& view) const;
-    friend class WorkspaceGroup;
-    friend class ScratchpadManager;
 
     void applyPositions(bool animate);
     wlr_box tiledTargetBox(const View* view, const wlr_box& usable, const Layout* layout = nullptr) const;
@@ -472,8 +479,6 @@ namespace umbriel {
     // Marks the tiles under the covering tile, keeps the covering tile on top, and clears the maximize flag of a window
     // the layout no longer maximizes.
     void syncCoveredTiles();
-    // A scratchpad workspace reads its pad's visibility fade here, so every caller presents its snapshots the same way.
-    void syncCloseSnapshots();
     void discardCloseSnapshots();
     void initialize(wlr_scene_tree* windowRoot, wlr_scene_tree* fullscreenRoot);
     Server* m_server = nullptr;

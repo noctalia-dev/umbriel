@@ -57,10 +57,10 @@ namespace umbriel {
     bool tickAnimations(double nowMsec) override;
     bool hasActiveAnimations() const override { return m_fade.animating(); }
     bool animatesOn(const Output* output) const override;
+    void applyConfig();
+    void refreshStartupRuleEffects();
 
   private:
-    friend class Server;
-
     static void onMap(wl_listener* listener, void* data);
     static void onUnmap(wl_listener* listener, void* data);
     static void onCommit(wl_listener* listener, void* data);
@@ -81,8 +81,6 @@ namespace umbriel {
     void updateBlur();
     void stopBackdropClock();
     void updateCaptureProtection();
-    void applyConfig();
-    void refreshStartupRuleEffects();
     void applyFadeAlpha();
     void beginCloseAnimation(wlr_scene_tree* tree);
 

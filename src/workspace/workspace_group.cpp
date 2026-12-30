@@ -343,7 +343,7 @@ namespace umbriel {
       restoreLaunchWorkspace(*m_reservedWorkspaces.back());
     }
     for (const auto& workspace : m_workspaces) {
-      workspace->m_transferred = false;
+      workspace->setTransferred(false);
     }
     const OutputIdentity identity = m_output->identity();
     auto resolvedSet = resolveWorkspacesForOutput(config(), identity);
@@ -353,7 +353,7 @@ namespace umbriel {
     if (m_dynamic) {
       for (const auto& workspace : m_workspaces) {
         if (!workspace->named()) {
-          workspace->m_declaration.persistent = false;
+          workspace->setPersistent(false);
         }
       }
       reconcileDynamic();
@@ -399,7 +399,7 @@ namespace umbriel {
     next.reserve(kept.size() + targetAnon);
     for (size_t i = 0; i < targetAnon; ++i) {
       if (i < existingAnon.size()) {
-        existingAnon[i]->m_declaration.persistent = true;
+        existingAnon[i]->setPersistent(true);
         next.push_back(std::move(existingAnon[i]));
       } else if (next.size() + kept.size() < kMaxWorkspaces) {
         next.push_back(createConfiguredWorkspace(
@@ -1452,9 +1452,9 @@ namespace umbriel {
          displacedWorkspaceLayout(origin)},
         index
     );
-    workspace->m_transferred = true;
+    workspace->setTransferred(true);
     if (displacedLayoutCurrent(origin)) {
-      workspace->m_layoutModeOverride = origin.layoutModeOverride;
+      workspace->restoreLayoutModeOverride(origin.layoutModeOverride);
     }
     Workspace* result = workspace.get();
     m_workspaces.insert(m_workspaces.begin() + static_cast<std::ptrdiff_t>(index), std::move(workspace));
@@ -1489,10 +1489,10 @@ namespace umbriel {
          displacedWorkspaceLayout(*origin)},
         index
     );
-    workspace->m_displacedWorkspace = std::move(origin);
-    if (displacedLayoutCurrent(*workspace->m_displacedWorkspace)) {
-      workspace->m_layoutModeOverride = workspace->m_displacedWorkspace->layoutModeOverride;
+    if (displacedLayoutCurrent(*origin)) {
+      workspace->restoreLayoutModeOverride(origin->layoutModeOverride);
     }
+    workspace->setDisplacedWorkspace(std::move(origin));
     Workspace* result = workspace.get();
     m_workspaces.push_back(std::move(workspace));
     if (Overview* overview = m_server->overview(); overview != nullptr && overview->active()) {
