@@ -29,10 +29,8 @@ namespace umbriel {
     return diameter > 8 ? diameter - 1 : diameter + 1;
   }
 
-  TitleBarLayout titleBarLayout(
-      int width, int height, TitleBarButtonSide side, std::span<const TitleBarButton> shown,
-      const TitleBarButtonGeometry& geometry, int radius, int titleHeight
-  ) {
+  TitleBarLayout titleBarLayout(int width, int height, const TitleBarButtonRow& buttons, int radius, int titleHeight) {
+    const auto& [side, shown, geometry] = buttons;
     const int diameter = titleBarButtonDiameter(height, geometry.size);
     const int verticalInset = (height - diameter) / 2;
     // Keep the complete button box inside the top arc, including its antialiased edge.
@@ -94,15 +92,13 @@ namespace umbriel {
     return title.x;
   }
 
-  SsdFramePoint ssdFramePointAt(
-      int cw, int ch, int h, int b, bool resizable, TitleBarButtonSide side, std::span<const TitleBarButton> shown,
-      const TitleBarButtonGeometry& geometry, double x, double y, int radius
-  ) {
+  SsdFramePoint ssdFramePointAt(const SsdFrameShape& frame, double x, double y) {
+    const auto& [cw, ch, h, b, resizable, buttons, radius] = frame;
     if (cw <= 0 || ch <= 0 || h < 0) {
       return {};
     }
     if (x >= 0 && x < cw && y >= -h && y < 0) {
-      const TitleBarLayout layout = titleBarLayout(cw, h, side, shown, geometry, radius);
+      const TitleBarLayout layout = titleBarLayout(cw, h, buttons, radius);
       const auto inButton = [&layout, x, cw](TitleBarButton button) {
         const std::optional<wlr_box>& box = layout.button(button);
         if (!box) {

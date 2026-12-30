@@ -1,15 +1,17 @@
 #include "types/scene/render_capture.h"
 
+#include "render/fx_renderer/effect.h"
 #include "render/fx_renderer/fx_renderer.h"
+#include "types/scene/background.h"
 #include "types/scene/blur_damage.h"
 #include "types/scene/effects.h"
 #include "types/scene/output_effects.h"
 #include "types/scene/presentation.h"
+#include "types/scene/workspace_render.h"
 #include "types/wlr_scene.h"
 #include "umbrielfx/render/pass.h"
 #include "umbrielfx/types/scene_capture.h"
 #include "umbrielfx/types/wlr_scene.h"
-#include "util/array.h"
 
 #include <drm_fourcc.h>
 #include <math.h>
@@ -82,12 +84,13 @@ capture_list_iterator(struct wlr_scene_node* node, int lx, int ly, const pixman_
 }
 
 static bool render_capture_scene(
-    struct wlr_scene* scene, struct render_data* data, const struct wlr_scene_output_state_options* options
+    struct wlr_scene_node* root, struct render_data* data, const struct wlr_scene_output_state_options* options
 ) {
+  struct wlr_scene* scene = scene_node_get_root(root);
   struct capture_list list = {.box = data->logical};
   wl_array_init(&list.entries);
   wl_array_init(&list.regions);
-  scene_nodes_in_box(&scene->tree.node, &list.box, capture_list_iterator, &list);
+  scene_nodes_in_box(root, &list.box, capture_list_iterator, &list);
   struct render_list_entry* entries = list.entries.data;
   pixman_region32_t* regions = list.regions.data;
   const int count = list.entries.size / sizeof(*entries);
@@ -123,14 +126,97 @@ static bool render_capture_scene(
   return !list.failed;
 }
 
-bool render_capture_exclusion(struct render_data* data, const struct wlr_scene_output_state_options* options) {
-  return render_capture_scene(data->output->scene, data, options);
+static bool render_capture_exclusion(struct render_data* data, const struct wlr_scene_output_state_options* options) {
+  return render_capture_scene(&data->output->scene->tree.node, data, options);
 }
 
-struct wlr_buffer*
-umbrielfx_scene_snapshot(struct wlr_scene_output* output, struct wlr_scene_node* window, struct wlr_box* bounds) {
+struct capture_composition scene_output_begin_capture(
+    struct wlr_scene_output* scene_output, const struct wlr_scene_output_state_options* options, bool in_place_visible,
+    struct scene_output_effects** output_effects
+) {
+  const bool exclusion = options->capture_exclusion;
+  const bool pending = options->effect_capture_pending || exclusion;
+  struct capture_composition capture = {.failed = exclusion && scene_output->scene->capture_policy_failed};
+  capture.unfiltered = !capture.failed
+      && (exclusion || (pending && in_place_visible && (*output_effects == NULL || !(*output_effects)->in_capture)));
+  if (capture.unfiltered && *output_effects == NULL) {
+    *output_effects = scene_output_effects_get(scene_output, true);
+    capture.unfiltered = *output_effects != NULL;
+    capture.failed |= exclusion && !capture.unfiltered;
+  }
+  if (*output_effects != NULL) {
+    if ((*output_effects)->capture_was_pending && !pending) {
+      // The capture ended: its histories and buffers go with it.
+      scene_reset_capture_histories(scene_output->scene, scene_output->output);
+      output_effects_release_capture(scene_output);
+    }
+    (*output_effects)->capture_was_pending = pending;
+  }
+  return capture;
+}
+
+bool scene_output_render_compositions(
+    const struct wlr_scene_output_state_options* options, struct render_data* data,
+    struct scene_output_effects* output_effects, struct capture_composition* capture
+) {
+  if (!capture->unfiltered) {
+    render_workspace_scene(options, data);
+    return false;
+  }
+  struct wlr_scene_output* scene_output = data->output;
+  struct fx_gles_render_pass* fx_pass = fx_get_render_pass(data->render_pass);
+  const struct wlr_buffer* buffer = fx_pass->output_buffer->buffer;
+  struct render_data clean = *data;
+  clean.effect_capture = true;
+  clean.include_capture_effects = options->capture_exclusion && (output_effects == NULL || output_effects->in_capture);
+  if (options->capture_exclusion) {
+    capture->failed = !render_capture_exclusion(&clean, options);
+  } else {
+    render_workspace_scene(options, &clean);
+  }
+  if (!capture->failed) {
+    render_output_effects(output_effects, &clean);
+    capture->failed = options->capture_exclusion && fx_pass->animation_failed;
+  }
+  wlr_output_add_software_cursors_to_render_pass(scene_output->output, data->render_pass, &data->damage);
+  render_output_zoom(output_effects, &clean);
+  if (!capture->failed && fx_render_pass_save_effect_capture(fx_pass)) {
+    fx_pass->output_buffer->effect_capture_owner = scene_output;
+  } else if (options->capture_exclusion) {
+    // A failed capture must not replace the local scene with the filtered
+    // composition. Imports of this protected buffer will fail closed.
+    capture->failed = true;
+    fx_pass->animation_failed = false;
+  } else {
+    return true;
+  }
+  // Start the display composition from the background again.
+  render_background(data->render_pass, scene_output->scene, buffer, &data->damage, WLR_RENDER_BLEND_MODE_NONE);
+  data->sampled_earlier = true;
+  render_workspace_scene(options, data);
+  return false;
+}
+
+bool render_emits_sample(struct wlr_scene_buffer* scene_buffer, const struct render_data* data) {
+  const uint64_t output = UINT64_C(1) << data->output->index;
+  if (data->suppress_sample
+      || (data->sampled_earlier && !(data->capture_exclusion && !(scene_buffer->capture_outputs & output)))
+      || data->backdrop_group != NULL
+      || workspace_repeated(&scene_buffer->node, data)) {
+    return false;
+  }
+  if (data->capture_exclusion && data->effect_capture) {
+    scene_buffer->capture_outputs |= output;
+  }
+  return true;
+}
+
+struct wlr_buffer* umbrielfx_scene_snapshot(
+    struct wlr_scene_output* output, struct wlr_scene_node* root,
+    const struct wlr_scene_output_state_options* scene_options, struct wlr_box* bounds
+) {
   struct wlr_output* target = output->output;
-  struct wlr_scene* scene = window != NULL ? scene_node_get_root(window) : output->scene;
+  struct wlr_scene* scene = root != NULL ? scene_node_get_root(root) : output->scene;
   if (!target->enabled
       || !wlr_renderer_is_fx(target->renderer)
       || scene->capture_policy_failed
@@ -139,11 +225,11 @@ umbrielfx_scene_snapshot(struct wlr_scene_output* output, struct wlr_scene_node*
   }
   struct wlr_box logical = {.x = output->x, .y = output->y};
   int width, height;
-  if (window != NULL) {
-    if (window != &scene->tree.node) {
+  if (scene != output->scene) {
+    if (root != &scene->tree.node) {
       return NULL;
     }
-    scene_capture_extents(window, &logical);
+    scene_capture_extents(root, &logical);
     double w = ceil(logical.width * (double)target->scale);
     double h = ceil(logical.height * (double)target->scale);
     if (w <= 0 || h <= 0 || w > INT32_MAX || h > INT32_MAX) {
@@ -176,7 +262,7 @@ umbrielfx_scene_snapshot(struct wlr_scene_output* output, struct wlr_scene_node*
     wlr_buffer_drop(buffer);
     return NULL;
   }
-  struct scene_output_effects* effects = window == NULL ? scene_output_effects_get(output, false) : NULL;
+  struct scene_output_effects* effects = root == NULL ? scene_output_effects_get(output, false) : NULL;
   struct render_data data = {
       .transform = WL_OUTPUT_TRANSFORM_NORMAL,
       .scale = target->scale,
@@ -198,8 +284,7 @@ umbrielfx_scene_snapshot(struct wlr_scene_output* output, struct wlr_scene_node*
   fx->require_animation_success = true;
   pixman_region32_init_rect(&data.damage, 0, 0, width, height);
   render_background(pass, scene, buffer, &data.damage, WLR_RENDER_BLEND_MODE_NONE);
-  const struct wlr_scene_output_state_options state = {0};
-  bool ok = render_capture_scene(scene, &data, &state);
+  bool ok = render_capture_scene(root != NULL ? root : &scene->tree.node, &data, scene_options);
   if (ok) {
     render_output_effects(effects, &data);
     render_output_zoom(effects, &data);

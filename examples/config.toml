@@ -2,6 +2,8 @@
 #
 # Copy this file to ~/.config/umbriel/config.toml. Most changes apply when the
 # file is saved. Check edits with `umbriel config validate`.
+# A personal configuration takes precedence over the defaults supplied by
+# a desktop session, including its shortcuts.
 #
 # Complete reference: https://docs.noctalia.dev/umbriel/
 #
@@ -30,7 +32,8 @@ files = []
 # xwayland = false
 # Sharp X11 apps and games on scaled outputs; they see physical resolutions.
 # xwayland_native_resolution = true
-# Umbriel announces the X11 interface scale and cursor theme through XSETTINGS.
+# XSETTINGS shares scale and cursor settings with X11 applications.
+# The desktop can also supply a font and icon theme with "umbriel xwayland-settings".
 # Turn this off to run your own manager, such as xsettingsd.
 # xwayland_xsettings = false
 # Select the monitor X11 games use as primary, using a connector or monitor identity from `umbriel outputs`.
@@ -42,6 +45,16 @@ files = []
 # attach_modal_dialogs = false
 # Allow application activation requests to focus windows even without a trusted activation token.
 # focus_on_activate = true
+
+# ==============================================================================
+# Environment
+# Restart Umbriel to apply these settings to commands it launches.
+# Sessions started with start-umbriel-desktop also pass them to applications
+# activated through D-Bus. Standalone Umbriel only publishes graphical variables.
+# https://docs.noctalia.dev/umbriel/configuration/#environment
+#
+# [environment]
+# SDL_VIDEODRIVER = "wayland"
 
 # ==============================================================================
 # Lid events
@@ -74,7 +87,7 @@ files = []
 # region_dim_opacity = 0.52
 # show_region_hint = true
 # show_region_dimensions = true
-# freeze_screen = true
+# freeze_screen = true  # Keep the frame from the shortcut, even if the picker waits for a drag to finish.
 # confirm_region = true  # Set to false to capture when you release the mouse button.
 # path = "~/Pictures/Screenshots/%Y-%m-%d_%H-%M-%S.png"
 # save_to_file = true
@@ -84,6 +97,8 @@ files = []
 # Outputs
 # Outputs are machine-specific. Run `umbriel outputs` to find names and modes.
 # With `--overrides`, a settings client can preview display changes for 15 seconds before saving.
+# These settings apply to the desktop. For the login screen, pollen-login can provide
+# a separate layout through UMBRIEL_GREETER_OUTPUTS. See the security guide.
 # https://docs.noctalia.dev/umbriel/outputs/
 #
 # [output.DP-1]
@@ -101,6 +116,7 @@ files = []
 # https://docs.noctalia.dev/umbriel/appearance/
 #
 # [appearance]
+# prefer_no_csd = true # Ask apps to leave window controls to Umbriel even when title bars are off.
 # corner_shape = "smooth" # Or "circular" for plain circular arcs.
 
 # Windows and shell surfaces share shadow settings. Set opacity in colors.shadow.
@@ -113,8 +129,12 @@ files = []
 # Blur uses a smaller radius than the built-in default.
 [appearance.blur]
 radius = 3
+# Share live native blur across a translucent title bar and client background.
+# Requires optimized = false; client-requested blur retains its own region.
+# include_title_bar = true
 
 # Applications using ext_background_effect_v1 ask for blur on their own surface.
+# Their regions control blur independently of surface alpha and blur_ignore_alpha.
 # Set to false to ignore their requests by default; window rules can override it.
 # client_requests = true
 
@@ -136,6 +156,13 @@ radius = 3
 # button_glyph_size = -1 # Symbol side in logical pixels, 1 to 128; -1 spans half the button.
 # button_glyph_stroke = -1 # Symbol stroke in logical pixels, 0.5 to 16; -1 is one twelfth of the button.
 # button_background = true # Show colored backgrounds behind the symbols.
+#
+# [appearance.title_bar.actions]
+# double_click = "window-toggle-maximize" # Action on left double-click; "" disables it.
+# middle_click = "window-close" # Action on middle-click (unset by default).
+# right_click = "window-toggle-floating" # Action on right-click (unset by default).
+# scroll_up = "workspace-previous" # Action on vertical wheel up over the bar (unset by default).
+# scroll_down = "workspace-next" # Action on vertical wheel down over the bar (unset by default).
 
 # Optional button palette. Glyph colors also apply when button backgrounds are off.
 # [colors.title_bar]
@@ -181,8 +208,20 @@ radius = 3
 # "Mod+Ctrl+E" = "effect-border-toggle"
 # "Mod+Alt+E" = "effect-border-reset"
 #
+# To cycle backdrops behind the focused window, add both of these paths to [include].files:
+# /usr/share/umbriel/effects/backdrop/glass/effect.toml
+# /usr/share/umbriel/effects/backdrop/liquid-glass/effect.toml
+# Add this binding to your existing [keybinds] table:
+# "Alt+W" = { action = "effect-backdrop-cycle materials", repeat = false }
+#
+# [effects.pool.materials]
+# kind = "backdrop"
+# choose = ["glass", "liquid-glass"]
+# selection = "round_robin"
+#
 # [effects]
 # border = "pulse"
+# backdrop = "materials" # Window rules can override this with backdrop_effect.
 # Draw the border on every decorated, non-urgent, non-fullscreen window, not
 # just the focused one (overview cards included).
 # border_unfocused = true
@@ -190,6 +229,21 @@ radius = 3
 # For a screen effect only while an output is shared (a portal screen share or a
 # screenshot), include /usr/share/umbriel/effects/screen/vignette/effect.toml and
 # set screen_cast = "vignette" in [effects]; add in_capture = true for viewers to see it.
+
+# Optional glass: add effects/backdrop/glass/effect.toml from the installed
+# Umbriel data directory to [include].files, then select it in a window rule:
+# [[window_rule]]
+# match.app_id = "^foot$"
+# backdrop_effect = "glass"
+# blur_ignore_alpha = 0.01
+# corner_radius = 12
+# The bundled preset joins eligible translucent title bars to the client glass.
+# Window effects draw over the client, followed by the border overlay.
+# Use a backdrop preset to keep an effect behind text on translucent windows.
+# Window/backdrop presets may use an ordered chain instead of `shader`:
+# [effects.preset.material]
+# kind = "window"
+# passes = [{ shader = "first.glsl" }, { shader = "second.glsl" }]
 
 # ==============================================================================
 # Input
@@ -246,15 +300,20 @@ numlock_toggle = true
 # "Mod+Space" = "unbind"
 
 # Applications and session
-# "Print" = "screenshot-output"
-# "Mod+Print" = "screenshot-region"
-# "Shift+Print" = "screenshot-all"
-# "Ctrl+Print" = "screenshot-window"
-# "Alt+Print" = "screenshot-output DP-1"
+# Print works during Alt+Tab and Mod+drag. An explicit Alt+Print or Mod+Print binding would replace it there.
+# To capture the lock screen, set allow_when_locked = true on a screenshot-output or screenshot-all binding.
+"Print" = { action = "screenshot-region", repeat = false }
+"Shift+Print" = { action = "screenshot-all", repeat = false }
+"Ctrl+Print" = { action = "screenshot-window", repeat = false }
+# Capture the focused display, or name one: "screenshot-output DP-1"
+# "Ctrl+Shift+Print" = { action = "screenshot-output", repeat = false }
+# Override a setting for one binding: https://docs.noctalia.dev/umbriel/actions/#screenshots
+# "Ctrl+Alt+Print" = { action = "screenshot-output --pick --no-save-to-file", repeat = false }
 
 "Mod+Return" = { action = "spawn kitty", repeat = false }
 "Mod" = "spawn noctalia msg panel-toggle launcher"
 "Mod+Q" = { action = "window-close", repeat = false }
+"Mod+Ctrl+L" = { action = "session-lock", repeat = false }
 "Mod+Escape" = "session-quit"
 "Mod+Shift+Escape" = { action = "shortcuts-inhibit-toggle", allow_when_inhibited = true, repeat = false }
 
@@ -300,11 +359,10 @@ numlock_toggle = true
 "Mod+Ctrl+Minus" = "window-modify-secondary-extent -0.02"
 "Mod+Ctrl+Equal" = "window-modify-secondary-extent +0.02"
 # Optional: move a shared tile divider by 20 logical pixels, regardless of which side is focused.
-# Choose a different shortcut for workspace-return-home if you enable Mod+Ctrl+H here.
-# "Mod+Ctrl+H" = "window-resize-split -20 0"
-# "Mod+Ctrl+J" = "window-resize-split 0 20"
-# "Mod+Ctrl+K" = "window-resize-split 0 -20"
-# "Mod+Ctrl+L" = "window-resize-split 20 0"
+# "Mod+Ctrl+Left" = "window-resize-split -20 0"
+# "Mod+Ctrl+Down" = "window-resize-split 0 20"
+# "Mod+Ctrl+Up" = "window-resize-split 0 -20"
+# "Mod+Ctrl+Right" = "window-resize-split 20 0"
 "Mod+Comma" = "window-consume-left"
 "Mod+Period" = "window-consume-right"
 "Mod+Ctrl+Comma" = "window-consume-from-left"
@@ -379,18 +437,26 @@ extent_presets = [0.333, 0.5, 0.667]
 # or borders. The window-toggle-maximize action is unaffected.
 # client_maximize = "column"
 
+# Where floating windows open in any layout: center, cursor, random, or remaining.
+# new_floating_placement = "center"
+
 [layout.stacking]
 # drop_zones = false # Disable edge and corner drop zones when dragging in the stacking layout.
 # What each drop zone does with a window dropped on it: "region" puts it in the zone's
-# half or quarter, "maximize" maximizes it instead, and "none" leaves the zone empty.
+# half or quarter, "maximize" maximizes it inside the layout margin, "edges" maximizes
+# it to the edges without struts, gaps, or borders, and "none" leaves the zone empty.
 # The keys are the region names window-set-region uses.
 # [layout.stacking.drop_zone_actions]
 # top = "maximize"
 
 [layout.scrolling]
 default_extent_fraction = 0.5
+# Align a strip narrower than the viewport to "left", "right", "top", "bottom", or "center".
+# underfull_strip_align = "center"
 # Center the window picked in the overview, as column-center would.
 # center_on_overview_select = true
+# Pan the strip by dragging a window's title bar along it.
+# title_bar_pan = true
 
 # A tab group shows one window at a time below a bar of titles, and stacks and
 # resizes like any row of its column. Mod+W tabs the focused window with the
@@ -419,7 +485,20 @@ default_extent_fraction = 0.5
 #
 # [workspaces]
 # back_and_forth = true # Selecting the active workspace returns to the previous one.
+# `umbriel workspace-activate <id> <output>` always targets the exact workspace, ignoring back_and_forth.
 # skip_empty = true # Next/previous actions and swipes skip empty workspaces; direct selection still reaches them.
+
+# ==============================================================================
+# Workspace privacy
+# Keep every window on this workspace out of screenshots and recordings.
+# [[workspace]]
+# name = "private"
+# block_capture = true
+# Or protect a one-based position on one monitor.
+# [[workspace]]
+# index = 3
+# output = "DP-1"
+# block_capture = true
 
 # ==============================================================================
 # Window rules
@@ -517,6 +596,19 @@ default_pinned = true
 # block_capture = true
 # match.output = "^DP-1$" # Optionally limit the rule to one monitor.
 
+# Keep sandboxed windows out of screenshots and recordings. The sandbox engine
+# labels the Wayland connection; the application cannot change it.
+# https://docs.noctalia.dev/umbriel/security/#rules-for-sandboxed-windows
+# [[window_rule]]
+# match.sandbox_engine = "^org[.]flatpak$"
+# block_capture = true
+
+# Keep matching windows where they are: pointer drags that would move them are ignored.
+# https://docs.noctalia.dev/umbriel/window-rules-behavior/#keep-a-window-in-place
+# [[window_rule]]
+# match.app_id = "^private-app$"
+# block_move = true
+
 # Manage one application's modal dialogs and fixed-size Xwayland tools independently.
 # [[window_rule]]
 # match.app_id = "^gimp"
@@ -529,6 +621,23 @@ default_pinned = true
 # match.app_id = "^obsidian$"
 # match.output = "AU Optronics"
 # default_scrolling_extent = 1
+
+# Give lone windows a slide and floating windows a quick fade. A rule changes only the matched window's own events;
+# crowded tiles and workspace reflow keep the global [animation] timing.
+# [[window_rule]]
+# match.is_alone = true
+# animation.windows_in.style = "slide"
+#
+# [[window_rule]]
+# match.is_floating = true
+# animation.windows_in.style = "fade"
+# animation.windows_in.curve = "easeout" # duration_ms has no effect on the default spring curve
+# animation.windows_in.duration_ms = 150
+
+# Run a custom open shader on one application. Clear a global effect with animation.windows_in.effect = "".
+# [[window_rule]]
+# match.app_id = "^mpv$"
+# animation.windows_in.effect = "wipe"
 
 # Named scratchpads can launch an application when toggled while empty.
 # [[scratchpad]]
@@ -589,6 +698,15 @@ blur = true
 blur_ignore_alpha = 0.4
 blur_popups = true
 
+# Optional liquid glass by trivisa-itihasa. Include backdrop/liquid-glass/effect.toml
+# from the bundled effects directory. Tune refraction, bezel, dispersion, highlight,
+# outline and tint in [effects.preset.liquid-glass.glass] in a local copy.
+# [[layer_rule]]
+# match.namespace = "^noctalia-(bar-.*|notification|dock|panel|attached-panel|osd)$"
+# backdrop_effect = "liquid-glass"
+# blur_ignore_alpha = 0.0
+# corner_radius = 12 # Used only without a client blur region.
+
 # Panels, the dock, notifications and OSDs open over windows, so they blur the
 # live content behind them. The bar and desktop widgets sit on the wallpaper and
 # keep the cached wallpaper blur.
@@ -605,6 +723,7 @@ blur_optimized = false
 # Animation: https://docs.noctalia.dev/umbriel/animation/
 #
 # [overview]
+# shortcut_keys = "1234567890" # Window badges take priority over typing to search in the shell.
 # titles = true # Window title along the bottom of each card.
 # close_buttons = true # Close button on each card.
 # right_button_pan = true # Drag with the right button to navigate, like the middle button.
@@ -614,7 +733,9 @@ blur_optimized = false
 # [overview.spread]
 # all_workspaces = true
 # all_outputs = true
+# show_app_icon = false # Show the application icon above the title when available.
 # workspace_strip = true # Live workspace miniatures: click to switch, drop a card to move it.
+# strip_size = 1.0 # Scale on the built-in miniature size (0.25-4.0).
 #
 # [overview.switcher]
 # style = "carousel" # carousel, grid, compact or icons
@@ -631,19 +752,33 @@ enabled = true
 delay_ms = 500
 action = "overview-open"
 
-# Window-rule opacity and blur fade on focus changes by default. Disable this
-# independently of border fades, or choose its own duration and curve.
+# Hot edges run an action when the pointer is pushed against an outer output
+# edge (left, right, top, bottom). All are disabled by default.
+# [hot_edges.left]
+# enabled = true
+# resistance_px = 300
+# action = "window-focus-left"
+# overview = false # Also run while the overview is open.
+
+# Window-rule opacity and blur fade on focus changes by default, as does opacity
+# set by window-set-opacity and window-modify-opacity. Disable this independently
+# of border fades, or choose its own duration and curve.
 # [animation.windows_opacity]
 # enabled = true
 # curve = "spring:1,900"
 # duration_ms = 250 # For non-spring curves; a spring sets its own length.
 
-# A minimizing floating window fades out while it shrinks toward the bottom
-# center of its output; a restore plays the same timeline back.
+# Floating windows taper into the target supplied by the shell and unfold on restore.
+# Without a target they shrink toward the bottom center of the usable area.
 # [animation.windows_minimize]
 # enabled = true
-# curve = "spring:1,1200"
+# curve = "easeinoutsine"
+# duration_ms = 300
 # scale = 0.5 # 1.0 fades without shrinking.
+
+# Deform a floating window like an elastic sheet during pointer resizes.
+# [animation.windows_resize]
+# physics = false
 
 # Optional live workspace reveal (see docs/user/animation.md).
 # Add the bundled effects/animation/workspace_wipe/effect.toml to your includes.

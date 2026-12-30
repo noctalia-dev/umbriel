@@ -2,8 +2,8 @@
 
 #include "config/config.h"
 #include "core/fdlimit.h"
+#include "core/log.h"
 #include "core/process.h"
-#include "overview/overview.h"
 #include "scene/cairo_buffer.h"
 #include "view/view.h"
 
@@ -18,10 +18,15 @@ extern "C" {
 #include <string_view>
 #include <sys/mman.h>
 #include <unistd.h>
+#include <utility>
 #include <wayland-server-core.h>
 
 namespace umbriel {
   namespace {
+    constexpr Logger kLog("overview");
+    constexpr const char* kHelper = "umbriel-app-icon";
+    constexpr auto kRefreshInterval = std::chrono::seconds(10);
+
     std::string_view themeKey(std::string_view key) {
       return key.size() <= 255 && !key.contains('/') && key != "." && key != ".." ? key : std::string_view{};
     }
@@ -48,11 +53,11 @@ namespace umbriel {
     }
 
     cairo_surface_t* nativeIcon(View& view, int size) {
-      const auto info = view.iconBufferInfo();
+      const auto info = view.icon().bufferInfo();
       if (!info || info->width > 1024 || info->height > 1024) {
         return nullptr;
       }
-      const auto icon = view.exportIconShm();
+      const auto icon = view.icon().exportShm();
       if (!icon) {
         return nullptr;
       }
@@ -85,7 +90,7 @@ namespace umbriel {
     }
   } // namespace
 
-  AppIcons::AppIcons(Overview& overview, wl_event_loop* loop) : m_overview(overview), m_loop(loop) {}
+  AppIcons::AppIcons(wl_event_loop* loop, std::function<void()> loaded) : m_loop(loop), m_loaded(std::move(loaded)) {}
 
   AppIcons::~AppIcons() {
     if (m_pending) {
@@ -101,10 +106,10 @@ namespace umbriel {
 
   wlr_buffer* AppIcons::get(View& view, int size, bool colorize) {
     size = std::clamp(size, 1, 256);
-    const char* id = view.appId();
+    const char* id = view.role().appId();
     const auto app = themeKey(id ? id : "");
-    const auto name = themeKey(view.iconName());
-    const auto serial = view.iconSerial();
+    const auto name = themeKey(view.icon().name());
+    const auto serial = view.icon().serial();
     const auto tint = colorize ? config().colors.textPrimary : std::array<float, 4>{};
     const auto now = Clock::now();
     auto match = std::ranges::find_if(m_entries, [&](const Entry& entry) {
@@ -115,12 +120,13 @@ namespace umbriel {
           && name == entry.name;
     });
     if (match != m_entries.end()) {
-      if (&*match == m_pending || now - match->lastUsed < std::chrono::minutes(1)) {
-        match->lastUsed = now;
-        m_entries.splice(m_entries.begin(), m_entries, match);
-        return match->buffer;
+      match->lastUsed = now;
+      m_entries.splice(m_entries.begin(), m_entries, match);
+      // Keep showing the current icon, or its absence, until the helper replies.
+      if (!m_pending && now > match->requested && now - match->requested >= kRefreshInterval) {
+        start(*match);
       }
-      m_entries.erase(match);
+      return match->buffer;
     }
     // Don't let a refresh of more cards than fit in cache continually evict and request the same icons.
     if (m_entries.size() >= 128) {
@@ -144,6 +150,14 @@ namespace umbriel {
   }
 
   void AppIcons::start(Entry& entry) {
+    entry.requested = Clock::now();
+    if (resolveExecutable(kHelper).empty()) {
+      if (!m_warnedMissing) {
+        kLog.warn("{} not found on PATH; only icons supplied by windows are available", kHelper);
+        m_warnedMissing = true;
+      }
+      return;
+    }
     int pipeFds[2];
     if (pipe2(pipeFds, O_CLOEXEC) != 0) {
       return;
@@ -157,7 +171,7 @@ namespace umbriel {
         _exit(1);
       }
       alarm(5);
-      execlp("umbriel-app-icon", "umbriel-app-icon", size.c_str(), entry.app.c_str(), entry.name.c_str(), nullptr);
+      execlp(kHelper, kHelper, size.c_str(), entry.app.c_str(), entry.name.c_str(), nullptr);
       _exit(1);
     }
     close(pipeFds[1]);
@@ -195,7 +209,7 @@ namespace umbriel {
       self.m_received += static_cast<size_t>(count);
     }
     self.finish(self.m_received == total);
-    self.m_overview.refreshSwitcherIcons();
+    self.m_loaded();
     return 0;
   }
 
@@ -204,7 +218,12 @@ namespace umbriel {
     close(m_pipe);
     if (complete) {
       cairo_surface_mark_dirty(m_surface);
-      m_pending->buffer = iconBuffer(m_surface, m_pending->tint);
+      if (auto* buffer = iconBuffer(m_surface, m_pending->tint)) {
+        if (m_pending->buffer) {
+          wlr_buffer_drop(m_pending->buffer);
+        }
+        m_pending->buffer = buffer;
+      }
     } else {
       cairo_surface_destroy(m_surface);
     }

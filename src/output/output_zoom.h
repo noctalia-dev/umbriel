@@ -1,19 +1,20 @@
 #pragma once
 
-#include "core/animation.h"
+#include "core/animatable.h"
+#include "core/animated_value.h"
 
 struct wlr_box;
 
 namespace umbriel {
 
-  class Output;
+  class DesktopOutput;
 
   // Screen magnifier for one output. The frame is enlarged about the pointer, so the content under the pointer stays
   // under it and input needs no remapping. Software cursors are forced while zoomed so the cursor is enlarged too.
   class OutputZoom : public Animatable {
   public:
-    // The owner registers it with the Server's animation tick.
-    explicit OutputZoom(Output& output) : m_output(&output) {}
+    // The owner registers it with the animation clock.
+    explicit OutputZoom(const DesktopOutput& output) : m_output(&output) {}
 
     // Multiplies the target factor by the zoom step: `direction` > 0 zooms in, < 0 out. Zooming in from unzoomed
     // centres on (lx, ly) when it lies on this output.
@@ -25,7 +26,7 @@ namespace umbriel {
     AnimationPhase animationPhase() const override { return AnimationPhase::Overlays; }
     bool tickAnimations(double nowMsec) override;
     bool hasActiveAnimations() const override { return m_factor.animating(); }
-    bool animatesOn(const Output* output) const override { return output == m_output; }
+    bool animatesOn(const DesktopOutput* output) const override;
 
   private:
     void retarget(double factor, double lx, double ly);
@@ -33,7 +34,7 @@ namespace umbriel {
     void animateTo(double factor);
     void focus(const wlr_box& box, double lx, double ly);
 
-    Output* m_output;
+    const DesktopOutput* m_output;
     AnimatedValue m_factor{1.0};
     // Focus normalized over the output, so layout moves and mode changes keep it on screen.
     double m_u = 0.5;

@@ -1,14 +1,13 @@
 #include "xwayland/window.h"
 
 #include "core/log.h"
-#include "server/server.h"
-#include "view/view.h"
 #include "wlr.h"
 #include "xwayland/unmanaged.h"
 #include "xwayland/xwayland.h"
 
 #include <algorithm>
 #include <array>
+#include <utility>
 
 namespace umbriel {
 
@@ -32,8 +31,8 @@ namespace umbriel {
 
   } // namespace
 
-  XwaylandWindow::XwaylandWindow(Server& server, Xwayland& owner, wlr_xwayland_surface* xsurface)
-      : m_server(server), m_owner(owner), m_xsurface(xsurface),
+  XwaylandWindow::XwaylandWindow(Xwayland& owner, wlr_xwayland_surface* xsurface)
+      : m_owner(owner), m_xsurface(xsurface),
         m_clientGeometry{xsurface->x, xsurface->y, xsurface->width, xsurface->height} {
     // No wrapper until associate: the wl_surface does not exist before it.
     m_associate.notify = onAssociate;
@@ -50,6 +49,8 @@ namespace umbriel {
     wl_signal_add(&xsurface->events.set_size_hints, &m_setSizeHints);
     m_requestConfigure.notify = onRequestConfigure;
     wl_signal_add(&xsurface->events.request_configure, &m_requestConfigure);
+    m_focusIn.notify = onFocusIn;
+    wl_signal_add(&xsurface->events.focus_in, &m_focusIn);
   }
 
   XwaylandWindow::~XwaylandWindow() {
@@ -60,7 +61,7 @@ namespace umbriel {
   void XwaylandWindow::removeListeners() {
     for (wl_listener* listener :
          {&m_associate, &m_dissociate, &m_destroy, &m_setOverrideRedirect, &m_setWindowType, &m_setSizeHints,
-          &m_requestConfigure}) {
+          &m_requestConfigure, &m_focusIn}) {
       if (listener->link.next != nullptr) {
         wl_list_remove(&listener->link);
         listener->link = {};
@@ -91,15 +92,15 @@ namespace umbriel {
   void XwaylandWindow::onSetWindowType(wl_listener* listener, void* /*data*/) {
     XwaylandWindow* self = wl_container_of(listener, self, m_setWindowType); // NOLINT(modernize-use-auto)
     self->updateClassification();
-    if (self->m_view != nullptr) {
-      self->m_view->reconcileAttachment();
+    if (self->m_managed) {
+      self->m_managed->classificationChanged();
     }
   }
 
   void XwaylandWindow::onSetSizeHints(wl_listener* listener, void* /*data*/) {
     XwaylandWindow* self = wl_container_of(listener, self, m_setSizeHints); // NOLINT(modernize-use-auto)
-    if (self->m_view != nullptr) {
-      self->m_view->reconcileAttachment();
+    if (self->m_managed) {
+      self->m_managed->classificationChanged();
     }
   }
 
@@ -120,10 +121,15 @@ namespace umbriel {
         self->m_clientGeometry.height = event->height;
       }
     }
-    // A view or unmanaged window answers for itself once it exists.
-    if (self->m_view == nullptr && self->m_unmanaged == nullptr) {
+    // A managed or unmanaged window answers for itself once it exists.
+    if (!self->m_managed && self->m_unmanaged == nullptr) {
       grantConfigureRequest(self->m_xsurface, event);
     }
+  }
+
+  void XwaylandWindow::onFocusIn(wl_listener* listener, void* /*data*/) {
+    XwaylandWindow* self = wl_container_of(listener, self, m_focusIn); // NOLINT(modernize-use-auto)
+    self->m_owner.handleFocusIn(self->m_xsurface);
   }
 
   void XwaylandWindow::handleAssociate() {
@@ -153,7 +159,7 @@ namespace umbriel {
   }
 
   void XwaylandWindow::updateClassification() {
-    if (m_view == nullptr && m_unmanaged == nullptr) {
+    if (!m_managed && m_unmanaged == nullptr) {
       return; // associate reads the current metadata
     }
     const bool popup = isPopup(m_xsurface);
@@ -163,10 +169,10 @@ namespace umbriel {
       }
       return;
     }
-    if (m_view != nullptr && m_xsurface->override_redirect) {
+    if (m_managed && m_xsurface->override_redirect) {
       // A client can configure directly after enabling override-redirect. ConfigureNotify already applied those
       // coordinates before the flag event, so retain axes that differ from the retiring view's last configure.
-      const auto& configured = m_view->m_xConfigured;
+      const auto& configured = m_geometry.configured();
       if (m_xsurface->x != configured.x) {
         m_clientGeometry.x = m_xsurface->x;
       }
@@ -184,8 +190,8 @@ namespace umbriel {
       // Unmanaged geometry belongs to the client, including override-redirect configures that bypass request_configure.
       m_clientGeometry = {m_xsurface->x, m_xsurface->y, m_xsurface->width, m_xsurface->height};
     }
-    if (m_view != nullptr) {
-      m_captureBlockedBeforePopup = m_view->captureBlocked();
+    if (m_managed) {
+      m_captureBlockedBeforePopup = m_managed->captureBlocked();
     }
     kLog.debug("reclassifying X11 window={} as {}", m_xsurface->window_id, popup ? "popup" : "managed");
     destroyWrapper();
@@ -201,13 +207,10 @@ namespace umbriel {
 
   void XwaylandWindow::createWrapper() {
     if (isPopup(m_xsurface)) {
-      m_unmanaged = std::make_unique<XwaylandUnmanaged>(m_server, m_xsurface, m_captureBlockedBeforePopup);
+      m_unmanaged = m_owner.createPopup(m_xsurface, m_captureBlockedBeforePopup);
     } else {
-      m_view = &m_server.adoptView(std::make_unique<View>(m_server, m_xsurface));
-      // A reclassified window keeps its mapped surface; the replacement view catches up once it is registered.
-      if (m_xsurface->surface->mapped && !m_view->mapped()) {
-        m_view->handleMap();
-      }
+      m_geometry.reset(m_xsurface->width, m_xsurface->height);
+      m_owner.offerManaged(*this);
     }
   }
 
@@ -218,8 +221,8 @@ namespace umbriel {
   }
 
   void XwaylandWindow::syncGeometry() {
-    if (m_view != nullptr) {
-      m_view->resyncXwaylandGeometry();
+    if (m_managed) {
+      m_managed->screenMoved();
     }
     if (m_unmanaged != nullptr) {
       m_unmanaged->syncPosition();
@@ -227,8 +230,8 @@ namespace umbriel {
   }
 
   double XwaylandWindow::scale() const {
-    if (m_view != nullptr) {
-      return m_view->xwaylandScale();
+    if (m_managed) {
+      return m_geometry.scale();
     }
     return m_unmanaged != nullptr ? m_unmanaged->scale() : 1.0;
   }
@@ -241,13 +244,10 @@ namespace umbriel {
 
   void XwaylandWindow::destroyWrapper() {
     m_unmanaged.reset();
-    if (View* view = m_view) {
-      m_view = nullptr;
-      if (view->mapped()) {
-        // Full unmap cleanup without a close snapshot: the window may live on in a replacement wrapper.
-        view->handleUnmap(false);
-      }
-      view->roleDestroyed();
+    m_owner.releaseOverrideRedirectFocus(m_xsurface);
+    // The manager lets go of the window while it hears this.
+    if (const std::optional<Managed> managed = std::exchange(m_managed, std::nullopt)) {
+      managed->ended();
     }
   }
 

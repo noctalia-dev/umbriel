@@ -1,8 +1,8 @@
 #include "view/decoration.h"
 
 #include "config/config.h"
+#include "core/color.h"
 #include "scene/border_rect.h"
-#include "scene/color.h"
 
 // clang-format off
 #include "wlr.h"
@@ -42,7 +42,11 @@ namespace umbriel {
     applyBorderGeometry(
         m_border,
         makeFrameRing(
-            contentWidth, contentHeight, frame, m_cornerRadius, m_borderWidth, m_outerBorderWidth, m_borderPadding
+            contentWidth, contentHeight, frame,
+            {.outerRadius = m_cornerRadius,
+             .innerWidth = static_cast<float>(m_borderWidth),
+             .outerWidth = static_cast<float>(m_outerBorderWidth),
+             .padding = m_borderPadding}
         ),
         m_borderWidth, m_outerBorderWidth
     );
@@ -71,8 +75,11 @@ namespace umbriel {
     // Straight colours at the opacity the ring is drawn with right now, so the fade starts from what is on screen
     // and stays in step with the content buffers, which keep their current opacity as their base.
     snapshotBorder(
-        snapshot, *m_border, m_borderTree->node.x + m_border->node.x, m_borderTree->node.y + m_border->node.y,
-        &m_borderTree->node,
+        snapshot,
+        {.border = *m_border,
+         .effect = m_borderTree->node,
+         .x = m_borderTree->node.x + m_border->node.x,
+         .y = m_borderTree->node.y + m_border->node.y},
         {
             .innerColor = innerColor,
             .outerColor = outerColor,
@@ -93,7 +100,7 @@ namespace umbriel {
     return true;
   }
 
-  bool ViewDecoration::applyRule(const ResolvedWindowRule& rule) {
+  bool ViewDecoration::applyRule(const ResolvedWindowRule& rule, const std::string& backdrop) {
     const auto& border = config().colors.border;
     m_borderColors = {
         .focused = rule.borderColorFocused.value_or(border.focused),
@@ -105,8 +112,7 @@ namespace umbriel {
         .enabled = rule.blur.value_or(false),
         .optimized = rule.blurOptimized,
         .clientRequests = rule.blurClientRequests,
-        .requestIgnoreAlpha = static_cast<float>(rule.blurIgnoreAlpha.value_or(0.0)),
-        .backdropEffect = rule.backdropEffect.value_or("") == kEffectOff ? "" : rule.backdropEffect.value_or(""),
+        .backdropEffect = backdrop,
     };
     m_popupBlurOptions = SurfaceBlurOptions{
         .ignoreAlpha = static_cast<float>(rule.blurIgnoreAlpha.value_or(0.4)),
@@ -114,7 +120,6 @@ namespace umbriel {
         // A popup covers its own window, which the cached wallpaper blur never contains.
         .optimized = false,
         .clientRequests = rule.blurClientRequests,
-        .requestIgnoreAlpha = static_cast<float>(rule.blurIgnoreAlpha.value_or(0.0)),
         .backdropEffect = m_blurOptions.backdropEffect,
     };
     const auto& appearance = config().appearance;
@@ -135,12 +140,11 @@ namespace umbriel {
 
   // Blur
   void ViewDecoration::updateBlur(
-      wlr_scene_tree* tree, wlr_surface* surface, const wlr_box& nodeBox, const wlr_box& geometry,
-      fx_corner_radii corners, const wlr_box* clip, float surfaceOpacity, float blurAlpha,
-      const SurfaceBlurOptions& options, const ClientBlurRegion& clientBlur
+      wlr_scene_tree* tree, wlr_surface* surface, const SurfaceBlur::Target& target, float blurAlpha,
+      const SurfaceBlurOptions& options
   ) {
     m_blur.setAlpha(blurAlpha);
-    m_blur.update(tree, surface, nodeBox, geometry, corners, clip, options, surfaceOpacity, nullptr, clientBlur);
+    m_blur.update(tree, surface, target, options);
   }
 
   void ViewDecoration::hideBlur() { m_blur.hide(); }
@@ -184,12 +188,15 @@ namespace umbriel {
     }
   }
 
-  bool ViewDecoration::setShadowFractionalTransform(double x, double y, double scaleX, double scaleY) {
-    return m_shadowContainer == nullptr
-        || wlr_scene_node_set_fractional_transform(
-               &m_shadowContainer->node, m_shadowPooled ? x : 0.0, m_shadowPooled ? y : 0.0,
-               m_shadowPooled ? scaleX : 1.0, m_shadowPooled ? scaleY : 1.0
-        );
+  bool ViewDecoration::setShadowFractionalTransform(double x, double y, double scaleX, double scaleY, bool rigid) {
+    if (m_shadowContainer == nullptr) {
+      return true;
+    }
+    if (!m_shadowPooled) {
+      return wlr_scene_node_set_fractional_transform(&m_shadowContainer->node, 0.0, 0.0, 1.0, 1.0);
+    }
+    return rigid ? wlr_scene_node_set_fractional_translation(&m_shadowContainer->node, x, y)
+                 : wlr_scene_node_set_fractional_transform(&m_shadowContainer->node, x, y, scaleX, scaleY);
   }
 
   void ViewDecoration::updateShadow(

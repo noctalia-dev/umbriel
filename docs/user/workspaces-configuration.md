@@ -59,6 +59,26 @@ layout.mode = "dwindle"
 
 Names are case-sensitive. A name listed by two outputs, or declared twice, is a configuration error. `output` is only for `index` rules. A name in an output's `workspaces` list can also have a `[[workspace]]` entry, to add a layout or change `persistent` or `order`.
 
+## Hide a workspace from screenshots
+
+```toml
+[[workspace]]
+name = "private"
+block_capture = true
+
+# Or protect position 3 on one output:
+[[workspace]]
+index = 3
+output = "DP-1"
+block_capture = true
+```
+
+`block_capture` excludes every window belonging to the workspace from screenshots and recordings, including its dialogs and overview previews. Windows stay visible locally; output captures show what is underneath. Existing direct window shares stop when their window becomes protected.
+
+Protection follows windows entering and leaving, workspace position changes, output transfers, and configuration reloads. Names identify a workspace across outputs; positions identify its current place on an output and can change as dynamic workspaces disappear. After output loss, workspaces retain their original output and position for privacy matching while parked on another output or waiting for one. Returning home or moving a workspace to another output re-evaluates its current position.
+
+Any matching workspace rule with `block_capture = true` protects the workspace. Neither another workspace rule nor a window rule setting `block_capture = false` overrides that protection. Window-level protection still applies after a window leaves. Scratchpads have their own window rules; output-wide layers such as notifications use [layer rules](layer-rules.md#hide-a-layer-from-screenshots).
+
 ## Per-workspace layout
 
 `[[workspace]]` entries set layout options for a named workspace (`name`) or for a position (`index`):
@@ -82,7 +102,7 @@ An `index` rule applies to whichever workspace is at that position, optionally o
 Settings apply from least to most specific:
 
 1. Global `[layout]`.
-2. The output's `layout.mode` and `layout.scrolling.default_extent_fraction`. A named workspace with a home monitor takes these from its home monitor wherever it is, so moving it never changes its layout.
+2. The output's `layout.mode`, `layout.scrolling.default_extent_fraction`, and `layout.scrolling.underfull_strip_align`. A named workspace with a home monitor takes these from its home monitor wherever it is, so moving it never changes its layout.
 3. Matching `[[workspace]]` rules by `name` and by `index` without `output`, together in declaration order.
 4. Matching `[[workspace]]` rules by `index` with `output`, in declaration order.
 
@@ -98,16 +118,19 @@ Later values replace earlier ones, so a named workspace that also matches an ind
 | `order`                                      | Place of a named workspace in a monitor's list.                                                                                                                |
 | `index`                                      | Select a current one-based position from 1 to 64.                                                                                                              |
 | `output`                                     | Restrict an `index` rule to a connector or monitor name.                                                                                                       |
+| `block_capture`                              | Exclude all windows on matching workspaces from capture; defaults to `false`.                                                                                  |
 | `layout.mode`                                | Use `"scrolling"`, `"dwindle"`, `"master"`, or `"stacking"`.                                                                                                   |
 | `layout.gap`                                 | Set the window gap.                                                                                                                                            |
 | `layout.struts.{left,right,top,bottom}`      | Reserve signed logical pixels at each edge.                                                                                                                    |
 | `layout.extent_presets`                      | Set extent-cycle fractions.                                                                                                                                    |
+| `layout.new_floating_placement`              | Choose where floating windows open. See [Opening floating windows](layout.md#opening-floating-windows).                                                        |
 | `layout.new_exits_fullscreen`                | Choose which arriving windows exit fullscreen; see [Leaving fullscreen](layout.md#leaving-fullscreen).                                                         |
 | `layout.client_maximize`                     | Choose `"column"` or `"edges"` for a tiled or stacking window's own maximize request; see [Maximize and fullscreen](window-states.md#maximize-and-fullscreen). |
 | `layout.stacking.drop_zones`                 | Enable edge and corner drag previews and placement in stacking; defaults to `true`.                                                                            |
-| `layout.stacking.drop_zone_actions.*`        | Choose `"region"`, `"maximize"`, or `"none"` for what each drop zone does with a dropped window; defaults to `"region"`.                                       |
+| `layout.stacking.drop_zone_actions.*`        | Choose `"region"`, `"maximize"`, `"edges"`, or `"none"` for what each drop zone does with a dropped window; defaults to `"region"`.                            |
 | `layout.scrolling.default_extent_fraction`   | Set the initial scrolling-column extent.                                                                                                                       |
-| `layout.scrolling.center_underfull_strip`    | Center or start-align an underfull strip.                                                                                                                      |
+| `layout.scrolling.underfull_strip_align`     | Place a narrower strip at `"left"`, `"right"`, `"top"`, `"bottom"`, or `"center"`. Takes precedence over `center_underfull_strip` in this rule.                |
+| `layout.scrolling.center_underfull_strip`    | Center an underfull strip or align it to the leading edge.                                                                                                     |
 | `layout.scrolling.center_focused`            | Control when focus changes center a column.                                                                                                                    |
 | `layout.scrolling.center_on_overview_select` | Center the column picked in the overview.                                                                                                                      |
 | `layout.master.position`                     | Place the master area left, right, or center.                                                                                                                  |

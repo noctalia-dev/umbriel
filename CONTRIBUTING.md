@@ -9,26 +9,26 @@ For dependencies and normal build commands, start with [building from source](do
 - Thin layer over wlroots 0.20 + `umbrielfx`: lean on the libraries, do not reimplement them.
 - Domain-oriented C++23: one domain per directory, headers beside their sources, and `src/` as the include root.
 - Effects (blur, shadows, rounded corners, animations) go through `umbrielfx`; new visuals land there rather than as ad-hoc scene hacks.
-- Mechanism and policy stay separate. Example: `View::applySeatFocus` is mechanism; focus policy lives in `Server::focusView`.
-- Keep the compositor event loop single-threaded. `Server::spawn` relies on that property to make its `fork` and environment setup safe.
+- Mechanism and policy stay separate. Example: `View::applySeatFocus` is mechanism; focus policy lives in `FocusManager::focusView`.
+- Keep the compositor event loop single-threaded. `ApplicationLauncher::spawn` relies on that property to make its `fork` and environment setup safe.
 - Packaging targets Nix first, plus plain system packages via pkg-config.
 
 ## Stack
 
 Direct project dependencies. Transitive dependencies are owned by their providing system packages.
 
-| Layer                   | Library                                                                                                                                                                                   |
-| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Compositor framework    | `wlroots-0.20`                                                                                                                                                                            |
-| Scene graph and effects | `umbrielfx` (blur, shadows, rounded corners; maintained in-tree)                                                                                                                          |
-| Wayland core            | `wayland-server`, `wayland-client`, `wayland-protocols`, `wayland-scanner`                                                                                                                |
-| Input                   | `libinput`, `xkbcommon >= 1.10.0`, `libeis >= 1.3`, `libsystemd` or `libelogind` (optional at runtime for the systemd-localed keymap and logind lock status)                              |
-| Graphics                | `pixman`, `libdrm`, `libpng`, OpenGL via wlroots                                                                                                                                          |
-| Text                    | `cairo`, `pangocairo`                                                                                                                                                                     |
-| Memory allocation       | `jemalloc` (optional, glibc)                                                                                                                                                              |
-| Config                  | `tomlplusplus`                                                                                                                                                                            |
-| JSON (IPC)              | `nlohmann/json`                                                                                                                                                                           |
-| Xwayland                | wlroots' Xwayland server (`Xwayland` spawned on demand), `xcb`, `xcb-icccm`, `xcb-ewmh`, `xcb-shape`; test-only `xcb-render`, `xcb-xfixes`, `xcb-xinput`, `xcb-xtest`, and `libei >= 1.3` |
+| Layer                   | Library                                                                                                                                                                                                  |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Compositor framework    | `wlroots-0.20`                                                                                                                                                                                           |
+| Scene graph and effects | `umbrielfx` (blur, shadows, rounded corners; maintained in-tree)                                                                                                                                         |
+| Wayland core            | `wayland-server`, `wayland-client`, `wayland-protocols`, `wayland-scanner`                                                                                                                               |
+| Input                   | `libinput`, `xkbcommon >= 1.10.0`, `libeis >= 1.3`, `libsystemd` or `libelogind` (optional at runtime for the systemd-localed keymap and logind lock status)                                             |
+| Graphics                | `pixman`, `libdrm`, `libpng`, OpenGL via wlroots                                                                                                                                                         |
+| Text                    | `cairo`, `pangocairo`                                                                                                                                                                                    |
+| Memory allocation       | `jemalloc` (optional, glibc)                                                                                                                                                                             |
+| Config                  | `tomlplusplus`                                                                                                                                                                                           |
+| JSON (IPC)              | `nlohmann/json`                                                                                                                                                                                          |
+| Xwayland                | wlroots' Xwayland server (`Xwayland` spawned on demand), `xcb`, `xcb-icccm`, `xcb-ewmh`, `xcb-shape`; test-only `xcb-present`, `xcb-render`, `xcb-xfixes`, `xcb-xinput`, `xcb-xtest`, and `libei >= 1.3` |
 
 ## Development Commands
 
@@ -46,7 +46,7 @@ The README covers routine builds and running Umbriel. Contributor checks and spe
 | `just check-names`               | List every harness check name. Builds nothing                                                                                                              |
 | `just lint [file ...]`           | Build the compositor, unit tests, and harness clients, then run clang-tidy on everything or only the given files                                           |
 | `just warnings`                  | Optimized build of everything, tests included, with warnings as errors; catches GCC warnings that `-O0` debug builds never report                          |
-| `just check-deps [--update]`     | Check dependencies between source directories against the recorded baseline; `--update` rewrites the baseline                                              |
+| `just check-deps [--update]`     | Check dependencies between source directories against the layers and the recorded baseline; `--update` rewrites it                                         |
 | `just format`                    | Format code (`just format-code`: the C++ and umbrielfx C sources, tests, and GLSL shaders, including `examples/effects`) and Markdown (`just format-docs`) |
 | `just format-docs-check`         | Report tracked Markdown and MDX files that `just format-docs` would change                                                                                 |
 | `just install`                   | Build a release binary and install it with `meson install`                                                                                                 |
@@ -149,14 +149,14 @@ Keep each pull request to a single feature, fix, or refactor. Unrelated changes,
 
 ### Architecture and ownership
 
-Each `src/` directory owns one domain, and each piece of state has exactly one owning class. Dependencies point upward through these layers; a directory includes its own layer and the ones before it: `core`, then `config`, `scene` (overlays never decide input policy), `layout`, then `layer`, `lock` and `xwayland`, then `view`, `workspace` and `overview`, then `output` and `input`, then `server` (composition and wiring), and finally `src/main.cpp` and `cli`. These rules are binding:
+Each `src/` directory owns one domain, and each piece of state has exactly one owning class. Dependencies point upward through these layers; a directory includes its own layer and the ones before it: `core`, then `config`, `scene` (overlays never decide input policy), `layout`, then `layer`, `lock` and `xwayland`, then `view`, `workspace`, `overview` and `focus`, then `output` and `input`, then `server` (composition and wiring), and finally `src/main.cpp` and `cli`. These rules are binding:
 
 - Put a behavior in the class that owns the state it changes. Input handlers, frame code, and IPC report what happened; the owner decides what it means.
 - `Server` composes and wires components and holds none of their policy. A feature that needs state from several components gets a component of its own.
 - Do not add a `Server` accessor that exposes a component so callers can apply policy to it. Add a method to the owning component, or create the owner when none exists.
 - A view reads its workspace's state, but placement changes (layout membership, column extent, when to arrange) go through `Workspace`. Changes to the view's own facts that the arrangement reads are reported through `View::placementFactsChanged`.
 - A pattern that exists nearby is not evidence that it is right. Check it against these rules before copying it.
-- `just check-deps` fails on a new dependency between `src/` directories or a new file outside `src/server/` that includes `server/server.h`. Remove dependencies freely and run `just check-deps --update`. Adding one requires updating `.github/workflows/scripts/dependency-baseline.txt` in the same pull request and explaining in its description why the dependency belongs there.
+- `just check-deps` fails on an include of a higher layer, on a new dependency between `src/` directories, and on a file outside `src/server/` that includes `server/server.h`. The baseline cannot allow the first. Remove dependencies freely and run `just check-deps --update`. Adding one requires updating `.github/workflows/scripts/dependency-baseline.txt` in the same pull request and explaining in its description why the dependency belongs there.
 
 ### Configuration changes are clean cutovers
 
@@ -247,12 +247,13 @@ src/
   output/     per-output lifecycle and frame commits
   input/      seat, keyboard, cursor, gestures, constraints, and IME relay
   view/       XDG toplevels and popups, window rules, and decoration
-  layer/      layer-shell surfaces
+  layer/      layer-shell surfaces and the shell material backings drawn for them
   lock/       ext-session-lock surfaces
   xwayland/   Xwayland server, X11 window lifecycle, override-redirect windows
   workspace/  per-output workspaces and scratchpads
   layout/     scrolling, dwindle, master, and floating layouts, insert and drop targets
   overview/   overview lifecycle and presentation
+  focus/      which window holds the keyboard, and what input at a point reaches
   scene/      blur, shadows, text, banners, and internal overlays
   config/     TOML parsing, resolution, reloads, and diagnostics
   core/       animation, logging, process, and resource helpers
@@ -350,7 +351,7 @@ cmake --build tracy/b && cmake --install tracy/b
 
 That installs `libTracyClient.a`, which links statically, so the instrumented binary needs no library path at runtime. `tracy` mode adds `$HOME/.local/lib/pkgconfig` to the pkg-config path; put a `tracy.pc` there whose `Libs` is `-L${libdir} -lTracyClient` and whose `Cflags` points at `${prefix}/include/tracy`.
 
-The zones cover `Output::handleFrame`, `flushDirty`, `render` (split into `buildState` and `commitState`), `Server::tickAnimations`, the overview's setup, and umbrielfx's render pass, with the GPU zone `fx_render_pass` spanning a whole pass. Every `wlr_scene_output_build_state` exit emits a frame mark, so a scanned-out frame shows a frame mark and no render-pass zones. `Output::handlePresent` plots `<output> present interval ms` and `<output> vblanks per present`; a step above 1 is a missed vblank. GPU zones need `EXT_disjoint_timer_query`.
+The zones cover `Output::handleFrame`, `flushDirty`, `render` (split into `buildState` and `commitState`), `AnimationClock::tick`, the overview's setup, and umbrielfx's render pass, with the GPU zone `fx_render_pass` spanning a whole pass. Every `wlr_scene_output_build_state` exit emits a frame mark, so a scanned-out frame shows a frame mark and no render-pass zones. `Output::handlePresent` plots `<output> present interval ms` and `<output> vblanks per present`; a step above 1 is a missed vblank. GPU zones need `EXT_disjoint_timer_query`.
 
 Pick the workload for the question. An uncapped client's frame rate measures how fast Umbriel releases superseded buffers, not presentation, so:
 

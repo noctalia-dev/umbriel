@@ -34,6 +34,7 @@ readonly -a NORMAL_GLOBALS=(
   org_kde_kwin_server_decoration_manager
   zwp_relative_pointer_manager_v1
   zwp_pointer_constraints_v1
+  wp_pointer_warp_v1
   zwp_pointer_gestures_v1
   zwp_tablet_manager_v2
   zwp_idle_inhibit_manager_v1
@@ -48,6 +49,7 @@ readonly -a NORMAL_GLOBALS=(
 readonly -a RESTRICTED_GLOBALS=(
   umbriel_global_shortcuts_manager_v1
   umbriel_screen_capture_manager_v1
+  umbriel_screenshot_handler_v1
   wp_security_context_manager_v1
   zxdg_output_manager_v1
   zxdg_importer_v2

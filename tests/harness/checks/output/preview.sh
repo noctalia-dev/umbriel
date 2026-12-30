@@ -8,6 +8,7 @@ python3 - <<'PY'
 import json
 import os
 from pathlib import Path
+import select
 import socket
 import subprocess
 
@@ -22,9 +23,29 @@ def request(cmd, reject=False, **kwargs):
     return reply.get("ok")
 
 
+def abandon_preview(changes):
+    # Refuse the reply before sending. Wait for the server to close its end so the
+    # next request observes the result even when the compositor is busy.
+    with socket.socket(socket.AF_UNIX) as client:
+        client.connect(os.environ["UMBRIEL_SOCKET"])
+        client.shutdown(socket.SHUT_RD)
+        client.sendall((json.dumps({"cmd": "output-preview", "set": changes}) + "\n").encode())
+        closed = select.poll()
+        closed.register(client, select.POLLHUP)
+        assert closed.poll(5000), "preview connection did not close"
+
+
+def depths():
+    return {out["name"]: out["bit_depth"] for out in request("color")["outputs"]}
+
+
 def layout():
     return {out["name"]: {k: out[k] for k in ("enabled", "position", "scale", "transform", "logical_size")}
             for out in request("outputs")}
+
+
+def modes_applied():
+    return Path(os.environ["UMBRIEL_LOG"]).read_text().count("applied mode=")
 
 
 first, second = "HEADLESS-1", "HEADLESS-2"
@@ -41,6 +62,10 @@ request("output-preview", reject=True, unset_all=True)
 request("output-preview", reject=True, unset=["layout.gap"])
 assert layout() == before and not saved.exists()
 
+original_depths = depths()
+abandon_preview({**edit, f"output.{first}.bit_depth": 10})
+assert layout() == before and depths() == original_depths and not saved.exists(), layout()
+
 request("config-set", args=[scale, "1.5"])
 request("output-preview", reject=True, set=edit)
 assert layout()[first]["scale"] == 1.5
@@ -53,12 +78,16 @@ assert changed[first]["scale"] == 1.25 and changed[first]["transform"] == "90", 
 assert changed[second]["position"] == {"x": -1280, "y": 40}, changed
 assert not saved.exists()
 request("output-preview", reject=True, set=edit)
+abandon_preview({scale: 2})
+assert layout() == changed
 manager = os.environ["UMBRIEL_OUTPUT_MANAGEMENT_CLIENT"]
 competing = subprocess.run([manager, "apply", "disable", second], capture_output=True)
 assert competing.returncode != 0
 request("output-confirm", reject=True, id=preview["id"] + 1)
 assert layout() == changed and not saved.exists()
 request("output-revert", id=preview["id"])
+assert layout() == before and not saved.exists(), layout()
+request("output-confirm", reject=True, id=preview["id"])
 assert layout() == before and not saved.exists(), layout()
 
 current = request("output-preview", set={f"output.{first}.mode": "800x600@60"})
@@ -69,8 +98,10 @@ assert layout() == before and not saved.exists()
 
 current = request("output-preview", set=edit)
 request("output-revert", reject=True, id=preview["id"])
+applied = modes_applied()
 request("output-confirm", id=current["id"])
 assert saved.exists() and layout() == changed
+assert modes_applied() == applied, "confirming a preview configured the outputs again"
 subprocess.run([os.environ["UMBRIEL"], "msg", "config-reload"], check=True)
 assert layout() == changed
 assert request("config-dump")["runtime_overrides"] == {"layout": {"gap": 13}}

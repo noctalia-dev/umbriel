@@ -1,14 +1,11 @@
 #include "check.h"
-#include "config/keybind_parse.h"
+#include "config/keybind_action.h"
 #include "server/actions.h"
 
 #include <cstddef>
 
 using umbriel::actionHandlerFor;
-using umbriel::actionRegistryComplete;
 using umbriel::KeybindAction;
-
-UMBRIEL_TEST(everyAdvertisedActionHasExactlyOneHandler) { CHECK(actionRegistryComplete()); }
 
 UMBRIEL_TEST(everyActionEnumValueHasAHandler) {
   CHECK(actionHandlerFor(KeybindAction::None) == nullptr);

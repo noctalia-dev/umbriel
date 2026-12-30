@@ -1,6 +1,7 @@
 #include "check.h"
+#include "config/action_parse.h"
 #include "config/change.h"
-#include "config/resolve.h"
+#include "config/resolve_outputs.h"
 
 using umbriel::AccelProfile;
 using umbriel::Config;
@@ -24,6 +25,15 @@ UMBRIEL_TEST(anIdenticalConfigChangesNothing) {
   // The whole point of the item: a reload that parsed the same file again must
   // report nothing to do, so nothing is re-applied and nothing flickers.
   CHECK(!change.any());
+}
+
+UMBRIEL_TEST(combinedNativeBlurReloadRefreshesBothSceneAndChrome) {
+  const Config before;
+  Config after = before;
+  after.appearance.blur.includeTitleBar = true;
+  const auto effects = ConfigEffects::between(before, after);
+  CHECK(effects.sceneBlur);
+  CHECK(effects.viewChrome);
 }
 
 UMBRIEL_TEST(aFirstLoadReportsEverything) {
@@ -103,7 +113,7 @@ UMBRIEL_TEST(eachSectionIsReportedOnItsOwn) {
   }
   {
     Config withRule;
-    Config::Input::Device rule;
+    umbriel::InputConfig::Device rule;
     rule.name = "Acme Precision Touchpad";
     withRule.input.devices.push_back(rule);
     Config after = withRule;
@@ -126,7 +136,8 @@ UMBRIEL_TEST(eachSectionIsReportedOnItsOwn) {
   }
   {
     Config after;
-    after.input.touchpad.scrollFactor = Config::Input::Touchpad::ScrollFactor{.horizontal = 1.5, .vertical = 1.5};
+    after.input.touchpad.scrollFactor =
+        umbriel::InputConfig::Touchpad::ScrollFactor{.horizontal = 1.5, .vertical = 1.5};
     CHECK(ConfigChange::between(before, after).input);
     CHECK(ConfigEffects::between(before, after).input);
   }
@@ -930,6 +941,11 @@ UMBRIEL_TEST(tearingPolicyDoesNotReapplyOutputStateOrInvalidateOverview) {
   changedTagMatcher.windowRules[0].xdgTagPatterns = RegexPatterns{}.add("^game-launcher$");
   CHECK(ConfigEffects::between(forcedByRule, changedTagMatcher).tearingPolicy);
 
+  Config changedInitialTitleMatcher = forcedByRule;
+  changedInitialTitleMatcher.windowRules[0].initialTitlePatterns = RegexPatterns{}.add("^Untitled$");
+  CHECK(ConfigChange::between(forcedByRule, changedInitialTitleMatcher).windowRules);
+  CHECK(ConfigEffects::between(forcedByRule, changedInitialTitleMatcher).tearingPolicy);
+
   Config changedOutputMatcher = forcedByRule;
   changedOutputMatcher.windowRules[0].outputPatterns = RegexPatterns{}.add("^HDMI-A-1$");
   CHECK(ConfigEffects::between(forcedByRule, changedOutputMatcher).tearingPolicy);
@@ -948,6 +964,10 @@ UMBRIEL_TEST(tearingPolicyDoesNotReapplyOutputStateOrInvalidateOverview) {
   CHECK(ConfigEffects::between(workspacePosition, workspaceMoved).tearingPolicy);
   CHECK(ConfigEffects::between(workspaceMoved, forcedByRule).tearingPolicy);
   CHECK(!ConfigEffects::between(workspaceMoved, workspaceMoved).tearingPolicy);
+  Config changedSandboxEngineMatcher = forcedByRule;
+  changedSandboxEngineMatcher.windowRules[0].sandboxEnginePatterns = RegexPatterns{}.add("^org\\.flatpak$");
+  CHECK(ConfigEffects::between(forcedByRule, changedSandboxEngineMatcher).tearingPolicy);
+  CHECK(ConfigChange::between(forcedByRule, changedSandboxEngineMatcher).windowRules);
 
   Config unrelatedRule = before;
   WindowRule translucent;
@@ -1221,6 +1241,11 @@ UMBRIEL_TEST(overviewInvalidationExcludesIrrelevantRuntimeEffects) {
   CHECK(!hotCornerEffects.overviewPresentation);
   CHECK(!hotCornerEffects.invalidatesOverview());
   CHECK(ConfigChange::between(before, hotCornerChanged).hotCorners);
+
+  Config hotEdgeChanged;
+  hotEdgeChanged.hotEdges.edges[0].enabled = true;
+  CHECK(ConfigEffects::between(before, hotEdgeChanged).input);
+  CHECK(ConfigChange::between(before, hotEdgeChanged).hotEdges);
 }
 
 UMBRIEL_TEST(modKeyReloadRefreshesOnlyInternalUi) {
@@ -1298,7 +1323,10 @@ UMBRIEL_TEST(effectActionRootsAreUniqueAcrossKeybindsAndCorners) {
   }
   config.hotCorners.corners[0].enabled = true;
   config.hotCorners.corners[0].action = config.keybinds.front();
-  CHECK(umbriel::configuredEffectActionRoots(config) == std::vector<std::string>({"alpha", "zebra"}));
+  Keybind titleBarBind;
+  CHECK(umbriel::parseAction("effect-window-set gamma", titleBarBind));
+  config.appearance.titleBar.actions.rightClick = titleBarBind;
+  CHECK(umbriel::configuredEffectActionRoots(config) == std::vector<std::string>({"alpha", "gamma", "zebra"}));
 }
 
 UMBRIEL_TEST(titleBarGeometryReloadRearrangesWorkspaces) {
@@ -1314,6 +1342,51 @@ UMBRIEL_TEST(titleBarGeometryReloadRearrangesWorkspaces) {
   after.colors.titleBar.close[0] = 0.25F;
   CHECK(!ConfigEffects::between(before, after).workspaceLayout);
   CHECK(ConfigEffects::between(before, after).viewChrome);
+}
+
+// Changing only a rule's dim_unfocused curve is a configuration change: operator== compares every animation override
+// field.
+UMBRIEL_TEST(windowRuleEqualityComparesAnimationDimUnfocusedCurve) {
+  Config before;
+  WindowRule rule;
+  rule.appIdPatterns.add("^foot$");
+  before.windowRules.push_back(rule);
+
+  Config after = before;
+  after.windowRules[0].animationDimUnfocusedCurve = umbriel::AnimationCurve{.easing = umbriel::Easing::Linear};
+  CHECK(before.windowRules != after.windowRules);
+}
+
+// A rule that enables or restyles an animation changes which shared animation programs are needed, so a reload must
+// flag the effect registry for re-preparation.
+UMBRIEL_TEST(ruleAnimationStyleOrEnablementChangeRepreparesAnimations) {
+  Config before;
+  WindowRule rule;
+  rule.appIdPatterns.add("^foot$");
+  before.windowRules.push_back(rule);
+
+  Config styled = before;
+  styled.windowRules[0].animationWindowsInStyle = umbriel::WindowAnimationStyle::Fade;
+  CHECK(ConfigEffects::between(before, styled).effects);
+
+  Config enabled = before;
+  enabled.windowRules[0].animationWindowsInEnabled = true;
+  CHECK(ConfigEffects::between(before, enabled).effects);
+
+  Config resizeEnabled = before;
+  resizeEnabled.windowRules[0].animationWindowsResizeEnabled = true;
+  CHECK(ConfigEffects::between(before, resizeEnabled).effects);
+}
+
+UMBRIEL_TEST(titleBarActionReloadSkipsLayoutAndChrome) {
+  Config before;
+  Config after = before;
+  Keybind bind;
+  CHECK(umbriel::parseAction("window-close", bind));
+  after.appearance.titleBar.actions.rightClick = bind;
+  const ConfigEffects effects = ConfigEffects::between(before, after);
+  CHECK(!effects.workspaceLayout);
+  CHECK(!effects.viewChrome);
 }
 
 int main() { return RUN_TESTS(); }

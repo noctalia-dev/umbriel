@@ -1,13 +1,22 @@
-#include "input/cursor.h"
-#include "input/seat.h"
-#include "output/output.h"
+#include "overview/switcher.h"
+
+#include "config/config.h"
+#include "core/animation_clock.h"
+#include "core/color.h"
+#include "core/seat_focus.h"
+#include "core/state_events.h"
+#include "focus/focus_manager.h"
 #include "overview/app_icons.h"
-#include "overview/overview.h"
-#include "scene/chrome_frame.h"
-#include "scene/color.h"
+#include "overview/hooks.h"
+#include "overview/preview_geometry.h"
+#include "overview/preview_nodes.h"
+#include "overview/window_mirror.h"
+#include "scene/desktop_output.h"
+#include "scene/desktop_outputs.h"
+#include "scene/scene_roots.h"
 #include "scene/text_buffer.h"
 #include "scene/update_batch.h"
-#include "server/server.h"
+#include "view/registry.h"
 #include "view/view.h"
 #include "wlr.h"
 #include "workspace/workspace.h"
@@ -39,10 +48,18 @@ namespace umbriel {
       wlr_scene_rect_set_color(node, color.data());
     }
 
-    void label(
-        wlr_scene_tree* tree, wlr_scene_buffer*& node, std::string_view text, const Color& color, int width, int x,
-        int y, double scale
-    ) {
+    // A line of text centred on a point, cut to `width`.
+    struct Caption {
+      std::string_view text;
+      const Color& color;
+      int width = 0;
+      int x = 0;
+      int y = 0;
+      double scale = 1.0;
+    };
+
+    void label(wlr_scene_tree* tree, wlr_scene_buffer*& node, const Caption& caption) {
+      const auto& [text, color, width, x, y, scale] = caption;
       if (text.empty() || width <= 0) {
         if (node != nullptr) {
           wlr_scene_node_set_enabled(&node->node, false);
@@ -86,69 +103,74 @@ namespace umbriel {
     static_assert(step(4, 12, -1, 5) == 11 && step(11, 12, 1, 5) == 1 && step(0, 4, -1, 5) == 3);
   } // namespace
 
-  Overview::SwitchTile::~SwitchTile() {
-    card.surfaces.clear();
-    if (card.tree != nullptr) {
-      wlr_scene_node_destroy(&card.tree->node);
+  WindowSwitcher::WindowSwitcher(
+      const SessionContext& session, const PreviewContext& context, const ViewRegistry& views, FocusManager& focus,
+      const OverviewHooks& hooks, std::function<bool()> takeInput
+  )
+      : m_session(session), m_context(context), m_views(views), m_focus(focus), m_hooks(hooks),
+        m_takeInput(std::move(takeInput)) {
+    m_context.scene.clock.add(this);
+  }
+
+  WindowSwitcher::~WindowSwitcher() { m_context.scene.clock.remove(this); }
+
+  WindowSwitcher::Tile::~Tile() {
+    mirror.reset();
+    if (tree != nullptr) {
+      wlr_scene_node_destroy(&tree->node);
     }
   }
 
-  Overview::Switcher::~Switcher() {
+  WindowSwitcher::State::~State() {
     tiles.clear();
     if (tree != nullptr) {
       wlr_scene_node_destroy(&tree->node);
     }
   }
 
-  void Overview::cycleSwitcher(bool reverse, bool hold, uint32_t modifiers, std::string_view scope, bool openOnly) {
-    if (m_server->sessionLocked()
-        || m_server->seat()->wlr()->drag != nullptr
-        || m_server->exclusiveKeyboardLayer() != nullptr) {
+  void WindowSwitcher::cycle(bool reverse, bool hold, uint32_t modifiers, std::string_view scope, bool openOnly) {
+    if (!m_takeInput()) {
       return;
     }
-    if (m_active && !switching()) {
-      forceClose();
-    }
-    const bool opening = !switching();
+    const bool opening = !isOpen();
     if (opening) {
-      auto* output = m_server->outputFromWlr(m_server->preferredOutput());
+      auto* output = m_context.scene.outputs.preferred();
       if (output == nullptr || !output->wlr()->enabled) {
         return;
       }
-      auto state = std::make_unique<Switcher>();
+      auto state = std::make_unique<State>();
       state->output = output;
-      state->original = View::fromSurface(m_server->seat()->wlr()->keyboard_state.focused_surface);
-      state->tree = wlr_scene_tree_create(m_server->sceneRoots().tree(SceneRoot::Overlays));
+      state->original = View::fromSurface(m_session.seat.surface());
+      state->tree = wlr_scene_tree_create(m_context.scene.roots.tree(SceneRoot::Overlays));
       if (state->tree == nullptr) {
         return;
       }
       const Color clear{};
       state->scrim = wlr_scene_rect_create(state->tree, 1, 1, clear.data());
       state->panel = wlr_scene_rect_create(state->tree, 1, 1, clear.data());
-      m_server->cursor()->resetMode();
-      m_switcher = std::move(state);
+      m_hooks.pointer.endGrab();
+      m_state = std::move(state);
     }
-    auto& s = *m_switcher;
+    auto& s = *m_state;
     if (opening || !scope.empty()) {
       const auto& cfg = config().overview.switcher;
       s.allOutputs = scope.empty() ? cfg.showAllOutputs : scope == "all" || scope == "workspace";
       s.workspaceOnly = scope.empty() ? cfg.currentWorkspaceOnly : scope == "workspace" || scope == "current";
-      refreshSwitcher();
-      if (!switching()) {
+      refresh();
+      if (!isOpen()) {
         return;
       }
     }
     if (opening) {
-      m_active = true;
-      m_server->cursor()->resetWheelAccumulation();
-      m_server->clearKeyboardFocus();
+      m_state->shown = true;
+      m_hooks.pointer.dropWheelTravel();
+      m_focus.clearKeyboardFocus();
       if (s.original != nullptr) {
-        s.original->applySeatFocus(false, false);
+        s.original->activation().focus(false, false);
       }
-      m_server->cursor()->clearPointerFocus();
-      m_server->cursor()->clearConstraint();
-      m_server->cursor()->refreshInteractiveCursor();
-      m_server->notifyOverviewChanged();
+      m_hooks.pointer.releaseWindows();
+      m_hooks.pointer.cursorChanged();
+      m_session.events.changed(StateEvent::Overview);
     }
     if (hold && s.held == 0) {
       s.held = modifiers & kHoldMask;
@@ -158,54 +180,56 @@ namespace umbriel {
       s.pendingLayout = true;
       wlr_output_schedule_frame(s.output->wlr());
     }
-    if (!openOnly && (!opening || (s.original != nullptr && s.windows.front() == s.original->placementRoot()))) {
-      selectSwitcher(reverse ? -1 : 1);
+    if (!openOnly && (!opening || (s.original != nullptr && s.windows.front() == s.original->attachment().root()))) {
+      select(reverse ? -1 : 1);
     } else if (opening) {
-      layoutSwitcher();
+      layout();
     }
     // IPC can arrive after the initiating shortcut was already released.
     if (hold && s.held == 0) {
-      finishSwitcher(s.windows[s.selected]);
+      finish(s.windows[s.selected]);
     }
   }
 
-  void Overview::switcherModifiers(uint32_t modifiers) {
-    if (switching() && (m_switcher->held & ~modifiers) != 0) {
-      finishSwitcher(m_switcher->windows[m_switcher->selected]);
+  void WindowSwitcher::modifiersChanged(uint32_t modifiers) {
+    if (isOpen() && (m_state->held & ~modifiers) != 0) {
+      finish(m_state->windows[m_state->selected]);
     }
   }
 
-  void Overview::cancelSwitcher() {
-    if (switching()) {
-      finishSwitcher(nullptr);
+  void WindowSwitcher::cancel() {
+    if (isOpen()) {
+      finish(nullptr);
     }
   }
 
-  void Overview::finishSwitcher(View* target) {
-    View* original = m_switcher->original;
-    m_switcher.reset();
-    if (!m_active) {
+  void WindowSwitcher::finish(View* target) {
+    View* original = m_state->original;
+    const bool shown = m_state->shown;
+    m_state.reset();
+    if (!shown) {
       return;
     }
-    m_active = false;
-    m_server->cursor()->resetWheelAccumulation();
-    m_server->cursor()->refreshInteractiveCursor();
-    m_server->scheduleSuspensionSync();
-    m_server->notifyOverviewChanged();
+    m_hooks.pointer.dropWheelTravel();
+    m_hooks.pointer.cursorChanged();
+    m_hooks.drawnWindowsChanged();
+    m_session.events.changed(StateEvent::Overview);
     if (target != nullptr && target->mapped()) {
-      m_server->focusView(target, FocusReason::ForeignActivation);
+      m_focus.focusView(target, FocusReason::ForeignActivation);
       if (config().input.cursor.followsFocus) {
-        m_server->cursor()->warpToView(*target);
+        m_hooks.pointer.warpTo(*target);
       }
-    } else if (original != nullptr && original->mapped() && original->onActiveWorkspace() && !original->minimized()) {
-      m_server->focusView(original, FocusReason::Refocus);
+    } else if (
+        original != nullptr && original->mapped() && original->onActiveWorkspace() && !original->minimize().minimized()
+    ) {
+      m_focus.focusView(original, FocusReason::Refocus);
     } else {
-      m_server->refocus();
+      m_focus.refocus();
     }
   }
 
-  void Overview::refreshSwitcher(View* removed) {
-    auto& s = *m_switcher;
+  void WindowSwitcher::refresh(const View* removed) {
+    auto& s = *m_state;
     View* selected = s.windows.empty() ? nullptr : s.windows[s.selected];
     if (s.original == removed) {
       s.original = nullptr;
@@ -215,9 +239,9 @@ namespace umbriel {
     }
     s.windows.clear();
     // The registry already owns the compositor-wide MRU order, including inactive workspaces.
-    for (const auto& entry : m_server->registry().placementRoots()) {
+    for (const auto& entry : m_views.placementRoots()) {
       View* view = entry.get();
-      if (view == removed || !view->mapped() || !view->inputDelegate()->acceptsKeyboardFocus()) {
+      if (view == removed || !view->mapped() || !view->attachment().inputDelegate()->role().acceptsKeyboardFocus()) {
         continue;
       }
       Workspace* ws = view->workspace();
@@ -227,22 +251,22 @@ namespace umbriel {
       if (!s.allOutputs && view->currentOutput() != s.output) {
         continue;
       }
-      if (s.workspaceOnly && !view->onActiveWorkspace() && !view->pinned()) {
+      if (s.workspaceOnly && !view->onActiveWorkspace() && !view->placement().pinned()) {
         continue;
       }
       s.windows.push_back(view);
     }
     if (s.windows.empty()) {
-      cancelSwitcher();
+      cancel();
       return;
     }
     if (!config().overview.switcher.mru) {
       std::ranges::stable_sort(s.windows, {}, [](const View* v) {
-        return std::tuple{v->workspace()->index(), v->layoutY(), v->layoutX()};
+        return std::tuple{v->workspace()->index(), v->motion().layoutY(), v->motion().layoutX()};
       });
     }
     if (s.original != nullptr) {
-      const auto it = std::ranges::find(s.windows, s.original->placementRoot());
+      const auto it = std::ranges::find(s.windows, s.original->attachment().root());
       if (it != s.windows.end()) {
         std::rotate(s.windows.begin(), it, it + 1);
       }
@@ -250,45 +274,45 @@ namespace umbriel {
     const auto found = std::ranges::find(s.windows, selected);
     s.selected = found == s.windows.end() ? std::min(s.selected, s.windows.size() - 1)
                                           : static_cast<size_t>(found - s.windows.begin());
-    if (m_active) {
-      layoutSwitcher();
+    if (s.shown) {
+      layout();
     }
   }
 
-  void Overview::selectSwitcher(int direction, bool byRow) {
-    auto& s = *m_switcher;
-    const size_t columns = byRow && config().overview.switcher.style == "grid" ? kSlots : 1;
+  void WindowSwitcher::select(int direction, bool byRow) {
+    auto& s = *m_state;
+    const size_t columns = byRow && config().overview.switcher.style == SwitcherStyle::Grid ? kSlots : 1;
     s.selected = step(s.selected, s.windows.size(), direction, columns);
-    layoutSwitcher();
+    layout();
   }
 
-  bool Overview::switcherKey(uint32_t key) {
-    auto& s = *m_switcher;
+  bool WindowSwitcher::handleKey(uint32_t key) {
+    auto& s = *m_state;
     switch (key) {
     case XKB_KEY_Escape:
-      cancelSwitcher();
+      cancel();
       break;
     case XKB_KEY_Return:
     case XKB_KEY_KP_Enter:
     case XKB_KEY_space:
-      finishSwitcher(s.windows[s.selected]);
+      finish(s.windows[s.selected]);
       break;
     case XKB_KEY_ISO_Left_Tab:
     case XKB_KEY_Left:
-      selectSwitcher(-1);
+      select(-1);
       break;
     case XKB_KEY_Tab:
     case XKB_KEY_Right:
-      selectSwitcher(1);
+      select(1);
       break;
     case XKB_KEY_Up:
-      selectSwitcher(-1, true);
+      select(-1, true);
       break;
     case XKB_KEY_Down:
-      selectSwitcher(1, true);
+      select(1, true);
       break;
     case XKB_KEY_Delete:
-      s.windows[s.selected]->requestClose();
+      s.windows[s.selected]->role().close();
       break;
     default:
       return false;
@@ -296,23 +320,32 @@ namespace umbriel {
     return true;
   }
 
-  void Overview::layoutSwitcher() {
-    if (m_switcher->pendingLayout) {
+  void WindowSwitcher::layout() {
+    if (m_state->pendingLayout) {
       return;
     }
-    const SceneUpdateBatch batch(m_server->scene());
-    auto& s = *m_switcher;
+    const SceneUpdateBatch batch(m_state->tree->node);
+    auto& s = *m_state;
     const auto& cfg = config().overview.switcher;
     const auto& colors = config().colors;
-    const bool carousel = cfg.style == "carousel";
-    const bool compact = cfg.style == "compact";
-    const bool icons = cfg.style == "icons";
-    const bool grid = cfg.style == "grid";
+    const bool carousel = cfg.style == SwitcherStyle::Carousel;
+    const bool compact = cfg.style == SwitcherStyle::Compact;
+    const bool icons = cfg.style == SwitcherStyle::Icons;
+    const bool grid = cfg.style == SwitcherStyle::Grid;
     const int count = static_cast<int>(s.windows.size());
     const int selected = static_cast<int>(s.selected);
     assert(selected >= 0 && selected < count);
     wlr_box output{};
-    wlr_output_layout_get_box(m_server->outputLayout(), s.output->wlr(), &output);
+    wlr_output_layout_get_box(m_context.scene.outputs.layout(), s.output->wlr(), &output);
+    PreviewProjection projection{.outputBox = output, .outputScale = s.output->wlr()->scale};
+    wlr_output_transformed_resolution(s.output->wlr(), &projection.outputPixelWidth, &projection.outputPixelHeight);
+    const auto aligned = [&](const wlr_box& box) {
+      return alignPreviewBox(
+          projection,
+          {static_cast<double>(box.x), static_cast<double>(box.y), static_cast<double>(box.width),
+           static_cast<double>(box.height)}
+      );
+    };
     wlr_scene_tree_set_clip(s.tree, &output);
     rect(s.scrim, output, 0, {0, 0, 0, 0.3F});
     wlr_box area = s.output->usableArea();
@@ -368,43 +401,53 @@ namespace umbriel {
     }
     if (cfg.showCount) {
       label(
-          s.tree, s.count, std::format("{} / {}", selected + 1, count), colors.textPrimary, 86, left + stripW / 2,
-          top - header + 16, s.output->wlr()->scale
+          s.tree, s.count,
+          {.text = std::format("{} / {}", selected + 1, count),
+           .color = colors.textPrimary,
+           .width = 86,
+           .x = left + stripW / 2,
+           .y = top - header + 16,
+           .scale = s.output->wlr()->scale}
       );
     }
 
     const int first = grid ? static_cast<int>(s.firstRow) * cols : 0;
     const int visible = std::min(rows * cols, count - first);
     const bool opening = s.tiles.empty();
-    std::vector<std::unique_ptr<SwitchTile>> next;
+    s.motionPixels = 0;
+    std::vector<std::unique_ptr<Tile>> next;
     next.reserve(static_cast<size_t>(visible));
     for (int slot = 0; slot < visible; ++slot) {
       const int offset = slot - cols / 2;
       const int index = carousel || compact ? (selected + count + offset) % count : first + slot;
       View* view = s.windows[static_cast<size_t>(index)];
-      auto old = std::ranges::find_if(s.tiles, [view](const auto& tile) { return tile && tile->card.view == view; });
+      auto old = std::ranges::find_if(s.tiles, [view](const auto& tile) { return tile && tile->view == view; });
       const bool entering = old == s.tiles.end();
-      auto tile = entering ? std::make_unique<SwitchTile>() : std::move(*old);
-      auto& card = tile->card;
+      auto tile = entering ? std::make_unique<Tile>() : std::move(*old);
       if (entering) {
-        card.overview = this;
-        card.view = view;
-        card.tree = wlr_scene_tree_create(s.tree);
-        if (card.tree == nullptr) {
+        tile->view = view;
+        tile->tree = wlr_scene_tree_create(s.tree);
+        if (tile->tree == nullptr) {
           continue;
         }
-        (void)umbrielfx_scene_node_share_capture_policy(&card.tree->node, &view->sceneTree()->node);
-        tile->frame = wlr_scene_rect_create(card.tree, 1, 1, colors.background.data());
-        tile->fill = wlr_scene_rect_create(card.tree, 1, 1, colors.background.data());
+        (void)umbrielfx_scene_node_share_capture_policy(&tile->tree->node, &view->sceneTree()->node);
+        tile->frame = wlr_scene_rect_create(tile->tree, 1, 1, colors.background.data());
+        tile->fill = wlr_scene_rect_create(tile->tree, 1, 1, colors.background.data());
         if (!icons) {
-          card.surfaceTree = wlr_scene_tree_create(card.tree);
-          if (card.surfaceTree == nullptr) {
+          tile->surfaceTree = wlr_scene_tree_create(tile->tree);
+          if (tile->surfaceTree == nullptr) {
             continue;
           }
-          forEachCardSurface(&card, addCardSurface);
+          tile->mirror = std::make_unique<WindowMirror>(
+              m_context.surfaces.colors, *view, tile->surfaceTree, nullptr, [this, raw = tile.get()] {
+                const SceneUpdateBatch batch(m_state->tree->node);
+                raw->mirror->sync();
+                layoutPreview(*raw);
+              }
+          );
         }
       } else if (!icons) {
-        syncCardSurfaces(&card);
+        tile->mirror->sync();
       }
       tile->depth = index == selected ? 0 : carousel ? std::abs(offset) : 1;
       const bool captioned = cfg.showCaption && ((!carousel && !icons) || index == selected);
@@ -428,32 +471,38 @@ namespace umbriel {
         tile->target = {left + shift + (slot % cols) * (width + gap), top + row * (height + gap), width, height};
       }
       const auto& box = tile->target;
+      tile->to = aligned(box);
+      // Retarget from the last presentation without snapping an in-flight tile again.
       tile->from = tile->current;
       if (entering) {
         const int inset = box.width / (opening ? 40 : 20);
-        tile->from = {
-            box.x + inset + (opening ? 0 : (offset < 0 ? -1 : 1) * box.width / 4), box.y + inset,
-            std::max(1, box.width - 2 * inset), std::max(1, box.height - 2 * inset)
-        };
+        tile->from = aligned(
+            {box.x + inset + (opening ? 0 : (offset < 0 ? -1 : 1) * box.width / 4), box.y + inset,
+             std::max(1, box.width - 2 * inset), std::max(1, box.height - 2 * inset)}
+        );
       }
       rect(
           tile->frame, {0, 0, box.width, box.height}, 14,
           index == selected ? colors.accentPrimary : colors.border.unfocused
       );
-      rect(tile->fill, {3, 3, std::max(1, box.width - 6), std::max(1, box.height - 6)}, 11, colors.background);
+      const wlr_box fill{3, 3, std::max(1, box.width - 6), std::max(1, box.height - 6)};
+      rect(tile->fill, fill, 11, colors.background);
+      if (tile->fill != nullptr) {
+        presentChild(*tile, &tile->fill->node, fill);
+      }
       if (index == selected) {
-        tile->shadow.update(card.tree, box.width, box.height, 0, 14);
+        tile->shadow.update(tile->tree, box.width, box.height, 0, 14);
       } else {
         tile->shadow.hide();
       }
-      card.box = {
+      tile->box = {
           5, 5, std::max(1, box.width - 10), std::max(1, box.height - 10 - (captioned && !icons ? caption : 0))
       };
       tile->closeBox = {carousel && offset < 0 ? 8 : box.width - 32, 8, 24, 24};
       if (!icons) {
-        layoutSwitchPreview(card);
+        layoutPreview(*tile);
       }
-      updateSwitchTile(*tile);
+      updateTile(*tile);
       next.push_back(std::move(tile));
     }
     s.tiles = std::move(next);
@@ -461,108 +510,126 @@ namespace umbriel {
       std::ranges::sort(s.tiles, std::greater{}, [](const auto& tile) { return tile->depth; });
     }
     for (auto& tile : s.tiles) {
-      wlr_scene_node_raise_to_top(&tile->card.tree->node);
+      s.motionPixels = std::max(s.motionPixels, previewEdgeTravel(tile->from, tile->to, projection.outputScale));
+      wlr_scene_node_raise_to_top(&tile->tree->node);
     }
-    hoverSwitcher(nullptr);
+    hover(nullptr);
     const auto& animation = config().animation;
-    if (animation.enabled && animation.overview.enabled && (opening || carousel || compact || grid)) {
+    const bool animate = animation.enabled && animation.overview.enabled && (opening || carousel || compact || grid);
+    if (animate && s.motionPixels > 0) {
       s.motion.snap(0);
       s.motion.retarget(1, animation.overview.durationMs, animation.overview.curve);
-      s.motion.seedStartMsec(static_cast<double>(m_server->animationClockMsec()));
+      s.motion.seedStartMsec(static_cast<double>(m_context.scene.clock.nowMsec()));
     } else {
       s.motion.snap(1);
     }
-    presentSwitcher();
-    m_server->scheduleSuspensionSync();
+    present();
+    m_hooks.drawnWindowsChanged();
     wlr_output_schedule_frame(s.output->wlr());
   }
 
-  void Overview::layoutSwitchPreview(Card& card) {
-    const auto geometry = card.view->committedContentBox();
+  void WindowSwitcher::presentChild(const Tile& tile, wlr_scene_node* node, const wlr_box& box) {
+    const double scale = m_state->output->wlr()->scale;
+    const wlr_fbox child = alignPreviewChild(tile.target, tile.to, scale, box);
+    presentPreviewNode(node, box, child);
+    // Interior edges are bounded by the tile. Icon captions can extend across the whole panel.
+    if (child.x < 0
+        || child.y < 0
+        || child.x + child.width > tile.target.width
+        || child.y + child.height > tile.target.height) {
+      const auto project = [&](const wlr_fbox& parent) {
+        const double sx = parent.width / tile.target.width;
+        const double sy = parent.height / tile.target.height;
+        return wlr_fbox{parent.x + child.x * sx, parent.y + child.y * sy, child.width * sx, child.height * sy};
+      };
+      m_state->motionPixels =
+          std::max(m_state->motionPixels, previewEdgeTravel(project(tile.from), project(tile.to), scale));
+    }
+  }
+
+  void WindowSwitcher::presentLabel(const Tile& tile, wlr_scene_buffer* label) {
+    if (label != nullptr && label->node.enabled && label->dst_width > 0 && label->dst_height > 0) {
+      presentChild(tile, &label->node, {label->node.x, label->node.y, label->dst_width, label->dst_height});
+    }
+  }
+
+  void WindowSwitcher::layoutPreview(Tile& tile) {
+    const auto geometry = tile.view->presentation().contentBox();
     const bool visible = geometry.width > 0 && geometry.height > 0;
-    wlr_scene_node_set_enabled(&card.surfaceTree->node, visible);
+    wlr_scene_node_set_enabled(&tile.surfaceTree->node, visible);
     if (!visible) {
       return;
     }
-    const auto inner = card.box;
+    const auto inner = tile.box;
     const double fit = std::min(
         static_cast<double>(inner.width) / geometry.width, static_cast<double>(inner.height) / geometry.height
     );
     const int width = std::max(1, pixels(geometry.width * fit));
     const int height = std::max(1, pixels(geometry.height * fit));
     const wlr_box clip{0, 0, width, height};
-    wlr_scene_tree_set_clip(card.surfaceTree, &clip);
-    wlr_scene_node_set_position(
-        &card.surfaceTree->node, inner.x + (inner.width - width) / 2, inner.y + (inner.height - height) / 2
+    wlr_scene_tree_set_clip(tile.surfaceTree, &clip);
+    const wlr_box preview{inner.x + (inner.width - width) / 2, inner.y + (inner.height - height) / 2, width, height};
+    wlr_scene_node_set_position(&tile.surfaceTree->node, preview.x, preview.y);
+    presentChild(tile, &tile.surfaceTree->node, preview);
+    PreviewProjection projection{};
+    wlr_output_layout_get_box(m_context.scene.outputs.layout(), m_state->output->wlr(), &projection.outputBox);
+    projection.outputScale = m_state->output->wlr()->scale;
+    wlr_output_transformed_resolution(
+        m_state->output->wlr(), &projection.outputPixelWidth, &projection.outputPixelHeight
     );
-    PreviewMetrics metrics{};
-    Output* output = m_switcher->output;
-    wlr_output_layout_get_box(m_server->outputLayout(), output->wlr(), &metrics.outputBox);
-    metrics.outputScale = output->wlr()->scale;
-    wlr_output_transformed_resolution(output->wlr(), &metrics.outputPixelWidth, &metrics.outputPixelHeight);
-    card.box = clip;
-    layoutCardSurfaces(card, metrics, geometry, {}, 8, 8, 1.0F);
-    card.box = inner;
+    tile.mirror->layout(projection, {.geometry = geometry, .width = width, .height = height, .cornerRadius = 8});
   }
 
-  void Overview::refreshSwitcherIcons() {
-    if (!switching()) {
-      return;
-    }
-    const SceneUpdateBatch batch(m_server->scene());
-    for (const auto& tile : m_switcher->tiles) {
-      updateSwitchTile(*tile);
-    }
-  }
-
-  void Overview::updateSwitchTile(SwitchTile& tile) {
-    auto& s = *m_switcher;
-    auto& card = tile.card;
-    View& view = *card.view;
+  void WindowSwitcher::updateTile(Tile& tile) {
+    auto& s = *m_state;
+    View& view = *tile.view;
     const auto& cfg = config().overview.switcher;
     const auto& colors = config().colors;
-    const bool icons = cfg.style == "icons";
+    const bool icons = cfg.style == SwitcherStyle::Icons;
     const bool selected = s.windows[s.selected] == &view;
     const auto& box = tile.target;
     const double scale = std::max(1.0, std::ceil(static_cast<double>(s.output->wlr()->scale)));
     if (icons || cfg.showAppIcon) {
-      if (!m_appIcons) {
-        m_appIcons = std::make_unique<AppIcons>(*this, wl_display_get_event_loop(m_server->display()));
-      }
       const int size = icons ? std::max(1, pixels(box.width * 0.75)) : std::clamp(pixels(box.width * 0.12), 20, 60);
       const int x = icons ? (box.width - size) / 2 : tile.closeBox.x == 8 && !selected ? 10 : box.width - size - 10;
-      const int y = icons ? (box.height - size) / 2 : card.box.height - size - 5;
-      auto* image = m_appIcons->get(view, pixels(size * scale), cfg.colorizeIcons);
+      const int y = icons ? (box.height - size) / 2 : tile.box.height - size - 5;
+      auto* image = m_context.icons.get(view, pixels(size * scale), cfg.colorizeIcons);
       if (image != nullptr) {
         if (tile.icon == nullptr) {
-          tile.icon = wlr_scene_buffer_create(card.tree, image);
+          tile.icon = wlr_scene_buffer_create(tile.tree, image);
         } else if (tile.icon->buffer != image) {
           wlr_scene_buffer_set_buffer(tile.icon, image);
         }
         if (tile.icon != nullptr) {
           wlr_scene_buffer_set_dest_size(tile.icon, size, size);
           wlr_scene_node_set_position(&tile.icon->node, x, y);
+          presentChild(tile, &tile.icon->node, {x, y, size, size});
         }
       } else if (tile.fallback == nullptr) {
-        label(card.tree, tile.fallback, "▣", colors.textPrimary, size, x + size / 2, y + size / 2, scale);
+        label(tile.tree, tile.fallback, {"▣", colors.textPrimary, size, x + size / 2, y + size / 2, scale});
       }
       if (tile.icon != nullptr) {
         wlr_scene_node_set_enabled(&tile.icon->node, image != nullptr);
       }
       if (tile.fallback != nullptr) {
         wlr_scene_node_set_enabled(&tile.fallback->node, image == nullptr);
+        presentLabel(tile, tile.fallback);
       }
     }
-    if (view.minimized()) {
+    if (view.minimize().minimized()) {
       if (tile.minimized == nullptr) {
-        tile.minimized = wlr_scene_rect_create(card.tree, 1, 1, colors.accentPrimary.data());
+        tile.minimized = wlr_scene_rect_create(tile.tree, 1, 1, colors.accentPrimary.data());
       }
-      rect(tile.minimized, {box.width / 2 - 8, card.box.height - 3, 16, 3}, 1, colors.accentPrimary);
+      const wlr_box mark{box.width / 2 - 8, tile.box.height - 3, 16, 3};
+      rect(tile.minimized, mark, 1, colors.accentPrimary);
+      if (tile.minimized != nullptr) {
+        presentChild(tile, &tile.minimized->node, mark);
+      }
     }
     if (tile.minimized != nullptr) {
-      wlr_scene_node_set_enabled(&tile.minimized->node, view.minimized());
+      wlr_scene_node_set_enabled(&tile.minimized->node, view.minimize().minimized());
     }
-    const bool captioned = cfg.showCaption && (selected || (!icons && cfg.style != "carousel"));
+    const bool captioned = cfg.showCaption && (selected || (!icons && cfg.style != SwitcherStyle::Carousel));
     if (!captioned) {
       if (tile.title != nullptr) {
         wlr_scene_node_set_enabled(&tile.title->node, false);
@@ -573,8 +640,9 @@ namespace umbriel {
       tile.captionWidth = 0;
       return;
     }
-    const std::string_view app = view.appId() != nullptr ? view.appId() : "";
-    const std::string_view title = view.title() != nullptr && *view.title() != 0 ? view.title() : app;
+    const std::string_view app = view.role().appId() != nullptr ? view.role().appId() : "";
+    const std::string_view title =
+        view.role().title() != nullptr && *view.role().title() != 0 ? view.role().title() : app;
     const int width = (icons ? s.panelBox.width : box.width) - 20;
     const int x = icons ? s.panelBox.x + s.panelBox.width / 2 - box.x : box.width / 2;
     const auto subtitle = title == app ? std::string_view{} : app;
@@ -582,29 +650,32 @@ namespace umbriel {
     const bool changed = tile.captionWidth != width || tile.subtitleText != subtitle;
     if (changed || tile.titleText != title) {
       tile.titleText = title;
-      label(card.tree, tile.title, title, colors.textPrimary, width, x, y, scale);
+      label(tile.tree, tile.title, {title, colors.textPrimary, width, x, y, scale});
     }
     if (changed) {
       tile.subtitleText = subtitle;
       if (!icons) {
-        label(card.tree, tile.subtitle, subtitle, colors.textMuted, width, x, y + 19, scale);
+        label(tile.tree, tile.subtitle, {subtitle, colors.textMuted, width, x, y + 19, scale});
       }
     }
     tile.captionWidth = width;
+    presentLabel(tile, tile.title);
+    presentLabel(tile, tile.subtitle);
   }
 
-  Overview::SwitchTile* Overview::switchTileAt(double lx, double ly) const {
-    for (const auto& tile : std::views::reverse(m_switcher->tiles)) {
-      if (wlr_box_contains_point(&tile->current, lx, ly)) {
+  WindowSwitcher::Tile* WindowSwitcher::tileAt(double lx, double ly) const {
+    for (const auto& tile : std::views::reverse(m_state->tiles)) {
+      const auto& box = tile->current;
+      if (lx >= box.x && lx < box.x + box.width && ly >= box.y && ly < box.y + box.height) {
         return tile.get();
       }
     }
     return nullptr;
   }
 
-  void Overview::hoverSwitcher(SwitchTile* tile) {
-    auto& s = *m_switcher;
-    View* hovered = tile != nullptr ? tile->card.view : nullptr;
+  void WindowSwitcher::hover(Tile* tile) {
+    auto& s = *m_state;
+    View* hovered = tile != nullptr ? tile->view : nullptr;
     if (s.hover == hovered) {
       return;
     }
@@ -618,27 +689,33 @@ namespace umbriel {
                                               : colors.border.unfocused;
         wlr_scene_rect_set_color(entry->frame, color.data());
       }
-      if (over && entry->close == nullptr && entry->card.surfaceTree != nullptr) {
+      if (over && entry->close == nullptr && entry->surfaceTree != nullptr) {
         const auto& box = entry->closeBox;
         label(
-            entry->card.tree, entry->close, "×", colors.textPrimary, box.width, box.x + box.width / 2,
-            box.y + box.height / 2, s.output->wlr()->scale
+            entry->tree, entry->close,
+            {.text = "×",
+             .color = colors.textPrimary,
+             .width = box.width,
+             .x = box.x + box.width / 2,
+             .y = box.y + box.height / 2,
+             .scale = s.output->wlr()->scale}
         );
       }
       if (entry->close != nullptr) {
         wlr_scene_node_set_enabled(&entry->close->node, over);
+        presentLabel(*entry, entry->close);
       }
     }
-    m_server->cursor()->refreshInteractiveCursor();
+    m_hooks.pointer.cursorChanged();
   }
 
-  void Overview::switcherButton(uint32_t button, bool pressed, double lx, double ly) {
-    auto& s = *m_switcher;
-    auto* tile = switchTileAt(lx, ly);
+  void WindowSwitcher::handleButton(uint32_t button, bool pressed, double lx, double ly) {
+    auto& s = *m_state;
+    auto* tile = tileAt(lx, ly);
     if (tile == nullptr) {
       s.pressed = nullptr;
       if (pressed && !wlr_box_contains_point(&s.panelBox, lx, ly)) {
-        cancelSwitcher();
+        cancel();
       }
       return;
     }
@@ -647,42 +724,102 @@ namespace umbriel {
     }
     const auto& box = tile->current;
     const bool close = button == BTN_MIDDLE
-        || (tile->card.surfaceTree != nullptr
+        || (tile->surfaceTree != nullptr
             && wlr_box_contains_point(
                 &tile->closeBox, (lx - box.x) * tile->target.width / box.width,
                 (ly - box.y) * tile->target.height / box.height
             ));
     if (pressed) {
-      s.pressed = tile->card.view;
+      s.pressed = tile->view;
       s.closePressed = close;
       return;
     }
-    if (std::exchange(s.pressed, nullptr) != tile->card.view || s.closePressed != close) {
+    if (std::exchange(s.pressed, nullptr) != tile->view || s.closePressed != close) {
       return;
     }
     if (close) {
-      tile->card.view->requestClose();
+      tile->view->role().close();
     } else {
-      finishSwitcher(tile->card.view);
+      finish(tile->view);
     }
   }
 
-  void Overview::presentSwitcher() {
-    const SceneUpdateBatch batch(m_server->scene());
-    const double t = std::clamp(m_switcher->motion.current(), 0.0, 1.0);
-    for (const auto& tile : m_switcher->tiles) {
-      const auto& a = tile->from;
-      const auto& b = tile->target;
-      auto& c = tile->current;
-      c = {
-          pixels(std::lerp(a.x, b.x, t)), pixels(std::lerp(a.y, b.y, t)), pixels(std::lerp(a.width, b.width, t)),
-          pixels(std::lerp(a.height, b.height, t))
-      };
-      auto* node = &tile->card.tree->node;
-      wlr_scene_node_set_position(node, c.x, c.y);
-      (void)wlr_scene_node_set_fractional_transform(
-          node, 0, 0, static_cast<double>(c.width) / b.width, static_cast<double>(c.height) / b.height
-      );
+  void WindowSwitcher::present() {
+    const SceneUpdateBatch batch(m_state->tree->node);
+    const double t = m_state->motion.current();
+    for (const auto& tile : m_state->tiles) {
+      tile->current = interpolatePreviewBox(tile->from, tile->to, t);
+      const wlr_box box{pixels(tile->current.x), pixels(tile->current.y), tile->target.width, tile->target.height};
+      auto* node = &tile->tree->node;
+      wlr_scene_node_set_position(node, box.x, box.y);
+      presentPreviewNode(node, box, tile->current);
     }
   }
+
+  bool WindowSwitcher::tickAnimations(double nowMsec) {
+    if (!isOpen()) {
+      return false;
+    }
+    if (std::exchange(m_state->pendingLayout, false)) {
+      layout();
+    }
+    if (m_state->motion.tick(nowMsec)) {
+      m_state->motion.finishQuantizedSpringTail(std::ceil(m_state->motionPixels));
+      present();
+    }
+    return m_state->motion.animating();
+  }
+
+  bool WindowSwitcher::hasActiveAnimations() const {
+    return isOpen() && (m_state->pendingLayout || m_state->motion.animating());
+  }
+
+  bool WindowSwitcher::animatesOn(const DesktopOutput* output) const { return isOpen() && output == m_state->output; }
+
+  bool WindowSwitcher::presentsLive(const View* view) const {
+    return config().overview.switcher.style != SwitcherStyle::Icons
+        && std::ranges::any_of(m_state->tiles, [view](const auto& tile) {
+             return tile->view == view->attachment().root();
+           });
+  }
+
+  void WindowSwitcher::refreshIcons(const View* changed) {
+    const SceneUpdateBatch batch(m_state->tree->node);
+    for (const auto& tile : m_state->tiles) {
+      if (changed == nullptr || tile->view == changed) {
+        updateTile(*tile);
+      }
+    }
+  }
+
+  void WindowSwitcher::onPresentationChanged(const View* view) {
+    for (const auto& tile : m_state->tiles) {
+      if (tile->view == view
+          && view->minimize().minimized() != (tile->minimized != nullptr && tile->minimized->node.enabled)) {
+        updateTile(*tile);
+        return;
+      }
+    }
+  }
+
+  void WindowSwitcher::handleMotion(double lx, double ly) { hover(tileAt(lx, ly)); }
+
+  void WindowSwitcher::handleAxisNotch(bool vertical, double direction) {
+    if (vertical || config().overview.switcher.style != SwitcherStyle::Grid) {
+      select(direction > 0 ? 1 : -1);
+    }
+  }
+
+  void WindowSwitcher::handleTouchpadAxis(bool vertical, double delta) {
+    if (!vertical && config().overview.switcher.style == SwitcherStyle::Grid) {
+      return;
+    }
+    double& scroll = m_state->scroll;
+    scroll = delta == 0 ? 0 : scroll + delta;
+    if (std::abs(scroll) >= 24) {
+      select(scroll > 0 ? 1 : -1);
+      scroll = 0;
+    }
+  }
+
 } // namespace umbriel

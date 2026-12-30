@@ -66,6 +66,10 @@ struct animation_shadow {
   struct wlr_scene_shadow* shadow;
   struct wlr_scene_node* source;
   float color[4];
+  struct wl_list link; // wlr_scene.cast_shadows
+  // Takes a new value of the scene's cast shadow clock with every update of the
+  // source, its subtree, or its ancestors.
+  uint64_t source_serial;
 };
 
 // A border slot's light: an input-transparent rect in the scene's light layer
@@ -81,7 +85,8 @@ struct scene_light {
 struct scene_effects* scene_effects_get(struct wlr_scene* scene, bool create);
 
 // Gives every persistent animation whose node is `changed`, below it, or
-// above it a new content serial.
+// above it a new content serial, and every shadow with such a source a new
+// source serial.
 void scene_effects_note_update(struct wlr_scene_node* changed);
 
 // Drops the border-effect results kept for `output`.
@@ -108,6 +113,7 @@ struct scene_animation* scene_backdrop_animation(const struct scene_effects* eff
 
 struct scene_animation* effect_over_node(struct wlr_scene_node* node);
 
+bool node_in_drag_animation(struct wlr_scene_node* node);
 void scene_lights_sync(struct scene_effects* effects, struct wlr_scene_node* node);
 
 int scene_subtree_effect_expand(struct wlr_scene_node* node);
@@ -115,6 +121,10 @@ int scene_subtree_effect_expand(struct wlr_scene_node* node);
 int scene_node_effect_expand(struct wlr_scene_node* node);
 
 int scene_effects_max_expand(struct scene_effects* effects);
+
+// Whether every effect on the scene changes what it draws only through damage: border programs without feedback,
+// audio, or light, outside an isolation group, on nodes that hold no blur of their own.
+bool scene_effects_tracked_by_damage(const struct scene_effects* effects);
 
 int scene_node_drawn_expand(struct wlr_scene_node* node);
 

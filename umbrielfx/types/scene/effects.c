@@ -1,13 +1,15 @@
 #include "types/scene/effects.h"
 
-#include "render/fx_renderer/fx_renderer.h"
+#include "render/tracy.h"
+#include "types/scene/clip.h"
 #include "types/scene/output_effects.h"
 #include "types/scene/render.h"
 #include "types/scene/update.h"
 #include "types/wlr_scene.h"
+#include "umbrielfx/types/scene/blur.h"
+#include "umbrielfx/types/scene/shadow.h"
 #include "umbrielfx/types/scene_capture.h"
 #include "umbrielfx/types/wlr_scene.h"
-#include "util/array.h"
 
 #include <assert.h>
 #include <math.h>
@@ -105,7 +107,7 @@ static void scene_effects_recount(struct scene_effects* effects) {
   }
 }
 
-static bool node_within(struct wlr_scene_node* node, const struct wlr_scene_node* ancestor) {
+bool node_belongs_to(struct wlr_scene_node* node, const struct wlr_scene_node* ancestor) {
   for (; node != NULL; node = node->parent != NULL ? &node->parent->node : NULL) {
     if (node == ancestor) {
       return true;
@@ -116,15 +118,24 @@ static bool node_within(struct wlr_scene_node* node, const struct wlr_scene_node
 
 void scene_effects_note_update(struct wlr_scene_node* changed) {
   struct scene_effects* effects = scene_effects_get(scene_node_get_root(changed), false);
-  if (effects == NULL || effects->persistent == 0) {
+  if (effects == NULL || (effects->persistent == 0 && effects->bounded == 0)) {
     return;
   }
   // A subtree update changes what the program captures; an ancestor update
   // can move, clip, or transform it.
   struct scene_animation* animation;
   wl_list_for_each(animation, &effects->animations, link) {
-    if (animation->persistent && (node_within(changed, animation->node) || node_within(animation->node, changed))) {
+    if (animation->persistent
+        && (node_belongs_to(changed, animation->node) || node_belongs_to(animation->node, changed))) {
       animation->content_serial = ++effects->content_clock;
+    }
+  }
+  struct wlr_scene* scene = effects->scene;
+  struct animation_shadow* shadow;
+  wl_list_for_each(shadow, &scene->cast_shadows, link) {
+    if (shadow->source != NULL
+        && (node_belongs_to(changed, shadow->source) || node_belongs_to(shadow->source, changed))) {
+      shadow->source_serial = ++scene->cast_shadow_clock;
     }
   }
 }
@@ -147,7 +158,7 @@ void scene_effects_drop_unlisted_results(
     }
     bool listed = false;
     for (int i = 0; i < count && !listed; i++) {
-      listed = node_within(entries[i].node, animation->node);
+      listed = node_belongs_to(entries[i].node, animation->node);
     }
     if (!listed) {
       fx_animation_history_drop_results(history, output);
@@ -177,6 +188,7 @@ static void animation_shadow_destroy(struct wlr_addon* addon) {
   if (shadow->source != NULL) {
     wl_list_remove(&shadow->source_destroy.link);
   }
+  wl_list_remove(&shadow->link);
   wlr_addon_finish(addon);
   free(shadow);
 }
@@ -229,6 +241,9 @@ void wlr_scene_shadow_set_animation_source(
   shadow->source_destroy.notify = animation_shadow_source_destroy;
   wl_signal_add(&source->events.destroy, &shadow->source_destroy);
   wlr_addon_init(&shadow->addon, &node->node.addons, &animation_shadow_impl, &animation_shadow_impl);
+  struct wlr_scene* scene = scene_node_get_root(&node->node);
+  shadow->source_serial = ++scene->cast_shadow_clock;
+  wl_list_insert(&scene->cast_shadows, &shadow->link);
 }
 
 static void scene_light_destroy(struct wlr_addon* addon) {
@@ -321,6 +336,16 @@ struct scene_animation* effect_over_node(struct wlr_scene_node* node) {
   }
   return NULL;
 }
+bool node_in_drag_animation(struct wlr_scene_node* node) {
+  for (; node != NULL; node = node->parent != NULL ? &node->parent->node : NULL) {
+    const struct scene_animation* animation = scene_animation_get(node);
+    if (animation != NULL && animation->shaders[FX_SLOT_DRAG] != NULL) {
+      return true;
+    }
+  }
+  return false;
+}
+
 bool wlr_scene_node_effect_bounds(struct wlr_scene_node* node, struct wlr_box* box) {
   pixman_region32_t bounds;
   pixman_region32_init(&bounds);
@@ -510,6 +535,41 @@ int scene_node_effect_expand(struct wlr_scene_node* node) {
   return expand;
 }
 
+static bool subtree_has_blur(struct wlr_scene_node* node) {
+  if (node->type == WLR_SCENE_NODE_BLUR) {
+    return true;
+  }
+  if (node->type != WLR_SCENE_NODE_TREE) {
+    return false;
+  }
+  struct wlr_scene_node* child;
+  wl_list_for_each(child, &wlr_scene_tree_from_node(node)->children, link) {
+    if (subtree_has_blur(child)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool scene_effects_tracked_by_damage(const struct scene_effects* effects) {
+  const struct scene_animation* animation;
+  wl_list_for_each(animation, &effects->animations, link) {
+    if (animation->light != NULL || animation->isolation_group != NULL || subtree_has_blur(animation->node)) {
+      return false;
+    }
+    for (unsigned slot = 0; slot < FX_ANIMATION_SLOTS; slot++) {
+      const struct fx_effect_shader* shader = animation->shaders[slot];
+      if (shader != NULL
+          && (slot != FX_SLOT_BORDER_EFFECT
+              || fx_effect_shader_kind(shader) != FX_EFFECT_BORDER
+              || !fx_effect_shader_cacheable(shader))) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
 // The largest expand margin any slot in the scene draws past its node's bounds.
 int scene_effects_max_expand(struct scene_effects* effects) {
   int expand = 0;
@@ -547,7 +607,13 @@ static void scene_effect_damage(struct wlr_scene_node* node, int min_expand) {
   }
   pixman_region32_t bounds;
   pixman_region32_init(&bounds);
-  scene_node_bounds(node, x, y, &bounds);
+  // A layer's backdrop uniforms can change with each card move. Damage only the working clip;
+  // updating that clip already damages the previous coverage.
+  if (node->type != WLR_SCENE_NODE_BLUR
+      || wlr_scene_blur_get_region(wlr_scene_blur_from_node(node)) == NULL
+      || !scene_node_local_clip(node, x, y, &bounds)) {
+    scene_node_bounds(node, x, y, &bounds);
+  }
   const int expand = scene_node_effect_expand(node);
   const int margin = expand > min_expand ? expand : min_expand;
   if (margin > 0) {
@@ -652,6 +718,17 @@ bool wlr_scene_node_set_animation_isolation(struct wlr_scene_node* node, unsigne
   return true;
 }
 
+// A changed program can switch a shadow between cast and regular, which differ over the whole shadow.
+static void scene_damage_shadows_of(struct wlr_scene_node* node) {
+  struct wlr_scene* scene = scene_node_get_root(node);
+  struct animation_shadow* shadow;
+  wl_list_for_each(shadow, &scene->cast_shadows, link) {
+    if (shadow->source != NULL && node_belongs_to(node, shadow->source)) {
+      scene_damage_outputs(scene, &shadow->shadow->node.visible);
+    }
+  }
+}
+
 void wlr_scene_node_set_animation(
     struct wlr_scene_node* node, unsigned slot, struct fx_effect_shader* shader,
     const struct fx_animation_parameters* parameters
@@ -714,6 +791,9 @@ void wlr_scene_node_set_animation(
   // Transient slots update the scene root below. Preserve the changed subtree
   // identity for callers tracking only a background layer.
   scene_node_note_update(node);
+  if (previous != shader) {
+    scene_damage_shadows_of(node);
+  }
   if (previous != shader || restarted) {
     fx_animation_history_reset(&animation->histories[slot]);
     if (slot == FX_SLOT_WINDOWS_OUT) {
@@ -777,6 +857,7 @@ void wlr_scene_node_clear_animations(struct wlr_scene_node* node) {
     const bool transient = animation->transient;
     if (!transient) {
       scene_effect_damage(node, 0);
+      scene_damage_shadows_of(node);
     }
     scene_animation_destroy(&animation->addon);
     if (transient) {

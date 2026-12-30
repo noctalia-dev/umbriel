@@ -1,5 +1,6 @@
+#include "core/output_identity.h"
+
 #include "check.h"
-#include "output/identity.h"
 
 #include <string>
 

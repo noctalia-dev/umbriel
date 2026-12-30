@@ -1,16 +1,19 @@
 #include "cli/complete.h"
 #include "cli/ipc_client.h"
+#include "config/action_specs.h"
 #include "config/config.h"
 #include "config/config_diag.h"
 #include "config/schema.h"
+#include "config/screenshot_options.h"
 #include "core/build_info.h"
 #include "core/fdlimit.h"
+#include "core/ipc_commands.h"
 #include "core/log.h"
 #include "core/process.h"
 #include "core/scheduling.h"
+#include "lock/greeter_process.h"
 #include "scene/cheatsheet_rows.h"
-#include "server/ipc.h"
-#include "server/ipc_commands.h"
+#include "server/screenshot_worker.h"
 #include "server/server.h"
 
 #include <algorithm>
@@ -121,7 +124,7 @@ namespace {
       std::println(stream, "  {:<30} {}", cmd, desc);
     };
     auto specRows = [&row](umbriel::IpcCommandGroup group) {
-      for (const auto& spec : umbriel::ipcCommands()) {
+      for (const auto& spec : umbriel::kIpcCommands) {
         if (spec.group != group) {
           continue;
         }
@@ -136,12 +139,16 @@ namespace {
 
     std::println(stream, "umbriel {}: a wayland compositor\n", umbriel::build_info::version());
     std::println(stream, "Usage: umbriel [-s <command>] [-c <config>] [--overrides <file>]   run the compositor");
+    std::println(
+        stream, "       umbriel --greeter <absolute-path>                          host a private Pollen login"
+    );
     std::println(stream, "       umbriel <command> [args...]                                 run a command");
 
     heading("Compositor options");
     row("-s <command>", "spawn <command> once the compositor starts");
     row("-c <config>", "use <config> instead of the default config path");
     row("--overrides <file>", "layer a sparse override TOML file after the config and its includes");
+    row("--greeter <absolute-path>", "run only the login greeter on a private Wayland connection");
 
     heading("Control the running compositor");
     row("msg <action> [args...]", "send an action to the compositor");
@@ -152,7 +159,7 @@ namespace {
     specRows(umbriel::IpcCommandGroup::Inspect);
     {
       std::string names;
-      for (const auto& name : umbriel::Ipc::kEventNames) {
+      for (const auto& name : umbriel::kIpcEventNames) {
         if (!names.empty()) {
           names += ", ";
         }
@@ -170,7 +177,7 @@ namespace {
     row("completions <bash|zsh|fish>", "print a completion script to install or eval");
     row("complete -- <word>...", "answer a completion request (used by the scripts)");
 
-    if (std::ranges::any_of(umbriel::ipcCommands(), [](const auto& spec) {
+    if (std::ranges::any_of(umbriel::kIpcCommands, [](const auto& spec) {
           return spec.group == umbriel::IpcCommandGroup::Harness;
         })) {
       heading("Test harness");
@@ -188,6 +195,23 @@ namespace {
     );
   }
 
+  void printScreenshotOptions() {
+    using Spec = umbriel::ScreenshotOptionSpec;
+    const auto print = [](std::string_view name, std::string_view summary) {
+      std::println("    {:<36}  {}", name, summary);
+    };
+    std::println("  Options (* needs a shell that handles screenshots):");
+    print(umbriel::kScreenshotPickWord, "Click the output to capture (screenshot-output only)");
+    print(std::format("{} <command>", umbriel::kScreenshotPipeWord), "Send the PNG to a command instead");
+    for (const Spec& spec : umbriel::screenshotOptionSpecs()) {
+      print(
+          spec.kind == Spec::Kind::Switch ? std::format("--[no-]{}", spec.name)
+                                          : std::format("--{} {}", spec.name, spec.value),
+          std::format("{}{}", spec.summary, spec.scope == Spec::Scope::Shell ? " *" : "")
+      );
+    }
+  }
+
   // `umbriel msg --help`: every action with its arguments, grouped as the cheatsheet groups them.
   void printActionHelp() {
     std::println("Usage: umbriel msg <action> [args...]");
@@ -197,17 +221,14 @@ namespace {
         "Arguments follow the action as separate words; `spawn` runs the remaining words as one shell command."
     );
     std::println("Available actions, grouped as the cheatsheet groups them:");
-    for (const umbriel::Group group : umbriel::fixedGroupOrder()) {
+    for (const umbriel::ActionGroup group : umbriel::actionGroups()) {
       std::vector<std::string> names;
       std::vector<std::string_view> summaries;
       for (const auto& actionSpec : umbriel::actionSpecs()) {
-        if (umbriel::groupForAction(actionSpec.action) != group) {
+        if (actionSpec.group != group) {
           continue;
         }
-        names.emplace_back(
-            actionSpec.param.empty() ? std::string(actionSpec.name)
-                                     : std::format("{} {}", actionSpec.name, actionSpec.param)
-        );
+        names.push_back(actionSpec.usage());
         summaries.push_back(actionSpec.summary);
       }
       if (names.empty()) {
@@ -220,9 +241,12 @@ namespace {
         width = std::max(width, name.size());
       }
       std::println("");
-      std::println("{}", umbriel::groupTitle(group));
+      std::println("{}", umbriel::actionGroupTitle(group));
       for (size_t i = 0; i < names.size(); ++i) {
         std::println("  {:<{}}  {}", names[i], width, summaries[i]);
+      }
+      if (group == umbriel::ActionGroup::Screenshots) {
+        printScreenshotOptions();
       }
     }
     std::println("");
@@ -234,7 +258,7 @@ namespace {
     const auto isHelpFlag = [](const char* arg) {
       return std::strcmp(arg, "--help") == 0 || std::strcmp(arg, "-h") == 0;
     };
-    if (!spec.takesArgs) {
+    if (spec.arguments != umbriel::IpcArguments::Words) {
       bool jf = false;
       for (int i = first; i < argc; ++i) {
         if (isHelpFlag(argv[i])) {
@@ -329,7 +353,7 @@ namespace {
   // `section` names the array to read when the reply is an object, as `effects` wraps its presets and pools in keys;
   // `requiresTrue` names a boolean field an entry must carry to be collected.
   void collectLiveNames(
-      std::vector<std::string>& target, std::string_view command, std::string_view key, LiveDeadline budget,
+      std::vector<std::string>& target, umbriel::IpcCommand command, std::string_view key, LiveDeadline budget,
       std::string_view section = {}, std::string_view requiresTrue = {}
   ) {
     // The query measures what the shared deadline has left for each system call, and issues none once it is spent.
@@ -382,12 +406,12 @@ namespace {
     values.outputs = umbriel::CompletionList([=](std::vector<std::string>& target) {
       configNames(target, [](const umbriel::Config& config) -> const auto& { return config.outputs; });
       if (live) {
-        collectLiveNames(target, "outputs", "name", *budget);
+        collectLiveNames(target, umbriel::IpcCommand::Outputs, "name", *budget);
       }
     });
     values.windows = umbriel::CompletionList([=](std::vector<std::string>& target) {
       if (live) {
-        collectLiveNames(target, "windows", "id", *budget);
+        collectLiveNames(target, umbriel::IpcCommand::Windows, "id", *budget);
       }
     });
     // A workspace is named either by a `[[workspace]]` rule or by a string inventory on an output; a numeric
@@ -407,7 +431,7 @@ namespace {
       }
       if (live) {
         // A live reply lists every member, and an anonymous one carries its index as a name, which `--name` refuses.
-        collectLiveNames(target, "workspaces", "name", *budget, {}, "named");
+        collectLiveNames(target, umbriel::IpcCommand::Workspaces, "name", *budget, {}, "named");
       }
     });
     // A slot accepts only names of its own kind, and only a cycle demands a pool, so the kind is asked for here and
@@ -429,7 +453,7 @@ namespace {
       if (!live) {
         return;
       }
-      const std::optional<nlohmann::json> reply = umbriel::queryIpcJson("effects", *budget);
+      const std::optional<nlohmann::json> reply = umbriel::queryIpcJson(umbriel::IpcCommand::Effects, *budget);
       if (!reply) {
         return;
       }
@@ -600,7 +624,7 @@ int main(int argc, char** argv) {
 
     // IPC subcommands
 
-    // Not an IpcCommandSpec: the reply is a stream, not one response, so it has its own client path.
+    // The reply is a stream, not one response, so it has its own client path.
     if (std::strcmp(argv[1], "subscribe") == 0) {
       std::vector<std::string> events;
       for (int i = 2; i < argc; ++i) {
@@ -635,7 +659,7 @@ int main(int argc, char** argv) {
       return umbriel::runIpcSubscribe(events);
     }
 
-    // Not an IpcCommandSpec: the words are parsed here and sent as a structured action request.
+    // The words are parsed here and sent as a structured action request.
     if (std::strcmp(argv[1], "msg") == 0) {
       if (argc == 3 && isHelpFlag(argv[2])) {
         printActionHelp();
@@ -658,8 +682,7 @@ int main(int argc, char** argv) {
       return umbriel::runIpcAction(words, jf);
     }
 
-    if (const auto* spec = umbriel::findIpcCommand(argv[1]);
-        spec != nullptr && spec->group != umbriel::IpcCommandGroup::Config) {
+    if (const auto* spec = umbriel::findCliCommand(argv[1]); spec != nullptr) {
       return runSpecCommand(*spec, argc, argv, 2);
     }
   }
@@ -670,8 +693,20 @@ int main(int argc, char** argv) {
     return EXIT_FAILURE;
   }
 
-  initLogFile();
-  umbriel::setConfigDiagnosticLogging(true);
+  const char* greeter = nullptr;
+  if (argc >= 2 && std::strcmp(argv[1], "--greeter") == 0) {
+    if (argc != 3 || argv[2][0] != '/' || !umbriel::GreeterProcess::hasLoginSocket()) {
+      std::println(
+          stderr, "error: --greeter requires absolute executable and POLLEN_LOGIN_SOCKET paths and no other options"
+      );
+      return EXIT_FAILURE;
+    }
+    greeter = argv[2];
+    redirectGreeterTty();
+  } else {
+    initLogFile();
+    umbriel::setConfigDiagnosticLogging(true);
+  }
   // wlroots debug output is mostly per-frame scan-out and buffer chatter, so it stays opt-in.
   const char* wlrDebug = std::getenv("UMBRIEL_WLR_DEBUG");
   const bool wlrDebugEnabled = wlrDebug != nullptr && std::strcmp(wlrDebug, "1") == 0;
@@ -683,7 +718,7 @@ int main(int argc, char** argv) {
   const char* startupCmd = nullptr;
   const char* configPath = nullptr;
   const char* overridesPath = nullptr;
-  for (int i = 1; i < argc; ++i) {
+  for (int i = 1; greeter == nullptr && i < argc; ++i) {
     if (std::strcmp(argv[i], "-s") == 0 && i + 1 < argc) {
       startupCmd = argv[++i];
     } else if (std::strcmp(argv[i], "-c") == 0 && i + 1 < argc) {
@@ -703,7 +738,10 @@ int main(int argc, char** argv) {
   try {
     kLog.info("starting umbriel version={} commit={}", umbriel::build_info::version(), umbriel::build_info::revision());
     umbriel::setNestedSession(nested);
-    umbriel::loadConfig(configPath, overridesPath);
+    // Config{} has no bindings. Even the fallback keybinds installed by loadConfig are desktop actions.
+    if (greeter == nullptr) {
+      umbriel::loadConfig(configPath, overridesPath);
+    }
     umbriel::Server server;
 
     // SIGINT and SIGTERM are handled on the event loop by the server itself.
@@ -711,7 +749,8 @@ int main(int argc, char** argv) {
     // restores the default before exec.
     umbriel::installChildReaper();
 
-    if (!server.start(startupCmd)) {
+    const bool started = greeter != nullptr ? server.startGreeter(greeter) : server.start(startupCmd);
+    if (!started) {
       kLog.error("failed to start server");
       return EXIT_FAILURE;
     }

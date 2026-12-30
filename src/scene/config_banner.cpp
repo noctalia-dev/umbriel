@@ -2,10 +2,10 @@
 
 #include "config/config.h"
 #include "config/config_diag.h"
+#include "core/color.h"
 #include "scene/border_rect.h"
-#include "scene/color.h"
+#include "scene/desktop_outputs.h"
 #include "scene/text_buffer.h"
-#include "server/server.h"
 #include "wlr.h"
 
 #include <algorithm>
@@ -62,7 +62,8 @@ namespace {
 
 namespace umbriel {
 
-  ConfigBanner::ConfigBanner(Server& server, wlr_scene_tree* parent) : m_server(server), m_parent(parent) {}
+  ConfigBanner::ConfigBanner(const DesktopOutputs& outputs, wl_event_loop* loop, wlr_scene_tree* parent)
+      : m_outputs(outputs), m_loop(loop), m_parent(parent) {}
 
   ConfigBanner::~ConfigBanner() {
     hide();
@@ -91,8 +92,7 @@ namespace umbriel {
     render(diagnostics);
 
     if (!m_persistent) {
-      wl_event_loop* loop = wl_display_get_event_loop(m_server.display());
-      m_hideTimer = wl_event_loop_add_timer(loop, onHideTimer, this);
+      m_hideTimer = wl_event_loop_add_timer(m_loop, onHideTimer, this);
       wl_event_source_timer_update(m_hideTimer, kAutoHideMs);
     }
   }
@@ -131,14 +131,14 @@ namespace umbriel {
     }
 
     // Determine output scale and dimensions.
-    wlr_output* output = m_server.preferredOutput();
+    wlr_output* output = m_outputs.preferredWlr();
     double scale = 1.0;
     int outputLogicalWidth = 0;
     wlr_box outputBox{};
     bool haveOutput = false;
     if (output != nullptr) {
       scale = std::max(1.0, std::ceil(static_cast<double>(output->scale)));
-      wlr_output_layout_get_box(m_server.outputLayout(), output, &outputBox);
+      wlr_output_layout_get_box(m_outputs.layout(), output, &outputBox);
       outputLogicalWidth = outputBox.width;
       haveOutput = true;
     }
@@ -227,7 +227,7 @@ namespace umbriel {
     premultiplied(borderColor, hasError ? colors.error : colors.warning, 1.0F);
     wlr_scene_border* panelBorder = wlr_scene_border_create(m_tree, borderColor, borderColor);
     applyBorderGeometry(
-        panelBorder, makeBorderRing(rendered.logicalWidth, rendered.logicalHeight, cornerRadius, kBorderWidth, 0),
+        panelBorder, makeBorderRing(rendered.logicalWidth, rendered.logicalHeight, {cornerRadius, kBorderWidth}),
         kBorderWidth, 0
     );
 

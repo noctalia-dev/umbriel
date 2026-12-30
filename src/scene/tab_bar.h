@@ -1,8 +1,8 @@
 #pragma once
 
+#include "scene/chrome_attachment.h"
 #include "scene/tab_bar_geometry.h"
 #include "scene/tab_bar_style.h"
-#include "view/chrome_attachment.h"
 
 #include <array>
 #include <cstddef>
@@ -122,7 +122,7 @@ namespace umbriel {
     // no text drops what was there.
     void drawText(
         Slot& slot, std::string_view text, const std::array<float, 4>& color, const wlr_box& rect, int padding,
-        TitleAlign align, float alpha
+        TitleAlign align
     );
     // The slot fill and title colours of tab `index`, by its state.
     const std::array<float, 4>& fillColor(size_t index) const;

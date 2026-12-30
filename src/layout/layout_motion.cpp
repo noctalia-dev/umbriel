@@ -34,9 +34,11 @@ namespace umbriel {
   }
 
   wlr_fbox interpolatePresentationBox(
-      const wlr_box& from, const wlr_box& to, double positionProgress, double sizeProgress, double outputScale,
-      const wlr_box& outputBox, int outputPixelWidth, int outputPixelHeight, const wlr_fbox* presentedFrom
+      const MotionBox& motion, double positionProgress, double sizeProgress, const OutputGrid& grid,
+      const wlr_fbox* presentedFrom, PureMove allowed
   ) {
+    const auto& [from, to] = motion;
+    const auto& [outputBox, outputScale, outputPixelWidth, outputPixelHeight] = grid;
     if (positionProgress == sizeProgress && (positionProgress == 0.0 || positionProgress == 1.0)) {
       if (positionProgress == 0.0 && presentedFrom != nullptr) {
         return *presentedFrom;
@@ -56,10 +58,22 @@ namespace umbriel {
       const double bottom = align(box.y + box.height, outputBox.y, outputBox.height, outputPixelHeight);
       return wlr_fbox{left, top, std::max(0.0, right - left), std::max(0.0, bottom - top)};
     };
+    const bool pureMoveX = allowed.x && (presentedFrom != nullptr ? presentedFrom->width : from.width) == to.width;
+    const bool pureMoveY = allowed.y && (presentedFrom != nullptr ? presentedFrom->height : from.height) == to.height;
     const wlr_fbox alignedFrom = presentedFrom != nullptr ? *presentedFrom : alignedBox(from);
     const wlr_fbox alignedTo = alignedBox(to);
-    const double x = std::lerp(alignedFrom.x, alignedTo.x, positionProgress);
-    const double y = std::lerp(alignedFrom.y, alignedTo.y, positionProgress);
+    // Pure moves interpolate logical origins rather than per-window pixel-snapped
+    // endpoints using `from + (to - from) * t` rather than `std::lerp` to avoid
+    // opposite-sign branch 1-ULP divergence across 0, so adjacent tiles share an
+    // exact displacement and stay sealed (pinned by presentationMoveKeepsTouchingTilesSealed).
+    const double fromX =
+        pureMoveX ? (presentedFrom != nullptr ? presentedFrom->x : static_cast<double>(from.x)) : alignedFrom.x;
+    const double toX = pureMoveX ? static_cast<double>(to.x) : alignedTo.x;
+    const double fromY =
+        pureMoveY ? (presentedFrom != nullptr ? presentedFrom->y : static_cast<double>(from.y)) : alignedFrom.y;
+    const double toY = pureMoveY ? static_cast<double>(to.y) : alignedTo.y;
+    const double x = pureMoveX ? fromX + (toX - fromX) * positionProgress : std::lerp(fromX, toX, positionProgress);
+    const double y = pureMoveY ? fromY + (toY - fromY) * positionProgress : std::lerp(fromY, toY, positionProgress);
     wlr_fbox box{
         x,
         y,
@@ -73,11 +87,11 @@ namespace umbriel {
       box.height = std::max(0.0, bottom - y);
     }
     // Rounding both edges can change a moving box's size by a pixel, which the view
-    // presents as a resize of a buffer it draws 1:1. A move aligns only its origin.
-    if ((presentedFrom != nullptr ? presentedFrom->width : from.width) == to.width) {
+    // presents as a resize of a buffer it draws 1:1. A pure move keeps its logical size.
+    if (pureMoveX) {
       box.width = to.width;
     }
-    if ((presentedFrom != nullptr ? presentedFrom->height : from.height) == to.height) {
+    if (pureMoveY) {
       box.height = to.height;
     }
     return box;

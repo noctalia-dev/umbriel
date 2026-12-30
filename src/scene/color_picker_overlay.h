@@ -4,13 +4,21 @@
 #include <cstdint>
 #include <optional>
 namespace umbriel {
+  struct CaptureOutput;
+
   class ColorPickerOverlay {
   public:
+    // The picked pixel of an output's frozen picture, drawn `cell` logical pixels wide.
+    struct Sample {
+      int x = 0;
+      int y = 0;
+      int cell = 1;
+      // Empty when the pixel could not be read.
+      std::optional<uint32_t> rgb;
+    };
+
     bool create(CaptureOverlay& overlay);
-    void magnify(
-        CaptureOverlay& overlay, wlr_buffer* image, const wlr_box& output, double scale, int x, int y, int cell,
-        std::optional<uint32_t> rgb
-    );
+    void magnify(CaptureOverlay& overlay, const CaptureOutput& output, const Sample& sample);
 
   private:
     wlr_scene_rect* m_rim = nullptr;

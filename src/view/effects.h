@@ -3,8 +3,11 @@
 #include "config/effects.h"
 #include "scene/effect_selection.h"
 
+#include <algorithm>
+#include <array>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 extern "C" {
@@ -14,6 +17,10 @@ extern "C" {
 struct wlr_scene_node;
 
 namespace umbriel {
+
+  inline constexpr std::array kViewEffectKinds = {EffectKind::Border, EffectKind::Window, EffectKind::Backdrop};
+
+  constexpr bool isViewEffect(EffectKind kind) { return std::ranges::contains(kViewEffectKinds, kind); }
 
   struct BorderEffectGate {
     bool focused = false;
@@ -28,14 +35,27 @@ namespace umbriel {
   // Removes the window and overlay slots from `node`; null is a no-op.
   void clearWindowEffectSlots(wlr_scene_node* node);
 
+  class EffectRegistry;
+
   // Persistent effects of one view. Ledger instances are keyed by the scene node carrying the slot, so the live
   // window and its overview card track visibility and output separately.
   class ViewEffects {
   public:
-    void syncNames(const Effects& effects, std::string_view backdrop);
+    explicit ViewEffects(EffectRegistry& registry) : m_registry(registry) {}
+    void syncNames(const Effects& effects);
     void resetSlots();
-    EffectSlot& slot(EffectKind kind) { return kind == EffectKind::Border ? m_borderSlot : m_windowSlot; }
-    const EffectSlot& slot(EffectKind kind) const { return kind == EffectKind::Border ? m_borderSlot : m_windowSlot; }
+    auto& slot(this auto& self, EffectKind kind) {
+      switch (kind) {
+      case EffectKind::Border:
+        return self.m_borderSlot;
+      case EffectKind::Window:
+        return self.m_windowSlot;
+      case EffectKind::Backdrop:
+        return self.m_backdropSlot;
+      default:
+        std::unreachable();
+      }
+    }
     const std::string& borderName() const { return m_border; }
     const std::string& windowName() const { return m_window; }
     const std::string& backdropName() const { return m_backdrop; }
@@ -71,8 +91,10 @@ namespace umbriel {
     void untrack(const void* owner); // remove from the ledger and forget it; null is a no-op
     void
     applyWindowSlots(const ApplyInput& input, const EffectPreset* border, float borderSeconds, bool borderAdvancing);
+    EffectRegistry& m_registry;
     EffectSlot m_borderSlot;
     EffectSlot m_windowSlot;
+    EffectSlot m_backdropSlot;
     std::string m_border;
     std::string m_window;
     std::string m_backdrop;

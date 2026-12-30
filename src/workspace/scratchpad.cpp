@@ -1,24 +1,30 @@
 #include "workspace/scratchpad.h"
 
 #include "config/config.h"
-#include "config/keybind_parse.h"
-#include "config/resolve.h"
-#include "input/cursor.h"
-#include "input/seat.h"
-#include "output/output.h"
-#include "overview/overview.h"
-#include "scene/effect_registry.h"
-#include "scene/update_batch.h"
-#include "server/server.h"
-#include "view/size_hints.h"
+#include "config/resolve_layout.h"
+#include "config/store.h"
+#include "config/workspaces.h"
+#include "core/animation_clock.h"
+#include "core/seat_focus.h"
+#include "core/session_state.h"
+#include "core/state_events.h"
+#include "focus/focus_manager.h"
+#include "layer/layer_surfaces.h"
+#include "scene/desktop_output.h"
+#include "scene/desktop_outputs.h"
+#include "scene/scene_roots.h"
+#include "view/pointer_hold.h"
 #include "view/view.h"
 #include "wlr.h"
+#include "workspace/scratchpad_geometry.h"
 #include "workspace/workspace.h"
+#include "workspace/workspace_displacement.h"
+#include "workspace/workspace_group.h"
+#include "workspace/workspace_inventory.h"
 
 #include <algorithm>
 #include <cassert>
-#include <cmath>
-#include <limits>
+#include <iterator>
 #include <ranges>
 #include <set>
 #include <utility>
@@ -27,18 +33,30 @@ namespace umbriel {
 
   namespace {
     constexpr std::chrono::seconds kSpawnTimeout{10};
-    // How far a dialog's parent chain is followed. The bound keeps a parent cycle from looping.
-    constexpr int kMaxParentDepth = 8;
-    // Presented opacity at or below which a fading window counts as hidden.
-    constexpr float kFadedOutOpacity = 0.002F;
 
-    wlr_box usableArea(Server& server, Output* output) {
+    bool keepsProportions(std::string_view name) {
+      const ScratchpadConfig* definition = scratchpadDefinition(name);
+      return definition != nullptr && definition->proportionalSize;
+    }
+
+    std::set<std::string, std::less<>> configuredPads() {
+      std::set<std::string, std::less<>> names;
+      for (const ScratchpadConfig& scratchpad : config().scratchpads) {
+        names.emplace(scratchpad.name);
+      }
+      if (names.empty()) {
+        names.emplace(kImplicitScratchpad);
+      }
+      return names;
+    }
+
+    wlr_box usableAreaOf(const DesktopOutputs& outputs, const DesktopOutput* output) {
       if (output == nullptr) {
         return {};
       }
       wlr_box area = output->usableArea();
       if (area.width <= 0 || area.height <= 0) {
-        wlr_output_layout_get_box(server.outputLayout(), output->wlr(), &area);
+        wlr_output_layout_get_box(outputs.layout(), output->wlr(), &area);
       }
       return area;
     }
@@ -46,1785 +64,877 @@ namespace umbriel {
     bool sameBox(const wlr_box& first, const wlr_box& second) {
       return first.x == second.x && first.y == second.y && first.width == second.width && first.height == second.height;
     }
-
-    // Opening the overview hides every scratchpad, and nothing shows one again until it closes.
-    bool overviewOpen(Server& server) {
-      const Overview* overview = server.overview();
-      return overview != nullptr && overview->active();
-    }
-
-    // A pad's `[[scratchpad]]` definition, or null when it has none, as the implicit pad does.
-    const ScratchpadConfig* definitionFor(std::string_view name) {
-      const auto definition = std::ranges::find(config().scratchpads, name, &ScratchpadConfig::name);
-      return definition != config().scratchpads.end() ? &*definition : nullptr;
-    }
-
-    // The step `offset` places from `view`, wrapping at the ends; counted from the first step when `view` is not one.
-    View* stepFrom(const std::vector<View*>& steps, const View* view, int offset) {
-      const auto count = static_cast<std::ptrdiff_t>(steps.size());
-      const auto current = std::ranges::find(steps, view);
-      const std::ptrdiff_t index = current == steps.end() ? 0 : current - steps.begin();
-      return steps[static_cast<size_t>((index + offset + count) % count)];
-    }
   } // namespace
 
-  ScratchpadManager::ScratchpadManager(Server& server, wlr_scene_tree* root) : m_server(&server), m_root(root) {
-    m_server->registerAnimatable(this);
-    if (config().scratchpads.empty()) {
-      m_scratchpads.try_emplace(std::string(kImplicitScratchpad));
-    } else {
-      for (const ScratchpadConfig& scratchpad : config().scratchpads) {
-        m_scratchpads.try_emplace(scratchpad.name);
-      }
-    }
+  ScratchpadManager::ScratchpadManager(WorkspaceContext context, Hooks hooks)
+      : m_context(std::move(context)), m_hooks(std::move(hooks)), m_pads(m_context.scene, m_roster),
+        m_returns(m_context.scene.outputs, m_context.desktop.workspaces, m_context.displacement) {
+    m_context.scene.clock.add(this);
+    m_pads.add(configuredPads());
   }
 
-  ScratchpadManager::~ScratchpadManager() {
-    m_server->unregisterAnimatable(this);
-    for (auto& [output, rect] : m_dimRects) {
-      wlr_scene_node_destroy(&rect->node);
-    }
-    for (auto& [output, blur] : m_blurNodes) {
-      wlr_scene_node_destroy(&blur->node);
-    }
-  }
+  ScratchpadManager::~ScratchpadManager() { m_context.scene.clock.remove(this); }
 
   bool ScratchpadManager::tickAnimations(double nowMsec) {
-    bool movedBackdrop = false;
-    for (auto& [name, scratchpad] : m_scratchpads) {
-      if (scratchpad.fade.tick(nowMsec)) {
-        if (scratchpad.output != nullptr) {
-          updateDimAndBlur(scratchpad.output);
-          // The dim and blur node carry one fade, so its shader follows the pad that owns the alpha, never the pad that
-          // happened to tick: a non-modal pad has no backdrop even while it animates.
-          if (const Scratchpad* owner = backdropOwner(scratchpad.output); owner != nullptr) {
-            if (const auto rect = m_dimRects.find(scratchpad.output); rect != m_dimRects.end()) {
-              bindAnimationEffect(&rect->second->node, AnimationEvent::Scratchpad, owner->fade);
-            }
-            if (const auto blur = m_blurNodes.find(scratchpad.output); blur != m_blurNodes.end()) {
-              bindAnimationEffect(&blur->second->node, AnimationEvent::Scratchpad, owner->fade);
-            }
-          }
-        }
-        movedBackdrop = true;
-      }
-      // A pad workspace's closing snapshots follow that pad's own visibility fade, so opening another pad on the same
-      // output cannot revive them. This also reaps snapshots the server dropped (an output release).
-      if (scratchpad.workspace != nullptr) {
-        scratchpad.workspace->syncCloseSnapshots();
-      }
-    }
-
-    if (m_hidingViews.empty()) {
-      return movedBackdrop;
-    }
-    std::erase_if(m_hidingViews, [](View* view) {
-      if (view->presentedOpacity() > kFadedOutOpacity) {
-        return false;
-      }
-      view->setNodeEnabled(false);
-      return true;
-    });
-    return movedBackdrop || !m_hidingViews.empty();
+    const bool moved = m_pads.tick(nowMsec);
+    return m_fades.settle() || moved;
   }
 
-  bool ScratchpadManager::hasActiveAnimations() const {
-    return !m_hidingViews.empty()
-        || std::ranges::any_of(m_scratchpads, [](const auto& entry) { return entry.second.fade.animating(); });
+  bool ScratchpadManager::hasActiveAnimations() const { return !m_fades.hiding().empty() || m_pads.animating(); }
+
+  bool ScratchpadManager::animatesOn(const DesktopOutput* output) const {
+    return m_pads.animatingOn(output) || windowsFadeOn(output);
   }
 
-  bool ScratchpadManager::animatesOn(const Output* output) const {
-    const bool padFading = std::ranges::any_of(m_scratchpads, [output](const auto& entry) {
-      return entry.second.output == output && entry.second.fade.animating();
-    });
-    return padFading
-        || std::ranges::any_of(m_hidingViews, [this, output](const View* view) { return outputFor(view) == output; });
-  }
-
-  ScratchpadManager::Scratchpad* ScratchpadManager::findScratchpad(std::string_view name) {
-    const auto scratchpad = m_scratchpads.find(name);
-    return scratchpad != m_scratchpads.end() ? &scratchpad->second : nullptr;
-  }
-
-  const ScratchpadManager::Scratchpad* ScratchpadManager::findScratchpad(std::string_view name) const {
-    const auto scratchpad = m_scratchpads.find(name);
-    return scratchpad != m_scratchpads.end() ? &scratchpad->second : nullptr;
-  }
-
-  ScratchpadManager::Entry* ScratchpadManager::findEntry(const View* view) {
-    const auto entry =
-        std::ranges::find_if(m_entries, [view](const Entry& candidate) { return candidate.view == view; });
-    return entry != m_entries.end() ? &*entry : nullptr;
-  }
-
-  const ScratchpadManager::Entry* ScratchpadManager::findEntry(const View* view) const {
-    const auto entry =
-        std::ranges::find_if(m_entries, [view](const Entry& candidate) { return candidate.view == view; });
-    return entry != m_entries.end() ? &*entry : nullptr;
-  }
-
-  bool ScratchpadManager::hasEntries(std::string_view name) const {
-    return std::ranges::any_of(m_entries, [name](const Entry& entry) { return entry.scratchpad == name; });
-  }
-
-  bool ScratchpadManager::modalOn(const Output* output) const {
-    return std::ranges::any_of(m_scratchpads, [output](const auto& entry) {
-      const ScratchpadConfig* definition = definitionFor(entry.first);
-      return entry.second.visible && entry.second.output == output && (definition == nullptr || definition->modal);
+  bool ScratchpadManager::windowsFadeOn(const DesktopOutput* output) const {
+    return std::ranges::any_of(m_fades.hiding(), [this, output](const View* view) {
+      return outputFor(view) == output;
     });
   }
 
-  bool ScratchpadManager::stickyOn(const Output* output) const {
-    return std::ranges::any_of(m_scratchpads, [output](const auto& entry) {
-      const ScratchpadConfig* definition = definitionFor(entry.first);
-      return entry.second.visible && entry.second.output == output && definition != nullptr && definition->sticky;
-    });
-  }
+  const Scratchpad* ScratchpadManager::padFor(const View* view) const { return m_pads.find(m_roster.padHolding(view)); }
 
-  float ScratchpadManager::fadeFor(const Workspace* workspace) const {
-    if (workspace == nullptr) {
-      return 0.0F;
-    }
-    for (const auto& [name, scratchpad] : m_scratchpads) {
-      if (scratchpad.workspace.get() == workspace) {
-        return static_cast<float>(std::clamp(scratchpad.fade.current(), 0.0, 1.0));
-      }
-    }
-    return 0.0F;
-  }
+  bool ScratchpadManager::contains(const View* view) const { return !m_roster.padHolding(view).empty(); }
 
-  const ScratchpadManager::Scratchpad* ScratchpadManager::backdropOwner(const Output* output) const {
-    if (output == nullptr) {
-      return nullptr;
-    }
-    // Only a modal pad draws a backdrop, and each pad carries its own fade: a modal pad fading out keeps dimming behind
-    // whatever else is shown, instead of handing the output's backdrop to a pad that has none.
-    const Scratchpad* owner = nullptr;
-    double best = -1.0;
-    for (const auto& [name, scratchpad] : m_scratchpads) {
-      if (scratchpad.output != output) {
-        continue;
-      }
-      const ScratchpadConfig* definition = definitionFor(name);
-      if (definition != nullptr && !definition->modal) {
-        continue;
-      }
-      const double fade = std::clamp(scratchpad.fade.current(), 0.0, 1.0);
-      if (fade > best) {
-        owner = &scratchpad;
-        best = fade;
-      }
-    }
-    return owner;
-  }
-
-  float ScratchpadManager::backdropFade(Output* output) const {
-    const Scratchpad* owner = backdropOwner(output);
-    return owner != nullptr ? static_cast<float>(std::clamp(owner->fade.current(), 0.0, 1.0)) : 0.0F;
-  }
-
-  bool ScratchpadManager::presents(const Scratchpad& scratchpad, const View* view) {
-    if (!scratchpad.visible || scratchpad.output == nullptr) {
-      return false;
-    }
-    if (scratchpad.solo == nullptr) {
-      return true;
-    }
-    // A dialog shows with the window it belongs to.
-    const View* candidate = view;
-    for (int depth = 0; depth < kMaxParentDepth && candidate != nullptr && candidate != scratchpad.solo; ++depth) {
-      candidate = candidate->shellParent();
-    }
-    return candidate == scratchpad.solo;
-  }
-
-  bool ScratchpadManager::ridesWithParent(const View* view, std::string_view name) const {
-    // An attached dialog belongs to no scratchpad of its own: it shows inside its parent.
-    const View* parent = view != nullptr && !view->attached() ? view->shellParent() : nullptr;
-    const Entry* entry = parent != nullptr ? findEntry(parent) : nullptr;
-    return entry != nullptr && entry->scratchpad == name;
-  }
-
-  View* ScratchpadManager::memberFor(View* view, std::string_view name) const {
-    for (int depth = 0; depth < kMaxParentDepth && ridesWithParent(view, name); ++depth) {
-      view = view->shellParent();
-    }
-    return view;
-  }
-
-  bool ScratchpadManager::isMember(const Entry& entry, std::string_view name) const {
-    return entry.scratchpad == name
-        && entry.view != nullptr
-        && entry.view->mapped()
-        && !ridesWithParent(entry.view, name);
-  }
-
-  std::vector<View*> ScratchpadManager::members(std::string_view name) const {
-    std::vector<View*> views;
-    for (const Entry& entry : m_entries) {
-      if (isMember(entry, name)) {
-        views.push_back(entry.view);
-      }
-    }
-    return views;
-  }
-
-  View* ScratchpadManager::memberBeside(std::string_view name, const View* view, int direction) const {
-    // Search from the entry itself, so a window that is closing still has its place.
-    const auto position = std::ranges::find(m_entries, view, &Entry::view);
-    if (position == m_entries.end()) {
-      return nullptr;
-    }
-    const auto count = static_cast<std::ptrdiff_t>(m_entries.size());
-    const std::ptrdiff_t start = position - m_entries.begin();
-    for (std::ptrdiff_t offset = 1; offset < count; ++offset) {
-      const Entry& entry = m_entries[static_cast<size_t>((((start + direction * offset) % count) + count) % count)];
-      if (isMember(entry, name)) {
-        return entry.view;
-      }
-    }
-    return nullptr;
-  }
-
-  void ScratchpadManager::forgetLastFocused(Scratchpad& scratchpad, std::string_view name, const View* view) const {
-    if (view == nullptr) {
-      return;
-    }
-    if (scratchpad.resumeAt == view) {
-      scratchpad.resumeAt = memberBeside(name, view, 1);
-    }
-    if (scratchpad.lastFocused != view) {
-      return;
-    }
-    scratchpad.lastFocused = nullptr;
-    View* owner = view->shellParent();
-    for (int depth = 0; owner != nullptr && owner != view && depth < kMaxParentDepth; ++depth) {
-      if (const Entry* entry = findEntry(owner); entry != nullptr && entry->scratchpad == name) {
-        scratchpad.lastFocused = owner;
-        return;
-      }
-      owner = owner->shellParent();
-    }
-    scratchpad.resumeAt = memberBeside(name, view, 1);
-  }
-
-  // An attached dialog has no entry of its own; the queries answer for the window it lives in.
-  bool ScratchpadManager::contains(const View* view) const {
-    return view != nullptr && findEntry(view->placementRoot()) != nullptr;
-  }
-
-  Output* ScratchpadManager::outputFor(const View* view) const {
-    const Scratchpad* scratchpad = scratchpadFor(view);
-    return scratchpad != nullptr ? scratchpad->output : nullptr;
+  DesktopOutput* ScratchpadManager::outputFor(const View* view) const {
+    const Scratchpad* pad = padFor(view);
+    return pad != nullptr ? pad->output : nullptr;
   }
 
   Workspace* ScratchpadManager::workspaceFor(const View* view) const {
-    const Scratchpad* scratchpad = scratchpadFor(view);
-    return scratchpad != nullptr ? scratchpad->workspace.get() : nullptr;
+    const Scratchpad* pad = padFor(view);
+    return pad != nullptr ? pad->workspace.get() : nullptr;
   }
 
-  const ScratchpadManager::Entry* ScratchpadManager::entryFor(const View* view) const {
-    return view != nullptr ? findEntry(view->placementRoot()) : nullptr;
-  }
+  std::string_view ScratchpadManager::nameFor(const View* view) const { return m_roster.padHolding(view); }
 
-  const ScratchpadManager::Scratchpad* ScratchpadManager::scratchpadFor(const View* view) const {
-    const Entry* entry = entryFor(view);
-    return entry != nullptr ? findScratchpad(entry->scratchpad) : nullptr;
-  }
-
-  std::string_view ScratchpadManager::nameFor(const View* view) const {
-    const Entry* entry = entryFor(view);
-    return entry != nullptr ? std::string_view(entry->scratchpad) : std::string_view{};
-  }
-
-  bool ScratchpadManager::hasScratchpad(std::string_view name) const { return findScratchpad(name) != nullptr; }
-
-  Workspace* ScratchpadManager::workspaceOf(std::string_view name) const {
-    const Scratchpad* scratchpad = findScratchpad(name);
-    return scratchpad != nullptr ? scratchpad->workspace.get() : nullptr;
-  }
-
-  Workspace* ScratchpadManager::visibleWorkspaceOn(const Output* output) const {
-    const auto shown = std::ranges::find_if(m_scratchpads, [output](const auto& entry) {
-      return output != nullptr && entry.second.visible && entry.second.output == output;
-    });
-    return shown != m_scratchpads.end() ? shown->second.workspace.get() : nullptr;
-  }
-
-  std::vector<Workspace*> ScratchpadManager::workspaces() const {
-    std::vector<Workspace*> workspaces;
-    for (const auto& [name, scratchpad] : m_scratchpads) {
-      if (scratchpad.workspace != nullptr) {
-        workspaces.push_back(scratchpad.workspace.get());
-      }
-    }
-    return workspaces;
-  }
-
-  void ScratchpadManager::refreshLayouts() {
-    for (auto& [name, scratchpad] : m_scratchpads) {
-      Workspace* workspace = scratchpad.workspace.get();
-      if (workspace == nullptr) {
-        continue;
-      }
-      // A config reload reasserts the configured mode, dropping any runtime workspace-set-layout override.
-      workspace->clearLayoutModeOverride();
-      ResolvedLayoutConfig layout = resolveScratchpadLayout(config(), name);
-      if (workspace->layoutConfig() != layout) {
-        workspace->applyLayoutConfig(std::move(layout));
-      } else {
-        workspace->tabs().sync();
-      }
-    }
-  }
-
-  void ScratchpadManager::syncWorkspace(std::string_view name, Scratchpad& scratchpad) {
-    WorkspaceGroup* group = scratchpad.output != nullptr ? scratchpad.output->workspaceGroup() : nullptr;
-    if (group != nullptr && scratchpad.workspace == nullptr) {
-      scratchpad.workspace = std::make_unique<Workspace>(*group, name, resolveScratchpadLayout(config(), name));
-      for (const Entry& entry : m_entries) {
-        if (entry.scratchpad == name && entry.view != nullptr && entry.view->mapped()) {
-          entry.view->moveToWorkspace(scratchpad.workspace.get());
+  void ScratchpadManager::syncWorkspace(Scratchpad& pad) {
+    WorkspaceGroup* group = m_context.desktop.workspaces.groupOn(pad.output);
+    if (group != nullptr && pad.workspace == nullptr) {
+      pad.workspace =
+          std::make_unique<Workspace>(m_context, *group, pad.name, resolveScratchpadLayout(config(), pad.name));
+      for (View* view : m_roster.windows(pad.name)) {
+        if (view->mapped()) {
+          view->moveToWorkspace(pad.workspace.get());
         }
       }
-    } else if (group != nullptr && scratchpad.workspace->group() != group) {
-      scratchpad.workspace->transferTo(*group, scratchpad.workspace->index());
-    } else if (group == nullptr && scratchpad.workspace != nullptr) {
+    } else if (group != nullptr && pad.workspace->group() != group) {
+      pad.workspace->transferTo(*group, pad.workspace->index());
+    } else if (group == nullptr && pad.workspace != nullptr) {
       // shortcut: parking drops a tiled pad's arrangement; members rejoin in entry order. Upgrade with
       // Layout::captureState if users lose layouts on monitor loss.
-      for (const Entry& entry : m_entries) {
-        if (entry.scratchpad != name || entry.view == nullptr) {
-          continue;
-        }
-        entry.view->setWorkspace(nullptr, false);
-        entry.view->setSceneParent(m_root);
-        entry.view->setOnActiveWorkspace(false);
-        entry.view->setNodeEnabled(false);
+      for (View* view : m_roster.windows(pad.name)) {
+        view->setWorkspace(nullptr, false);
+        view->stacking().setParent(m_context.scene.roots.tree(SceneRoot::Scratchpads));
+        view->setOnActiveWorkspace(false);
+        view->setNodeEnabled(false);
       }
-      scratchpad.workspace.reset();
+      pad.workspace.reset();
     }
   }
 
-  Output* ScratchpadManager::presentationOutput(std::string_view name, Output* fallback) const {
-    const Scratchpad* scratchpad = findScratchpad(name);
-    return scratchpad != nullptr && scratchpad->visible && scratchpad->output != nullptr ? scratchpad->output
-                                                                                         : fallback;
+  DesktopOutput* ScratchpadManager::restoreOutputFor(const View* view) const {
+    return contains(view) ? m_returns.outputOf(view->attachment().root()) : nullptr;
   }
 
-  Output* ScratchpadManager::restoreOutputFor(const View* view) const {
-    const Entry* entry = view != nullptr ? findEntry(view->placementRoot()) : nullptr;
-    return entry != nullptr ? m_server->outputFromName(entry->returnOutput) : nullptr;
-  }
-
-  bool ScratchpadManager::moveToScratchpad(View* view, std::string_view name, Output* invokingOutput) {
+  bool ScratchpadManager::moveToScratchpad(View* view, std::string_view name, DesktopOutput* invokingOutput) {
     return admit(view, name, invokingOutput, Admission::Interactive, {});
   }
 
   bool ScratchpadManager::assignAutomatic(
-      View* view, std::string_view name, Output* placementOutput, const AutomaticAdmission& options
+      View* view, std::string_view name, DesktopOutput* placementOutput, const AutomaticAdmission& options
   ) {
     return admit(view, name, placementOutput, Admission::Automatic, options);
   }
 
   bool ScratchpadManager::assignFromParent(View* view, const View* parent, const AutomaticAdmission& options) {
-    const Entry* parentEntry = findEntry(parent);
-    const Scratchpad* scratchpad = parentEntry != nullptr ? findScratchpad(parentEntry->scratchpad) : nullptr;
+    const std::string name(m_roster.padOf(parent));
+    const Scratchpad* pad = m_pads.find(name);
     if (view == nullptr
-        || parent == nullptr
         || view == parent
-        || view->attached()
+        || view->attachment().attached()
+        || pad == nullptr
         || !parent->mapped()
         || !parent->onActiveWorkspace()
-        || scratchpad == nullptr
-        || !scratchpad->visible
-        || scratchpad->output == nullptr) {
+        || !pad->visible
+        || pad->output == nullptr) {
       return false;
     }
-    const std::string name = parentEntry->scratchpad;
-    return admit(view, name, scratchpad->output, Admission::Automatic, options);
+    return admit(view, name, pad->output, Admission::Automatic, options);
   }
 
   bool ScratchpadManager::admit(
-      View* view, std::string_view name, Output* invokingOutput, Admission admission, const AutomaticAdmission& options
+      View* view, std::string_view name, DesktopOutput* invokingOutput, Admission admission,
+      const AutomaticAdmission& options
   ) {
-    assert(!view->attached());
-    Scratchpad* scratchpad = findScratchpad(name);
-    if (scratchpad == nullptr || invokingOutput == nullptr || m_server == nullptr || m_root == nullptr) {
+    assert(view == nullptr || !view->attachment().attached());
+    Scratchpad* pad = m_pads.find(name);
+    if (pad == nullptr || invokingOutput == nullptr || view == nullptr || !view->mapped()) {
       return false;
     }
-    if (view == nullptr || !view->mapped()) {
+    const std::string previousName(m_roster.padOf(view));
+    const bool transferring = !previousName.empty();
+    if (transferring && admission == Admission::Interactive) {
       return false;
     }
-
-    Entry* existing = findEntry(view);
-    if (existing != nullptr && admission == Admission::Interactive) {
-      return false;
-    }
-
-    const bool transferring = existing != nullptr;
-    const bool sameScratchpad = existing != nullptr && existing->scratchpad == name;
-    const bool wasActivated = view->activated();
-    Output* sourceOutput = options.focusOrigin != nullptr ? options.focusOrigin : view->currentOutput();
+    const bool wasActivated = view->activation().activated();
+    DesktopOutput* sourceOutput = options.focusOrigin != nullptr ? options.focusOrigin : view->currentOutput();
     // Read before the member joins the pad, whose output then resolves the window's own.
-    Output* arrivalOutput = view->currentOutput();
-    std::string previousScratchpad;
+    const DesktopOutput* arrivalOutput = view->currentOutput();
+    Scratchpad* previous = m_pads.find(previousName);
     // Set when the window leaving another scratchpad was the one that scratchpad showed on its own.
     bool leftPreviousSolo = false;
 
-    const auto setReturnLocation = [](Entry& entry, Output* output, Workspace* workspace) {
-      entry.returnOutput.clear();
-      entry.returnWorkspace.clear();
-      entry.returnWorkspaceIndex = 0;
-      entry.returnWorkspaceNamed = false;
-      entry.returnWorkspaceAnchor.reset();
-      entry.returnDisplacedWorkspace.reset();
-      if (workspace != nullptr) {
-        entry.returnWorkspace = workspace->name();
-        entry.returnWorkspaceIndex = workspace->index();
-        entry.returnWorkspaceNamed = workspace->named();
-        if (workspace->displacedWorkspace()) {
-          entry.returnWorkspaceAnchor = workspace->reserveForLaunch();
-          entry.returnDisplacedWorkspace = workspace->displacedWorkspace();
-        }
-        if (workspace->group() != nullptr && workspace->group()->output() != nullptr) {
-          output = workspace->group()->output();
-        }
-      }
-      if (output != nullptr && output->wlr()->name != nullptr) {
-        entry.returnOutput = output->wlr()->name;
-      }
-    };
-
     if (transferring) {
       if (options.updateRestoreLocation) {
-        setReturnLocation(*existing, options.restoreOutput, options.restoreWorkspace);
+        m_returns.remember(view, options.restoreOutput, options.restoreWorkspace);
       }
       if (options.restoreTiled) {
-        existing->returnTiled = *options.restoreTiled;
+        m_returns.setTiled(view, *options.restoreTiled);
       }
-      previousScratchpad = existing->scratchpad;
-      if (!sameScratchpad) {
-        if (Scratchpad* previous = findScratchpad(previousScratchpad); previous != nullptr) {
-          forgetLastFocused(*previous, previousScratchpad, view);
-          if (previous->solo == view) {
-            previous->solo = nullptr;
-            leftPreviousSolo = true;
-          }
+      if (previous == pad) {
+        if (!pad->visible && pad->output != invokingOutput) {
+          movePad(*pad, invokingOutput, PadMove::Requested);
         }
-        existing->scratchpad = std::string(name);
+        return true;
       }
+      m_focus.leaving(view, previousName);
+      if (previous != nullptr && previous->solo == view) {
+        previous->solo = nullptr;
+        leftPreviousSolo = true;
+      }
+      m_roster.reassign(view, name);
+      m_away.reassign(view, name);
     }
 
-    if (sameScratchpad) {
-      if (!scratchpad->visible && scratchpad->output != invokingOutput) {
-        moveScratchpad(name, invokingOutput);
-      }
-      return true;
+    if (!pad->visible || pad->output == nullptr) {
+      movePad(*pad, invokingOutput, PadMove::Requested);
     }
-
-    if (!scratchpad->visible || scratchpad->output == nullptr) {
-      moveScratchpad(name, invokingOutput);
-      scratchpad = findScratchpad(name);
-    }
-    Output* output = scratchpad != nullptr ? scratchpad->output : nullptr;
-    Workspace* padWorkspace = scratchpad != nullptr ? scratchpad->workspace.get() : nullptr;
-    if (output == nullptr || padWorkspace == nullptr) {
+    if (pad->output == nullptr || pad->workspace == nullptr) {
       return false;
     }
 
-    std::optional<Entry> newEntry;
     if (!transferring) {
-      newEntry = Entry{
-          .view = view,
-          .scratchpad = std::string(name),
-          .returnOutput = {},
-          .displacedPosition = std::nullopt,
-          .returnWorkspace = {},
-          .returnWorkspaceIndex = 0,
-          .returnWorkspaceNamed = false,
-          .returnWorkspaceAnchor = {},
-          .returnDisplacedWorkspace = nullptr,
-          .returnTiled = options.restoreTiled.value_or(view->tiled()),
-      };
-      Workspace* previous = options.restoreWorkspace != nullptr ? options.restoreWorkspace : view->workspace();
-      setReturnLocation(*newEntry, options.restoreOutput, previous);
+      m_returns.remember(
+          view, options.restoreOutput,
+          options.restoreWorkspace != nullptr ? options.restoreWorkspace : view->workspace()
+      );
+      m_returns.setTiled(view, options.restoreTiled.value_or(view->placement().tiled()));
     }
-    if (view->scheduledFullscreen() || view->currentFullscreen()) {
-      view->toggleFullscreen();
+    if (view->role().scheduledFullscreen() || view->role().currentFullscreen()) {
+      view->fullscreen().toggle();
     }
-    if (view->pinned()) {
-      view->togglePinned();
+    if (view->placement().pinned()) {
+      view->placement().togglePinned();
     }
-    if (view->maximizedToEdges()) {
-      view->setMaximizedToEdges(false, false);
+    if (view->maximize().toEdges()) {
+      view->maximize().setToEdges(false, false);
     }
     // A tile floats while its layout still holds it, so the column's width and maximize state survive for its return.
-    if (view->tiled() && padWorkspace->layoutMode() == LayoutMode::Stacking) {
-      view->floatForStackingLayout();
+    if (view->placement().tiled() && pad->workspace->layoutMode() == LayoutMode::Stacking) {
+      view->placement().floatForStacking();
     }
-    if (newEntry) {
-      m_entries.push_back(std::move(*newEntry));
+    if (!transferring) {
+      m_roster.add(*view, name);
     }
-    view->moveToWorkspace(padWorkspace);
-    if (!view->tiled()) {
+    view->moveToWorkspace(pad->workspace.get());
+    if (!view->placement().tiled()) {
       // Settle at the float target, not wherever the float animation started.
-      const int settledX = view->layoutTargetX();
-      const int settledY = view->layoutTargetY();
-      view->cancelPositionAnimation();
-      view->setPosition(settledX, settledY);
+      const int settledX = view->motion().targetX();
+      const int settledY = view->motion().targetY();
+      view->motion().cancel();
+      view->motion().setPosition(settledX, settledY);
     }
     // An interactive admission is the only shape that needs this: a window still opening is placed afterwards by
     // View::handleMap against the pad's output, and a rule admission is followed by its own summon back to the rule's
     // output, so remapping either would scale or clamp the window twice.
-    if (admission == Admission::Interactive && arrivalOutput != nullptr && arrivalOutput != output) {
-      remapViewGeometry(
-          view, usableArea(*m_server, arrivalOutput), usableArea(*m_server, output), usesProportionalSize(name), true
+    if (admission == Admission::Interactive && arrivalOutput != nullptr && arrivalOutput != pad->output) {
+      remapScratchpadWindow(
+          *view, usableAreaOf(m_context.scene.outputs, arrivalOutput),
+          usableAreaOf(m_context.scene.outputs, pad->output), keepsProportions(name)
       );
     }
     view->setInScratchpad(true);
-    scratchpad->pendingSpawn.reset();
-    const bool visible = scratchpad->visible;
+    pad->spawnDeadline = {};
     // A pad showing one window shows a window the user moves in, in place of the others; a dialog brings the member it
     // belongs to. A dialog that joins with its parent automatically shows alongside it instead.
-    if (scratchpad->solo != nullptr && admission == Admission::Interactive) {
-      scratchpad->solo = memberFor(view, name);
+    if (pad->solo != nullptr && admission == Admission::Interactive) {
+      pad->solo = m_roster.memberFor(view, name);
     }
-    setVisible(name, visible, admission == Admission::Interactive);
+    setVisible(*pad, pad->visible, admission == Admission::Interactive);
     // Without its shown window, a scratchpad showing one window hides rather than revealing all the others.
-    if (transferring && (leftPreviousSolo || !hasEntries(previousScratchpad))) {
-      setVisible(previousScratchpad, false, admission == Admission::Interactive);
+    if (previous != nullptr && (leftPreviousSolo || m_roster.empty(previousName))) {
+      setVisible(*previous, false, admission == Admission::Interactive);
     }
     view->notifyOutputScale();
-    output->updateVrr();
-    output->updateHdr();
-    m_server->scheduleIpcWindowsEvent();
+    pad->output->presentationChanged();
+    m_context.session.events.changed(StateEvent::Windows);
     // A focused window that ends up off screen gives up focus: its scratchpad may be hidden, or may show another
     // window on its own.
-    if (admission == Admission::Interactive || (wasActivated && !presents(*scratchpad, view))) {
-      m_server->refocus(sourceOutput);
+    if (admission == Admission::Interactive || (wasActivated && !pad->presents(view))) {
+      m_context.focus.refocus(sourceOutput);
     }
     return true;
   }
 
-  void ScratchpadManager::retargetFade(std::string_view name, bool visible, bool animateTransition) {
-    Scratchpad* scratchpad = findScratchpad(name);
-    if (scratchpad == nullptr) {
-      return;
-    }
-    const auto& animation = config().animation;
-    const auto& pad = animation.scratchpad;
-    // A pad with no output draws nowhere, so its fade holds no state worth animating.
-    const double fadeTarget = visible && scratchpad->output != nullptr ? 1.0 : 0.0;
-    if (animateTransition
-        && animation.enabled
-        && pad.enabled
-        && (scratchpad->fade.animating() || scratchpad->fade.current() != fadeTarget)) {
-      scratchpad->fade.retarget(fadeTarget, pad.durationMs, pad.curve);
-    } else {
-      scratchpad->fade.snap(fadeTarget);
-    }
-    updateDimAndBlur(scratchpad->output);
-    // Retargeting keeps the current alpha, so an empty pad may produce no scene damage to start its fade.
-    if (scratchpad->output != nullptr && scratchpad->fade.animating()) {
-      wlr_output_schedule_frame(scratchpad->output->wlr());
-    }
-  }
-
-  void ScratchpadManager::setVisible(std::string_view name, bool visible, bool animateTransition) {
-    Scratchpad* state = findScratchpad(name);
-    if (state == nullptr) {
-      return;
-    }
-    state->visible = visible;
+  void ScratchpadManager::setVisible(Scratchpad& pad, bool visible, bool animateTransition) {
+    pad.visible = visible;
     if (visible) {
-      state->hiddenByCycle = false;
+      m_focus.shown(pad.name);
     } else {
-      state->solo = nullptr;
-      state->active = false;
+      pad.solo = nullptr;
+      pad.active = false;
     }
-    Output* output = state->output;
-    const auto& animation = config().animation;
-    const auto& scratchpad = animation.scratchpad;
-    const bool animate = animateTransition && output != nullptr && animation.enabled && scratchpad.enabled;
-    retargetFade(name, state->visible, animateTransition);
+    const bool animate = animateTransition && pad.output != nullptr && scratchpadAnimationsEnabled();
+    m_pads.retargetFade(pad, animateTransition);
 
-    for (const Entry& entry : m_entries) {
-      if (entry.scratchpad != name || entry.view == nullptr) {
+    for (View* view : m_roster.windows(pad.name)) {
+      const bool presented = pad.presents(view);
+      view->setOnActiveWorkspace(presented);
+      // Hidden scratchpad windows remain assigned to their pad's output for
+      // foreign-toplevel consumers, just like windows on inactive
+      // workspaces. Moving the pad to no output still clears that
+      // membership through movePad().
+      view->foreign().setOutput(pad.output);
+      if (!presented) {
+        m_fades.hide(*view, animate);
         continue;
       }
-      View* view = entry.view;
-      if (presents(*state, view)) {
-        view->setOnActiveWorkspace(true);
-        view->enterForeignOutput(output);
-        std::erase(m_hidingViews, view);
-        view->cancelPositionAnimation();
-        view->setNodeEnabled(true);
-        // A show never reframes a member: the floating margin keeps a window grabbable wherever it was left, and a pad
-        // that changes output remaps its members in moveScratchpad().
-        if (animate) {
-          view->animateFadeTo(1.0F, scratchpad.durationMs, scratchpad.curve);
-        } else {
-          view->cancelFadeAnimation();
-          view->setFadeAlpha(1.0F);
-        }
-        if (state->workspace != nullptr) {
-          state->workspace->syncViewPresentation(view);
-        }
-      } else {
-        view->setOnActiveWorkspace(false);
-        // Hidden scratchpad windows remain assigned to their pad's output for
-        // foreign-toplevel consumers, just like windows on inactive
-        // workspaces. Moving the pad to no output still clears that
-        // membership through moveScratchpad().
-        view->enterForeignOutput(output);
-        // A member already faded out, such as one a single-window pad was not showing, has nothing left to fade.
-        const bool alreadyHidden = view->presentedOpacity() <= kFadedOutOpacity
-            && std::ranges::find(m_hidingViews, view) == m_hidingViews.end();
-        if (animate && !alreadyHidden) {
-          view->setNodeEnabled(true);
-          view->animateFadeTo(0.0F, scratchpad.durationMs, scratchpad.curve);
-          if (std::ranges::find(m_hidingViews, view) == m_hidingViews.end()) {
-            m_hidingViews.push_back(view);
-          }
-        } else {
-          std::erase(m_hidingViews, view);
-          view->cancelFadeAnimation();
-          view->setFadeAlpha(0.0F);
-          view->setNodeEnabled(false);
-        }
+      // A show never reframes a member: the floating margin keeps a window grabbable wherever it was left, and a pad
+      // that changes output remaps its members in movePad().
+      view->motion().cancel();
+      view->setNodeEnabled(true);
+      m_fades.show(*view, animate);
+      if (pad.workspace != nullptr) {
+        pad.workspace->projection().sync(view);
       }
     }
-    if (visible && state->workspace != nullptr) {
-      state->workspace->markArrange(false);
+    if (visible && pad.workspace != nullptr) {
+      pad.workspace->markArrange(false);
     }
-    updateDimAndBlur(output);
+    m_pads.updateBackdrop(pad.output);
     updateStacking();
   }
 
-  void ScratchpadManager::moveScratchpad(
-      std::string_view name, Output* output, View* alreadyPositioned, bool clearDisplacement
-  ) {
-    Scratchpad* state = findScratchpad(name);
-    if (state == nullptr) {
-      return;
+  void ScratchpadManager::clearOutputFor(const Scratchpad& pad, const DesktopOutput* output) {
+    for (auto& [name, other] : m_pads.all()) {
+      if (&other != &pad && other.visible && other.output == output) {
+        setVisible(other, false);
+        return;
+      }
     }
-    Output* previous = state->output;
+  }
+
+  void ScratchpadManager::movePad(Scratchpad& pad, DesktopOutput* output, PadMove move, View* alreadyPositioned) {
+    if (move == PadMove::Requested) {
+      m_away.forget(pad.name);
+    }
+    DesktopOutput* previous = pad.output;
     if (previous == output) {
-      if (output != nullptr) {
-        refreshOutputGeometry(output);
-      }
-      if (clearDisplacement) {
-        state->displacedOutput.clear();
-        for (Entry& entry : m_entries) {
-          if (entry.scratchpad == name) {
-            entry.displacedPosition.reset();
-          }
-        }
-      }
+      refreshOutputGeometry(output);
       return;
     }
-
-    if (state->visible && output != nullptr) {
-      std::string conflictingName;
-      for (const auto& [candidateName, candidate] : m_scratchpads) {
-        if (&candidate != state && candidate.visible && candidate.output == output) {
-          conflictingName = candidateName;
-          break;
-        }
-      }
-      if (!conflictingName.empty()) {
-        setVisible(conflictingName, false);
-      }
+    if (pad.visible && output != nullptr) {
+      clearOutputFor(pad, output);
     }
 
-    const wlr_box previousArea = state->usableArea.value_or(usableArea(*m_server, previous));
-    const wlr_box targetArea = usableArea(*m_server, output);
-    const bool proportionalSize = usesProportionalSize(name);
-    state->output = output;
+    const wlr_box from = pad.usableArea.value_or(usableAreaOf(m_context.scene.outputs, previous));
+    const wlr_box to = usableAreaOf(m_context.scene.outputs, output);
+    pad.output = output;
     // Retain the size basis while every output is absent.
-    if (output != nullptr && targetArea.width > 0 && targetArea.height > 0) {
-      state->usableArea = targetArea;
+    if (to.width > 0 && to.height > 0) {
+      pad.usableArea = to;
     }
-    if (clearDisplacement) {
-      state->displacedOutput.clear();
-    }
-    syncWorkspace(name, *state);
+    syncWorkspace(pad);
 
-    for (Entry& entry : m_entries) {
-      if (entry.scratchpad != name || entry.view == nullptr) {
-        continue;
-      }
-      View* view = entry.view;
-      if (clearDisplacement) {
-        entry.displacedPosition.reset();
-      }
+    for (View* view : m_roster.windows(pad.name)) {
       // A pad with no output keeps the last area it was sized against, so members land on the output that replaces it
       // instead of keeping coordinates that belong to the dead one.
-      if (output != nullptr
-          && previousArea.width > 0
-          && previousArea.height > 0
-          && targetArea.width > 0
-          && targetArea.height > 0) {
-        remapViewGeometry(view, previousArea, targetArea, proportionalSize, view != alreadyPositioned);
-      }
+      remapScratchpadWindow(*view, from, to, keepsProportions(pad.name), view != alreadyPositioned);
 
-      if (presents(*state, view)) {
+      if (pad.presents(view)) {
         view->setOnActiveWorkspace(true);
-        std::erase(m_hidingViews, view);
+        m_fades.forget(view);
         // A member a single-window scratchpad was not showing is still faded out; showing it here fades it back in.
-        view->cancelFadeAnimation();
+        view->fade().cancel();
         view->setNodeEnabled(true);
-        if (view != alreadyPositioned && state->workspace != nullptr) {
-          state->workspace->syncViewPresentation(view);
+        if (view != alreadyPositioned && pad.workspace != nullptr) {
+          pad.workspace->projection().sync(view);
         }
-      } else if (state->visible) {
-        std::erase(m_hidingViews, view);
-        view->cancelFadeAnimation();
-        view->setFadeAlpha(0.0F);
+      } else if (pad.visible) {
+        m_fades.hide(*view, false);
         view->setOnActiveWorkspace(false);
-        view->setNodeEnabled(false);
       }
       // setOnActiveWorkspace() resolves workspace-less views through the
       // preferred output, which need not be this pad's destination during
       // hotplug restoration. Apply the manager-owned assignment last.
-      view->enterForeignOutput(output);
+      view->foreign().setOutput(output);
       if (view->mapped()) {
         view->notifyOutputScale();
       }
     }
-    if (state->workspace != nullptr) {
-      state->workspace->markArrange(false);
+    if (pad.workspace != nullptr) {
+      pad.workspace->markArrange(false);
     }
 
-    if (previous != nullptr) {
-      updateDimAndBlur(previous);
-    }
-    retargetFade(name, state->visible);
-    if (output != nullptr) {
-      updateDimAndBlur(output);
-    }
-    if (previous != nullptr) {
-      previous->updateVrr();
-      previous->updateHdr();
-    }
-    if (output != nullptr) {
-      output->updateVrr();
-      output->updateHdr();
-    }
-    m_server->scheduleIpcWindowsEvent();
-  }
-
-  bool ScratchpadManager::usesProportionalSize(std::string_view name) const {
-    const ScratchpadConfig* definition = definitionFor(name);
-    return definition != nullptr && definition->proportionalSize;
-  }
-
-  void ScratchpadManager::remapViewGeometry(
-      View* view, const wlr_box& previousArea, const wlr_box& targetArea, bool proportionalSize, bool reposition
-  ) {
-    if (view == nullptr
-        || view->tiled()
-        || previousArea.width <= 0
-        || previousArea.height <= 0
-        || targetArea.width <= 0
-        || targetArea.height <= 0) {
-      return;
-    }
-    const SizeHints hints = view->sizeHints();
-    const auto proportionalExtent = [](int size, int previous, int target) {
-      const long scaled = std::lround(static_cast<double>(size) * target / previous);
-      return static_cast<int>(std::clamp(scaled, 1L, static_cast<long>(std::numeric_limits<int>::max())));
-    };
-    const auto resize = [&](wlr_box& box) {
-      if (proportionalSize) {
-        box.width = clampWidth(proportionalExtent(box.width, previousArea.width, targetArea.width), hints);
-        box.height = clampHeight(proportionalExtent(box.height, previousArea.height, targetArea.height), hints);
+    m_pads.updateBackdrop(previous);
+    m_pads.retargetFade(pad);
+    for (DesktopOutput* changed : {previous, output}) {
+      if (changed != nullptr) {
+        changed->presentationChanged();
       }
-    };
-    const auto remap = [&](wlr_box& box) {
-      const double xFraction = static_cast<double>(box.x - previousArea.x) / previousArea.width;
-      const double yFraction = static_cast<double>(box.y - previousArea.y) / previousArea.height;
-      const int newX = targetArea.x + static_cast<int>(std::lround(xFraction * targetArea.width));
-      const int newY = targetArea.y + static_cast<int>(std::lround(yFraction * targetArea.height));
-      resize(box);
-      box.x = std::clamp(newX, targetArea.x, targetArea.x + std::max(0, targetArea.width - box.width));
-      box.y = std::clamp(newY, targetArea.y, targetArea.y + std::max(0, targetArea.height - box.height));
-    };
-    if (view->m_hasMaximizeRestoreBox) {
-      remap(view->m_maximizeRestoreBox);
     }
-    if (view->m_hasFullscreenRestoreBox) {
-      remap(view->m_fullscreenRestoreBox);
-    }
-
-    const bool managedSize = view->scheduledFullscreen()
-        || view->currentFullscreen()
-        || view->maximizedToEdges()
-        || view->m_floatingMaximized;
-    const auto [width, height] = proportionalSize && !managedSize
-        ? view->floatingSize()
-        : std::array{view->currentSize().width, view->currentSize().height};
-    wlr_box box{view->layoutX(), view->layoutY(), width, height};
-    if (reposition) {
-      remap(box);
-    } else {
-      resize(box);
-    }
-    if (reposition) {
-      view->cancelPositionAnimation();
-      view->setPosition(box.x, box.y);
-    }
-    if (proportionalSize && !managedSize && (box.width != width || box.height != height)) {
-      view->requestFloatingSize(box.width, box.height);
-      view->beginResizeAnimation(box.width, box.height);
-    }
+    m_context.session.events.changed(StateEvent::Windows);
   }
 
-  void ScratchpadManager::refreshOutputGeometry(Output* output) {
-    if (output == nullptr || m_server == nullptr) {
+  void ScratchpadManager::refreshOutputGeometry(DesktopOutput* output) {
+    const wlr_box area = usableAreaOf(m_context.scene.outputs, output);
+    if (area.width <= 0 || area.height <= 0) {
       return;
     }
-    const wlr_box targetArea = usableArea(*m_server, output);
-    if (targetArea.width <= 0 || targetArea.height <= 0) {
-      return;
-    }
-
     bool geometryChanged = false;
-    bool movedEntry = false;
-    Cursor* cursor = m_server->cursor();
-    for (auto& [name, scratchpad] : m_scratchpads) {
-      if (scratchpad.output != output) {
+    bool movedWindow = false;
+    for (auto& [name, pad] : m_pads.all()) {
+      if (pad.output != output) {
         continue;
       }
-      if (scratchpad.workspace != nullptr) {
-        scratchpad.workspace->markArrange(false);
+      if (pad.workspace != nullptr) {
+        pad.workspace->markArrange(false);
       }
-      if (!scratchpad.usableArea) {
-        scratchpad.usableArea = targetArea;
-        continue;
-      }
-      const wlr_box previousArea = *scratchpad.usableArea;
-      scratchpad.usableArea = targetArea;
-      if (sameBox(previousArea, targetArea) || previousArea.width <= 0 || previousArea.height <= 0) {
+      const wlr_box previous = std::exchange(pad.usableArea, area).value_or(area);
+      if (sameBox(previous, area)) {
         continue;
       }
       geometryChanged = true;
-
-      for (Entry& entry : m_entries) {
-        if (entry.scratchpad != name
-            || entry.view == nullptr
-            || (cursor != nullptr && cursor->isDraggingView(entry.view))) {
+      for (View* view : m_roster.windows(name)) {
+        if (m_context.hold.moves(view)) {
           continue;
         }
-        View* view = entry.view;
-        remapViewGeometry(view, previousArea, targetArea, false);
-        if (scratchpad.workspace != nullptr) {
-          scratchpad.workspace->syncViewPresentation(view);
+        remapScratchpadWindow(*view, previous, area, false);
+        if (pad.workspace != nullptr) {
+          pad.workspace->projection().sync(view);
         }
-        movedEntry = true;
+        movedWindow = true;
       }
     }
-
     if (geometryChanged) {
-      updateDimAndBlur(output);
+      m_pads.updateBackdrop(output);
     }
-    if (movedEntry) {
-      m_server->scheduleIpcWindowsEvent();
-    }
-  }
-
-  wlr_scene_rect* ScratchpadManager::dimRectFor(Output* output) {
-    if (const auto it = m_dimRects.find(output); it != m_dimRects.end()) {
-      return it->second;
-    }
-    static constexpr float kBlack[4] = {0.0F, 0.0F, 0.0F, 1.0F};
-    wlr_scene_rect* rect = wlr_scene_rect_create(m_root, 1, 1, kBlack);
-    wlr_scene_node_lower_to_bottom(&rect->node);
-    wlr_scene_node_set_enabled(&rect->node, false);
-    m_dimRects.emplace(output, rect);
-    return rect;
-  }
-
-  wlr_scene_blur* ScratchpadManager::blurNodeFor(Output* output) {
-    if (const auto it = m_blurNodes.find(output); it != m_blurNodes.end()) {
-      return it->second;
-    }
-    wlr_scene_blur* blur = wlr_scene_blur_create(m_root, 1, 1);
-    if (blur != nullptr) {
-      wlr_scene_node_lower_to_bottom(&blur->node);
-      wlr_scene_node_set_enabled(&blur->node, false);
-      m_blurNodes.emplace(output, blur);
-    }
-    return blur;
-  }
-
-  void ScratchpadManager::updateDimAndBlur(Output* output) {
-    if (output == nullptr) {
-      return;
-    }
-    const double dim = config().animation.scratchpad.dim;
-    const bool blurEnabled = config().animation.scratchpad.blur && config().appearance.blur.enabled;
-    // The fade follows every shown pad so a non-modal pad can still animate its windows; only a modal pad dims, and it
-    // keeps dimming while its backdrop fades out.
-    const float currentAlpha = backdropFade(output);
-    const auto blurStrength = static_cast<float>(config().animation.scratchpad.blurStrength);
-
-    wlr_box box{};
-    wlr_output_layout_get_box(m_server->outputLayout(), output->wlr(), &box);
-
-    const SceneUpdateBatch batch(m_server->scene());
-    if (wlr_scene_rect* rect = dimRectFor(output)) {
-      if (dim <= 0.0 || currentAlpha <= 0.001F) {
-        wlr_scene_node_set_enabled(&rect->node, false);
-      } else {
-        wlr_scene_node_set_position(&rect->node, box.x, box.y);
-        wlr_scene_rect_set_size(rect, box.width, box.height);
-        const float color[4] = {
-            0.0F,
-            0.0F,
-            0.0F,
-            std::clamp(static_cast<float>(dim * currentAlpha), 0.0F, 1.0F),
-        };
-        wlr_scene_rect_set_color(rect, color);
-        wlr_scene_node_set_enabled(&rect->node, true);
-      }
-    }
-
-    if (wlr_scene_blur* blur = blurNodeFor(output)) {
-      if (!blurEnabled || currentAlpha <= 0.001F) {
-        wlr_scene_node_set_enabled(&blur->node, false);
-      } else {
-        wlr_scene_node_set_position(&blur->node, box.x, box.y);
-        wlr_scene_blur_set_size(blur, box.width, box.height);
-        wlr_scene_blur_set_corner_radius(blur, 0);
-        wlr_scene_blur_set_alpha(blur, std::clamp(currentAlpha, 0.0F, 1.0F));
-        // The fade moves alpha alone; strength stays independent of it.
-        wlr_scene_blur_set_strength(blur, blurStrength);
-        wlr_scene_node_set_enabled(&blur->node, true);
-      }
+    if (movedWindow) {
+      m_context.session.events.changed(StateEvent::Windows);
     }
   }
 
   void ScratchpadManager::updateStacking() {
-    bool anyOverFullscreen = false;
-    for (const auto& output : m_server->outputs()) {
-      const bool fading = animatesOn(output.get());
-      bool topLayerOverScratchpad = false;
-      for (const auto& [name, scratchpad] : m_scratchpads) {
-        if (scratchpad.output != output.get()) {
-          continue;
-        }
-        // A pad fading out stays lifted until it is gone, so it does not drop under the fullscreen window.
-        if (!scratchpad.visible && !fading) {
-          continue;
-        }
-        const auto fullscreenMember = [&](bool presentedOnly) {
-          return std::ranges::any_of(m_entries, [&](const Entry& entry) {
-            return entry.scratchpad == name
-                && entry.view != nullptr
-                && (entry.view->scheduledFullscreen() || entry.view->currentFullscreen())
-                && (!presentedOnly || presents(scratchpad, entry.view));
-          });
-        };
-        const bool holdsFullscreen = fullscreenMember(false);
-        if (output->fullscreenAboveTopLayer() || holdsFullscreen) {
-          anyOverFullscreen = true;
-        }
-        if (scratchpad.visible && output->fullscreenAboveTopLayer() && !fullscreenMember(true)) {
-          topLayerOverScratchpad = true;
-        }
-      }
-      output->setTopLayerAboveScratchpad(topLayerOverScratchpad);
-    }
-    m_server->sceneRoots().placeScratchpads(anyOverFullscreen);
+    m_pads.updateStacking([this](const DesktopOutput* output) { return windowsFadeOn(output); });
   }
 
-  void ScratchpadManager::releaseOutput(Output* output) {
-    std::vector<std::string> stranded;
-    for (auto& [name, scratchpad] : m_scratchpads) {
-      if (scratchpad.output == output) {
-        stranded.push_back(name);
+  void ScratchpadManager::releaseOutput(DesktopOutput* output) {
+    for (auto& [name, pad] : m_pads.all()) {
+      if (pad.output == output) {
+        movePad(pad, nullptr, PadMove::Displaced);
       }
     }
-    for (const std::string& name : stranded) {
-      moveScratchpad(name, nullptr, nullptr, false);
-    }
-
-    if (const auto it = m_dimRects.find(output); it != m_dimRects.end()) {
-      wlr_scene_node_destroy(&it->second->node);
-      m_dimRects.erase(it);
-    }
-    if (const auto it = m_blurNodes.find(output); it != m_blurNodes.end()) {
-      wlr_scene_node_destroy(&it->second->node);
-      m_blurNodes.erase(it);
-    }
+    m_pads.releaseBackdrop(*output);
   }
 
   void ScratchpadManager::applyConfig() {
-    const auto& animation = config().animation;
-    const bool animate = animation.enabled && animation.scratchpad.enabled;
-    if (!animate) {
-      for (auto& [name, scratchpad] : m_scratchpads) {
-        scratchpad.fade.snap(scratchpad.visible && scratchpad.output != nullptr ? 1.0 : 0.0);
-        updateDimAndBlur(scratchpad.output);
-      }
-      for (const Entry& entry : m_entries) {
-        if (entry.view == nullptr) {
-          continue;
+    const bool animate = scratchpadAnimationsEnabled();
+    for (auto& [name, pad] : m_pads.all()) {
+      if (!animate) {
+        pad.fade.snap(pad.visible && pad.output != nullptr ? 1.0 : 0.0);
+        for (View* view : m_roster.windows(name)) {
+          if (pad.presents(view)) {
+            m_fades.show(*view, false);
+            view->setNodeEnabled(true);
+          } else {
+            m_fades.hide(*view, false);
+          }
         }
-        const Scratchpad* scratchpad = findScratchpad(entry.scratchpad);
-        const bool visible = scratchpad != nullptr && presents(*scratchpad, entry.view);
-        entry.view->cancelFadeAnimation();
-        entry.view->setFadeAlpha(visible ? 1.0F : 0.0F);
-        entry.view->setNodeEnabled(visible);
       }
-      m_hidingViews.clear();
-      return;
-    }
-    for (const auto& entry : m_scratchpads) {
-      updateDimAndBlur(entry.second.output);
+      m_pads.updateBackdrop(pad.output);
     }
   }
 
-  bool ScratchpadManager::summon(std::string_view name, Output* invokingOutput, View* member) {
-    Scratchpad* scratchpad = findScratchpad(name);
-    if (scratchpad == nullptr || invokingOutput == nullptr || overviewOpen(*m_server)) {
+  bool ScratchpadManager::summon(std::string_view name, DesktopOutput* invokingOutput, View* member) {
+    Scratchpad* pad = m_pads.find(name);
+    if (pad == nullptr || invokingOutput == nullptr || m_context.overviewActive()) {
       return false;
     }
     // A pad showing one window shows the member asked for instead; a dialog shows with the member it belongs to.
-    member = memberFor(member, name);
-    if (member != nullptr && scratchpad->solo != nullptr && scratchpad->solo != member) {
-      scratchpad->solo = member;
-      if (scratchpad->output == invokingOutput) {
-        setVisible(name, true);
+    member = m_roster.memberFor(member, name);
+    if (member != nullptr && pad->solo != nullptr && pad->solo != member) {
+      pad->solo = member;
+      if (pad->output == invokingOutput) {
+        setVisible(*pad, true);
         return true;
       }
     }
-    if (scratchpad->visible && scratchpad->output == invokingOutput) {
+    if (pad->visible && pad->output == invokingOutput) {
       return true;
     }
-
-    std::string conflictingName;
-    for (const auto& [candidateName, candidate] : m_scratchpads) {
-      if (&candidate != scratchpad && candidate.visible && candidate.output == invokingOutput) {
-        conflictingName = candidateName;
-        break;
-      }
+    clearOutputFor(*pad, invokingOutput);
+    if (pad->output != invokingOutput) {
+      movePad(*pad, invokingOutput, PadMove::Requested);
     }
-    if (!conflictingName.empty()) {
-      setVisible(conflictingName, false);
-    }
-
-    if (scratchpad->output != invokingOutput) {
-      moveScratchpad(name, invokingOutput);
-      scratchpad = findScratchpad(name);
-    }
-    if (scratchpad == nullptr) {
-      return false;
-    }
-    if (!scratchpad->visible) {
-      setVisible(name, true);
+    if (!pad->visible) {
+      setVisible(*pad, true);
     }
     return true;
   }
 
-  bool ScratchpadManager::toggle(std::string_view name, Output* invokingOutput) {
-    Scratchpad* scratchpad = findScratchpad(name);
-    if (scratchpad == nullptr || invokingOutput == nullptr || overviewOpen(*m_server)) {
+  bool ScratchpadManager::toggle(std::string_view name, DesktopOutput* invokingOutput) {
+    Scratchpad* pad = m_pads.find(name);
+    if (pad == nullptr || invokingOutput == nullptr || m_context.overviewActive()) {
       return false;
     }
-    const ScratchpadConfig* definition = definitionFor(name);
+    const ScratchpadConfig* definition = scratchpadDefinition(name);
+    const bool empty = m_roster.empty(name);
     // An empty pad that keeps launches out and has nothing to launch has nothing to show, so it only closes.
-    const bool nothingToShow = !hasEntries(name)
-        && definition != nullptr
-        && !definition->captureLaunches
-        && definition->spawnWhenEmpty.empty();
-    if (scratchpad->visible && (scratchpad->output == invokingOutput || nothingToShow)) {
-      const bool onInvokingOutput = scratchpad->output == invokingOutput;
-      setVisible(name, false);
+    const bool nothingToShow =
+        empty && definition != nullptr && !definition->captureLaunches && definition->spawnWhenEmpty.empty();
+    if (pad->visible && (pad->output == invokingOutput || nothingToShow)) {
+      const bool onInvokingOutput = pad->output == invokingOutput;
+      setVisible(*pad, false);
       if (onInvokingOutput) {
-        m_server->refocus(invokingOutput);
+        m_context.focus.refocus(invokingOutput);
       }
       return true;
     }
-    if (nothingToShow) {
+    if (nothingToShow || !summon(name, invokingOutput)) {
       return false;
     }
-
-    if (!summon(name, invokingOutput)) {
-      return false;
-    }
-    scratchpad->active = true;
+    pad->active = true;
     refocusActive(invokingOutput);
-    if (!hasEntries(name) && (!scratchpad->pendingSpawn || !scratchpad->pendingSpawn->live())) {
-      if (definition != nullptr && !definition->spawnWhenEmpty.empty()) {
-        scratchpad->pendingSpawn = PendingSpawn{.expiresAt = std::chrono::steady_clock::now() + kSpawnTimeout};
-        m_server->spawn(definition->spawnWhenEmpty.c_str(), "scratchpad.spawn_when_empty", true, false, name);
-      }
+    const auto now = std::chrono::steady_clock::now();
+    if (m_roster.empty(name)
+        && now >= pad->spawnDeadline
+        && definition != nullptr
+        && !definition->spawnWhenEmpty.empty()) {
+      pad->spawnDeadline = now + kSpawnTimeout;
+      m_hooks.launch(definition->spawnWhenEmpty.c_str(), name);
     }
     return true;
   }
 
-  std::string_view ScratchpadManager::activeOn(const Output* output) const {
-    for (const auto& [name, scratchpad] : m_scratchpads) {
-      if (output != nullptr && scratchpad.output == output && scratchpad.visible && scratchpad.active) {
-        return name;
-      }
+  bool ScratchpadManager::dismissOn(DesktopOutput* output) {
+    Scratchpad* pad = m_pads.shownOn(output);
+    if (pad != nullptr) {
+      setVisible(*pad, false);
     }
-    return {};
+    return pad != nullptr;
   }
 
-  std::string_view ScratchpadManager::launchDestination(std::string_view name) const {
-    const ScratchpadConfig* definition = name.empty() ? nullptr : definitionFor(name);
-    return definition == nullptr || definition->captureLaunches ? name : std::string_view{};
-  }
-
-  void ScratchpadManager::deactivateOn(const Output* output) {
-    for (auto& [name, scratchpad] : m_scratchpads) {
-      if (scratchpad.output == output) {
-        scratchpad.active = false;
-      }
-    }
-  }
-
-  bool ScratchpadManager::dismissOn(Output* output) {
-    const auto shown = std::ranges::find_if(m_scratchpads, [output](const auto& entry) {
-      return output != nullptr && entry.second.visible && entry.second.output == output;
-    });
-    if (shown == m_scratchpads.end()) {
+  bool ScratchpadManager::focusOn(DesktopOutput* output) {
+    Scratchpad* pad = m_pads.shownOn(output);
+    if (pad == nullptr) {
       return false;
     }
-    setVisible(shown->first, false);
-    return true;
+    pad->active = true;
+    return refocusActive(output);
   }
 
-  bool ScratchpadManager::focusOn(Output* output) {
-    for (auto& [name, scratchpad] : m_scratchpads) {
-      if (output != nullptr && scratchpad.visible && scratchpad.output == output) {
-        scratchpad.active = true;
-        return refocusActive(output);
-      }
-    }
-    return false;
-  }
-
-  bool ScratchpadManager::refocusActive(Output* output) {
-    const std::string_view name = activeOn(output);
+  bool ScratchpadManager::refocusActive(DesktopOutput* output) {
+    const std::string_view name = m_pads.activeOn(output);
     if (name.empty()) {
       return false;
     }
-    if (m_server->sessionLocked()) {
+    if (m_context.session.state.hidden()) {
       return true;
     }
     if (View* view = focused(name)) {
-      if (!view->inputDelegate()->acceptsKeyboardFocus()) {
+      if (!view->attachment().inputDelegate()->role().acceptsKeyboardFocus()) {
         return false;
       }
-      m_server->focusView(view, FocusReason::Refocus);
-    } else if (m_server->exclusiveKeyboardLayer() != nullptr) {
-      m_server->refocus();
+      m_context.focus.focusView(view, FocusReason::Refocus);
+    } else if (m_context.desktop.layers.exclusiveKeyboard() != nullptr) {
+      m_context.focus.refocus();
     } else {
-      m_server->clearKeyboardFocus();
+      m_context.focus.clearKeyboardFocus();
     }
     return true;
   }
 
   void ScratchpadManager::hideAll() {
     m_hiddenByHideAll.clear();
-    for (const auto& [name, scratchpad] : m_scratchpads) {
-      if (scratchpad.visible) {
-        m_hiddenByHideAll.push_back({.name = name, .solo = scratchpad.solo, .active = scratchpad.active});
+    for (auto& [name, pad] : m_pads.all()) {
+      if (pad.visible) {
+        m_hiddenByHideAll.push_back({.name = name, .solo = pad.solo, .active = pad.active});
+        setVisible(pad, false);
       }
-    }
-    for (const HiddenPad& pad : m_hiddenByHideAll) {
-      setVisible(pad.name, false, true);
     }
   }
 
   void ScratchpadManager::restoreHidden() {
-    for (const HiddenPad& pad : std::exchange(m_hiddenByHideAll, {})) {
-      Scratchpad* scratchpad = findScratchpad(pad.name);
+    for (const HiddenPad& hidden : std::exchange(m_hiddenByHideAll, {})) {
+      Scratchpad* pad = m_pads.find(hidden.name);
       // A pad shown meanwhile, moved off every output, or emptied stays as it is.
-      if (scratchpad == nullptr || scratchpad->visible || scratchpad->output == nullptr || !hasEntries(pad.name)) {
+      if (pad == nullptr || pad->visible || pad->output == nullptr || m_roster.empty(hidden.name)) {
         continue;
       }
       // The window the pad showed alone may have left it meanwhile; the pointer is only compared, never followed.
-      const bool soloStayed = std::ranges::any_of(m_entries, [&pad](const Entry& entry) {
-        return entry.view == pad.solo && entry.scratchpad == pad.name;
-      });
-      scratchpad->solo = soloStayed ? pad.solo : nullptr;
-      scratchpad->active = pad.active;
-      setVisible(pad.name, true, true);
+      const bool soloStayed = std::ranges::contains(m_roster.windows(hidden.name), hidden.solo);
+      pad->solo = soloStayed ? hidden.solo : nullptr;
+      pad->active = hidden.active;
+      setVisible(*pad, true);
     }
   }
 
   View* ScratchpadManager::focused(std::string_view name) const {
-    const Scratchpad* scratchpad = findScratchpad(name);
-    if (scratchpad == nullptr || !scratchpad->visible || scratchpad->output == nullptr) {
+    const Scratchpad* pad = m_pads.find(name);
+    if (pad == nullptr || !pad->visible || pad->output == nullptr) {
       return nullptr;
     }
-    if (scratchpad->lastFocused != nullptr) {
-      const Entry* remembered = findEntry(scratchpad->lastFocused);
-      if (remembered != nullptr
-          && remembered->scratchpad == name
-          && scratchpad->lastFocused->mapped()
-          && presents(*scratchpad, scratchpad->lastFocused)) {
-        return scratchpad->lastFocused;
-      }
+    if (View* last = m_focus.last(name);
+        last != nullptr && m_roster.padOf(last) == name && last->mapped() && pad->presents(last)) {
+      return last;
     }
-    if (scratchpad->solo != nullptr) {
-      return scratchpad->solo;
+    if (pad->solo != nullptr) {
+      return pad->solo;
     }
-    for (const Entry& entry : m_entries) {
-      if (entry.scratchpad == name && entry.view != nullptr && entry.view->mapped()) {
-        return entry.view;
-      }
-    }
-    return nullptr;
+    const std::vector<View*> windows = m_roster.windows(name);
+    const auto mapped = std::ranges::find_if(windows, &View::mapped);
+    return mapped != windows.end() ? *mapped : nullptr;
   }
 
   bool ScratchpadManager::hasFocus(std::string_view name) const {
-    if (m_focusedView == nullptr || focused(name) == nullptr) {
-      return false;
-    }
-    const Entry* entry = findEntry(m_focusedView);
-    return entry != nullptr && entry->scratchpad == name;
+    return m_focus.seat() != nullptr && focused(name) != nullptr && m_roster.padOf(m_focus.seat()) == name;
   }
 
-  View* ScratchpadManager::focusedOn(const Output* output) const {
-    if (output == nullptr
-        || m_focusedView == nullptr
-        || !m_focusedView->mapped()
-        || !m_focusedView->inputDelegate()->acceptsKeyboardFocus()
-        || !m_focusedView->onActiveWorkspace()) {
-      return nullptr;
-    }
-    return outputFor(m_focusedView) == output ? m_focusedView : nullptr;
+  View* ScratchpadManager::focusedOn(const DesktopOutput* output) const {
+    View* view = m_focus.seat();
+    return output != nullptr
+            && view != nullptr
+            && view->mapped()
+            && view->attachment().inputDelegate()->role().acceptsKeyboardFocus()
+            && view->onActiveWorkspace()
+            && outputFor(view) == output
+        ? view
+        : nullptr;
   }
 
   void ScratchpadManager::noteFocus(View* view) {
-    m_focusedView = nullptr;
-    Entry* entry = findEntry(view);
-    if (entry == nullptr) {
-      if (view != nullptr) {
-        // Focus that leaves for a window behind a modal scratchpad takes the scratchpad away with it.
-        if (!view->pinned() && modalOn(view->currentOutput())) {
-          dismissOn(view->currentOutput());
-        }
-        deactivateOn(view->currentOutput());
+    m_focus.clearSeat();
+    if (Scratchpad* pad = m_pads.find(m_roster.padOf(view))) {
+      m_focus.noteSeat(view, pad->name);
+      pad->active = true;
+      return;
+    }
+    if (view != nullptr) {
+      // Focus that leaves for a window behind a modal scratchpad takes the scratchpad away with it.
+      if (!view->placement().pinned() && m_pads.modalOn(view->currentOutput())) {
+        dismissOn(view->currentOutput());
       }
-      return;
+      m_pads.deactivateOn(view->currentOutput());
     }
-    Scratchpad* scratchpad = findScratchpad(entry->scratchpad);
-    if (scratchpad == nullptr) {
-      return;
-    }
-    m_focusedView = view;
-    scratchpad->active = true;
-    scratchpad->lastFocused = view;
   }
 
-  void ScratchpadManager::finishMove(View* view, Output* output) {
-    Entry* entry = findEntry(view);
-    if (entry == nullptr || view == nullptr) {
+  void ScratchpadManager::finishMove(View* view, DesktopOutput* output) {
+    Scratchpad* pad = m_pads.find(m_roster.padOf(view));
+    if (pad == nullptr) {
       return;
     }
-    Scratchpad* scratchpad = findScratchpad(entry->scratchpad);
-    if (scratchpad == nullptr) {
-      return;
+    if (output != nullptr && pad->output != output) {
+      movePad(*pad, output, PadMove::Requested, view);
     }
-    const std::string name = entry->scratchpad;
-    if (output != nullptr && scratchpad->output != output) {
-      moveScratchpad(name, output, view);
-    }
-    view->restoreHomePresentation();
+    view->drag().restoreHome();
   }
 
   bool ScratchpadManager::focusNext(std::string_view name) {
-    const Scratchpad* scratchpad = findScratchpad(name);
-    if (scratchpad == nullptr || !scratchpad->visible || scratchpad->output == nullptr) {
+    const Scratchpad* pad = m_pads.find(name);
+    if (pad == nullptr || !pad->visible || pad->output == nullptr) {
       return false;
     }
-    std::vector<View*> views;
-    for (const Entry& entry : m_entries) {
-      // Only windows on screen: a pad showing one window keeps focus on it.
-      if (entry.scratchpad == name
-          && entry.view != nullptr
-          && entry.view->mapped()
-          && entry.view->inputDelegate()->acceptsKeyboardFocus()
-          && presents(*scratchpad, entry.view)) {
-        views.push_back(entry.view);
-      }
-    }
+    std::vector<View*> views = m_roster.windows(name);
+    // Only windows on screen: a pad showing one window keeps focus on it.
+    std::erase_if(views, [pad](View* view) {
+      return !view->mapped()
+          || !view->attachment().inputDelegate()->role().acceptsKeyboardFocus()
+          || !pad->presents(view);
+    });
     if (views.empty()) {
       return false;
     }
-    View* current = focused(name);
-    const auto it = std::ranges::find(views, current);
-    View* target = it == views.end() || std::next(it) == views.end() ? views.front() : *std::next(it);
-    m_server->focusView(target, FocusReason::Directional);
+    const auto current = std::ranges::find(views, focused(name));
+    View* target = current == views.end() || std::next(current) == views.end() ? views.front() : *std::next(current);
+    m_context.focus.focusView(target, FocusReason::Directional);
     return true;
   }
 
-  bool ScratchpadManager::showStep(std::string_view name, int direction, Output* invokingOutput) {
-    Scratchpad* scratchpad = findScratchpad(name);
-    if (scratchpad == nullptr
+  bool ScratchpadManager::showStep(std::string_view name, int direction, DesktopOutput* invokingOutput) {
+    Scratchpad* pad = m_pads.find(name);
+    if (pad == nullptr
         || invokingOutput == nullptr
         || (direction != -1 && direction != 1)
-        || overviewOpen(*m_server)) {
+        || m_context.overviewActive()) {
       return false;
     }
-    if (!hasEntries(name)) {
+    if (m_roster.empty(name)) {
       // An empty pad behaves as toggle does: it may launch its spawn_when_empty command.
       return toggle(name, invokingOutput);
     }
-    const std::vector<View*> steps = members(name);
+    const std::vector<View*> steps = m_roster.members(name);
     if (steps.empty()) {
       return false;
     }
     // A focused or remembered dialog stands for the member it belongs to.
-    const auto findMember = [&](View* view) { return std::ranges::find(steps, memberFor(view, name)); };
-    View* target = nullptr;
-    if (scratchpad->visible && scratchpad->output == invokingOutput) {
+    if (pad->visible && pad->output == invokingOutput) {
       // Step from the window on show, or from the focused one when every window shows.
-      target = stepFrom(steps, memberFor(focused(name), name), direction);
-    } else {
-      const auto remembered = findMember(scratchpad->lastFocused);
-      target = remembered != steps.end() ? *remembered : steps.front();
+      return showOnly(*pad, stepFrom(steps, m_roster.memberFor(focused(name), name), direction), invokingOutput);
     }
-    return showOnly(name, *scratchpad, target, invokingOutput);
+    View* remembered = m_roster.memberFor(m_focus.last(name), name);
+    return showOnly(*pad, std::ranges::contains(steps, remembered) ? remembered : steps.front(), invokingOutput);
   }
 
-  bool ScratchpadManager::cycle(std::string_view name, int direction, Output* invokingOutput, const View* focus) {
-    Scratchpad* scratchpad = findScratchpad(name);
-    if (scratchpad == nullptr || invokingOutput == nullptr || overviewOpen(*m_server)) {
+  bool
+  ScratchpadManager::cycle(std::string_view name, int direction, DesktopOutput* invokingOutput, const View* focus) {
+    Scratchpad* pad = m_pads.find(name);
+    if (pad == nullptr || invokingOutput == nullptr || m_context.overviewActive()) {
       return false;
     }
-    if (!hasEntries(name)) {
+    if (m_roster.empty(name)) {
       return toggle(name, invokingOutput);
     }
-    if (scratchpad->visible) {
+    if (pad->visible) {
       // With no window holding the keyboard, as under a layer surface or the lock, there is nothing to take focus back
       // from, so a pad shown here hides as toggle does.
-      if (focus != nullptr ? nameFor(focus) == name : scratchpad->output == invokingOutput) {
-        setVisible(name, false);
-        scratchpad->hiddenByCycle = true;
-        m_server->refocus(scratchpad->output);
+      if (focus != nullptr ? nameFor(focus) == name : pad->output == invokingOutput) {
+        setVisible(*pad, false);
+        m_focus.hiddenByCycle(name);
+        m_context.focus.refocus(pad->output);
         return true;
       }
       // Shown without focus, here or on another output: bring it here as it is and focus its window.
       if (!summon(name, invokingOutput)) {
         return false;
       }
-      scratchpad->active = true;
+      pad->active = true;
       refocusActive(invokingOutput);
       return true;
     }
-    const std::vector<View*> steps = members(name);
-    if (steps.empty()) {
-      return false;
-    }
-    const auto isStep = [&](const View* view) { return std::ranges::find(steps, view) != steps.end(); };
-    View* target = nullptr;
-    if (View* last = memberFor(scratchpad->lastFocused, name); isStep(last)) {
-      // A pad dismissed some other way, such as by focusing a window behind it, comes back as it was.
-      target = scratchpad->hiddenByCycle ? stepFrom(steps, last, direction) : last;
-    } else if (isStep(scratchpad->resumeAt)) {
-      // resumeAt is the window after the one that left, so one step back from it is the window before that one.
-      target = direction > 0 ? scratchpad->resumeAt : stepFrom(steps, scratchpad->resumeAt, -1);
-    } else {
-      target = direction > 0 ? steps.front() : steps.back();
-    }
-    return showOnly(name, *scratchpad, target, invokingOutput);
+    const std::vector<View*> steps = m_roster.members(name);
+    return !steps.empty() && showOnly(*pad, m_focus.cycleTarget(name, steps, direction), invokingOutput);
   }
 
-  bool
-  ScratchpadManager::showOnly(std::string_view name, Scratchpad& scratchpad, View* member, Output* invokingOutput) {
-    scratchpad.solo = member;
-    if (scratchpad.visible && scratchpad.output == invokingOutput) {
-      setVisible(name, true);
-    } else if (!summon(name, invokingOutput)) {
-      scratchpad.solo = nullptr;
+  bool ScratchpadManager::showOnly(Scratchpad& pad, View* member, DesktopOutput* invokingOutput) {
+    pad.solo = member;
+    if (pad.visible && pad.output == invokingOutput) {
+      setVisible(pad, true);
+    } else if (!summon(pad.name, invokingOutput)) {
+      pad.solo = nullptr;
       return false;
     }
-    m_server->focusView(member);
+    m_context.focus.focusView(member);
     return true;
   }
 
-  bool ScratchpadManager::restoreView(View* view, Output* fallback, bool focus, Workspace* target) {
-    const auto iterator =
-        std::ranges::find_if(m_entries, [view](const Entry& candidate) { return candidate.view == view; });
-    if (iterator == m_entries.end()) {
+  bool ScratchpadManager::restoreView(View* view, DesktopOutput* fallback, bool focus, Workspace* target) {
+    const std::string name(m_roster.padOf(view));
+    if (name.empty()) {
       return false;
     }
-    Entry entry = std::move(*iterator);
-    Scratchpad* scratchpad = findScratchpad(entry.scratchpad);
-    Output* scratchpadOutput = scratchpad != nullptr ? scratchpad->output : fallback;
-    if (scratchpad != nullptr) {
-      forgetLastFocused(*scratchpad, entry.scratchpad, view);
-    }
-    const bool wasSolo = scratchpad != nullptr && scratchpad->solo == view;
-    m_entries.erase(iterator);
-    if (m_focusedView == view) {
-      m_focusedView = nullptr;
-    }
-    std::erase(m_hidingViews, view);
+    Scratchpad* pad = m_pads.find(name);
+    DesktopOutput* padOutput = pad != nullptr ? pad->output : fallback;
+    const bool wasSolo = pad != nullptr && pad->solo == view;
+    m_focus.removed(view, name);
+    m_roster.remove(view);
+    m_away.forgetWindow(view);
+    m_fades.forget(view);
 
     // A hidden pad leaves its windows transparent even after the fade ends (scratchpad/named).
-    view->cancelFadeAnimation();
+    view->fade().cancel();
     view->setInScratchpad(false);
-    Output* restoreOutput = target != nullptr && target->attached() ? target->group()->output()
-                                                                    : m_server->outputFromName(entry.returnOutput);
-    if (restoreOutput == nullptr) {
-      restoreOutput = scratchpadOutput;
+    const ScratchpadReturns::Destination to = m_returns.take(view, target, padOutput);
+    view->moveToWorkspace(to.workspace, false);
+    if (to.displacedFrom) {
+      m_context.displacement.windowTookRefuge(*view, to.displacedFrom);
     }
-    Workspace* workspace = target;
-    const auto origin = target == nullptr ? entry.returnDisplacedWorkspace : nullptr;
-    bool homeAvailable = false;
-    if (origin) {
-      Output* homeOutput = m_server->outputFromName(origin->outputName);
-      WorkspaceGroup* homeGroup = homeOutput != nullptr ? homeOutput->workspaceGroup() : nullptr;
-      homeAvailable = homeGroup != nullptr;
-      if (homeAvailable) {
-        restoreOutput = homeOutput;
-        if (origin->workspaceNamed) {
-          workspace = homeGroup->workspaceNamed(origin->workspaceName);
-        } else {
-          if (homeGroup->dynamic()) {
-            while (homeGroup->workspaceCount() <= origin->workspaceIndex) {
-              if (homeGroup->insertDynamicWorkspace(homeGroup->workspaceCount()) == nullptr) {
-                break;
-              }
-            }
-          }
-          workspace = homeGroup->workspaceAt(origin->workspaceIndex);
-          if (homeGroup->dynamic() && workspace != nullptr && (workspace->named() || workspace->displacedWorkspace())) {
-            workspace = homeGroup->insertDynamicWorkspace(origin->workspaceIndex);
-          }
-        }
-        if (workspace != nullptr && workspace->displacedWorkspace()) {
-          workspace = nullptr;
-        }
-        if (workspace == nullptr && homeGroup->active() != nullptr && !homeGroup->active()->displacedWorkspace()) {
-          workspace = homeGroup->active();
-        }
-        for (size_t index = 0; workspace == nullptr && index < homeGroup->workspaceCount(); ++index) {
-          Workspace* candidate = homeGroup->workspaceAt(index);
-          if (!candidate->displacedWorkspace()) {
-            workspace = candidate;
-          }
-        }
-      } else {
-        if (const auto anchor = entry.returnWorkspaceAnchor.lock(); anchor != nullptr && anchor->workspace != nullptr) {
-          Workspace* saved = anchor->workspace;
-          if (saved->attached() && saved->displacedWorkspace()) {
-            Output* output = saved->group()->output();
-            if (output->desktopEnabled() && output->wlr()->enabled) {
-              workspace = saved;
-            }
-          }
-        }
-        if (workspace == nullptr) {
-          workspace = m_server->displacedWorkspaceDestination(origin, restoreOutput);
-        }
-      }
-      if (workspace != nullptr && workspace->attached()) {
-        restoreOutput = workspace->group()->output();
-      }
-    }
-    if (target == nullptr && restoreOutput != nullptr && restoreOutput->workspaceGroup() != nullptr) {
-      WorkspaceGroup* group = restoreOutput->workspaceGroup();
-      if (!origin && !entry.returnWorkspace.empty()) {
-        if (entry.returnWorkspaceNamed) {
-          Workspace* found = m_server->findWorkspaceByName(entry.returnWorkspace);
-          if (found != nullptr && found->attached() && found->onPoweredOutput()) {
-            workspace = found;
-            restoreOutput = found->group()->output();
-            group = found->group();
-          } else if (found != nullptr && !found->attached()) {
-            if (const auto plan = m_server->planNamedWorkspaceCreation(entry.returnWorkspace, false, restoreOutput)) {
-              if (const auto materialized = m_server->materializeNamedWorkspace(*plan);
-                  materialized && *materialized != nullptr && (*materialized)->group() != nullptr) {
-                workspace = *materialized;
-                restoreOutput = workspace->group()->output();
-                group = workspace->group();
-              }
-            }
-          }
-        } else {
-          workspace = group->workspaceAtClamped(entry.returnWorkspaceIndex);
-          if (group->dynamic() && workspace != nullptr && workspace->named()) {
-            workspace = group->insertDynamicWorkspace(entry.returnWorkspaceIndex);
-          }
-        }
-      }
-      if (workspace == nullptr) {
-        workspace = group->active();
-      }
-    }
-    view->moveToWorkspace(workspace, false);
-    if (origin && !homeAvailable && !view->displacedHome()) {
-      View::DisplacedHome home;
-      home.outputName = origin->outputName;
-      home.workspaceName = origin->workspaceName;
-      home.workspaceIndex = origin->workspaceIndex;
-      home.workspaceNamed = origin->workspaceNamed;
-      home.layoutModeOverride = origin->layoutModeOverride;
-      home.configGeneration = origin->configGeneration;
-      home.workspaceOrigin = origin;
-      view->markDisplaced(std::move(home));
-      m_server->scheduleDisplacedViewRestore();
-    }
-    if (entry.returnTiled) {
-      view->setFloating(false, false);
+    if (to.tiled) {
+      view->placement().setFloating(false, false);
       // A tiling scratchpad can return a view that is already tiled, so setFloating need not attach it.
-      if (workspace != nullptr) {
-        workspace->layoutAttach(view);
+      if (to.workspace != nullptr) {
+        to.workspace->layoutAttach(view);
       }
     } else {
-      view->setFloating(true, false);
-      if (restoreOutput != nullptr && restoreOutput != scratchpadOutput) {
-        const wlr_box area = restoreOutput->usableArea();
+      view->placement().setFloating(true, false);
+      if (to.output != nullptr && to.output != padOutput) {
+        const wlr_box area = to.output->usableArea();
         if (area.width > 0 && area.height > 0) {
-          const int width = view->currentSize().width;
-          const int height = view->currentSize().height;
-          view->setPosition(
-              std::clamp(view->layoutX(), area.x, area.x + std::max(0, area.width - width)),
-              std::clamp(view->layoutY(), area.y, area.y + std::max(0, area.height - height))
+          const int width = view->role().currentSize().width;
+          const int height = view->role().currentSize().height;
+          view->motion().setPosition(
+              std::clamp(view->motion().layoutX(), area.x, area.x + std::max(0, area.width - width)),
+              std::clamp(view->motion().layoutY(), area.y, area.y + std::max(0, area.height - height))
           );
         }
       }
     }
-    if (workspace != nullptr) {
-      workspace->exitFullscreenForIncomingView(view);
-      workspace->syncViewPresentation(view);
+    if (to.workspace != nullptr) {
+      to.workspace->exitFullscreenForIncomingView(view);
+      to.workspace->projection().sync(view);
     }
 
     // Without its shown window, a pad showing one window hides rather than revealing all the others.
-    if (scratchpad != nullptr && (wasSolo || !hasEntries(entry.scratchpad)) && scratchpad->visible) {
-      setVisible(entry.scratchpad, false);
+    if (pad != nullptr && pad->visible && (wasSolo || m_roster.empty(name))) {
+      setVisible(*pad, false);
     }
-    if (scratchpadOutput != nullptr) {
-      scratchpadOutput->updateVrr();
-      scratchpadOutput->updateHdr();
+    if (padOutput != nullptr) {
+      padOutput->presentationChanged();
     }
     if (focus) {
-      m_server->focusView(view);
+      m_context.focus.focusView(view);
     }
     return true;
   }
 
+  void ScratchpadManager::finishRestoreTransition(View& view) const {
+    if (view.workspace() != nullptr
+        && view.mapped()
+        && view.onActiveWorkspace()
+        && !view.tabHidden()
+        && !view.minimize().minimized()
+        && !m_context.overviewActive()
+        && scratchpadAnimationsEnabled()) {
+      const auto& animation = config().animation.scratchpad;
+      view.fade().beginScratchpadRestore(animation.durationMs, animation.curve);
+    } else {
+      view.fade().cancel();
+    }
+  }
+
   bool ScratchpadManager::restoreFocused(std::string_view name) {
     View* view = focused(name);
-    if (view == nullptr) {
+    if (view == nullptr || !restoreView(view, m_pads.find(name)->output, true)) {
       return false;
     }
-    const Scratchpad* scratchpad = findScratchpad(name);
-    return restoreView(view, scratchpad != nullptr ? scratchpad->output : nullptr, true);
+    // After the focus, which activates the window's saved workspace.
+    finishRestoreTransition(*view);
+    return true;
   }
 
   bool ScratchpadManager::restoreToWorkspace(View* view, Workspace* workspace) {
-    return workspace != nullptr && restoreView(view, outputFor(view), false, workspace);
+    if (workspace == nullptr || !restoreView(view, outputFor(view), false, workspace)) {
+      return false;
+    }
+    finishRestoreTransition(*view);
+    return true;
   }
 
   void ScratchpadManager::remove(View* view) {
-    const auto iterator =
-        std::ranges::find_if(m_entries, [view](const Entry& candidate) { return candidate.view == view; });
-    if (iterator == m_entries.end()) {
+    const std::string name(m_roster.padOf(view));
+    if (name.empty()) {
       return;
     }
-    const std::string name = iterator->scratchpad;
-    Scratchpad* scratchpad = findScratchpad(name);
+    Scratchpad* pad = m_pads.find(name);
     view->setInScratchpad(false);
-    if (m_focusedView == view) {
-      m_focusedView = nullptr;
+    m_focus.removed(view, name);
+    m_fades.forget(view);
+    m_returns.forget(view);
+    m_away.forgetWindow(view);
+    m_roster.remove(view);
+    if (pad == nullptr) {
+      return;
     }
-    if (scratchpad != nullptr) {
-      forgetLastFocused(*scratchpad, name, view);
-    }
-    const bool wasSolo = scratchpad != nullptr && scratchpad->solo == view;
-    std::erase(m_hidingViews, view);
-    m_entries.erase(iterator);
     // Without its shown window, a pad showing one window hides rather than revealing all the others.
-    if (scratchpad != nullptr && wasSolo && scratchpad->visible) {
-      setVisible(name, false);
+    if (pad->visible && pad->solo == view) {
+      setVisible(*pad, false);
     }
     // A hide_when_empty pad hides once its last member leaves, handing that member's keyboard focus back.
-    const ScratchpadConfig* definition = definitionFor(name);
-    if (scratchpad != nullptr
-        && scratchpad->visible
-        && definition != nullptr
-        && definition->hideWhenEmpty
-        && !hasEntries(name)) {
-      const bool heldFocus = View::fromSurface(m_server->seat()->wlr()->keyboard_state.focused_surface) == view;
-      setVisible(name, false);
+    const ScratchpadConfig* definition = scratchpadDefinition(name);
+    if (pad->visible && definition != nullptr && definition->hideWhenEmpty && m_roster.empty(name)) {
+      const bool heldFocus = View::fromSurface(m_context.session.seat.surface()) == view;
+      setVisible(*pad, false);
       if (heldFocus) {
-        m_server->refocus(scratchpad->output);
+        m_context.focus.refocus(pad->output);
       }
     }
   }
 
-  void ScratchpadManager::moveOutput(Output* from, Output* to) {
+  void ScratchpadManager::moveOutput(DesktopOutput* from, DesktopOutput* to) {
     if (from == to) {
       return;
     }
-    std::vector<std::string> moving;
-    for (const auto& [name, scratchpad] : m_scratchpads) {
-      if (scratchpad.output == from) {
-        moving.push_back(name);
-      }
-    }
-    for (const std::string& name : moving) {
-      Scratchpad* scratchpad = findScratchpad(name);
-      if (scratchpad == nullptr) {
+    for (auto& [name, pad] : m_pads.all()) {
+      if (pad.output != from) {
         continue;
       }
-      if (scratchpad->displacedOutput.empty() && from != nullptr && from->wlr()->name != nullptr) {
-        scratchpad->displacedOutput = from->wlr()->name;
-        const wlr_box homeArea = from->layoutBox();
-        for (Entry& entry : m_entries) {
-          if (entry.scratchpad != name || entry.view == nullptr || homeArea.width <= 0 || homeArea.height <= 0) {
-            continue;
-          }
-          entry.displacedPosition = {{
-              static_cast<double>(entry.view->layoutX() - homeArea.x) / homeArea.width,
-              static_cast<double>(entry.view->layoutY() - homeArea.y) / homeArea.height,
-          }};
-        }
+      if (from != nullptr) {
+        m_away.remember(name, *from, m_roster.windows(name));
       }
-      moveScratchpad(name, to, nullptr, false);
+      movePad(pad, to, PadMove::Displaced);
     }
   }
 
   void ScratchpadManager::reconcileConfig() {
-    std::set<std::string, std::less<>> desired;
-    if (config().scratchpads.empty()) {
-      desired.emplace(kImplicitScratchpad);
-    } else {
-      for (const ScratchpadConfig& scratchpad : config().scratchpads) {
-        desired.emplace(scratchpad.name);
-      }
-    }
-
-    std::vector<std::string> removed;
-    for (const auto& [name, scratchpad] : m_scratchpads) {
-      if (!desired.contains(name)) {
-        removed.push_back(name);
-      }
-    }
+    const std::set<std::string, std::less<>> desired = configuredPads();
     bool refocusNeeded = false;
-    std::vector<Output*> releasedOutputs;
-    for (const std::string& name : removed) {
-      Scratchpad* scratchpad = findScratchpad(name);
-      Output* fallback = scratchpad != nullptr ? scratchpad->output : nullptr;
-      if (scratchpad != nullptr && scratchpad->visible) {
-        setVisible(name, false, false);
+    std::vector<DesktopOutput*> releasedOutputs;
+    for (auto entry = m_pads.all().begin(); entry != m_pads.all().end();) {
+      Scratchpad& pad = entry->second;
+      if (desired.contains(pad.name)) {
+        ++entry;
+        continue;
+      }
+      DesktopOutput* output = pad.output;
+      if (pad.visible) {
+        setVisible(pad, false, false);
         refocusNeeded = true;
       }
-      if (fallback != nullptr) {
-        releasedOutputs.push_back(fallback);
+      if (output != nullptr) {
+        releasedOutputs.push_back(output);
       }
-      std::vector<View*> views;
-      for (const Entry& entry : m_entries) {
-        if (entry.scratchpad == name && entry.view != nullptr) {
-          views.push_back(entry.view);
-        }
-      }
-      if (Cursor* cursor = m_server->cursor(); cursor != nullptr) {
-        const bool removesGrabbedView =
-            std::ranges::any_of(views, [&](const View* view) { return cursor->isDraggingView(view); });
-        if (removesGrabbedView) {
-          cursor->resetMode();
-        }
+      const std::vector<View*> views = m_roster.windows(pad.name);
+      if (std::ranges::any_of(views, [this](const View* view) { return m_context.hold.moves(view); })) {
+        m_hooks.abandonGrab();
       }
       for (View* view : views) {
-        refocusNeeded = restoreView(view, fallback, false) || refocusNeeded;
+        refocusNeeded = restoreView(view, output, false) || refocusNeeded;
       }
-      m_scratchpads.erase(name);
+      m_focus.forgetPad(pad.name);
+      m_away.forget(pad.name);
+      entry = m_pads.all().erase(entry);
     }
-    for (const std::string& name : desired) {
-      m_scratchpads.try_emplace(name);
-    }
-    refreshLayouts();
+    m_pads.add(desired);
+    m_pads.refreshLayouts();
     // The fade follows any shown pad; only a modal pad turns it into a backdrop.
-    for (auto& [name, scratchpad] : m_scratchpads) {
-      retargetFade(name, scratchpad.visible);
+    for (auto& [name, pad] : m_pads.all()) {
+      m_pads.retargetFade(pad);
     }
     // A removed pad may have been the only one on its output, so its dim/blur needs settling without it.
-    for (Output* output : releasedOutputs) {
-      updateDimAndBlur(output);
+    for (DesktopOutput* output : releasedOutputs) {
+      m_pads.updateBackdrop(output);
     }
     // A pad that turned modal does not stay up over the window behind it that has focus.
-    if (View* focused = View::fromSurface(m_server->seat()->wlr()->keyboard_state.focused_surface);
-        focused != nullptr && !contains(focused)) {
-      noteFocus(focused);
+    if (View* view = View::fromSurface(m_context.session.seat.surface()); view != nullptr && !contains(view)) {
+      noteFocus(view);
     }
     if (refocusNeeded) {
-      m_server->refocus();
+      m_context.focus.refocus();
     }
   }
 
-  size_t ScratchpadManager::restoreDisplaced(Output* fallback) {
-    if (fallback == nullptr || m_server == nullptr) {
+  size_t ScratchpadManager::restoreDisplaced(DesktopOutput* fallback) {
+    if (fallback == nullptr) {
       return 0;
     }
     size_t restored = 0;
-    std::vector<std::string> names;
-    for (const auto& [name, scratchpad] : m_scratchpads) {
-      if (!scratchpad.displacedOutput.empty() || scratchpad.output == nullptr) {
-        names.push_back(name);
-      }
-    }
-
-    for (const std::string& name : names) {
-      Scratchpad* scratchpad = findScratchpad(name);
-      if (scratchpad == nullptr) {
-        continue;
-      }
-      Output* home =
-          scratchpad->displacedOutput.empty() ? nullptr : m_server->outputFromName(scratchpad->displacedOutput);
-      Output* target = home != nullptr ? home : (scratchpad->output == nullptr ? fallback : nullptr);
+    for (auto& [name, pad] : m_pads.all()) {
+      const std::string_view homeName = m_away.homeOf(name);
+      DesktopOutput* home = homeName.empty() ? nullptr : m_context.scene.outputs.named(homeName);
+      DesktopOutput* target = home == nullptr && pad.output == nullptr ? fallback : home;
       if (target == nullptr) {
         continue;
       }
-      const bool moved = target != scratchpad->output;
-      if (moved) {
-        moveScratchpad(name, target, nullptr, false);
+      if (target != pad.output) {
+        movePad(pad, target, PadMove::Displaced);
+        restored += m_roster.windows(name).size();
       }
-      scratchpad = findScratchpad(name);
-      if (home != nullptr && scratchpad != nullptr) {
-        const wlr_box homeArea = home->layoutBox();
-        for (Entry& entry : m_entries) {
-          if (entry.scratchpad != name || entry.view == nullptr) {
-            continue;
+      if (home != nullptr) {
+        for (View* view : m_away.settle(name, *home)) {
+          if (pad.visible && pad.workspace != nullptr) {
+            pad.workspace->projection().sync(view);
           }
-          const bool managerOwnedGeometry = entry.view->scheduledFullscreen()
-              || entry.view->currentFullscreen()
-              || entry.view->maximizedToEdges()
-              || entry.view->m_floatingMaximized
-              || entry.view->tiled();
-          if (entry.displacedPosition && !managerOwnedGeometry && homeArea.width > 0 && homeArea.height > 0) {
-            entry.view->cancelPositionAnimation();
-            const FloatingPoint restored{
-                .x = homeArea.x + static_cast<int>(std::lround((*entry.displacedPosition)[0] * homeArea.width)),
-                .y = homeArea.y + static_cast<int>(std::lround((*entry.displacedPosition)[1] * homeArea.height)),
-            };
-            // A wider output scales the fraction past the grabbable margin, so the placement is clamped like any other
-            // restore.
-            const FloatingPoint origin = entry.view->grabbableOrigin(restored, home->usableArea());
-            entry.view->setPosition(origin.x, origin.y);
-            if (scratchpad->visible && scratchpad->workspace != nullptr) {
-              scratchpad->workspace->syncViewPresentation(entry.view);
-            }
-          }
-          entry.displacedPosition.reset();
         }
-        scratchpad->displacedOutput.clear();
-      }
-      if (moved) {
-        restored += static_cast<size_t>(std::ranges::count_if(m_entries, [&](const Entry& entry) {
-          return entry.scratchpad == name;
-        }));
       }
     }
     return restored;

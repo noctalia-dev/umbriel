@@ -1,8 +1,8 @@
-// [colors], [appearance], [overview], [hot_corners], [general], [environment], [events], [workspaces], and
-// [screencast].
+// [colors], [appearance], [overview], [hot_corners], [hot_edges], [general], [environment], [events], [workspaces],
+// and [screencast].
 
+#include "config/action_parse.h"
 #include "config/fields.h"
-#include "config/keybind_parse.h"
 
 #include <algorithm>
 #include <array>
@@ -18,9 +18,11 @@ namespace umbriel {
 
   namespace {
 
-    constexpr std::array<std::string_view, 9> kReservedEnvironmentNames{
-        "WAYLAND_DISPLAY",     "WAYLAND_SOCKET",      "DISPLAY",          "UMBRIEL_SOCKET",         "LIBEI_SOCKET",
-        "XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP", "XDG_SESSION_TYPE", "UMBRIEL_DINIT_READY_FD",
+    constexpr std::array<std::string_view, 12> kReservedEnvironmentNames{
+        "WAYLAND_DISPLAY",     "WAYLAND_SOCKET",         "DISPLAY",
+        "UMBRIEL_SOCKET",      "LIBEI_SOCKET",           "XDG_CURRENT_DESKTOP",
+        "XDG_SESSION_DESKTOP", "XDG_SESSION_TYPE",       "UMBRIEL_DINIT_READY_FD",
+        "UMBRIEL_DESKTOP_ID",  "UMBRIEL_DESKTOP_CONFIG", "UMBRIEL_DEFAULT_CONFIG",
     };
 
     const registry::Choices<TitleAlign>& titleAligns() {
@@ -32,9 +34,9 @@ namespace umbriel {
       return choices;
     }
 
-    const registry::Fields<Config::Colors>& colorFields() {
+    const registry::Fields<ColorsConfig>& colorFields() {
       using registry::color;
-      using C = Config::Colors;
+      using C = ColorsConfig;
       static const registry::Fields<C::TitleBar> titleBar{
           color("background", &C::TitleBar::background),
           color("background_unfocused", &C::TitleBar::backgroundUnfocused),
@@ -59,6 +61,7 @@ namespace umbriel {
           color("background_tint", &C::Overview::backgroundTint),
           color("workspace_background", &C::Overview::workspaceBackground),
           color("badge", &C::Overview::badge),
+          color("shadow", &C::Overview::shadow),
       };
       static const registry::Fields<C::TabBar> tabBar{
           color("background", &C::TabBar::background),
@@ -90,11 +93,63 @@ namespace umbriel {
       return fields;
     }
 
-    const registry::Fields<Config::Appearance>& appearanceFields() {
+    // A compositor action, as a keybind names it. Scratchpads it names must already be declared.
+    std::optional<Keybind> parseActionKey(const toml::node& node, const std::string& path, const Config& loaded) {
+      const auto value = node.value<std::string>();
+      if (!value) {
+        warnAt(node.source(), "{} must be a string", path);
+        return std::nullopt;
+      }
+      Keybind bind;
+      if (!parseAction(*value, bind)) {
+        warnAt(node.source(), R"(invalid {} "{}")", path, *value);
+        return std::nullopt;
+      }
+      if (const auto invalid =
+              scratchpadSelectorError(loaded, bind).or_else([&] { return effectActionError(loaded, bind); })) {
+        warnAt(node.source(), "ignoring {} ({})", path, *invalid);
+        return std::nullopt;
+      }
+      return bind;
+    }
+
+    template <typename T>
+    registry::Field<T> optionalActionField(std::string_view name, std::optional<Keybind> T::* member) {
+      auto reader =
+          [member](const toml::node& node, const std::string& path, T& target, registry::ReadContext& context) {
+            if (const auto value = node.value<std::string>(); value && value->empty()) {
+              target.*member = std::nullopt;
+              return;
+            }
+            if (auto bind = parseActionKey(node, path, context.loaded)) {
+              target.*member = std::move(*bind);
+            }
+          };
+      auto defaultJson = [member](const T& defaults) -> nlohmann::ordered_json {
+        const auto& bind = defaults.*member;
+        if (!bind) {
+          return nullptr;
+        }
+        const ActionSpec* spec = findActionSpec(bind->action);
+        return spec == nullptr ? nlohmann::ordered_json() : nlohmann::ordered_json(spec->name);
+      };
+      return registry::custom<T>(
+          name, registry::KeyDescription("string").withFormat("action"), std::move(reader), std::move(defaultJson)
+      );
+    }
+
+    const registry::Fields<AppearanceConfig>& appearanceFields() {
       using registry::boolean;
       using registry::integer;
       using registry::real;
-      using A = Config::Appearance;
+      using A = AppearanceConfig;
+      static const registry::Fields<A::TitleBar::Actions> titleBarActions{
+          optionalActionField("double_click", &A::TitleBar::Actions::doubleClick),
+          optionalActionField("middle_click", &A::TitleBar::Actions::middleClick),
+          optionalActionField("right_click", &A::TitleBar::Actions::rightClick),
+          optionalActionField("scroll_up", &A::TitleBar::Actions::scrollUp),
+          optionalActionField("scroll_down", &A::TitleBar::Actions::scrollDown),
+      };
       static const registry::Fields<A::TitleBar> titleBar{
           registry::choice(
               "mode", &A::TitleBar::mode,
@@ -137,17 +192,14 @@ namespace umbriel {
               },
               [](const A::TitleBar& defaults) { return titleBarButtonsJson(defaults.buttons); }
           ),
+          registry::table("actions", &A::TitleBar::actions, titleBarActions),
       };
       static const registry::Fields<A::Blur> blur{
-          boolean("enabled", &A::Blur::enabled),
-          boolean("client_requests", &A::Blur::clientRequests),
-          boolean("optimized", &A::Blur::optimized),
-          integer("passes", 0, 8, &A::Blur::passes),
-          integer("radius", 0, 100, &A::Blur::radius),
-          real("noise", 0.0, 1.0, &A::Blur::noise),
-          real("brightness", 0.0, 2.0, &A::Blur::brightness),
-          real("contrast", 0.0, 2.0, &A::Blur::contrast),
-          real("saturation", 0.0, 2.0, &A::Blur::saturation),
+          boolean("enabled", &A::Blur::enabled),          boolean("client_requests", &A::Blur::clientRequests),
+          boolean("optimized", &A::Blur::optimized),      boolean("include_title_bar", &A::Blur::includeTitleBar),
+          integer("passes", 0, 8, &A::Blur::passes),      integer("radius", 0, 100, &A::Blur::radius),
+          real("noise", 0.0, 1.0, &A::Blur::noise),       real("brightness", 0.0, 2.0, &A::Blur::brightness),
+          real("contrast", 0.0, 2.0, &A::Blur::contrast), real("saturation", 0.0, 2.0, &A::Blur::saturation),
       };
       static const registry::Fields<A::Shadow> shadow{
           boolean("enabled", &A::Shadow::enabled),
@@ -247,22 +299,22 @@ namespace umbriel {
       return value;
     }
 
-    const registry::Fields<Config::Overview>& overviewFields() {
+    const registry::Fields<OverviewConfig>& overviewFields() {
       using registry::boolean;
       using registry::real;
-      using O = Config::Overview;
+      using O = OverviewConfig;
       using S = O::Spread;
       static const registry::Fields<S> spread{
-          boolean("all_workspaces", &S::allWorkspaces),
-          boolean("all_outputs", &S::allOutputs),
-          boolean("workspace_strip", &S::workspaceStrip),
+          boolean("all_workspaces", &S::allWorkspaces),   boolean("all_outputs", &S::allOutputs),
+          boolean("workspace_strip", &S::workspaceStrip), real("strip_size", 0.25, 4.0, &S::stripSize),
+          boolean("show_app_icon", &S::showAppIcon),
       };
       using W = O::Switcher;
-      static const registry::Choices<std::string> styles{
-          {"carousel", "carousel"},
-          {"grid", "grid"},
-          {"compact", "compact"},
-          {"icons", "icons"},
+      static const registry::Choices<SwitcherStyle> styles{
+          {"carousel", SwitcherStyle::Carousel},
+          {"grid", SwitcherStyle::Grid},
+          {"compact", SwitcherStyle::Compact},
+          {"icons", SwitcherStyle::Icons},
       };
       static const registry::Fields<W> switcher{
           registry::choice("style", &W::style, styles),    boolean("mru", &W::mru),
@@ -295,29 +347,9 @@ namespace umbriel {
       return fields;
     }
 
-    // A compositor action, as a keybind names it. Scratchpads it names must already be declared.
-    std::optional<Keybind> parseActionKey(const toml::node& node, const std::string& path, const Config& loaded) {
-      const auto value = node.value<std::string>();
-      if (!value) {
-        warnAt(node.source(), "{} must be a string", path);
-        return std::nullopt;
-      }
-      Keybind bind;
-      if (!parseAction(*value, bind)) {
-        warnAt(node.source(), R"(invalid {} "{}")", path, *value);
-        return std::nullopt;
-      }
-      if (const auto invalid =
-              scratchpadSelectorError(loaded, bind).or_else([&] { return effectActionError(loaded, bind); })) {
-        warnAt(node.source(), "ignoring {} ({})", path, *invalid);
-        return std::nullopt;
-      }
-      return bind;
-    }
-
-    const registry::Fields<Config::HotCorners>& hotCornerFields() {
-      using Corners = Config::HotCorners;
-      using Corner = Config::HotCorner;
+    const registry::Fields<HotCornersConfig>& hotCornerFields() {
+      using Corners = HotCornersConfig;
+      using Corner = HotCornerConfig;
       static const registry::Fields<Corner> corner{
           registry::boolean("enabled", &Corner::enabled),
           registry::integer("delay_ms", 0, 10000, &Corner::delayMs),
@@ -346,8 +378,40 @@ namespace umbriel {
       return fields;
     }
 
-    const registry::Fields<Config::Workspaces>& workspaceSettingFields() {
-      using W = Config::Workspaces;
+    const registry::Fields<HotEdgesConfig>& hotEdgeFields() {
+      using Edges = HotEdgesConfig;
+      using Edge = HotEdgeConfig;
+      static const registry::Fields<Edge> edge{
+          registry::boolean("enabled", &Edge::enabled),
+          registry::integer("resistance_px", 1, 65535, &Edge::resistancePx),
+          registry::custom<Edge>(
+              "action", registry::KeyDescription("string").withFormat("action"),
+              [](const toml::node& node, const std::string& path, Edge& target, registry::ReadContext& context) {
+                if (auto bind = parseActionKey(node, path, context.loaded)) {
+                  target.action = std::move(*bind);
+                }
+              }
+          ),
+          registry::boolean("overview", &Edge::overview),
+      };
+      // Edges are ordered left, right, top, bottom.
+      static const registry::Fields<Edges> fields{
+          registry::table<Edges>(
+              "left", [](auto& e) -> auto& { return e.edges[0]; }, edge
+          ),
+          registry::table<Edges>(
+              "right", [](auto& e) -> auto& { return e.edges[1]; }, edge
+          ),
+          registry::table<Edges>(
+              "top", [](auto& e) -> auto& { return e.edges[2]; }, edge
+          ),
+          registry::table<Edges>("bottom", [](auto& e) -> auto& { return e.edges[3]; }, edge),
+      };
+      return fields;
+    }
+
+    const registry::Fields<WorkspacesConfig>& workspaceSettingFields() {
+      using W = WorkspacesConfig;
       static const registry::Fields<W> fields{
           registry::boolean("back_and_forth", &W::backAndForth),
           registry::boolean("empty_above", &W::emptyAbove),
@@ -360,17 +424,17 @@ namespace umbriel {
       return fields;
     }
 
-    const registry::Fields<Config::ScreenCast>& screenCastFields() {
-      using S = Config::ScreenCast;
+    const registry::Fields<ScreenCastConfig>& screenCastFields() {
+      using S = ScreenCastConfig;
       static const registry::Fields<S> fields{
           registry::boolean("disable_dynamic_confirmation", &S::disableDynamicConfirmation),
       };
       return fields;
     }
 
-    const registry::Fields<Config::General>& generalFields() {
+    const registry::Fields<GeneralConfig>& generalFields() {
       using registry::boolean;
-      using G = Config::General;
+      using G = GeneralConfig;
       static const registry::Fields<G> fields{
           registry::choice(
               "mod_key", &G::modKey,
@@ -399,7 +463,7 @@ namespace umbriel {
       return fields;
     }
 
-    void readEnvironmentVariables(Section& s, Config::Environment& environment) {
+    void readEnvironmentVariables(Section& s, EnvironmentConfig& environment) {
       std::vector<std::pair<std::string, std::string>> parsed;
       parsed.reserve(s.table().size());
       for (const auto& [key, value] : s.table()) {
@@ -425,8 +489,8 @@ namespace umbriel {
       environment.variables = std::move(parsed);
     }
 
-    const registry::Fields<Config::Events>& eventFields() {
-      using E = Config::Events;
+    const registry::Fields<EventsConfig>& eventFields() {
+      using E = EventsConfig;
       static const registry::Fields<E> fields{
           registry::text("lid_close", &E::lidClose),
           registry::text("lid_open", &E::lidOpen),
@@ -494,6 +558,8 @@ namespace umbriel {
     return registry::table("hot_corners", &Config::hotCorners, hotCornerFields());
   }
 
+  registry::Field<Config> hotEdgesTable() { return registry::table("hot_edges", &Config::hotEdges, hotEdgeFields()); }
+
   registry::Field<Config> generalTable() { return registry::table("general", &Config::general, generalFields()); }
 
   registry::Field<Config> environmentTable() {
@@ -510,7 +576,7 @@ namespace umbriel {
   }
 
   registry::Field<Config> screenshotTable() {
-    using S = Config::Screenshot;
+    using S = ScreenshotConfig;
     static const registry::Choices<RegionModifier> modifiers{
         {"none", RegionModifier::None}, {"super", RegionModifier::Super}, {"ctrl", RegionModifier::Ctrl},
         {"alt", RegionModifier::Alt},   {"shift", RegionModifier::Shift}, {"space", RegionModifier::Space},

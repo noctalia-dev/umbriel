@@ -11,7 +11,7 @@ extern "C" {
 
 namespace umbriel {
 
-  void applyBorderGeometry(wlr_scene_border* border, const BorderRing& ring, int innerWidth, int outerWidth) {
+  void applyBorderGeometry(wlr_scene_border* border, const BorderRing& ring, float innerWidth, float outerWidth) {
     if (border == nullptr) {
       return;
     }
@@ -24,9 +24,10 @@ namespace umbriel {
   }
 
   void snapshotBorder(
-      wlr_scene_tree* snapshot, const wlr_scene_border& border, int x, int y, wlr_scene_node* effect,
-      BorderSnapshot ring, float opacity, std::vector<BorderSnapshot>& out
+      wlr_scene_tree* snapshot, const LiveBorder& live, BorderSnapshot ring, float opacity,
+      std::vector<BorderSnapshot>& out
   ) {
+    const wlr_scene_border& border = live.border;
     wlr_scene_border* copy = wlr_scene_border_create(snapshot, border.inner_color, border.outer_color);
     if (copy == nullptr) {
       return;
@@ -35,10 +36,9 @@ namespace umbriel {
         copy, border.width, border.height, border.inner_width, border.outer_width, border.clipped_region,
         border.seam_corners, border.outer_corners
     );
-    wlr_scene_node_set_position(&copy->node, x, y);
-    if (effect != nullptr) {
-      wlr_scene_node_copy_animations_for_snapshot(&copy->node, effect);
-    }
+    wlr_scene_border_set_continuous_sampling(copy, border.continuous_sampling);
+    wlr_scene_node_set_position(&copy->node, live.x, live.y);
+    wlr_scene_node_copy_animations_for_snapshot(&copy->node, &live.effect);
     ring.node = copy;
     ring.innerColor[3] *= opacity;
     ring.outerColor[3] *= opacity;

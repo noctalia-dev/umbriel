@@ -1,7 +1,7 @@
 #include "config/store.h"
 
+#include "config/default_keybinds.h"
 #include "config/fields.h"
-#include "config/keybind_parse.h"
 #include "core/log.h"
 #include "umbriel_data_dir.h"
 
@@ -67,7 +67,7 @@ namespace umbriel {
       };
     }
 
-    std::vector<std::filesystem::path> defaultConfigCandidates() {
+    std::vector<std::filesystem::path> defaultConfigCandidates(const char* dataDir) {
       std::vector<std::filesystem::path> candidates{userConfigPath()};
       const char* configuredDirs = std::getenv("XDG_CONFIG_DIRS");
       const std::string_view configDirs = configuredDirs != nullptr && configuredDirs[0] != '\0'
@@ -86,7 +86,12 @@ namespace umbriel {
         offset = separator + 1;
       }
 
-      candidates.push_back(std::filesystem::path(kDataDir) / "umbriel/config.toml");
+      if (const char* desktop = std::getenv("UMBRIEL_DESKTOP_ID"); desktop != nullptr && desktop[0] != '\0') {
+        if (const char* profile = std::getenv("UMBRIEL_DESKTOP_CONFIG"); profile != nullptr && profile[0] == '/') {
+          candidates.emplace_back(profile);
+        }
+      }
+      candidates.push_back(std::filesystem::path(dataDir != nullptr ? dataDir : kDataDir) / "umbriel/config.toml");
       return candidates;
     }
 
@@ -220,35 +225,30 @@ namespace umbriel {
       });
     }
 
-    // Reset the store for a load of `rootPath`, then read it if it is a file. Without one, overrides are still
+    // Reset the store for a load of `selection`, then read it if it is a file. Without one, overrides are still
     // read over the defaults, and the outcome stays Missing so the session keeps reporting that no file was found.
-    ConfigParseOutcome parseInto(
-        Config& out, toml::table& base, Config& baseConfig, toml::table& effective,
-        const std::filesystem::path& rootPath, const std::vector<std::filesystem::path>& watchPaths,
-        std::vector<std::filesystem::path>* baseFiles = nullptr
-    ) {
-      configStore().beginLoad(watchPaths);
+    ConfigParseOutcome parseInto(ParsedConfig& out, const ConfigSelection& selection) {
+      configStore().beginLoad(selection.watchPaths);
       if (const auto& overridesPath = configStore().overridesPath()) {
         configStore().addWatchPath(*overridesPath);
       }
-      const ConfigPathProbe root = probeConfigPath(rootPath);
+      const ConfigPathProbe root = probeConfigPath(selection.root);
       if (root.kind == ConfigPathKind::Missing) {
         if (configStore().overrides().empty() && configStore().persistedOverrides().empty()) {
           return ConfigParseOutcome::Missing;
         }
-        return parseConfig(out, base, baseConfig, effective, nullptr, baseFiles) == ConfigParseOutcome::Loaded
-            ? ConfigParseOutcome::Missing
-            : ConfigParseOutcome::Failed;
+        return parseConfig(out, nullptr) == ConfigParseOutcome::Loaded ? ConfigParseOutcome::Missing
+                                                                       : ConfigParseOutcome::Failed;
       }
       if (root.kind == ConfigPathKind::Unavailable) {
         const std::string reason = root.error ? root.error.message() : "not a regular file";
         emitDiag(
             ConfigDiagnostic::Severity::Error, nullptr,
-            std::format("cannot inspect config file {}: {}", rootPath.string(), reason)
+            std::format("cannot inspect config file {}: {}", selection.root.string(), reason)
         );
         return ConfigParseOutcome::Failed;
       }
-      return parseConfig(out, base, baseConfig, effective, &rootPath, baseFiles);
+      return parseConfig(out, &selection.root);
     }
 
     std::string
@@ -311,21 +311,18 @@ namespace umbriel {
     }
   }
 
-  ConfigReloadResult ConfigStore::commit(
-      Config&& config, toml::table&& base, Config&& baseConfig, toml::table&& effective, std::filesystem::path rootPath,
-      bool fileMissing
-  ) {
+  ConfigReloadResult ConfigStore::commit(ParsedConfig&& parsed, std::filesystem::path rootPath, bool fileMissing) {
     // Computed before the move, and only after the first load: everything is new
     // the first time through.
     ConfigReloadResult result{
         .success = true,
-        .change = m_generation == 0 ? ConfigChange::everything() : ConfigChange::between(m_config, config),
-        .effects = m_generation == 0 ? ConfigEffects::everything() : ConfigEffects::between(m_config, config),
+        .change = m_generation == 0 ? ConfigChange::everything() : ConfigChange::between(m_config, parsed.config),
+        .effects = m_generation == 0 ? ConfigEffects::everything() : ConfigEffects::between(m_config, parsed.config),
     };
-    m_config = std::move(config);
-    m_base = std::move(base);
-    m_baseConfig = std::move(baseConfig);
-    m_effective = std::move(effective);
+    m_config = std::move(parsed.config);
+    m_base = std::move(parsed.base);
+    m_baseConfig = std::move(parsed.baseConfig);
+    m_effective = std::move(parsed.effective);
     m_rootPath = std::move(rootPath);
     m_fileMissing = fileMissing;
     ++m_generation;
@@ -355,7 +352,7 @@ namespace umbriel {
 
   bool configHasMissingIncludes() { return configStore().missingIncludes(); }
 
-  void ConfigStore::load(const char* explicitPath, const char* overridesPath) {
+  void ConfigStore::load(const char* explicitPath, const char* overridesPath, const char* dataDir) {
     m_overrides.clear();
     m_persistedOverrides.clear();
     if (overridesPath != nullptr && overridesPath[0] != '\0') {
@@ -369,16 +366,13 @@ namespace umbriel {
       selection.root = std::filesystem::path(explicitPath);
       selection.watchPaths.push_back(selection.root);
     } else {
-      m_implicitCandidates = defaultConfigCandidates();
+      m_implicitCandidates = defaultConfigCandidates(dataDir);
       selection = selectDefaultConfig(m_implicitCandidates);
     }
     setRootPath(selection.root, explicitPath != nullptr);
 
-    Config loaded;
-    loaded.keybinds = defaultKeybinds();
-    toml::table base;
-    Config baseConfig;
-    toml::table effective;
+    ParsedConfig loaded;
+    loaded.config.keybinds = defaultKeybinds();
     std::string overridesError;
     bool overridesFailed = false;
     if (m_overridesFilePath) {
@@ -394,7 +388,7 @@ namespace umbriel {
       addWatchPath(*m_overridesFilePath);
       emitDiag(ConfigDiagnostic::Severity::Error, nullptr, std::move(overridesError));
     } else {
-      outcome = parseInto(loaded, base, baseConfig, effective, selection.root, selection.watchPaths);
+      outcome = parseInto(loaded, selection);
     }
     const bool missing = outcome == ConfigParseOutcome::Missing;
     if (missing) {
@@ -409,9 +403,7 @@ namespace umbriel {
     }
     sortDiagnostics();
     logDiagnostics(m_diagnostics);
-    (void)commit(
-        std::move(loaded), std::move(base), std::move(baseConfig), std::move(effective), selection.root, missing
-    );
+    (void)commit(std::move(loaded), selection.root, missing);
   }
 
   ConfigReloadResult ConfigStore::replace(const std::filesystem::path& explicitPath, std::string& errors) {
@@ -436,13 +428,9 @@ namespace umbriel {
       m_persistedOverrides = std::move(*parsed);
     }
 
-    Config loaded;
-    loaded.keybinds = defaultKeybinds();
-    toml::table base;
-    Config baseConfig;
-    toml::table effective;
-    const ConfigParseOutcome outcome =
-        parseInto(loaded, base, baseConfig, effective, selection.root, selection.watchPaths);
+    ParsedConfig loaded;
+    loaded.config.keybinds = defaultKeybinds();
+    const ConfigParseOutcome outcome = parseInto(loaded, selection);
 
     const bool missing = outcome == ConfigParseOutcome::Missing;
 
@@ -474,9 +462,7 @@ namespace umbriel {
     setRootPath(selection.root, true);
     logDiagnostics(m_diagnostics);
 
-    return commit(
-        std::move(loaded), std::move(base), std::move(baseConfig), std::move(effective), selection.root, missing
-    );
+    return commit(std::move(loaded), selection.root, missing);
   }
 
   ConfigReloadResult ConfigStore::reload() {
@@ -505,13 +491,9 @@ namespace umbriel {
       m_persistedOverrides = std::move(*parsed);
     }
 
-    Config loaded;
-    loaded.keybinds = defaultKeybinds();
-    toml::table base;
-    Config baseConfig;
-    toml::table effective;
-    const ConfigParseOutcome outcome =
-        parseInto(loaded, base, baseConfig, effective, selection.root, selection.watchPaths);
+    ParsedConfig loaded;
+    loaded.config.keybinds = defaultKeybinds();
+    const ConfigParseOutcome outcome = parseInto(loaded, selection);
     const bool missing = outcome == ConfigParseOutcome::Missing;
     if (m_explicitPath && missing) {
       emitDiag(
@@ -523,9 +505,7 @@ namespace umbriel {
       if (!m_explicitPath && !selection.found && missing) {
         kLog.info("no config file found: {}, using defaults", selection.root.string());
         logDiagnostics(m_diagnostics);
-        return commit(
-            std::move(loaded), std::move(base), std::move(baseConfig), std::move(effective), selection.root, true
-        );
+        return commit(std::move(loaded), selection.root, true);
       }
       logDiagnostics(m_diagnostics);
       m_persistedOverrides = std::move(previousPersisted);
@@ -535,9 +515,7 @@ namespace umbriel {
       return {};
     }
     logDiagnostics(m_diagnostics);
-    return commit(
-        std::move(loaded), std::move(base), std::move(baseConfig), std::move(effective), selection.root, false
-    );
+    return commit(std::move(loaded), selection.root, false);
   }
 
   ConfigReloadResult
@@ -556,13 +534,9 @@ namespace umbriel {
       selection = selectDefaultConfig(m_implicitCandidates);
     }
 
-    Config loaded;
-    loaded.keybinds = defaultKeybinds();
-    toml::table base;
-    Config baseConfig;
-    toml::table effective;
-    const ConfigParseOutcome outcome =
-        parseInto(loaded, base, baseConfig, effective, selection.root, selection.watchPaths);
+    ParsedConfig loaded;
+    loaded.config.keybinds = defaultKeybinds();
+    const ConfigParseOutcome outcome = parseInto(loaded, selection);
     const bool missing = outcome == ConfigParseOutcome::Missing;
     if (m_explicitPath && missing) {
       emitDiag(
@@ -604,9 +578,7 @@ namespace umbriel {
       return {};
     }
     logDiagnostics(m_diagnostics);
-    return commit(
-        std::move(loaded), std::move(base), std::move(baseConfig), std::move(effective), selection.root, missing
-    );
+    return commit(std::move(loaded), selection.root, missing);
   }
 
   ConfigReloadResult
@@ -676,16 +648,9 @@ namespace umbriel {
     // persisted override that would fail on the next restart.
     if (!m_overrides.empty()) {
       toml::table savedRuntime = std::exchange(m_overrides, {});
-      Config durableLoaded;
-      durableLoaded.keybinds = defaultKeybinds();
-      toml::table durableBase;
-      Config durableBaseConfig;
-      toml::table durableEffective;
-      std::vector<std::filesystem::path> durableBaseFiles;
-      const ConfigParseOutcome durableOutcome = parseInto(
-          durableLoaded, durableBase, durableBaseConfig, durableEffective, selection.root, selection.watchPaths,
-          &durableBaseFiles
-      );
+      ParsedConfig durable;
+      durable.config.keybinds = defaultKeybinds();
+      const ConfigParseOutcome durableOutcome = parseInto(durable, selection);
       const bool durableMissing = durableOutcome == ConfigParseOutcome::Missing;
       if (m_explicitPath && durableMissing) {
         emitDiag(
@@ -695,7 +660,7 @@ namespace umbriel {
       }
       sortDiagnostics();
       m_overrides = std::move(savedRuntime);
-      if (aliasesBaseConfig(*m_overridesFilePath, selection.root, durableBaseFiles)) {
+      if (aliasesBaseConfig(*m_overridesFilePath, selection.root, durable.files)) {
         refused = true;
         errors = "overrides path must not alias the config file or an included file";
       } else if (
@@ -710,16 +675,11 @@ namespace umbriel {
       }
     }
 
-    Config loaded;
-    loaded.keybinds = defaultKeybinds();
-    toml::table base;
-    Config baseConfig;
-    toml::table effective;
+    ParsedConfig loaded;
+    loaded.config.keybinds = defaultKeybinds();
     bool missing = false;
     if (!refused) {
-      std::vector<std::filesystem::path> baseFiles;
-      const ConfigParseOutcome outcome =
-          parseInto(loaded, base, baseConfig, effective, selection.root, selection.watchPaths, &baseFiles);
+      const ConfigParseOutcome outcome = parseInto(loaded, selection);
       missing = outcome == ConfigParseOutcome::Missing;
       if (m_explicitPath && missing) {
         emitDiag(
@@ -729,7 +689,7 @@ namespace umbriel {
       }
       sortDiagnostics();
 
-      if (aliasesBaseConfig(*m_overridesFilePath, selection.root, baseFiles)) {
+      if (aliasesBaseConfig(*m_overridesFilePath, selection.root, loaded.files)) {
         refused = true;
         errors = "overrides path must not alias the config file or an included file";
       } else if (outcome == ConfigParseOutcome::Failed || (missing && (m_explicitPath || selection.found))) {
@@ -741,7 +701,7 @@ namespace umbriel {
         refused = true;
       }
     }
-    if (!refused && mode != WriteMode::Save && base != m_base) {
+    if (!refused && mode != WriteMode::Save && loaded.base != m_base) {
       errors = "configuration changed on disk, reload before previewing";
       refused = true;
     }
@@ -759,15 +719,13 @@ namespace umbriel {
       m_missingIncludes = missingIncludes;
       m_watchPaths = std::move(watchPaths);
       if (!refused) {
-        *candidate = std::move(loaded);
+        *candidate = std::move(loaded.config);
         return {.success = true, .change = {}, .effects = {}};
       }
       return {};
     }
     logDiagnostics(m_diagnostics);
-    return commit(
-        std::move(loaded), std::move(base), std::move(baseConfig), std::move(effective), selection.root, missing
-    );
+    return commit(std::move(loaded), selection.root, missing);
   }
 
   void loadConfig(const char* explicitPath, const char* overridesPath) {

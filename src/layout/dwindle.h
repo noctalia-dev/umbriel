@@ -104,8 +104,6 @@ namespace umbriel {
     bool setHeightFraction(View* view, double fraction) override;
 
   private:
-    std::unique_ptr<ResizeGrab> beginResize(View* view, uint32_t edges, bool clampToVisible);
-
     struct Split {
       Node* node = nullptr;
       bool first = false;

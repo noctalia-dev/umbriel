@@ -19,6 +19,13 @@ namespace umbriel {
     std::erase_if(m_views, [view](const std::unique_ptr<View>& entry) { return entry.get() == view; });
   }
 
+  View* ViewRegistry::withToplevel(const wlr_xdg_toplevel* toplevel) const {
+    const auto it = std::ranges::find_if(m_views, [toplevel](const std::unique_ptr<View>& entry) {
+      return toplevel != nullptr && entry->role().toplevel() == toplevel;
+    });
+    return it != m_views.end() ? it->get() : nullptr;
+  }
+
   void ViewRegistry::clear() { m_views.clear(); }
 
   void ViewRegistry::promote(View* view) {
@@ -32,6 +39,8 @@ namespace umbriel {
   }
 
   // clear() runs view destructors that scan the registry, by then holding the entries already destroyed as null.
-  bool ViewRegistry::isPlacementRoot(const std::unique_ptr<View>& view) { return view != nullptr && !view->attached(); }
+  bool ViewRegistry::isPlacementRoot(const std::unique_ptr<View>& view) {
+    return view != nullptr && !view->attachment().attached();
+  }
 
 } // namespace umbriel

@@ -10,7 +10,7 @@ using umbriel::SwipeSlots;
 
 namespace {
 
-  using Gestures = umbriel::Config::Input::Touchpad::Gestures;
+  using Gestures = umbriel::InputConfig::Touchpad::Gestures;
 
   constexpr std::optional<SwipeDirection> kUp = SwipeDirection::Up;
   constexpr std::optional<SwipeDirection> kDown = SwipeDirection::Down;
