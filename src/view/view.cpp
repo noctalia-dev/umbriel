@@ -227,6 +227,11 @@ namespace umbriel {
     }
   }
 
+  void View::leaveWorkspace() {
+    m_services.displacement.windowSettled(*this);
+    setWorkspace(nullptr, false);
+  }
+
   void View::setWorkspace(Workspace* workspace, bool attachToLayout) {
     setWorkspace(workspace, attachToLayout, LayoutAttachOrigin::ExistingView);
   }

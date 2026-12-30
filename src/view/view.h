@@ -177,6 +177,8 @@ namespace umbriel {
     void moveToWorkspace(Workspace* workspace, bool attachToLayout = true);
     void moveToWorkspace(Workspace* workspace, bool attachToLayout, LayoutAttachOrigin origin);
     void detachWorkspace();
+    // The window follows its parent from now on, without a workspace or a displaced home of its own.
+    void leaveWorkspace();
     // Follows the workspace a pinned window is carried to, without the placement a move implies.
     void adoptWorkspace(Workspace& workspace) { m_workspace = &workspace; }
     void setOnActiveWorkspace(bool active);
