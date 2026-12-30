@@ -39,24 +39,30 @@ namespace umbriel::actions {
     if (selector == nullptr) {
       return reject(error, "action carries no workspace selector");
     }
-    const auto target = server.targets().workspaceToShow(*selector);
-    if (!target) {
-      return reject(error, target.error());
-    }
     DesktopOutput* here = server.desktopOutputs().preferred();
-    const WorkspaceGroup* group = server.workspaceInventory().groupOn(here);
-    const bool pull = std::holds_alternative<WorkspaceName>(selector->reference)
-        && (selector->pull || config().workspaces.crossOutputSwitch == CrossOutputSwitch::Pull);
-    if (!pull || group == nullptr || (*target)->group() == group) {
+    const auto* name = std::get_if<WorkspaceName>(&selector->reference);
+    const bool pull = name != nullptr
+        && (selector->pull || config().workspaces.crossOutputSwitch == CrossOutputSwitch::Pull)
+        && server.workspaceInventory().groupOn(here) != nullptr;
+    if (!pull) {
+      const auto target = server.targets().workspaceToShow(*selector);
+      if (!target) {
+        return reject(error, target.error());
+      }
       server.navigation().selectWorkspace(**target);
       return true;
     }
     // Pulling moves the workspace here and never sends this output's workspace away: both outputs keep their own
     // inventories, and the source shows its previous workspace.
-    if (const auto pulled = pullWorkspace(**target, *here, server.workspaceInventory()); !pulled) {
+    const auto pulled = pullWorkspace(name->value, selector->create, *here, server.workspaceInventory());
+    if (!pulled) {
       return reject(error, pulled.error());
     }
-    server.navigation().workspaceArrived(*here);
+    if (pulled->moved) {
+      server.navigation().workspaceArrived(*here);
+    } else {
+      server.navigation().selectWorkspace(*pulled->workspace);
+    }
     return true;
   }
 

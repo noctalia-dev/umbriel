@@ -5,6 +5,7 @@
 #include <expected>
 #include <span>
 #include <string>
+#include <string_view>
 
 namespace umbriel {
 
@@ -33,10 +34,16 @@ namespace umbriel {
   // means every mode.
   LayoutMode nextLayoutMode(std::span<const LayoutMode> cycle, LayoutMode current);
 
-  // Moves the workspace to `output` and shows it there as the workspace switched to; the output it leaves shows its
-  // previous one. Focus is the caller's to reconcile.
-  [[nodiscard]] std::expected<void, std::string>
-  pullWorkspace(Workspace& workspace, DesktopOutput& output, WorkspaceInventory& workspaces);
+  struct PulledWorkspace {
+    Workspace* workspace = nullptr;
+    // It came from another output and is on show already. Otherwise it was on this one, and may not be on show.
+    bool moved = false;
+  };
+  // Brings the workspace called `name` to `output`, creating it when it is declared or `create` is set. One that came
+  // from another output is shown as the workspace switched to, and the output it leaves shows its previous one. A
+  // failure leaves everything as it was. Focus is the caller's to reconcile.
+  [[nodiscard]] std::expected<PulledWorkspace, std::string>
+  pullWorkspace(std::string_view name, bool create, DesktopOutput& output, WorkspaceInventory& workspaces);
   // Moves the workspace to `output`, shows it there and focuses it.
   [[nodiscard]] std::expected<void, std::string>
   sendWorkspace(Workspace& workspace, DesktopOutput& output, WorkspaceInventory& workspaces, FocusManager& focus);

@@ -86,15 +86,35 @@ namespace umbriel {
     return at == cycle.end() || std::next(at) == cycle.end() ? cycle.front() : *std::next(at);
   }
 
-  std::expected<void, std::string>
-  pullWorkspace(Workspace& workspace, DesktopOutput& output, WorkspaceInventory& workspaces) {
+  std::expected<PulledWorkspace, std::string>
+  pullWorkspace(std::string_view name, bool create, DesktopOutput& output, WorkspaceInventory& workspaces) {
+    WorkspaceGroup& here = *workspaces.groupOn(&output);
+    Workspace* workspace = workspaces.findByName(name);
+    if (workspace == nullptr || !workspace->attached()) {
+      const auto plan = workspaces.planCreation(name, create, &output);
+      if (!plan) {
+        return std::unexpected(plan.error());
+      }
+      // The plan falls back to another output when this one is full, and the workspace could not come here from there.
+      if (!here.hasCapacity()) {
+        return std::unexpected("output workspace limit reached");
+      }
+      const auto created = workspaces.materialize(*plan);
+      if (!created) {
+        return std::unexpected(created.error());
+      }
+      workspace = *created;
+    }
+    if (workspace->group() == &here) {
+      return PulledWorkspace{.workspace = workspace};
+    }
     std::string error;
     workspaces.syncFocused();
-    if (!workspaces.transfer(workspace, *workspaces.groupOn(&output), WorkspaceTransfer::Move, &error)) {
+    if (!workspaces.transfer(*workspace, here, WorkspaceTransfer::Move, &error)) {
       return std::unexpected(std::move(error));
     }
-    workspaces.recordFocused(&workspace);
-    return {};
+    workspaces.recordFocused(workspace);
+    return PulledWorkspace{.workspace = workspace, .moved = true};
   }
 
   std::expected<void, std::string>
