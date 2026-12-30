@@ -473,8 +473,8 @@ namespace {
       return {" top_left -10 20", " center 1 1 --window w1"};
     case ActionArgKind::WindowMoveBy:
       return {" 5 -5 --window w1"};
-    case ActionArgKind::SplitResize:
-      return {" -20 0", " 0 +20", " -20 20", " 0 0"};
+    case ActionArgKind::WindowMoveSplit:
+      return {" -0.02 0", " 0 +0.02", " -0.9 0.9", " 0 0"};
     case ActionArgKind::WindowOpacitySet:
       return {" 0.5", " reset", " 0.75 --window w1", " reset --window w1"};
     case ActionArgKind::WindowOpacityModify:

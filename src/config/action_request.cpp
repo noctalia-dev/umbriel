@@ -508,9 +508,13 @@ namespace umbriel {
         }
         return arg;
       }
-      case ActionArgKind::SplitResize: {
-        SplitResizeArg arg;
-        if (!fields.integer("dx", arg.deltaX) || !fields.integer("dy", arg.deltaY)) {
+      case ActionArgKind::WindowMoveSplit: {
+        WindowMoveSplitArg arg;
+        if (!fields.number("dx", arg.deltaX) || !fields.number("dy", arg.deltaY)) {
+          return std::nullopt;
+        }
+        if (!validActionSplitTravel(arg.deltaX) || !validActionSplitTravel(arg.deltaY)) {
+          fields.fail(R"("dx" and "dy" must be within -0.9 to 0.9)");
           return std::nullopt;
         }
         return arg;
@@ -645,7 +649,7 @@ namespace umbriel {
             request["submap"] = arg.name;
           } else if constexpr (std::is_same_v<Arg, FractionArg>) {
             request[actionArgSpec(spec->argKind).fields.front()] = arg.fraction;
-          } else if constexpr (std::is_same_v<Arg, SplitResizeArg>) {
+          } else if constexpr (std::is_same_v<Arg, WindowMoveSplitArg>) {
             request["dx"] = arg.deltaX;
             request["dy"] = arg.deltaY;
           } else if constexpr (std::is_same_v<Arg, WorkspaceArg>) {

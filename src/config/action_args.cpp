@@ -167,7 +167,7 @@ namespace umbriel {
           .maxWords = 1,
           .flags = kActionFlagWindow
       };
-    case ActionArgKind::SplitResize:
+    case ActionArgKind::WindowMoveSplit:
       return {.usage = "<dx> <dy>", .fields = {"dx", "dy"}, .minWords = 2, .maxWords = 2};
     }
     std::unreachable();
@@ -177,9 +177,9 @@ namespace umbriel {
     return std::isfinite(fraction) && fraction >= 0.1 && fraction <= kMaxWideFraction;
   }
 
-  bool validActionFractionDelta(double delta) {
-    return std::isfinite(delta) && delta != 0.0 && std::fabs(delta) <= 0.9;
-  }
+  bool validActionFractionDelta(double delta) { return delta != 0.0 && validActionSplitTravel(delta); }
+
+  bool validActionSplitTravel(double travel) { return std::isfinite(travel) && std::fabs(travel) <= 0.9; }
 
   bool validActionOpacity(double opacity) { return std::isfinite(opacity) && opacity >= 0.0 && opacity <= 1.0; }
 

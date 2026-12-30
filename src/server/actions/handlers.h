@@ -80,7 +80,7 @@ namespace umbriel {
     bool modifyWidth(Server& server, const Keybind& bind, std::string* error);
     bool modifyHeight(Server& server, const Keybind& bind, std::string* error);
     bool resizeEdge(Server& server, const Keybind& bind, std::string* error, uint32_t edge);
-    bool resizeSplit(Server& server, const Keybind& bind, std::string* error);
+    bool moveSplit(Server& server, const Keybind& bind, std::string* error);
     bool centerColumn(Server& server, const Keybind& bind, std::string* error);
     bool toggleColumnTabbed(Server& server, const Keybind& bind, std::string* error);
     bool setColumnDisplay(Server& server, const Keybind& bind, std::string* error);

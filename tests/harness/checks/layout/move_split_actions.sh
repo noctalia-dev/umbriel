@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# A signed pixel step moves the same shared divider from either side, not the focused tile's outer edge.
+# A signed step moves the same shared divider from either side, not the focused tile's outer edge.
 set -euo pipefail
 
 act() { "$UMBRIEL" msg "$@" > /dev/null; }
@@ -28,15 +28,18 @@ axis_edges() {
     | "\($a[$axis]) \($a[$axis] + $a[$extent]) \($b[$axis]) \($b[$axis] + $b[$extent])"'
 }
 
+# The step is in pixels of the 1280x720 output; the action takes it as a fraction.
 check_step() {
-  local axis=$1 first=$2 last=$3 dx=$4 dy=$5 step=$(( $4 + $5 ))
+  local axis=$1 first=$2 last=$3 dx dy step=$(( $4 + $5 ))
+  dx=$(jq -n "$4 / 1280")
+  dy=$(jq -n "$5 / 720")
   shift 5
   local outer_start a b outer_end new_start new_a new_b new_end
   read -r outer_start a b outer_end < <(axis_edges "$axis" "$first" "$last")
   if (($#)); then
     "$@"
   else
-    act window-resize-split "$dx" "$dy"
+    act window-move-split "$dx" "$dy"
   fi
   "$UMBRIEL" settle
   read -r new_start new_a new_b new_end < <(axis_edges "$axis" "$first" "$last")
@@ -97,7 +100,7 @@ default_extent_fraction = 0.3
 workspace_axis = "$workspace_axis"
 
 [keybinds]
-"Mod+H" = "window-resize-split -20 0"
+"Mod+H" = "window-move-split -0.015625 0"
 EOF
   act config-reload
 
@@ -106,7 +109,7 @@ EOF
   wait_count 1
   "$UMBRIEL" settle
   before=$(geometry)
-  act window-resize-split -20 20
+  act window-move-split -0.02 0.02
   "$UMBRIEL" settle
   [[ $(geometry) == "$before" ]] || { echo "$mode: single tile resized"; exit 1; }
 
@@ -134,10 +137,10 @@ EOF
     "$UMBRIEL" settle
 
     focus "${ids[1]}"
-    act window-resize-split -2147483648 0
+    act window-move-split -0.9 0
     "$UMBRIEL" settle
     at_limit=$(geometry)
-    act window-resize-split -20 0
+    act window-move-split -0.02 0
     "$UMBRIEL" settle
     [[ $(geometry) == "$at_limit" ]] || { echo "scrolling divider moved past its limit"; exit 1; }
     check_step x "${ids[0]}" "${ids[1]}" 20 0
@@ -146,7 +149,7 @@ EOF
     act window-toggle-fullscreen
     "$UMBRIEL" settle
     before=$(geometry)
-    act window-resize-split 20 -20
+    act window-move-split 0.02 -0.02
     "$UMBRIEL" settle
     [[ $(geometry) == "$before" ]] || { echo "fullscreen resize was not ignored"; exit 1; }
     act window-toggle-fullscreen
@@ -158,7 +161,7 @@ EOF
     act window-toggle-floating
     "$UMBRIEL" settle
     before=$(geometry)
-    act window-resize-split 20 -20
+    act window-move-split 0.02 -0.02
     "$UMBRIEL" settle
     [[ $(geometry) == "$before" ]] || { echo "floating resize was not ignored"; exit 1; }
   elif [[ $mode == master ]]; then

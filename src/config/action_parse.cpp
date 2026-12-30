@@ -370,12 +370,17 @@ namespace umbriel {
         }
         break;
       }
-      case ActionArgKind::SplitResize: {
+      case ActionArgKind::WindowMoveSplit: {
         const std::string_view second = split->positional[1];
-        const auto deltaX = parseSigned<int>(word);
-        const auto deltaY = parseSigned<int>(second);
-        if (deltaX && deltaY && !word.starts_with("+-") && !second.starts_with("+-")) {
-          return SplitResizeArg{.deltaX = *deltaX, .deltaY = *deltaY};
+        const auto deltaX = parseSigned<double>(word);
+        const auto deltaY = parseSigned<double>(second);
+        if (deltaX
+            && deltaY
+            && validActionSplitTravel(*deltaX)
+            && validActionSplitTravel(*deltaY)
+            && !word.starts_with("+-")
+            && !second.starts_with("+-")) {
+          return WindowMoveSplitArg{.deltaX = *deltaX, .deltaY = *deltaY};
         }
         break;
       }

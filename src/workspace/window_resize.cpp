@@ -240,14 +240,14 @@ namespace umbriel {
     return moveTiledEdge(workspace, *view, edges, outwardNegative ? -pixels : pixels);
   }
 
-  bool resizeSplit(Workspace& workspace, int dx, int dy) {
+  bool moveSplit(Workspace& workspace, double dx, double dy) {
     View* view = workspace.focusedView();
     if (view == nullptr || !view->placement().tiled() || view->role().scheduledFullscreen()) {
       return false;
     }
     const wlr_box usable = workspace.tiledArea();
-    const auto moveDivider = [&](int travel, uint32_t start, uint32_t end, bool horizontal) {
-      if (travel == 0) {
+    const auto moveDivider = [&](double travel, uint32_t start, uint32_t end, bool horizontal) {
+      if (travel == 0.0) {
         return false;
       }
       const auto session =
@@ -255,7 +255,7 @@ namespace umbriel {
       if (session == nullptr) {
         return false;
       }
-      session->applyDelta(horizontal ? travel : 0, horizontal ? 0 : travel, usable);
+      session->applyDelta(horizontal ? travel * usable.width : 0.0, horizontal ? 0.0 : travel * usable.height, usable);
       return true;
     };
     const bool movedX = moveDivider(dx, WLR_EDGE_LEFT, WLR_EDGE_RIGHT, true);

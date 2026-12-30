@@ -162,10 +162,10 @@ namespace umbriel::actions {
         || resizing(server, [&](Workspace& workspace) { return umbriel::resizeEdge(workspace, edge, arg->fraction); });
   }
 
-  bool resizeSplit(Server& server, const Keybind& bind, std::string* /*error*/) {
-    const auto* arg = payloadIf<SplitResizeArg>(bind);
+  bool moveSplit(Server& server, const Keybind& bind, std::string* /*error*/) {
+    const auto* arg = payloadIf<WindowMoveSplitArg>(bind);
     return arg == nullptr || resizing(server, [arg](Workspace& workspace) {
-             return umbriel::resizeSplit(workspace, arg->deltaX, arg->deltaY);
+             return umbriel::moveSplit(workspace, arg->deltaX, arg->deltaY);
            });
   }
 
