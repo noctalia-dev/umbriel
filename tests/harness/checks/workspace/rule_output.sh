@@ -68,6 +68,25 @@ default_output = "HEADLESS-2"
 match.app_id = "^cycle$"
 match.output = "HEADLESS-2"
 default_output = "HEADLESS-1"
+
+[[workspace]]
+name = "FIRST"
+home_output = "HEADLESS-1"
+persistent = false
+
+[[workspace]]
+name = "SECOND"
+home_output = "HEADLESS-2"
+persistent = false
+
+[[window_rule]]
+match.app_id = "^named-cycle$"
+default_workspace = "FIRST"
+
+[[window_rule]]
+match.app_id = "^named-cycle$"
+match.output = "HEADLESS-1"
+default_workspace = "SECOND"
 EOF
 "$UMBRIEL" msg config-reload > /dev/null
 
@@ -104,6 +123,27 @@ fi
 
 if [[ $(window_field output-left title_bar) != false ]]; then
   echo "output-left showed the HEADLESS-2 title bar on HEADLESS-1"
+  exit 1
+fi
+
+# Working out where a window opens does not create the workspaces it only considered.
+"$UMBRIEL" subscribe workspaces > "$UMBRIEL_RUNTIME_DIR/workspaces.log" &
+subscriber=$!
+for _ in $(seq 50); do
+  [[ -s $UMBRIEL_RUNTIME_DIR/workspaces.log ]] && break
+  sleep 0.1
+done
+APP_ID=named-cycle FOLLOW_CONFIGURES=1 "$CLIENT" named-cycle 800 600 \
+  > "$UMBRIEL_RUNTIME_DIR/named-cycle.log" 2>&1 &
+wait_for_window named-cycle HEADLESS-2
+"$UMBRIEL" settle > /dev/null
+kill "$subscriber"
+if ! grep -q '"SECOND"' "$UMBRIEL_RUNTIME_DIR/workspaces.log"; then
+  echo "the subscriber did not report the workspace the window opened on"
+  exit 1
+fi
+if grep -q '"FIRST"' "$UMBRIEL_RUNTIME_DIR/workspaces.log"; then
+  echo "resolving the opening rules created a workspace the window did not open on"
   exit 1
 fi
 

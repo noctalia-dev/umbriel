@@ -71,6 +71,7 @@ namespace umbriel {
   } // namespace
 
   using view_detail::removeListener;
+  using view_detail::RuleWorkspace;
   using view_detail::toplevelSurfaceTreeNode;
   using view_detail::windowRuleWorkspace;
   using view_detail::windowRuleWorkspaceGroup;
@@ -237,12 +238,14 @@ namespace umbriel {
         target = m_launchWorkspace->workspace;
       }
     }
+    WorkspaceGroup* group = target != nullptr ? target->group() : nullptr;
     if (target == nullptr) {
-      WorkspaceGroup* preferredGroup = preferred != nullptr ? preferred->workspaceGroup() : nullptr;
-      WorkspaceGroup* group = windowRuleWorkspaceGroup(*m_server, rule, preferredGroup);
-      target = windowRuleWorkspace(group, rule);
+      // Only the placement that settles may create a named workspace.
+      group = windowRuleWorkspaceGroup(
+          *m_server, rule, preferred != nullptr ? preferred->workspaceGroup() : nullptr, RuleWorkspace::Predict
+      );
     }
-    Output* output = target != nullptr && target->group() != nullptr ? target->group()->output() : preferred;
+    Output* output = group != nullptr ? group->output() : preferred;
     ScratchpadManager* scratchpadManager = m_server->scratchpadManager();
     const std::string_view scratchpad = rule.defaultScratchpad
         ? std::string_view(*rule.defaultScratchpad)
@@ -262,8 +265,16 @@ namespace umbriel {
         identity = output->identity();
       }
       return resolveWindowRules(
-          config(), ruleText(appId()), ruleText(title()), m_xdgTag, m_contentType, state, m_server->uptimeMs(),
-          identity ? &*identity : nullptr, initialTitle(), m_sandboxEngine
+          config(),
+          {.appId = ruleText(appId()),
+           .title = ruleText(title()),
+           .xdgTag = m_xdgTag,
+           .contentType = m_contentType,
+           .state = state,
+           .output = identity ? &*identity : nullptr,
+           .initialTitle = initialTitle(),
+           .sandboxEngine = m_sandboxEngine},
+          m_server->uptimeMs()
       );
     };
 

@@ -79,8 +79,16 @@ namespace umbriel {
     state.alone = alone;
     const std::optional<OutputIdentity> identity = ruleOutputIdentity(output);
     return resolveWindowRules(
-        config(), ruleText(appId()), ruleText(title()), m_xdgTag, m_contentType, state, m_server->uptimeMs(),
-        identity ? &*identity : nullptr, initialTitle(), m_sandboxEngine
+        config(),
+        {.appId = ruleText(appId()),
+         .title = ruleText(title()),
+         .xdgTag = m_xdgTag,
+         .contentType = m_contentType,
+         .state = state,
+         .output = identity ? &*identity : nullptr,
+         .initialTitle = initialTitle(),
+         .sandboxEngine = m_sandboxEngine},
+        m_server->uptimeMs()
     );
   }
 
@@ -364,9 +372,16 @@ namespace umbriel {
     // change to the workspace's tiled set.
     const std::optional<OutputIdentity> openingOutput = ruleOutputIdentity();
     const ResolvedWindowRule rule = resolveWindowRules(
-        config(), m_initialRulesAppId, m_initialRulesTitle, m_initialRulesXdgTag, m_initialRulesContentType,
-        m_initialRuleState, m_server->uptimeMs(), openingOutput ? &*openingOutput : nullptr, initialTitle(),
-        m_sandboxEngine
+        config(),
+        {.appId = m_initialRulesAppId,
+         .title = m_initialRulesTitle,
+         .xdgTag = m_initialRulesXdgTag,
+         .contentType = m_initialRulesContentType,
+         .state = m_initialRuleState,
+         .output = openingOutput ? &*openingOutput : nullptr,
+         .initialTitle = initialTitle(),
+         .sandboxEngine = m_sandboxEngine},
+        m_server->uptimeMs()
     );
     // A late title must not apply placement rules to a tool still waiting for its owner.
     if (attached() || (xwayland() && wantsAttach())) {
@@ -694,8 +709,16 @@ namespace umbriel {
 
     const std::optional<OutputIdentity> outputIdentity = ruleOutputIdentity(ruleOutput);
     m_rules = resolveWindowRules(
-        config(), ruleAppId, ruleTitle, m_xdgTag, m_contentType, state, m_server->uptimeMs(),
-        outputIdentity ? &*outputIdentity : nullptr, ruleInitialTitle, m_sandboxEngine
+        config(),
+        {.appId = ruleAppId,
+         .title = ruleTitle,
+         .xdgTag = m_xdgTag,
+         .contentType = m_contentType,
+         .state = state,
+         .output = outputIdentity ? &*outputIdentity : nullptr,
+         .initialTitle = ruleInitialTitle,
+         .sandboxEngine = m_sandboxEngine},
+        m_server->uptimeMs()
     );
     m_rulesGeneration = generation;
     m_rulesState = state;

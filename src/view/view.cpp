@@ -129,7 +129,9 @@ namespace umbriel {
       return nullptr;
     }
 
-    WorkspaceGroup* windowRuleWorkspaceGroup(Server& server, const ResolvedWindowRule& rule, WorkspaceGroup* fallback) {
+    WorkspaceGroup* windowRuleWorkspaceGroup(
+        Server& server, const ResolvedWindowRule& rule, WorkspaceGroup* fallback, RuleWorkspace missing
+    ) {
       if (rule.defaultWorkspace) {
         if (const auto* name = std::get_if<WorkspaceName>(&*rule.defaultWorkspace)) {
           if (Workspace* existing = server.workspaceInventory().findByName(name->value);
@@ -143,6 +145,9 @@ namespace umbriel {
             }
           }
           if (const auto plan = server.workspaceInventory().planCreation(name->value, false, preferred)) {
+            if (missing == RuleWorkspace::Predict) {
+              return plan->targetOutput->workspaceGroup();
+            }
             if (const auto materialized = server.workspaceInventory().materialize(*plan);
                 materialized && (*materialized)->attached()) {
               return (*materialized)->group();

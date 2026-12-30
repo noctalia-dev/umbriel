@@ -24,17 +24,23 @@ namespace umbriel {
 
   inline constexpr uint64_t kStartupRuleDurationMs = 60'000;
 
-  // `output` is the identity of the output the window is on or about to open
-  // on; null when unknown, which matches no `match.output` selector.
-  // `initialTitle` is the title it mapped with, or the current one before that.
-  // `sandboxEngine` is the sandbox engine of the client's security context;
-  // unset for a client outside one, which matches no `match.sandbox_engine`.
-  ResolvedWindowRule resolveWindowRules(
-      const Config& config, std::optional<std::string_view> appId, std::optional<std::string_view> title,
-      std::optional<std::string_view> xdgTag, ContentType contentType, const WindowRuleState& state, uint64_t uptimeMs,
-      const OutputIdentity* output = nullptr, std::optional<std::string_view> initialTitle = std::nullopt,
-      std::optional<std::string_view> sandboxEngine = std::nullopt
-  );
+  // What the `match` selectors test about one window. An unset string matches no pattern; see ruleText.
+  struct WindowRuleFacts {
+    // NOLINTBEGIN(readability-redundant-member-init): callers name only the facts they know.
+    std::optional<std::string_view> appId{};
+    std::optional<std::string_view> title{};
+    std::optional<std::string_view> xdgTag{};
+    ContentType contentType = ContentType::None;
+    WindowRuleState state{};
+    // The output the window is on or about to open on; null matches no `match.output` selector.
+    const OutputIdentity* output = nullptr;
+    // The title it mapped with, or the current one before that.
+    std::optional<std::string_view> initialTitle{};
+    // The sandbox engine of the client's security context, unset for a client outside one.
+    std::optional<std::string_view> sandboxEngine{};
+    // NOLINTEND(readability-redundant-member-init)
+  };
+  ResolvedWindowRule resolveWindowRules(const Config& config, const WindowRuleFacts& facts, uint64_t uptimeMs);
   inline constexpr double kMinTitleBarGlyphStroke = 0.5;
   void clampTitleBarStyle(Config::Appearance::TitleBar& style);
   Config::Appearance::TitleBar
