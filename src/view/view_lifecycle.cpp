@@ -743,16 +743,7 @@ namespace umbriel {
     const Overview* overview = m_server->overview();
     View* pointerView = nullptr;
     if (cursor != nullptr) {
-      wlr_surface* pointerSurface = nullptr;
-      double pointerSx = 0.0;
-      double pointerSy = 0.0;
-      LayerSurface* pointerLayer = nullptr;
-      pointerView = m_server->focus().viewAt(
-          cursor->wlr()->x, cursor->wlr()->y, &pointerSurface, &pointerSx, &pointerSy, &pointerLayer
-      );
-      if (pointerLayer != nullptr) {
-        pointerView = nullptr;
-      }
+      pointerView = m_server->focus().viewAt(cursor->wlr()->x, cursor->wlr()->y).view;
     }
     const wlr_fbox presented = fractionalPresentedBox();
     const bool pointerInView = cursor != nullptr

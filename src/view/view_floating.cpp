@@ -81,11 +81,7 @@ namespace umbriel {
           || wlr_output_layout_output_at(server.outputs().layout(), pointer->x, pointer->y) != output.wlr()) {
         return std::nullopt;
       }
-      wlr_surface* surface = nullptr;
-      LayerSurface* layer = nullptr;
-      double sx = 0;
-      double sy = 0;
-      server.focus().viewAt(pointer->x, pointer->y, &surface, &sx, &sy, &layer);
+      auto [view, surface, sx, sy, layer] = server.focus().viewAt(pointer->x, pointer->y);
       if (layer != nullptr) {
         return std::nullopt;
       }

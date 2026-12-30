@@ -184,11 +184,8 @@ namespace umbriel {
       return;
     }
 
-    double sx = 0;
-    double sy = 0;
-    wlr_surface* surface = nullptr;
-    LayerSurface* layer = nullptr;
-    View* view = m_server->focus().viewAt(lx, ly, &surface, &sx, &sy, &layer);
+    SurfaceHit pointed = m_server->focus().viewAt(lx, ly);
+    const auto& [view, surface, sx, sy, layer] = pointed;
     if (surface == nullptr || !wlr_surface_accepts_tablet_v2(surface, v2tablet)) {
       setToolEmulating(state, true);
       processMotion(timeMsec, oldX, oldY);
@@ -201,7 +198,7 @@ namespace umbriel {
     setToolEmulating(state, false);
     updatePointerOutput();
     if (config().input.focus.followsMouseEnabled() && layer == nullptr && view != nullptr && view->mapped()) {
-      view = hoverFocus(view, &surface, &sx, &sy, &layer, oldX, oldY);
+      pointed = hoverFocus(pointed, oldX, oldY);
       if (surface == nullptr) {
         setToolEmulating(state, true);
         processMotion(timeMsec, oldX, oldY);
@@ -320,11 +317,7 @@ namespace umbriel {
     if (down) {
       state->tipDown = true;
       // Click-to-focus parity with processButton.
-      double sx = 0;
-      double sy = 0;
-      wlr_surface* surface = nullptr;
-      LayerSurface* layer = nullptr;
-      View* view = m_server->focus().viewAt(m_cursor->x, m_cursor->y, &surface, &sx, &sy, &layer);
+      auto [view, surface, sx, sy, layer] = m_server->focus().viewAt(m_cursor->x, m_cursor->y);
       if (layer != nullptr) {
         if (!isXdgPopupSurface(surface)) {
           layer->focus();

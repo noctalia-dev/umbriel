@@ -181,11 +181,7 @@ namespace umbriel {
       if (!wlr_output_layout_contains_point(m_server->outputs().layout(), nullptr, lx, ly)) {
         return false;
       }
-      wlr_surface* hitSurface = nullptr;
-      double hitSx = 0;
-      double hitSy = 0;
-      m_server->focus().viewAt(lx, ly, &hitSurface, &hitSx, &hitSy);
-      if (hitSurface != constraint->surface) {
+      if (m_server->focus().viewAt(lx, ly).surface != constraint->surface) {
         return false;
       }
       chosenLx = lx;
@@ -325,10 +321,7 @@ namespace umbriel {
       return std::nullopt;
     }
     // An obscured window must not capture input belonging to a layer surface or another window.
-    wlr_surface* surface = nullptr;
-    double sx = 0;
-    double sy = 0;
-    if (m_server->focus().viewAt(m_cursor->x, m_cursor->y, &surface, &sx, &sy) != view) {
+    if (m_server->focus().viewAt(m_cursor->x, m_cursor->y).view != view) {
       return std::nullopt;
     }
     return bounds;
@@ -514,12 +507,13 @@ namespace umbriel {
     // pointer since the client last saw a position, so measure from where the pointer is on it now.
     double fromSx = seat->pointer_state.sx;
     double fromSy = seat->pointer_state.sy;
-    wlr_surface* hit = nullptr;
     if (!pinned) {
-      m_server->focus().viewAt(m_cursor->x, m_cursor->y, &hit, &fromSx, &fromSy);
-      if (hit != surface) {
+      const SurfaceHit hit = m_server->focus().viewAt(m_cursor->x, m_cursor->y);
+      if (hit.surface != surface) {
         return;
       }
+      fromSx = hit.sx;
+      fromSy = hit.sy;
     }
     const double scale = surfaceScale(surface);
     // Rounding under a fractional Xwayland scale must not put a whole coordinate just outside the surface's edge.
@@ -535,13 +529,8 @@ namespace umbriel {
     if (const auto bounds = ruleConfinementBounds(); bounds && !wlr_box_contains_point(&*bounds, lx, ly)) {
       return;
     }
-    if (!pinned) {
-      double hitSx = 0;
-      double hitSy = 0;
-      m_server->focus().viewAt(lx, ly, &hit, &hitSx, &hitSy);
-      if (hit != surface) {
-        return;
-      }
+    if (!pinned && m_server->focus().viewAt(lx, ly).surface != surface) {
+      return;
     }
 
     const double oldX = m_cursor->x;

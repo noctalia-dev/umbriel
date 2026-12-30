@@ -672,67 +672,49 @@ namespace umbriel {
     return std::nullopt;
   }
 
-  View* FocusManager::viewAt(const SceneHit& hit, wlr_surface** surface, double* sx, double* sy, LayerSurface** layer) {
-    if (layer != nullptr) {
-      *layer = nullptr;
+  SurfaceHit FocusManager::viewAt(const SceneHit& hit) const {
+    if (hit.node == nullptr) {
+      return {};
     }
-
-    wlr_scene_node* node = hit.node;
-    if (node == nullptr) {
-      return nullptr;
+    const SurfaceHit bare{.sx = hit.sx, .sy = hit.sy};
+    if (hit.node->type != WLR_SCENE_NODE_BUFFER) {
+      return bare;
     }
-    *sx = hit.sx;
-    *sy = hit.sy;
-    if (node->type != WLR_SCENE_NODE_BUFFER) {
-      return nullptr;
-    }
-
-    wlr_scene_buffer* sceneBuffer = wlr_scene_buffer_from_node(node);
-    wlr_scene_surface* sceneSurface = wlr_scene_surface_try_from_buffer(sceneBuffer);
+    wlr_scene_surface* sceneSurface = wlr_scene_surface_try_from_buffer(wlr_scene_buffer_from_node(hit.node));
     if (sceneSurface == nullptr) {
-      return nullptr;
+      return bare;
     }
 
-    *surface = sceneSurface->surface;
-    wlr_scene_tree* tree = node->parent;
+    SurfaceHit found = bare;
+    found.surface = sceneSurface->surface;
+    wlr_scene_tree* tree = hit.node->parent;
     SceneNode* sceneNode = nullptr;
     while (tree != nullptr && (sceneNode = sceneNodeFrom(tree->node.data)) == nullptr) {
       tree = tree->node.parent;
     }
-    if (sceneNode == nullptr) {
-      return nullptr;
-    }
-
-    if (sceneNode->kind == SceneNodeKind::LockSurface) {
-      return nullptr;
+    if (sceneNode == nullptr || sceneNode->kind == SceneNodeKind::LockSurface) {
+      return found;
     }
     if (m_server.lock().active()) {
-      *surface = nullptr;
-      return nullptr;
+      return bare;
     }
     if (sceneNode->kind == SceneNodeKind::LayerSurface) {
-      if (layer != nullptr) {
-        *layer = static_cast<LayerSurface*>(sceneNode);
-      }
-      return nullptr;
+      found.layer = static_cast<LayerSurface*>(sceneNode);
+      return found;
     }
     auto* view = static_cast<View*>(sceneNode);
     // Workspace transitions, scratchpad fade-outs, and minimize fades keep a hidden view's scene enabled until the
     // animation finishes. They are visual snapshots, not interactive windows.
-    if (view->minimized() || (!view->pinned() && !view->onActiveWorkspace())) {
-      *surface = nullptr;
-      return nullptr;
-    }
-    if (behindModalScratchpad(view, hit)) {
-      *surface = nullptr;
-      return nullptr;
+    if (view->minimized() || (!view->pinned() && !view->onActiveWorkspace()) || behindModalScratchpad(view, hit)) {
+      return bare;
     }
     // A window with a dialog attached gets no pointer, the way it gets no keyboard. The view is still reported so a
     // press on it focuses the dialog and a Mod-drag moves it.
     if (view->blocked()) {
-      *surface = nullptr;
+      found.surface = nullptr;
     }
-    return view;
+    found.view = view;
+    return found;
   }
 
   Workspace* activeWorkspace(Server& server) {

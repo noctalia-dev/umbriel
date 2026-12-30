@@ -891,11 +891,7 @@ namespace umbriel {
     processMotion(monotonicMsec(), oldX, oldY, allowFocusChange);
     if (!allowFocusChange) {
       // The cursor was carried to a window rather than moved onto it, so the window it lands on counts as already seen.
-      wlr_surface* surface = nullptr;
-      double sx = 0;
-      double sy = 0;
-      LayerSurface* layer = nullptr;
-      View* view = m_server->focus().viewAt(m_cursor->x, m_cursor->y, &surface, &sx, &sy, &layer);
+      auto [view, surface, sx, sy, layer] = m_server->focus().viewAt(m_cursor->x, m_cursor->y);
       if (layer == nullptr && view != nullptr) {
         m_hoverView = view;
       }
@@ -1022,8 +1018,8 @@ namespace umbriel {
     ++self->m_sceneUpdates;
   }
 
-  void Cursor::rememberPointerHit(PointerHit hit) {
-    hit.sceneUpdates = m_sceneUpdates;
+  void Cursor::rememberPointerHit(const SurfaceHit& surface) {
+    PointerHit hit{.x = m_cursor->x, .y = m_cursor->y, .sceneUpdates = m_sceneUpdates, .surface = surface};
     // A lock hides every window from the pointer without necessarily touching the scene first.
     hit.valid = m_sceneUpdate.link.next != nullptr && m_sceneInput.link.next != nullptr && !m_server->lock().active();
     m_pointerHit = hit;
@@ -1336,11 +1332,7 @@ namespace umbriel {
     if (Overview* overview = m_server->overview(); overview != nullptr
         && overview->active()
         && (overview->switching() || effective == 0 || (shiftWheel && !boundShiftWheel))) {
-      double sx = 0;
-      double sy = 0;
-      wlr_surface* surface = nullptr;
-      LayerSurface* layer = nullptr;
-      m_server->focus().viewAt(m_cursor->x, m_cursor->y, &surface, &sx, &sy, &layer);
+      auto [view, surface, sx, sy, layer] = m_server->focus().viewAt(m_cursor->x, m_cursor->y);
       if (overview->switching() || !overviewPassthroughLayer(layer)) {
         if (!overview->interactive()) {
           return;
@@ -1435,11 +1427,7 @@ namespace umbriel {
   }
 
   bool Cursor::scrollTabBar(const wlr_pointer_axis_event* event, int orientation) {
-    double sx = 0;
-    double sy = 0;
-    wlr_surface* surface = nullptr;
-    LayerSurface* layer = nullptr;
-    View* view = m_server->focus().viewAt(m_cursor->x, m_cursor->y, &surface, &sx, &sy, &layer);
+    auto [view, surface, sx, sy, layer] = m_server->focus().viewAt(m_cursor->x, m_cursor->y);
     const std::optional<TabHit> hit = tabBarHitAt(*m_server, m_cursor->x, m_cursor->y, surface, view, layer);
     Workspace* workspace = hit ? hit->tab->workspace() : nullptr;
     if (workspace == nullptr || !workspace->layoutConfig().tabs.scrollSwitchesTabs) {
@@ -1550,11 +1538,7 @@ namespace umbriel {
         }
         return;
       }
-      double sx = 0;
-      double sy = 0;
-      wlr_surface* surface = nullptr;
-      LayerSurface* layer = nullptr;
-      m_server->focus().viewAt(m_cursor->x, m_cursor->y, &surface, &sx, &sy, &layer);
+      auto [view, surface, sx, sy, layer] = m_server->focus().viewAt(m_cursor->x, m_cursor->y);
       if (!overview->hasPointerGrab() && overviewPassthroughLayer(layer) && surface != nullptr) {
         setPointerFocus(surface, sx, sy, timeMsec);
         wlr_seat_pointer_notify_motion(m_server->seat()->wlr(), timeMsec, sx, sy);
@@ -1641,26 +1625,21 @@ namespace umbriel {
     }
     updatePointerOutput(allowFocusChange);
 
-    double sx = 0;
-    double sy = 0;
-    wlr_surface* surface = nullptr;
-    LayerSurface* layer = nullptr;
     // One scene walk serves the surface, the title bar and the cursor shape below, until something changes the scene.
     SceneHit hit = m_server->focus().sceneHitAt(m_cursor->x, m_cursor->y);
-    View* view = m_server->focus().viewAt(hit, &surface, &sx, &sy, &layer);
+    SurfaceHit pointed = m_server->focus().viewAt(hit);
     // The previous walk still describes the old position for hover, unless the scene changed since.
     const PointerHit origin = m_pointerHit;
-    rememberPointerHit(
-        {.x = m_cursor->x, .y = m_cursor->y, .view = view, .surface = surface, .sx = sx, .sy = sy, .layer = layer}
-    );
+    rememberPointerHit(pointed);
 
+    const auto& [view, surface, sx, sy, layer] = pointed;
     m_server->focus().notePointerHover(view);
     if (allowFocusChange
         && config().input.focus.followsMouseEnabled()
         && layer == nullptr
         && view != nullptr
         && view->mapped()) {
-      view = hoverFocus(view, &surface, &sx, &sy, &layer, oldX, oldY, &hit, &origin);
+      pointed = hoverFocus(pointed, oldX, oldY, &hit, &origin);
     }
 
     if (surface != nullptr) {
@@ -1723,10 +1702,9 @@ namespace umbriel {
     }
   }
 
-  View* Cursor::hoverFocus(
-      View* view, wlr_surface** surface, double* sx, double* sy, LayerSurface** layer, double oldX, double oldY,
-      SceneHit* hit, const PointerHit* origin
-  ) {
+  SurfaceHit
+  Cursor::hoverFocus(const SurfaceHit& pointed, double oldX, double oldY, SceneHit* hit, const PointerHit* origin) {
+    View* view = pointed.view;
     wlr_seat* seat = m_server->seat()->wlr();
     // Hover must preserve a popup's seat grabs. Transferring keyboard focus would cancel the grab and dismiss it.
     // Leave explicit focus actions and outside clicks free to transfer focus through their normal paths.
@@ -1734,10 +1712,10 @@ namespace umbriel {
         || wlr_seat_pointer_has_grab(seat)
         || wlr_seat_keyboard_has_grab(seat)
         || m_server->lock().active()
-        || *layer != nullptr
+        || pointed.layer != nullptr
         || view == nullptr
         || !view->mapped()) {
-      return view;
+      return pointed;
     }
     Workspace* workspace = view->workspace();
     const bool scrollRefocus = workspace != nullptr && workspace->scrollHoverFocusDeferred();
@@ -1747,7 +1725,7 @@ namespace umbriel {
           || workspace->layoutMotionActive()
           || m_server->gestures()->movingContent()
           || (oldX == m_cursor->x && oldY == m_cursor->y)) {
-        return view;
+        return pointed;
       }
       workspace->resumeScrollHoverFocus();
     }
@@ -1765,12 +1743,9 @@ namespace umbriel {
     // Nothing changed the scene since `view` was found, so the old position only matters when the pointer moved.
     if (!entered && (oldX != m_cursor->x || oldY != m_cursor->y)) {
       if (const PointerHit* old = origin != nullptr ? currentPointerHit(*origin, oldX, oldY) : nullptr) {
-        entered = view != old->view;
+        entered = view != old->surface.view;
       } else {
-        wlr_surface* oldSurface = nullptr;
-        double oldSx = 0;
-        double oldSy = 0;
-        entered = view != m_server->focus().viewAt(oldX, oldY, &oldSurface, &oldSx, &oldSy);
+        entered = view != m_server->focus().viewAt(oldX, oldY).view;
       }
     }
     // Workspace focus is remembered independently from the seat. A pinned window that kept focus across a workspace
@@ -1787,13 +1762,12 @@ namespace umbriel {
       if (hit != nullptr) {
         *hit = refreshed;
       }
-      view = m_server->focus().viewAt(refreshed, surface, sx, sy, layer);
-      rememberPointerHit(
-          {.x = m_cursor->x, .y = m_cursor->y, .view = view, .surface = *surface, .sx = *sx, .sy = *sy, .layer = *layer}
-      );
-      m_server->focus().notePointerHover(view);
+      const SurfaceHit landed = m_server->focus().viewAt(refreshed);
+      rememberPointerHit(landed);
+      m_server->focus().notePointerHover(landed.view);
+      return landed;
     }
-    return view;
+    return pointed;
   }
 
   bool Cursor::hoverKeepsFocus(View& view, bool afterStripScroll) const {
@@ -1853,11 +1827,7 @@ namespace umbriel {
         || (m_server->gestures() != nullptr && m_server->gestures()->movingContent())) {
       return;
     }
-    wlr_surface* surface = nullptr;
-    double sx = 0;
-    double sy = 0;
-    LayerSurface* layer = nullptr;
-    View* view = m_server->focus().viewAt(m_cursor->x, m_cursor->y, &surface, &sx, &sy, &layer);
+    auto [view, surface, sx, sy, layer] = m_server->focus().viewAt(m_cursor->x, m_cursor->y);
     if (Workspace* workspace = view != nullptr ? view->workspace() : nullptr;
         workspace != nullptr && (workspace->arrangePending() || workspace->layoutMotionActive())) {
       return;
@@ -1906,10 +1876,7 @@ namespace umbriel {
         || std::ranges::any_of(m_tools, [](const auto& tool) { return tool->tipDown; })) {
       return nullptr;
     }
-    double sx = 0;
-    double sy = 0;
-    wlr_surface* surface = nullptr;
-    return m_server->focus().viewAt(m_cursor->x, m_cursor->y, &surface, &sx, &sy);
+    return m_server->focus().viewAt(m_cursor->x, m_cursor->y).view;
   }
 
   bool Cursor::pointerFocusPinned() const {
@@ -1978,11 +1945,7 @@ namespace umbriel {
     if (InputCapture* capture = m_server->inputCapture(); capture != nullptr && (capture->capabilities() & 2U) != 0) {
       return;
     }
-    double sx = 0;
-    double sy = 0;
-    wlr_surface* surface = nullptr;
-    LayerSurface* layer = nullptr;
-    View* view = m_server->focus().viewAt(m_cursor->x, m_cursor->y, &surface, &sx, &sy, &layer);
+    auto [view, surface, sx, sy, layer] = m_server->focus().viewAt(m_cursor->x, m_cursor->y);
     m_server->focus().notePointerHover(view);
     if (const Overview* overview = m_server->overview(); overview != nullptr
         && overview->active()
@@ -2020,12 +1983,9 @@ namespace umbriel {
         wlr_seat_pointer_notify_frame(seat);
         return;
       }
-      double sx = 0;
-      double sy = 0;
-      wlr_surface* surface = nullptr;
       // The notify APIs route through the data-device grab, so layout movement under a still pointer updates the
       // drop focus instead of only base pointer focus.
-      m_server->focus().viewAt(m_cursor->x, m_cursor->y, &surface, &sx, &sy);
+      auto [view, surface, sx, sy, layer] = m_server->focus().viewAt(m_cursor->x, m_cursor->y);
       if (surface != nullptr) {
         const uint32_t timeMsec = monotonicMsec();
         wlr_seat_pointer_notify_enter(seat, surface, sx, sy);
@@ -2054,23 +2014,12 @@ namespace umbriel {
       return;
     }
 
-    double sx = 0;
-    double sy = 0;
-    wlr_surface* surface = nullptr;
-    LayerSurface* layer = nullptr;
-    View* view = nullptr;
     // A frame where only the cursor moved finds the scene as the motion left it, with nothing new under the pointer.
-    if (const PointerHit* known = currentPointerHit(m_pointerHit, m_cursor->x, m_cursor->y)) {
-      view = known->view;
-      surface = known->surface;
-      sx = known->sx;
-      sy = known->sy;
-      layer = known->layer;
-    } else {
-      view = m_server->focus().viewAt(m_cursor->x, m_cursor->y, &surface, &sx, &sy, &layer);
-      rememberPointerHit(
-          {.x = m_cursor->x, .y = m_cursor->y, .view = view, .surface = surface, .sx = sx, .sy = sy, .layer = layer}
-      );
+    const PointerHit* known = currentPointerHit(m_pointerHit, m_cursor->x, m_cursor->y);
+    const auto [view, surface, sx, sy, layer] =
+        known != nullptr ? known->surface : m_server->focus().viewAt(m_cursor->x, m_cursor->y);
+    if (known == nullptr) {
+      rememberPointerHit({view, surface, sx, sy, layer});
     }
     m_server->focus().notePointerHover(view);
     if (!pointerContentsStale(surface, sx, sy)) {
@@ -2163,10 +2112,7 @@ namespace umbriel {
       updateInteractiveCursor(grabbedView());
       return;
     }
-    double sx = 0;
-    double sy = 0;
-    wlr_surface* surface = nullptr;
-    View* view = m_server->focus().viewAt(m_cursor->x, m_cursor->y, &surface, &sx, &sy);
+    auto [view, surface, sx, sy, layer] = m_server->focus().viewAt(m_cursor->x, m_cursor->y);
     updateInteractiveCursor(view);
   }
 

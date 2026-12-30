@@ -1,6 +1,7 @@
 #pragma once
 
 #include "scene/ssd_frame_geometry.h"
+#include "scene/surface_hit.h"
 
 #include <cstdint>
 #include <optional>
@@ -105,15 +106,12 @@ namespace umbriel {
     // Reconcile top-layer ownership after fullscreen coverage changes, preserving the viewport.
     void refreshLayerFocus(Output* output);
 
-    // Hit-test the scene. Returns the view under the point, or nullptr with `layer` set when a layer surface is there
-    // instead. `surface` receives the wlr_surface under the point in either case, with `sx`/`sy` surface-local.
+    // Hit-test the scene.
     SceneHit sceneHitAt(double lx, double ly) const;
     std::optional<SsdFrameHit> ssdFrameAt(double lx, double ly) const { return ssdFrameAt(sceneHitAt(lx, ly)); }
     std::optional<SsdFrameHit> ssdFrameAt(const SceneHit& hit) const;
-    View* viewAt(double lx, double ly, wlr_surface** surface, double* sx, double* sy, LayerSurface** layer = nullptr) {
-      return viewAt(sceneHitAt(lx, ly), surface, sx, sy, layer);
-    }
-    View* viewAt(const SceneHit& hit, wlr_surface** surface, double* sx, double* sy, LayerSurface** layer = nullptr);
+    SurfaceHit viewAt(double lx, double ly) const { return viewAt(sceneHitAt(lx, ly)); }
+    SurfaceHit viewAt(const SceneHit& hit) const;
 
   private:
     // A modal scratchpad owns its output's pointer: the windows behind it are reached by dismissing it.

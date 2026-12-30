@@ -132,11 +132,7 @@ namespace umbriel {
       return;
     }
 
-    double sx = 0;
-    double sy = 0;
-    wlr_surface* surface = nullptr;
-    LayerSurface* layer = nullptr;
-    View* view = m_server->focus().viewAt(m_cursor->x, m_cursor->y, &surface, &sx, &sy, &layer);
+    auto [view, surface, sx, sy, layer] = m_server->focus().viewAt(m_cursor->x, m_cursor->y);
 
     if (m_server->lock().active()) {
       m_server->seat()->notifyPointerModifiers();
@@ -163,7 +159,7 @@ namespace umbriel {
     if (!drag && pressTiledEdge(timeMsec, button)) {
       return;
     }
-    deliverPress(timeMsec, button, surface, sx, sy, view, layer);
+    deliverPress(timeMsec, button, {view, surface, sx, sy, layer});
   }
 
   bool Cursor::pressTiledEdge(uint32_t timeMsec, uint32_t button) {
@@ -313,11 +309,7 @@ namespace umbriel {
         )) {
       return false;
     }
-    double sx = 0;
-    double sy = 0;
-    wlr_surface* surface = nullptr;
-    LayerSurface* layer = nullptr;
-    m_server->focus().viewAt(m_cursor->x, m_cursor->y, &surface, &sx, &sy, &layer);
+    auto [view, surface, sx, sy, layer] = m_server->focus().viewAt(m_cursor->x, m_cursor->y);
     if (!overview->hasPointerGrab() && overviewPassthroughLayer(layer)) {
       if (surface != nullptr) {
         setPointerFocus(surface, sx, sy, timeMsec);
@@ -553,9 +545,8 @@ namespace umbriel {
     return true;
   }
 
-  void Cursor::deliverPress(
-      uint32_t timeMsec, uint32_t button, wlr_surface* surface, double sx, double sy, View* view, LayerSurface* layer
-  ) {
+  void Cursor::deliverPress(uint32_t timeMsec, uint32_t button, const SurfaceHit& target) {
+    const auto& [view, surface, sx, sy, layer] = target;
     // Pointer focus must match the surface under the cursor before the button
     // event so wl_data_device drag serial validation succeeds. A button carries no coordinates, so this also sends the
     // motion a client needs when the scene moved under a still cursor.

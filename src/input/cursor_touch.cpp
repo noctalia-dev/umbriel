@@ -75,11 +75,7 @@ namespace umbriel {
     double ly = 0;
     wlr_cursor_absolute_to_layout_coords(m_cursor, &event->touch->base, event->x, event->y, &lx, &ly);
 
-    double sx = 0;
-    double sy = 0;
-    wlr_surface* surface = nullptr;
-    LayerSurface* layer = nullptr;
-    View* view = m_server->focus().viewAt(lx, ly, &surface, &sx, &sy, &layer);
+    auto [view, surface, sx, sy, layer] = m_server->focus().viewAt(lx, ly);
 
     // A tap in overview activates like a left click.
     if (Overview* overview = m_server->overview(); overview != nullptr

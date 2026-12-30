@@ -1,6 +1,7 @@
 #pragma once
 #include "input/hot_edge.h"
 #include "scene/ssd_frame_geometry.h"
+#include "scene/surface_hit.h"
 #include "view/window_region.h"
 #include "workspace/drop_target.h"
 
@@ -383,9 +384,7 @@ namespace umbriel {
     bool
     pressTabBar(uint32_t button, std::optional<WindowDrag> drag, wlr_surface* surface, View* view, LayerSurface* layer);
     bool pressWindowDrag(uint32_t timeMsec, uint32_t button, WindowDrag drag, View* view);
-    void deliverPress(
-        uint32_t timeMsec, uint32_t button, wlr_surface* surface, double sx, double sy, View* view, LayerSurface* layer
-    );
+    void deliverPress(uint32_t timeMsec, uint32_t button, const SurfaceHit& target);
     void updatePointerOutput(bool allowFocusChange = true);
     // What viewAt found at a layout point, and the scene it was found in. A hit stays current while no scene update or
     // input change arrives, so anything that changes what viewAt finds must report one of them. A session lock, which
@@ -395,22 +394,17 @@ namespace umbriel {
       double x = 0;
       double y = 0;
       uint64_t sceneUpdates = 0;
-      View* view = nullptr;
-      wlr_surface* surface = nullptr;
-      double sx = 0;
-      double sy = 0;
-      LayerSurface* layer = nullptr;
+      SurfaceHit surface;
       bool valid = false;
     };
-    // Stamps `hit` with the current scene and keeps it as the last hit test.
-    void rememberPointerHit(PointerHit hit);
+    // Keeps what the cursor is over now as the last hit test.
+    void rememberPointerHit(const SurfaceHit& surface);
     // The remembered hit at (x, y), if no scene update could have changed it since.
     [[nodiscard]] const PointerHit* currentPointerHit(const PointerHit& hit, double x, double y) const;
     // Refreshes `hit`, when given, if focusing changed the scene under the pointer. `origin`, when given, is what the
     // scene held before this motion, and spares the walk at the old position while it is still current.
-    View* hoverFocus(
-        View* view, wlr_surface** surface, double* sx, double* sy, LayerSurface** layer, double oldX, double oldY,
-        SceneHit* hit = nullptr, const PointerHit* origin = nullptr
+    SurfaceHit hoverFocus(
+        const SurfaceHit& pointed, double oldX, double oldY, SceneHit* hit = nullptr, const PointerHit* origin = nullptr
     );
     // Whether focus stays put while the pointer rests over `view`: a confinement the keyboard escaped, or a parent of
     // the focused transient (except after an explicit strip scroll revealed the parent).

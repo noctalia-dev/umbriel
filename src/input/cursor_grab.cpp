@@ -573,11 +573,7 @@ namespace umbriel {
       return;
     }
 
-    double sx = 0;
-    double sy = 0;
-    wlr_surface* surface = nullptr;
-    LayerSurface* layer = nullptr;
-    m_server->focus().viewAt(m_cursor->x, m_cursor->y, &surface, &sx, &sy, &layer);
+    auto [view, surface, sx, sy, layer] = m_server->focus().viewAt(m_cursor->x, m_cursor->y);
     if (layer != nullptr) {
       return;
     }
@@ -1018,11 +1014,7 @@ namespace umbriel {
         || m_activeConstraint != nullptr) {
       return std::nullopt;
     }
-    wlr_surface* surface = nullptr;
-    LayerSurface* layer = nullptr;
-    double sx = 0;
-    double sy = 0;
-    const View* under = m_server->focus().viewAt(m_cursor->x, m_cursor->y, &surface, &sx, &sy, &layer);
+    auto [under, surface, sx, sy, layer] = m_server->focus().viewAt(m_cursor->x, m_cursor->y);
     if (cursor_detail::tabBarHitAt(*m_server, m_cursor->x, m_cursor->y, surface, under, layer)) {
       return std::nullopt;
     }
