@@ -4,7 +4,6 @@
 #include "scene/surface_hit.h"
 
 #include <cstdint>
-#include <functional>
 #include <optional>
 
 struct wlr_scene;
@@ -14,6 +13,7 @@ namespace umbriel {
 
   class DesktopOutputs;
   class ScratchpadManager;
+  class PointerHold;
   class SessionState;
   class View;
 
@@ -36,11 +36,9 @@ namespace umbriel {
   // What input at a layout point reaches.
   class HitTest {
   public:
-    // `carried` names the toplevel a client drag is carrying, if any. Input passes through it, so data-device hit
-    // testing and motion reach the surface beneath.
     HitTest(
         wlr_scene* scene, const SessionState& state, const DesktopOutputs& outputs,
-        const ScratchpadManager& scratchpads, std::function<const View*()> carried
+        const ScratchpadManager& scratchpads, const PointerHold& hold
     );
 
     SceneHit sceneHitAt(double lx, double ly) const;
@@ -57,7 +55,7 @@ namespace umbriel {
     const SessionState& m_state;
     const DesktopOutputs& m_outputs;
     const ScratchpadManager& m_scratchpads;
-    std::function<const View*()> m_carried;
+    const PointerHold& m_hold;
   };
 
 } // namespace umbriel

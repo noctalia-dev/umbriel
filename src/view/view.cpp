@@ -758,7 +758,7 @@ namespace umbriel {
   }
 
   bool View::dragPresented() const {
-    if (const Cursor* cursor = m_server->cursor(); cursor != nullptr && cursor->grab().isDraggingView(this)) {
+    if (m_server->pointerHold().moves(this)) {
       return true;
     }
     // A released sheet is presented here only while its spring is displaced: a
@@ -924,7 +924,7 @@ namespace umbriel {
   }
 
   bool View::syncTransientSceneParent() {
-    if (!m_mapped || m_workspace == nullptr || m_pinned || m_server->cursor()->grab().isDraggingView(this)) {
+    if (!m_mapped || m_workspace == nullptr || m_pinned || m_server->pointerHold().moves(this)) {
       return false;
     }
     // A view the live drag presents stays where the drag put it. A focus change re-syncs the previous focus, which
@@ -1158,8 +1158,7 @@ namespace umbriel {
     double x = attached() ? 0.0 : m_fractionalX;
     double y = attached() ? 0.0 : m_fractionalY;
     bool hasScrollOffset = false;
-    const Cursor* cursor = m_server->cursor();
-    if (m_tiled && m_workspace != nullptr && (cursor == nullptr || !cursor->grab().isDraggingView(this))) {
+    if (m_tiled && m_workspace != nullptr && !m_server->pointerHold().moves(this)) {
       if (const ScrollingLayout* scrolling = m_workspace->scrollingLayout()) {
         const double remainder = scrolling->scrollPresentationOffset();
         if (remainder != 0.0 && scrolling->columnOf(this) >= 0) {
@@ -1366,8 +1365,7 @@ namespace umbriel {
       winY = fullBox.y;
     } else {
       // Prefer the layout target over scene coordinates, which lag behind while the window animates or rearranges.
-      const Cursor* cursor = m_server->cursor();
-      const bool isDragging = cursor != nullptr && cursor->grab().isDraggingView(this);
+      const bool isDragging = m_server->pointerHold().moves(this);
       const wlr_box winBox = !isDragging && m_workspace != nullptr ? targetBox() : wlr_box{};
       if (winBox.width > 0 && winBox.height > 0) {
         winX = winBox.x;

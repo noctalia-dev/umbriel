@@ -5,23 +5,23 @@
 #include "scene/desktop_outputs.h"
 #include "scene/node.h"
 #include "scene/ssd_frame.h"
+#include "view/pointer_hold.h"
 #include "view/view.h"
 #include "wlr.h"
 #include "workspace/scratchpad.h"
-
-#include <utility>
 
 namespace umbriel {
 
   HitTest::HitTest(
       wlr_scene* scene, const SessionState& state, const DesktopOutputs& outputs, const ScratchpadManager& scratchpads,
-      std::function<const View*()> carried
+      const PointerHold& hold
   )
-      : m_scene(scene), m_state(state), m_outputs(outputs), m_scratchpads(scratchpads), m_carried(std::move(carried)) {}
+      : m_scene(scene), m_state(state), m_outputs(outputs), m_scratchpads(scratchpads), m_hold(hold) {}
 
   SceneHit HitTest::sceneHitAt(double lx, double ly) const {
     SceneHit hit{.lx = lx, .ly = ly};
-    const View* carried = m_carried();
+    // Data-device hit testing and motion reach the surface beneath a carried toplevel.
+    const View* carried = m_hold.toplevelDrag();
     hit.node = wlr_scene_node_at_excluding(
         &m_scene->tree.node, lx, ly, &hit.sx, &hit.sy, carried != nullptr ? &carried->sceneTree()->node : nullptr
     );

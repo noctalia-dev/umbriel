@@ -1537,14 +1537,13 @@ namespace umbriel {
     // Only windows that could take a region participate, the same eligibility as window-set-region. Keep the existing
     // floating stack order so non-focused windows have a stable ordering. A window the pointer is moving or resizing
     // stays with the grab, as refitFloatingMaximized and refitFloatingRegion already do.
-    const Cursor* cursor = m_server->cursor();
     std::vector<View*> views;
     for (View* view : m_floatingStack) {
       if (view == nullptr
           || view->workspace() != this
           || view->minimized()
           || !view->canSetRegion()
-          || (cursor != nullptr && (cursor->grab().isDraggingView(view) || cursor->grab().isResizingView(view)))) {
+          || ((m_server->pointerHold().moves(view) || m_server->pointerHold().resizes(view)))) {
         continue;
       }
       views.push_back(view);
@@ -1775,7 +1774,7 @@ namespace umbriel {
     }
     // A window under an interactive move spans outputs unclipped; leave it as presentGrabbedViewSpanning set it
     // (re-deriving presentation mid-drag flickers A<->B).
-    if (Cursor* cursor = m_server->cursor(); cursor != nullptr && cursor->grab().isDraggingView(view)) {
+    if (m_server->pointerHold().moves(view)) {
       return;
     }
     DesktopOutput* output = m_group->output();
@@ -2056,8 +2055,7 @@ namespace umbriel {
     const auto& animation = config().animation;
     const auto& move = animation.windowsMove;
     // An interactive resize steps with the pointer: it may hold a step for its clients, but never slides into one.
-    const Cursor* cursor = m_server->cursor();
-    const bool pointerResize = cursor != nullptr && cursor->grab().isResizingWorkspace(this);
+    const bool pointerResize = m_server->pointerHold().resizes(this);
     const bool animateMove = animate && !pointerResize && animation.enabled && move.enabled && move.durationMs > 0;
     std::vector<LayoutMotion::ViewEntry> views;
     std::vector<Member> stableViews;
@@ -2866,11 +2864,9 @@ namespace umbriel {
       return view->mapped() && view->floating() && !view->minimized();
     });
     if (stacking) {
-      const Cursor* cursor = m_server->cursor();
       // Match the position and identity order exposed to foreign-toplevel clients, including live floating drags.
-      std::ranges::stable_sort(ring, {}, [cursor](const View* view) {
-        const bool dragging =
-            cursor != nullptr && (cursor->grab().isDraggingView(view) || cursor->grab().toplevelDragView() == view);
+      std::ranges::stable_sort(ring, {}, [&hold = m_server->pointerHold()](const View* view) {
+        const bool dragging = hold.moves(view) || hold.toplevelDrag() == view;
         const char* id = view->extForeignIdentifier();
         return std::tuple{
             dragging ? view->layoutX() : view->layoutTargetX(),
@@ -3619,11 +3615,10 @@ namespace umbriel {
       wlr_scene_tree_set_clip(m_fullscreenTree, usedClip);
     }
     m_switchViews.clear();
-    const Cursor* cursor = m_server->cursor();
     for (View* view : m_views) {
       if (!view->pinned()
           && view->mapped()
-          && (cursor == nullptr || !cursor->grab().isDraggingView(view))
+          && !m_server->pointerHold().moves(view)
           && (view->sceneTree()->node.enabled || !m_active)) {
         m_switchViews.push_back(view);
       }

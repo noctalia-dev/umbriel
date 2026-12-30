@@ -12,7 +12,7 @@ namespace umbriel {
   class EffectSelections;
   class LayerSurface;
   class OutputTopology;
-  class PointerGrab;
+  class PointerHold;
   class ScratchpadManager;
   class View;
   class WorkspaceInventory;
@@ -20,10 +20,10 @@ namespace umbriel {
   // What is on the desktop, as the listing commands reply and the events of the same name carry it.
 
   nlohmann::json windowsSnapshot(
-      std::span<const std::unique_ptr<View>> views, const ScratchpadManager* scratchpads, const PointerGrab& grab
+      std::span<const std::unique_ptr<View>> views, const ScratchpadManager* scratchpads, const PointerHold& hold
   );
   // One window, byte-identical to its entry in the listing.
-  nlohmann::json windowSnapshot(const View& view, const ScratchpadManager* scratchpads, const PointerGrab& grab);
+  nlohmann::json windowSnapshot(const View& view, const ScratchpadManager* scratchpads, const PointerHold& hold);
   // Workspaces waiting for an output follow the ones on an output.
   nlohmann::json workspacesSnapshot(const DesktopOutputs& outputs, const WorkspaceInventory& inventory);
   nlohmann::json layersSnapshot(std::span<const std::unique_ptr<LayerSurface>> surfaces);

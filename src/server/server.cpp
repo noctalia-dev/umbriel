@@ -522,9 +522,7 @@ namespace umbriel {
     wlr_scene_node_lower_to_bottom(&m_backdrop->node);
     m_insertHint = std::make_unique<HintRect>(m_animations, m_sceneRoots->tree(SceneRoot::Drag));
     m_scratchpadManager.emplace(*this, m_sceneRoots->tree(SceneRoot::Scratchpads));
-    m_hitTest.emplace(m_scene, m_sessionState, m_desktopOutputs, *m_scratchpadManager, [this] {
-      return m_cursor->grab().toplevelDragView();
-    });
+    m_hitTest.emplace(m_scene, m_sessionState, m_desktopOutputs, *m_scratchpadManager, m_pointerHold);
     m_focus.emplace(
         SessionContext{.state = m_sessionState, .seat = m_seatFocus, .events = m_stateEvents}, m_desktopOutputs,
         Desktop{

@@ -216,7 +216,7 @@ namespace umbriel {
     if (m_tiled || !m_mapped || !m_floatingMaximized || m_workspace == nullptr || scheduledFullscreen()) {
       return;
     }
-    if (m_server->cursor()->grab().isDraggingView(this)) {
+    if (m_server->pointerHold().moves(this)) {
       return;
     }
     const wlr_box box = floatingMaximizedBox(floatingUsableArea());
@@ -305,8 +305,8 @@ namespace umbriel {
     if (!minimizable()
         || scheduledFullscreen()
         || currentFullscreen()
-        || m_server->cursor()->grab().isDraggingView(this)
-        || m_server->cursor()->grab().isResizingView(this)) {
+        || m_server->pointerHold().moves(this)
+        || m_server->pointerHold().resizes(this)) {
       return false;
     }
     setMinimized(true);

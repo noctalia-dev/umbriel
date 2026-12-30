@@ -1716,7 +1716,7 @@ namespace umbriel {
       return;
     }
     if (m_grab.isMove()) {
-      if (m_grab.isDraggingView(m_grab.grabbedView())) {
+      if (m_server->pointerHold().moves(m_grab.grabbedView())) {
         setCompositorCursor("grabbing");
       }
       return;

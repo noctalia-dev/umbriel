@@ -17,6 +17,7 @@ namespace umbriel {
   class Layout;
   class DesktopOutput;
   class Server;
+  class PointerHold;
   class View;
   class Workspace;
   struct ResizeGrab;
@@ -46,23 +47,12 @@ namespace umbriel {
     View* grabbedView() const;
     // A window move, running or still held below the drag threshold.
     bool isMove() const;
-    // True while `view` is under an interactive move and spans outputs
-    // unclipped. Layout code must not re-clip it during the drag.
-    bool isDraggingView(const View* view) const;
     // True while an interactive move will drop its window back into the tiled
     // layout, so layout-directed input (wheel scrolling, insert hints) applies
     // to the drag.
     bool isDraggingIntoLayout() const;
-    // Pending presses do not own geometry until they become an actual resize.
-    bool isResizingView(const View* view) const;
-    // A tiled resize updates every view in its workspace without size
-    // animations trailing the pointer.
-    bool isResizingWorkspace(const Workspace* workspace) const;
-    // A tiled resize started by dragging an edge without the modifier.
-    bool isEdgeResizingWorkspace(const Workspace* workspace) const;
     // The edges a resize, or a press waiting to become one, takes. 0 for anything else.
     uint32_t resizeEdges() const;
-    View* toplevelDragView() const { return m_toplevelDrag ? grabbedView() : nullptr; }
 
     struct MoveOptions {
       bool deferUntilThreshold = false;
@@ -222,6 +212,8 @@ namespace umbriel {
     using GrabState =
         std::variant<PassthroughGrab, MoveGrab, FloatingResizeGrab, TiledResizeGrab, PendingResizeGrab, ScrollDragGrab>;
 
+    // Tells windows and workspaces what the grab holds. Follows every change of m_grab.
+    void publishHold();
     double x() const;
     double y() const;
     void processMove();
@@ -253,6 +245,7 @@ namespace umbriel {
 
     Server* m_server = nullptr;
     Cursor& m_cursor;
+    PointerHold& m_hold;
     bool m_toplevelDrag = false;
     GrabState m_grab;
     uint32_t m_button = 0;

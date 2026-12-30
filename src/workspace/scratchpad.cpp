@@ -887,7 +887,6 @@ namespace umbriel {
 
     bool geometryChanged = false;
     bool movedEntry = false;
-    Cursor* cursor = m_server->cursor();
     for (auto& [name, scratchpad] : m_scratchpads) {
       if (scratchpad.output != output) {
         continue;
@@ -907,9 +906,7 @@ namespace umbriel {
       geometryChanged = true;
 
       for (Entry& entry : m_entries) {
-        if (entry.scratchpad != name
-            || entry.view == nullptr
-            || (cursor != nullptr && cursor->grab().isDraggingView(entry.view))) {
+        if (entry.scratchpad != name || entry.view == nullptr || m_server->pointerHold().moves(entry.view)) {
           continue;
         }
         View* view = entry.view;
@@ -1756,7 +1753,7 @@ namespace umbriel {
       }
       if (Cursor* cursor = m_server->cursor(); cursor != nullptr) {
         const bool removesGrabbedView =
-            std::ranges::any_of(views, [&](const View* view) { return cursor->grab().isDraggingView(view); });
+            std::ranges::any_of(views, [&](const View* view) { return m_server->pointerHold().moves(view); });
         if (removesGrabbedView) {
           cursor->grab().reset();
         }

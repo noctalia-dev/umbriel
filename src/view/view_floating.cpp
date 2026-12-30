@@ -173,7 +173,7 @@ namespace umbriel {
     if (m_tiled || !m_mapped || attached() || scheduledFullscreen() || scheduledMaximized() || sizeGrabActive()) {
       return std::nullopt;
     }
-    if (Cursor* cursor = m_server->cursor(); cursor != nullptr && cursor->grab().isDraggingView(this)) {
+    if (m_server->pointerHold().moves(this)) {
       return std::nullopt;
     }
     const wlr_box usable = floatingUsableArea();
@@ -564,8 +564,7 @@ namespace umbriel {
   void View::sendFloatingSize(int width, int height) {
     const wlr_box content = committedContentBox();
     const wlr_surface* surface = rootSurface();
-    const Cursor* cursor = m_server->cursor();
-    const bool pointerResize = !m_tiled && cursor != nullptr && cursor->grab().isResizingView(this);
+    const bool pointerResize = !m_tiled && m_server->pointerHold().resizes(this);
     m_xwaylandResizeConfigurePending = pointerResize && m_xsurface != nullptr;
     const uint32_t serial = configureSize(width, height);
     m_floating.recordSizeRequest(width, height, serial);

@@ -15,6 +15,7 @@
 #include "scene/presentation_coords.h"
 #include "scene/ssd_frame.h"
 #include "server/server.h"
+#include "view/pointer_hold.h"
 #include "view/size_hints.h"
 #include "view/view.h"
 #include "wlr.h"
@@ -136,7 +137,8 @@ namespace umbriel {
   using cursor_detail::kDoubleClickMsec;
   using cursor_detail::kDoubleClickSlop;
 
-  PointerGrab::PointerGrab(Server& server, Cursor& cursor) : m_server(&server), m_cursor(cursor) {}
+  PointerGrab::PointerGrab(Server& server, Cursor& cursor)
+      : m_server(&server), m_cursor(cursor), m_hold(server.pointerHold()) {}
 
   PointerGrab::~PointerGrab() {
     if (m_dropZoneDwellTimer != nullptr) {
@@ -173,6 +175,7 @@ namespace umbriel {
         .edgeDrag = edgeDrag,
     };
     m_button = button;
+    publishHold();
   }
 
   bool PointerGrab::scrollMotion(uint32_t timeMsec) {
@@ -354,38 +357,36 @@ namespace umbriel {
     return nullptr;
   }
 
-  bool PointerGrab::isDraggingView(const View* view) const {
-    if (view == nullptr) {
-      return false;
-    }
-    const auto* grab = std::get_if<MoveGrab>(&m_grab);
-    return grab != nullptr && grab->view == view && !grab->pending;
-  }
-
   bool PointerGrab::isDraggingIntoLayout() const {
     const auto* grab = std::get_if<MoveGrab>(&m_grab);
     return grab != nullptr && !grab->pending && grab->target == DragTarget::Tiled;
   }
 
-  bool PointerGrab::isResizingView(const View* view) const {
-    if (view == nullptr) {
-      return false;
+  void PointerGrab::publishHold() {
+    using Kind = PointerHold::Kind;
+    PointerHold::State state;
+    if (const auto* move = std::get_if<MoveGrab>(&m_grab)) {
+      state = {
+          .kind = m_toplevelDrag ? Kind::ToplevelDrag
+              : move->pending    ? Kind::Press
+                                 : Kind::Move,
+          .view = move->view,
+          .pending = move->pending,
+      };
+    } else if (const auto* floating = std::get_if<FloatingResizeGrab>(&m_grab)) {
+      state = {.kind = Kind::FloatingResize, .view = floating->view};
+    } else if (const auto* tiled = std::get_if<TiledResizeGrab>(&m_grab)) {
+      state = {
+          .kind = tiled->edgeDrag ? Kind::TiledEdgeResize : Kind::TiledResize,
+          .view = tiled->view,
+          .workspace = tiled->workspace,
+      };
+    } else if (const auto* press = std::get_if<PendingResizeGrab>(&m_grab)) {
+      state = {.kind = Kind::Press, .view = press->view};
+    } else if (std::holds_alternative<ScrollDragGrab>(m_grab)) {
+      state = {.kind = Kind::Pan};
     }
-    if (const auto* grab = std::get_if<FloatingResizeGrab>(&m_grab)) {
-      return grab->view == view;
-    }
-    const auto* grab = std::get_if<TiledResizeGrab>(&m_grab);
-    return grab != nullptr && grab->view == view;
-  }
-
-  bool PointerGrab::isResizingWorkspace(const Workspace* workspace) const {
-    const auto* grab = std::get_if<TiledResizeGrab>(&m_grab);
-    return workspace != nullptr && grab != nullptr && grab->workspace == workspace;
-  }
-
-  bool PointerGrab::isEdgeResizingWorkspace(const Workspace* workspace) const {
-    const auto* grab = std::get_if<TiledResizeGrab>(&m_grab);
-    return isResizingWorkspace(workspace) && grab->edgeDrag;
+    m_hold.set(state);
   }
 
   bool PointerGrab::beginMove(View* view, uint32_t button, MoveOptions options) {
@@ -457,6 +458,7 @@ namespace umbriel {
     }
     m_grab = grab;
     m_button = button;
+    publishHold();
     if (!grab.pending) {
       view->enterDragPresentation();
       std::get<MoveGrab>(m_grab).physics = view->beginDragPhysics(grab.offsetX, grab.offsetY);
@@ -532,6 +534,7 @@ namespace umbriel {
           .edgeDrag = edgeDrag,
       };
       m_button = button;
+      publishHold();
       m_cursor.refreshInteractiveCursor();
       return true;
     }
@@ -559,6 +562,7 @@ namespace umbriel {
         .edges = edges,
     };
     m_button = button;
+    publishHold();
     view->beginFloatingResize(edges);
     view->beginResizePhysics(edges);
     m_cursor.refreshInteractiveCursor();
@@ -688,6 +692,7 @@ namespace umbriel {
     }
     m_lastTitleBarClick = {};
     grab.pending = false;
+    publishHold();
     if (grab.sourceWorkspace != nullptr) {
       grab.sourceHeights = captureColumnHeights(*grab.sourceWorkspace, *grab.view);
       if (grab.carryTabGroup) {
@@ -723,6 +728,7 @@ namespace umbriel {
         .lastY = y(),
     };
     m_button = button;
+    publishHold();
     m_cursor.setCompositorCursor("grabbing");
     m_cursor.clearPointerFocus();
     return true;
@@ -758,14 +764,14 @@ namespace umbriel {
 
   void PointerGrab::showMoveHint(DesktopOutput* output, const wlr_box& box) {
     m_server->insertHint().show(output, box, config().appearance.cornerRadius);
-    if (View* view = grabbedView(); isDraggingView(view)) {
+    if (View* view = grabbedView(); m_hold.moves(view)) {
       view->setDragHintVisible(true);
     }
   }
 
   void PointerGrab::hideMoveHint() {
     m_server->insertHint().hideImmediate();
-    if (View* view = grabbedView(); isDraggingView(view)) {
+    if (View* view = grabbedView(); m_hold.moves(view)) {
       view->setDragHintVisible(false);
     }
   }
@@ -1043,7 +1049,7 @@ namespace umbriel {
     if (std::holds_alternative<ScrollDragGrab>(m_grab)) {
       m_server->gestures()->endPointerScroll(true, 0);
     }
-    const bool restoreDragPresentation = isDraggingView(view);
+    const bool restoreDragPresentation = m_hold.moves(view);
     std::optional<MoveGrab> move;
     if (auto* grab = std::get_if<MoveGrab>(&m_grab); grab != nullptr && grab->view != nullptr) {
       if (grab->physics) {
@@ -1062,6 +1068,7 @@ namespace umbriel {
     m_toplevelDrag = false;
     m_grab = PassthroughGrab{};
     m_button = 0;
+    publishHold();
     if (restoreDragPresentation && view != nullptr) {
       view->restoreHomePresentation();
       // A drag abandoned outside its drop path (session lock mid-drag, the
@@ -1330,6 +1337,7 @@ namespace umbriel {
       return;
     }
     m_toplevelDrag = true;
+    publishHold();
     auto& grab = std::get<MoveGrab>(m_grab);
     grab.offsetX = x;
     grab.offsetY = y;

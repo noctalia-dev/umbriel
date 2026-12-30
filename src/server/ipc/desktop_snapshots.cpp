@@ -11,6 +11,7 @@
 #include "scene/effect_selection.h"
 #include "server/effects.h"
 #include "server/output_topology.h"
+#include "view/pointer_hold.h"
 #include "view/view.h"
 #include "wlr.h"
 #include "workspace/scratchpad.h"
@@ -126,7 +127,7 @@ namespace umbriel {
     // One `windows` listing entry for `view`. `focused-window` shares this builder so its reply is
     // byte-identical to the entry the listing prints for the same window.
     nlohmann::json windowEntry(
-        const View& view, const ScratchpadManager* scratchpads, const PointerGrab& grab, PendingLayouts& pendingLayouts
+        const View& view, const ScratchpadManager* scratchpads, const PointerHold& hold, PendingLayouts& pendingLayouts
     ) {
       nlohmann::json entry;
       entry["id"] = view.extForeignIdentifier() != nullptr ? view.extForeignIdentifier() : "";
@@ -213,7 +214,7 @@ namespace umbriel {
         const wlr_box box = workspace->scrolledTargetBox(&view, layout);
         entry["x"] = box.x;
         entry["y"] = box.y;
-      } else if ((view.floating() && grab.isDraggingView(&view)) || grab.toplevelDragView() == &view) {
+      } else if ((view.floating() && hold.moves(&view)) || hold.toplevelDrag() == &view) {
         // Floating and data-device toplevel drags move the scene node before
         // committing the saved target.
         entry["x"] = view.layoutX();
@@ -233,21 +234,21 @@ namespace umbriel {
   } // namespace
 
   nlohmann::json windowsSnapshot(
-      std::span<const std::unique_ptr<View>> views, const ScratchpadManager* scratchpads, const PointerGrab& grab
+      std::span<const std::unique_ptr<View>> views, const ScratchpadManager* scratchpads, const PointerHold& hold
   ) {
     nlohmann::json windows = nlohmann::json::array();
     PendingLayouts pendingLayouts;
     for (const auto& view : views) {
       if (view->mapped()) {
-        windows.push_back(windowEntry(*view, scratchpads, grab, pendingLayouts));
+        windows.push_back(windowEntry(*view, scratchpads, hold, pendingLayouts));
       }
     }
     return windows;
   }
 
-  nlohmann::json windowSnapshot(const View& view, const ScratchpadManager* scratchpads, const PointerGrab& grab) {
+  nlohmann::json windowSnapshot(const View& view, const ScratchpadManager* scratchpads, const PointerHold& hold) {
     PendingLayouts pendingLayouts;
-    return windowEntry(view, scratchpads, grab, pendingLayouts);
+    return windowEntry(view, scratchpads, hold, pendingLayouts);
   }
 
   nlohmann::json workspacesSnapshot(const DesktopOutputs& outputs, const WorkspaceInventory& inventory) {

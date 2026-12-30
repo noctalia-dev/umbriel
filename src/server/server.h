@@ -31,6 +31,7 @@
 #include "server/screenshot.h"
 #include "server/session_runtime.h"
 #include "server/shortcuts_inhibitors.h"
+#include "view/pointer_hold.h"
 #include "view/registry.h"
 #include "workspace/scratchpad.h"
 #include "workspace/workspace_inventory.h"
@@ -313,6 +314,8 @@ namespace umbriel {
     // visibility changes.
     void updateIdleInhibit();
     FocusManager& focus() { return *m_focus; }
+    PointerHold& pointerHold() { return m_pointerHold; }
+    const PointerHold& pointerHold() const { return m_pointerHold; }
     const HitTest& hitTest() const { return *m_hitTest; }
     LayerSurfaces& layers() { return m_layers; }
     const LayerSurfaces& layers() const { return m_layers; }
@@ -519,6 +522,7 @@ namespace umbriel {
     ViewRegistry m_registry;
     Late<FocusManager> m_focus;
     Late<HitTest> m_hitTest;
+    PointerHold m_pointerHold;
     LayerSurfaces m_layers;
   };
 

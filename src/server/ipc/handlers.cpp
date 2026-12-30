@@ -95,7 +95,7 @@ namespace umbriel {
       if (view == nullptr) {
         return ipcError("no focused window");
       }
-      return ipcOk(windowSnapshot(*view, server.scratchpadManager(), server.cursor()->grab()));
+      return ipcOk(windowSnapshot(*view, server.scratchpadManager(), server.pointerHold()));
     }
 
     nlohmann::json color(Server& server, const IpcRequest& /*request*/) {
@@ -279,7 +279,7 @@ namespace umbriel {
     case IpcEvent::KeyboardLayout:
       return keyboardLayoutSnapshot(server.keyboards());
     case IpcEvent::Windows:
-      return windowsSnapshot(server.views(), server.scratchpadManager(), server.cursor()->grab());
+      return windowsSnapshot(server.views(), server.scratchpadManager(), server.pointerHold());
     case IpcEvent::Workspaces:
       return workspacesSnapshot(server.desktopOutputs(), server.workspaceInventory());
     case IpcEvent::Submap:
