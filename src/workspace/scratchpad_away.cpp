@@ -4,7 +4,9 @@
 #include "view/view.h"
 #include "wlr.h"
 
+#include <algorithm>
 #include <cmath>
+#include <optional>
 #include <utility>
 
 namespace umbriel {
@@ -66,6 +68,21 @@ namespace umbriel {
       moved.push_back(&view);
     }
     return moved;
+  }
+
+  void ScratchpadAway::reassign(View* view, std::string_view pad) {
+    std::optional<Position> kept;
+    for (auto& [name, home] : m_homes) {
+      if (const auto position = std::ranges::find(home.positions, view, &Position::view);
+          position != home.positions.end()) {
+        kept = *position;
+        home.positions.erase(position);
+        break;
+      }
+    }
+    if (const auto home = m_homes.find(pad); kept && home != m_homes.end()) {
+      home->second.positions.push_back(*kept);
+    }
   }
 
   void ScratchpadAway::forget(std::string_view pad) {

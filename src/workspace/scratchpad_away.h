@@ -20,6 +20,8 @@ namespace umbriel {
     std::string_view homeOf(std::string_view pad) const;
     // Puts the floating windows back where they were on `home`, and stops waiting. Returns those it moved.
     std::vector<View*> settle(std::string_view pad, const DesktopOutput& home);
+    // `view` moved to `pad`: its place goes along while that pad waits for an output too, and is dropped otherwise.
+    void reassign(View* view, std::string_view pad);
     void forget(std::string_view pad);
     void forgetWindow(const View* view);
 

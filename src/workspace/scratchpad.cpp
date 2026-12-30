@@ -205,6 +205,7 @@ namespace umbriel {
         leftPreviousSolo = true;
       }
       m_roster.reassign(view, name);
+      m_away.reassign(view, name);
     }
 
     if (!pad->visible || pad->output == nullptr) {
