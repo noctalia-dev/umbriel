@@ -6,6 +6,7 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <span>
 #include <utility>
 
 extern "C" {
@@ -55,6 +56,8 @@ namespace umbriel {
     wlr_scene_output* sceneOutput() const { return m_sceneOutput; }
     // An out-of-range layer maps to the top layer.
     wlr_scene_tree* layerTree(uint32_t layer) const;
+    // Indexed by layer-shell layer.
+    std::span<wlr_scene_tree* const> layerTrees() const { return m_layerTrees; }
     // Popups stack above regular surfaces within the same shell layer.
     wlr_scene_tree* layerPopupTree(uint32_t layer) const;
     // Clipped roots for this output's window content. Every descendant is scissored to the output's layout box, which

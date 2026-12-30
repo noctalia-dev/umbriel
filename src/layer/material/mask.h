@@ -1,6 +1,6 @@
 #pragma once
 
-#include "server/shell_outline.h"
+#include "layer/material/outline.h"
 
 #include <pixman.h>
 #include <vector>
@@ -10,10 +10,11 @@ struct fx_shell_tile;
 struct wlr_output;
 
 namespace umbriel::shellMaterial {
-  class ShellMask {
+  // The coverage, stroke and shadow of an outline, rasterized into output-aligned tiles. Unchanged tiles are kept.
+  class OutlineMask {
   public:
-    ShellMask();
-    ~ShellMask();
+    OutlineMask();
+    ~OutlineMask();
     bool update(
         wlr_output* output, const Outline& outline, const pixman_region32_t& clip, fx_shell_material& material,
         pixman_region32_t& damage

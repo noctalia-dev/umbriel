@@ -133,6 +133,7 @@ namespace umbriel {
   struct ColorDescription;
   class DmabufImplicitBarrier;
   class BackgroundEffectManager;
+  class ShellMaterial;
   class SyncobjAcquireBarrier;
   class SyncobjBufferlessCommit;
   class SyncobjSupersededRelease;
@@ -213,6 +214,7 @@ namespace umbriel {
     bool surfaceTreeTearingAsync(wlr_surface* surface) const;
     ColorManager* colorManager() const { return m_colorManager.get(); }
     BackgroundEffectManager* backgroundEffect() const { return m_backgroundEffect.get(); }
+    ShellMaterial& shellMaterial() const { return *m_shellMaterial; }
     const ColorDescription* surfaceImageDescription(wlr_surface* surface) const;
     const ColorDescription* surfaceTreeHdrDescription(wlr_surface* surface) const;
     void updateColorPreferences();
@@ -402,6 +404,7 @@ namespace umbriel {
     std::unique_ptr<ToplevelIconProtocol> m_toplevelIconProtocol;
     std::unique_ptr<DmabufImplicitBarrier> m_dmabufImplicitBarrier;
     std::unique_ptr<BackgroundEffectManager> m_backgroundEffect;
+    std::unique_ptr<ShellMaterial> m_shellMaterial;
     std::unique_ptr<SyncobjBufferlessCommit> m_syncobjBufferlessCommit;
     std::unique_ptr<SyncobjAcquireBarrier> m_syncobjAcquireBarrier;
     std::unique_ptr<SyncobjUnmapRelease> m_syncobjUnmapRelease;

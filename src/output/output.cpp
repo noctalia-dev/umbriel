@@ -8,6 +8,7 @@
 #include "input/cursor.h"
 #include "input/seat.h"
 #include "layer/layer_surface.h"
+#include "layer/material/shell_material.h"
 #include "lock/session_lock.h"
 #include "output/colorimetry.h"
 #include "output/cursor_plane_pace.h"
@@ -27,7 +28,6 @@
 #include "server/ipc.h"
 #include "server/overlays.h"
 #include "server/server.h"
-#include "server/shell_material.h"
 #include "view/view.h"
 #include "wlr.h"
 #include "workspace/scratchpad.h"
@@ -1806,7 +1806,7 @@ namespace umbriel {
     usableArea.width = std::max(0, usableArea.width - (layerArea.width - outputArea.width));
     usableArea.height = std::max(0, usableArea.height - (layerArea.height - outputArea.height));
     // A decorative frame constrains windows, not the shell's own panels or input shields.
-    shellMaterial::reserve(*this, outputArea, usableArea);
+    m_server->shellMaterial().reserve(layerTrees(), outputArea, usableArea);
     updateOptimizedBlur(outputArea);
 
     // The clip is the rounded-up layerArea the surfaces are configured against, so at fractional scales a full-output
@@ -2106,7 +2106,7 @@ namespace umbriel {
       pending |= takeDirty();
     }
     if (has(pending, Dirty::LayerArrange | Dirty::ShellMaterial)) {
-      shellMaterial::update(*this);
+      m_server->shellMaterial().update(sceneOutput(), layerTrees());
     }
     if (has(pending, Dirty::Layout) && workspaceGroup() != nullptr) {
       workspaceGroup()->flushArrange();

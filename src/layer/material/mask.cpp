@@ -1,4 +1,4 @@
-#include "server/shell_mask.h"
+#include "layer/material/mask.h"
 
 #include "wlr.h"
 
@@ -68,17 +68,17 @@ namespace umbriel::shellMaterial {
     }
   } // namespace
 
-  struct ShellMask::Tile {
+  struct OutlineMask::Tile {
     wlr_box box;
     Kernel kernel;
     Outline shape;
     Texture texture;
   };
 
-  ShellMask::ShellMask() = default;
-  ShellMask::~ShellMask() = default;
+  OutlineMask::OutlineMask() = default;
+  OutlineMask::~OutlineMask() = default;
 
-  bool ShellMask::update(
+  bool OutlineMask::update(
       wlr_output* output, const Outline& outline, const pixman_region32_t& clip, fx_shell_material& material,
       pixman_region32_t& damage
   ) {

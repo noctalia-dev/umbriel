@@ -1,4 +1,4 @@
-#include "server/shell_outline.h"
+#include "layer/material/outline.h"
 
 #include <algorithm>
 #include <cmath>
@@ -245,18 +245,17 @@ namespace umbriel::shellMaterial {
     return dx >= 0 && dy >= 0 && (dx > 0 || dy > 0);
   }
 
-  Outline buildOutline(
-      std::span<const Body> bodies, double width, double height, float frame, float frameRadius,
-      std::span<const Body> obstacles, std::size_t panelCount
+  Outline Outline::build(
+      std::span<const Body> bars, const OutlineArea& area, std::span<const Body> panels, std::span<const Body> obstacles
   ) {
     Outline outline;
-    const auto w = fixed(width), h = fixed(height);
+    const auto w = fixed(area.width), h = fixed(area.height);
     outline.m_width = w / kUnits;
     outline.m_height = h / kUnits;
     const auto side = std::min(w, h);
-    const auto t = std::min(fixed(frame), side / 2 + side % 2);
+    const auto t = std::min(fixed(area.frame), side / 2 + side % 2);
     std::vector<pixman_box32_t> rectangles;
-    rectangles.reserve(bodies.size() + 4);
+    rectangles.reserve(bars.size() + panels.size() + 4);
     if (t > 0) {
       if (w - t <= t || h - t <= t) {
         rectangles.push_back({0, 0, w, h});
@@ -265,21 +264,26 @@ namespace umbriel::shellMaterial {
       }
     }
     std::vector<Source> sources;
-    sources.reserve(bodies.size());
-    for (std::size_t i = 0; i < bodies.size(); ++i) {
-      const auto& body = bodies[i];
+    sources.reserve(bars.size() + panels.size());
+    const auto place = [&](const Body& body, bool panel) {
       const auto x1 = fixed(body.left), y1 = fixed(body.top);
       const auto x2 = std::min(w, fixed(body.right)), y2 = std::min(h, fixed(body.bottom));
       if (x1 >= x2 || y1 >= y2 || x2 <= t || y2 <= t || x1 >= w - t || y1 >= h - t) {
-        continue;
+        return;
       }
       const double limit = std::min(body.right - body.left, body.bottom - body.top) / 2;
-      auto& box = sources.emplace_back(body, limit, bodies.size() - i <= panelCount).box;
+      auto& box = sources.emplace_back(body, limit, panel).box;
       box.left = x1 / kUnits;
       box.top = y1 / kUnits;
       box.right = x2 / kUnits;
       box.bottom = y2 / kUnits;
       rectangles.push_back({x1, y1, x2, y2});
+    };
+    for (const auto& bar : bars) {
+      place(bar, false);
+    }
+    for (const auto& panel : panels) {
+      place(panel, true);
     }
     if (rectangles.empty()) {
       return outline;
@@ -313,7 +317,7 @@ namespace umbriel::shellMaterial {
     for (auto& run : runs) {
       auto& next = runs[run.next];
       auto& turn = next.turn;
-      turn = corner(run, next, sources, frameRadius);
+      turn = corner(run, next, sources, area.frameRadius);
       if (turn.concave && turn.radius > 0) {
         const auto p = run.to, d = turn.direction;
         turn.radius =

@@ -247,7 +247,7 @@ src/
   output/     per-output lifecycle and frame commits
   input/      seat, keyboard, cursor, gestures, constraints, and IME relay
   view/       XDG toplevels and popups, window rules, and decoration
-  layer/      layer-shell surfaces
+  layer/      layer-shell surfaces and the shell material backings drawn for them
   lock/       ext-session-lock surfaces
   xwayland/   Xwayland server, X11 window lifecycle, override-redirect windows
   workspace/  per-output workspaces and scratchpads

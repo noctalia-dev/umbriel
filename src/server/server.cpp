@@ -20,6 +20,7 @@
 #include "input/seat.h"
 #include "input/text_input.h"
 #include "layer/layer_surface.h"
+#include "layer/material/shell_material.h"
 #include "lock/locked_hint.h"
 #include "lock/session_lock.h"
 #include "output/output.h"
@@ -42,7 +43,6 @@
 #include "server/permissions.h"
 #include "server/pointer_devices.h"
 #include "server/pointer_warp_protocol.h"
-#include "server/shell_material.h"
 #include "server/switches.h"
 #include "server/syncobj_acquire_barrier.h"
 #include "server/syncobj_bufferless_commit.h"
@@ -500,9 +500,7 @@ namespace umbriel {
     if (m_backgroundEffect->global() == nullptr) {
       throw std::runtime_error("failed to create ext-background-effect manager");
     }
-    if (!shellMaterial::init(m_display)) {
-      throw std::runtime_error("failed to create shell material manager");
-    }
+    m_shellMaterial = std::make_unique<ShellMaterial>(m_display);
     wlr_scene_set_blur_data(
         m_scene, blur.passes, blur.radius, static_cast<float>(blur.noise), static_cast<float>(blur.brightness),
         static_cast<float>(blur.contrast), static_cast<float>(blur.saturation)
@@ -774,6 +772,7 @@ namespace umbriel {
     m_colorManager.reset();
     m_dmabufImplicitBarrier.reset();
     m_backgroundEffect.reset();
+    m_shellMaterial.reset();
     m_syncobjAcquireBarrier.reset();
     m_syncobjUnmapRelease.reset();
     m_syncobjSupersededRelease.reset();

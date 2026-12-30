@@ -1,7 +1,6 @@
 #pragma once
 
 #include <compare>
-#include <cstddef>
 #include <span>
 #include <vector>
 
@@ -17,8 +16,20 @@ namespace umbriel::shellMaterial {
 
   bool touches(const Body& a, const Body& b);
 
+  // The output an outline is cut from: its logical size, the thickness of its frame and the radius of the frame's hole.
+  struct OutlineArea {
+    double width, height;
+    float frame, frameRadius;
+  };
+
   class Outline {
   public:
+    // Obstacles limit flares without contributing any coverage.
+    static Outline build(
+        std::span<const Body> bars, const OutlineArea& area, std::span<const Body> panels = {},
+        std::span<const Body> obstacles = {}
+    );
+
     float distance(double x, double y) const;
     std::span<const Body> bends() const { return m_bends; }
     // Expand by effect reach before cropping. Only distances within that reach of the tile matter.
@@ -39,15 +50,6 @@ namespace umbriel::shellMaterial {
     std::vector<Box> m_fill, m_segments;
     std::vector<Arc> m_arcs;
     std::vector<Body> m_bends;
-
-    friend Outline
-    buildOutline(std::span<const Body>, double, double, float, float, std::span<const Body>, std::size_t);
   };
-
-  // Accepted panel rectangles follow the bar bodies. Obstacles limit flares without contributing any coverage.
-  Outline buildOutline(
-      std::span<const Body> bodies, double width, double height, float frame, float frameRadius,
-      std::span<const Body> obstacles = {}, std::size_t panelCount = 0
-  );
 
 } // namespace umbriel::shellMaterial
