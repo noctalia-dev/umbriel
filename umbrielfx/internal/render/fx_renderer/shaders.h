@@ -53,24 +53,6 @@ struct quad_shader {
 
 bool link_quad_program(struct quad_shader* shader, bool clip);
 
-struct quad_grad_shader {
-  int max_len;
-
-  GLuint program;
-  GLint proj;
-  GLint colors;
-  GLint size;
-  GLint degree;
-  GLint grad_box;
-  GLint pos_attrib;
-  GLint linear;
-  GLint origin;
-  GLint count;
-  GLint blend;
-};
-
-bool link_quad_grad_program(struct quad_grad_shader* shader, int max_len);
-
 struct quad_round_shader {
   GLuint program;
   GLint proj;
@@ -112,31 +94,6 @@ struct border_shader {
 
 bool link_border_program(struct border_shader* shader);
 
-struct quad_grad_round_shader {
-  GLuint program;
-  GLint proj;
-  GLint color;
-  GLint pos_attrib;
-  GLint size;
-  GLint position;
-
-  GLint colors;
-  GLint grad_size;
-  GLint degree;
-  GLint grad_box;
-  GLint linear;
-  GLint origin;
-  GLint count;
-  GLint blend;
-
-  struct shader_corner_radii radius;
-  GLint corner_shape;
-
-  int max_len;
-};
-
-bool link_quad_grad_round_program(struct quad_grad_round_shader* shader, int max_len);
-
 struct tex_shader {
   GLuint program;
   GLint proj;
@@ -154,6 +111,9 @@ struct tex_shader {
   GLint source_lut_dim;
   GLint pos_attrib;
 
+  GLint has_region_mask;
+  GLint region_mask;
+  GLint region_mask_matrix;
   GLint discard_transparent;
   GLint sample_bounds;
 
@@ -241,6 +201,9 @@ struct blur2_composite_shader {
   struct blur2_with_effects_shader blur;
   GLint alpha;
   GLint clamp_level;
+  GLint has_region_mask;
+  GLint region_mask;
+  GLint region_mask_matrix;
 
   struct {
     GLint size;

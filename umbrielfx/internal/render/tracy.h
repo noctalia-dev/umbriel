@@ -8,6 +8,7 @@
 #endif                // TRACY_ENABLE
 
 #ifdef TRACY_ENABLE
+#include <stdio.h>
 #include <tracy/TracyC.h>
 
 struct fx_renderer;

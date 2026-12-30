@@ -1,9 +1,9 @@
 #include "scene/cheatsheet_rows.h"
 
-#include "config/window_position.h"
+#include "config/chord.h"
 
 // clang-format off
-// See keybind_parse.cpp: <cmath> must precede the wayland chain.
+// See chord.cpp: <cmath> must precede the wayland chain.
 #include <cmath>
 #include <xkbcommon/xkbcommon.h>
 extern "C" {
@@ -20,7 +20,6 @@ extern "C" {
 namespace {
 
   using umbriel::CheatsheetRow;
-  using umbriel::Group;
 
   const char* wheelName(umbriel::WheelDirection dir) {
     switch (dir) {
@@ -153,24 +152,31 @@ namespace {
     if (const auto* index = std::get_if<umbriel::WorkspaceIndex>(&reference)) {
       return std::to_string(index->value);
     }
-    const auto* name = std::get_if<umbriel::WorkspaceName>(&reference);
-    if (name == nullptr) {
-      return {};
-    }
-    const bool digitsOnly = !name->value.empty()
-        && std::ranges::all_of(name->value, [](char value) { return value >= '0' && value <= '9'; });
-    return digitsOnly ? "--name " + name->value : name->value;
+    const auto& name = std::get<umbriel::WorkspaceName>(reference).value;
+    return umbriel::allDigits(name) ? "--name " + name : name;
   }
 
-  // Appends a ` --<flag> <value>` qualifier, without a leading space when `value` is still empty.
-  void appendFlag(std::string& value, std::string_view flag, const std::string& flagValue) {
-    if (flagValue.empty()) {
+  // Appends a ` <flag> <value>` qualifier, without a leading space when `text` is still empty.
+  void appendFlag(std::string& text, std::string_view flag, const std::string& value) {
+    if (value.empty()) {
       return;
     }
-    if (!value.empty()) {
-      value += ' ';
+    if (!text.empty()) {
+      text += ' ';
     }
-    value += std::format("--{} {}", flag, flagValue);
+    text += std::format("{} {}", flag, value);
+  }
+
+  std::string workspaceText(const umbriel::WorkspaceArg& workspace) {
+    std::string text = workspaceReferenceLabel(workspace.reference);
+    appendFlag(text, umbriel::kActionFlagOutputWord, workspace.output);
+    if (workspace.create) {
+      text += std::format(" {}", umbriel::kActionFlagCreateWord);
+    }
+    if (workspace.pull) {
+      text += std::format(" {}", umbriel::kActionFlagPullWord);
+    }
+    return text;
   }
 
   // Empty unless the bind targets a workspace. Used to collapse the runs of
@@ -180,436 +186,106 @@ namespace {
     return workspace != nullptr ? workspaceReferenceLabel(workspace->reference) : std::string{};
   }
 
-  // Driven by the spec's argument kind and the bind's payload variant, so the
-  // set of parameterized actions lives in exactly one place: the spec table.
-  std::string actionLabel(const umbriel::Keybind& bind) {
-    for (const auto& spec : umbriel::actionSpecs()) {
-      if (spec.action != bind.action) {
-        continue;
-      }
-      std::string name(spec.name);
-      switch (spec.argKind) {
-      case umbriel::ActionArgKind::None:
-        return name;
-      case umbriel::ActionArgKind::Screenshot:
-      case umbriel::ActionArgKind::ScreenshotOutput:
-        if (const auto* arg = umbriel::payloadIf<umbriel::ScreenshotArg>(bind)) {
-          name += umbriel::screenshotArgText(*arg);
-        }
-        return name;
-      case umbriel::ActionArgKind::Command:
-        if (const auto* spawn = umbriel::payloadIf<umbriel::SpawnArg>(bind)) {
-          return name + " " + spawn->command;
-        }
-        return name;
-      case umbriel::ActionArgKind::Submap:
-        if (const auto* submap = umbriel::payloadIf<umbriel::SubmapArg>(bind)) {
-          return name + " " + (submap->name.empty() ? "unnamed" : submap->name);
-        }
-        return name;
-      case umbriel::ActionArgKind::Fraction:
-        if (const auto* fraction = umbriel::payloadIf<umbriel::FractionArg>(bind)) {
-          return std::format("{} {:.2g}", name, fraction->fraction);
-        }
-        return name;
-      case umbriel::ActionArgKind::FractionDelta:
-        if (const auto* fraction = umbriel::payloadIf<umbriel::FractionArg>(bind)) {
-          return std::format("{} {:+.2g}", name, fraction->fraction);
-        }
-        return name;
-      case umbriel::ActionArgKind::LayoutMode:
-        if (const auto* arg = umbriel::payloadIf<umbriel::LayoutModeArg>(bind)) {
-          if (arg->mode.has_value()) {
-            return name + " " + std::string(umbriel::layoutModeName(*arg->mode));
-          }
-          std::string label = name + " toggle";
-          for (const auto mode : arg->toggleSequence) {
-            label += ' ';
-            label += umbriel::layoutModeName(mode);
-          }
-          return label;
-        }
-        return name;
-      case umbriel::ActionArgKind::ArrangeLayout:
-        if (const auto* arg = umbriel::payloadIf<umbriel::ArrangeLayoutArg>(bind)) {
-          return name + " " + std::string(umbriel::layoutModeName(arg->mode));
-        }
-        return name;
-      case umbriel::ActionArgKind::WindowRegion:
-        if (const auto* arg = umbriel::payloadIf<umbriel::WindowRegionArg>(bind)) {
-          return name + " " + std::string(umbriel::windowRegionName(arg->region));
-        }
-        return name;
-      case umbriel::ActionArgKind::ColumnDisplay:
-        if (const auto* arg = umbriel::payloadIf<umbriel::ColumnDisplayArg>(bind)) {
-          return name + (arg->display == umbriel::ColumnDisplay::Tabbed ? " tabbed" : " normal");
-        }
-        return name;
-      case umbriel::ActionArgKind::Index:
-        if (const auto* arg = umbriel::payloadIf<umbriel::IndexArg>(bind)) {
-          return std::format("{} {}", name, arg->index);
-        }
-        return name;
-      case umbriel::ActionArgKind::WorkspaceMoveToOutput:
-        if (const auto* arg = umbriel::payloadIf<umbriel::WorkspaceMoveToOutputArg>(bind)) {
-          std::string label = name + " " + arg->destination;
-          if (arg->workspace) {
-            label += " " + workspaceReferenceLabel(arg->workspace->reference);
-            appendFlag(label, "output", arg->workspace->output);
-          }
-          return label;
-        }
-        return name;
-      case umbriel::ActionArgKind::Workspace:
-      case umbriel::ActionArgKind::WorkspaceSwitch:
-      case umbriel::ActionArgKind::WorkspaceDestination:
-        if (const auto* workspace = umbriel::payloadIf<umbriel::WorkspaceArg>(bind)) {
-          std::string label = name + " " + workspaceReferenceLabel(workspace->reference);
-          if (!workspace->output.empty()) {
-            label += " --output " + workspace->output;
-          }
-          if (workspace->create) {
-            label += " --create";
-          }
-          if (workspace->pull) {
-            label += " --pull";
-          }
-          return label;
-        }
-        return name;
-      case umbriel::ActionArgKind::WorkspaceReturnHome:
-        if (const auto* arg = umbriel::payloadIf<umbriel::WorkspaceReturnHomeArg>(bind)) {
-          if (arg->all) {
-            return name + " --all";
-          }
-          if (arg->workspace) {
-            std::string label = name + " " + workspaceReferenceLabel(arg->workspace->reference);
-            appendFlag(label, "output", arg->workspace->output);
-            return label;
-          }
-        }
-        return name;
-      case umbriel::ActionArgKind::WindowEffectSet:
-      case umbriel::ActionArgKind::WindowEffectCycle:
-        if (const auto* arg = umbriel::payloadIf<umbriel::EffectWindowArg>(bind)) {
-          std::string value = arg->name;
-          appendFlag(value, "window", arg->id);
-          return value.empty() ? name : std::format("{} {}", name, value);
-        }
-        return name;
-      case umbriel::ActionArgKind::ScreenEffectSet:
-      case umbriel::ActionArgKind::ScreenEffectCycle:
-        if (const auto* arg = umbriel::payloadIf<umbriel::EffectScreenArg>(bind)) {
-          std::string value = arg->name;
-          appendFlag(value, "output", arg->output);
-          return value.empty() ? name : std::format("{} {}", name, value);
-        }
-        return name;
-      case umbriel::ActionArgKind::CursorEffectSet:
-      case umbriel::ActionArgKind::CursorEffectCycle:
-        if (const auto* arg = umbriel::payloadIf<umbriel::EffectCursorArg>(bind)) {
-          std::string value = arg->name;
-          return value.empty() ? name : std::format("{} {}", name, value);
-        }
-        return name;
-      case umbriel::ActionArgKind::Output:
-      case umbriel::ActionArgKind::OptionalOutput:
-        if (const auto* output = umbriel::payloadIf<umbriel::OutputArg>(bind);
-            output != nullptr && !output->output.empty()) {
-          return name + " " + output->output;
-        }
-        return name;
-      case umbriel::ActionArgKind::OptionalScratchpad:
-        if (const auto* scratchpad = umbriel::payloadIf<umbriel::ScratchpadArg>(bind);
-            scratchpad != nullptr && !scratchpad->name.empty()) {
-          return name + " " + scratchpad->name;
-        }
-        return name;
-      case umbriel::ActionArgKind::WindowId:
-      case umbriel::ActionArgKind::OptionalWindowId:
-        if (const auto* window = umbriel::payloadIf<umbriel::WindowIdArg>(bind);
-            window != nullptr && !window->id.empty()) {
-          return name + " " + window->id;
-        }
-        return name;
-      case umbriel::ActionArgKind::SkipConfirmation:
-        if (const auto* quit = umbriel::payloadIf<umbriel::QuitArg>(bind); quit != nullptr && quit->skipConfirmation) {
-          return name + " skip-confirmation";
-        }
-        return name;
-      case umbriel::ActionArgKind::WindowSwitcher:
-        if (const auto* arg = umbriel::payloadIf<umbriel::WindowSwitcherArg>(bind)) {
-          return name + (arg->scope.empty() ? "" : " " + arg->scope) + (arg->reverse ? " reverse" : "");
-        }
-        return name;
-      case umbriel::ActionArgKind::OverviewMode:
-        if (const auto* mode = umbriel::payloadIf<umbriel::OverviewModeArg>(bind); mode != nullptr && mode->spread) {
-          return name + " spread";
-        }
-        return name;
-      case umbriel::ActionArgKind::SdrWhite:
-        if (const auto* arg = umbriel::payloadIf<umbriel::SdrWhiteArg>(bind)) {
-          std::string value = std::format("{:g}", arg->nits);
-          appendFlag(value, "output", arg->output);
-          return std::format("{} {}", name, value);
-        }
-        return name;
-      case umbriel::ActionArgKind::WindowMoveTo:
-        if (const auto* moveTo = umbriel::payloadIf<umbriel::WindowMoveToArg>(bind); moveTo != nullptr) {
-          std::string val(umbriel::windowPositionAnchorName(moveTo->position.anchor));
-          val += " " + std::to_string(moveTo->position.x);
-          val += " " + std::to_string(moveTo->position.y);
-          appendFlag(val, "window", moveTo->id);
-          return std::format("{} {}", name, val);
-        }
-        return name;
-      case umbriel::ActionArgKind::WindowMoveBy:
-        if (const auto* moveBy = umbriel::payloadIf<umbriel::WindowMoveByArg>(bind); moveBy != nullptr) {
-          std::string val = std::to_string(moveBy->deltaX);
-          val += " " + std::to_string(moveBy->deltaY);
-          appendFlag(val, "window", moveBy->id);
-          return std::format("{} {}", name, val);
-        }
-        return name;
-      }
-      return name;
-    }
-    return "unknown";
-  }
+  // The arguments a payload displays, empty when it only holds defaults. One overload per payload, so a new one fails
+  // to compile until it has a display form.
+  struct ArgumentText {
+    umbriel::ActionArgKind kind;
 
-  // Row data
-  const char* groupTitleImpl(Group group) {
-    switch (group) {
-    case Group::Apps:
-      return "Apps";
-    case Group::Screencasting:
-      return "Screencasting";
-    case Group::Screenshots:
-      return "Screenshots";
-    case Group::Focus:
-      return "Focus";
-    case Group::MoveSize:
-      return "Move & size";
-    case Group::Windows:
-      return "Windows";
-    case Group::Scratchpad:
-      return "Scratchpad";
-    case Group::Workspaces:
-      return "Workspaces";
-    case Group::Overview:
-      return "Overview";
-    case Group::System:
-      return "System";
-    default:
-      return nullptr; // submaps handled separately
+    std::string operator()(const std::monostate&) const { return {}; }
+    std::string operator()(const umbriel::SpawnArg& arg) const { return arg.command; }
+    std::string operator()(const umbriel::ScreenshotArg& arg) const { return umbriel::screenshotArgText(arg); }
+    std::string operator()(const umbriel::SubmapArg& arg) const { return arg.name.empty() ? "unnamed" : arg.name; }
+    std::string operator()(const umbriel::FractionArg& arg) const {
+      return kind == umbriel::ActionArgKind::FractionDelta ? std::format("{:+.2g}", arg.fraction)
+                                                           : std::format("{:.2g}", arg.fraction);
     }
-  }
+    std::string operator()(const umbriel::WorkspaceArg& arg) const { return workspaceText(arg); }
+    std::string operator()(const umbriel::OutputArg& arg) const { return arg.output; }
+    std::string operator()(const umbriel::ScratchpadArg& arg) const { return arg.name; }
+    std::string operator()(const umbriel::WindowIdArg& arg) const { return arg.id; }
+    std::string operator()(const umbriel::LayoutModeArg& arg) const {
+      if (arg.mode) {
+        return std::string(umbriel::layoutModeName(*arg.mode));
+      }
+      std::string text(umbriel::kLayoutModeToggleWord);
+      for (const auto mode : arg.toggleSequence) {
+        text += ' ';
+        text += umbriel::layoutModeName(mode);
+      }
+      return text;
+    }
+    std::string operator()(const umbriel::ArrangeLayoutArg& arg) const {
+      return std::string(umbriel::layoutModeName(arg.mode));
+    }
+    std::string operator()(const umbriel::ColumnDisplayArg& arg) const {
+      return std::string(umbriel::columnDisplayName(arg.display));
+    }
+    std::string operator()(const umbriel::IndexArg& arg) const { return std::to_string(arg.index); }
+    std::string operator()(const umbriel::QuitArg& arg) const {
+      return arg.skipConfirmation ? std::string(umbriel::kSkipConfirmationWord) : std::string{};
+    }
+    std::string operator()(const umbriel::OverviewModeArg& arg) const {
+      return arg.spread ? std::string(umbriel::kOverviewSpreadWord) : std::string{};
+    }
+    std::string operator()(const umbriel::WindowSwitcherArg& arg) const {
+      if (!arg.reverse) {
+        return arg.scope;
+      }
+      return std::format("{}{}{}", arg.scope, arg.scope.empty() ? "" : " ", umbriel::kSwitcherReverse);
+    }
+    std::string operator()(const umbriel::EffectWindowArg& arg) const {
+      return withFlag(arg.name, umbriel::kActionFlagWindowWord, arg.id);
+    }
+    std::string operator()(const umbriel::EffectScreenArg& arg) const {
+      return withFlag(arg.name, umbriel::kActionFlagOutputWord, arg.output);
+    }
+    std::string operator()(const umbriel::EffectCursorArg& arg) const { return arg.name; }
+    std::string operator()(const umbriel::SdrWhiteArg& arg) const {
+      return withFlag(std::format("{:g}", arg.nits), umbriel::kActionFlagOutputWord, arg.output);
+    }
+    std::string operator()(const umbriel::WindowMoveToArg& arg) const {
+      return withFlag(
+          std::format(
+              "{} {} {}", umbriel::windowPositionAnchorName(arg.position.anchor), arg.position.x, arg.position.y
+          ),
+          umbriel::kActionFlagWindowWord, arg.id
+      );
+    }
+    std::string operator()(const umbriel::WindowMoveByArg& arg) const {
+      return withFlag(std::format("{} {}", arg.deltaX, arg.deltaY), umbriel::kActionFlagWindowWord, arg.id);
+    }
+    std::string operator()(const umbriel::WindowOpacitySetArg& arg) const {
+      return withFlag(
+          arg.opacity ? std::format("{:g}", *arg.opacity) : std::string(umbriel::kOpacityResetWord),
+          umbriel::kActionFlagWindowWord, arg.id
+      );
+    }
+    std::string operator()(const umbriel::WindowOpacityModifyArg& arg) const {
+      return withFlag(std::format("{:+g}", arg.delta), umbriel::kActionFlagWindowWord, arg.id);
+    }
+    std::string operator()(const umbriel::WindowRegionArg& arg) const {
+      return std::string(umbriel::windowRegionName(arg.region));
+    }
+    std::string operator()(const umbriel::WorkspaceMoveToOutputArg& arg) const {
+      return arg.workspace ? std::format("{} {}", arg.destination, workspaceText(*arg.workspace)) : arg.destination;
+    }
+    std::string operator()(const umbriel::WorkspaceReturnHomeArg& arg) const {
+      if (arg.all) {
+        return std::string(umbriel::kActionFlagAllWord);
+      }
+      return arg.workspace ? workspaceText(*arg.workspace) : std::string{};
+    }
 
-  Group groupForActionImpl(umbriel::KeybindAction action) {
-    using A = umbriel::KeybindAction;
-    switch (action) {
-    case A::Spawn:
-    case A::SpawnFloating:
-      return Group::Apps;
-    case A::ScreenCastClear:
-    case A::ScreenCastSetOutput:
-    case A::ScreenCastSetWindow:
-    case A::ScreenCastFollowWindow:
-    case A::ScreenCastFollowOutput:
-    case A::ScreenCastFollowStop:
-      return Group::Screencasting;
-    case A::ScreenshotOutput:
-    case A::ScreenshotAll:
-    case A::ScreenshotRegion:
-    case A::ScreenshotWindow:
-      return Group::Screenshots;
-    case A::WindowFocusLeft:
-    case A::WindowFocusRight:
-    case A::WindowFocusOrOutputLeft:
-    case A::WindowFocusOrOutputRight:
-    case A::ColumnFocusFirst:
-    case A::ColumnFocusLast:
-    case A::ColumnFocusTab:
-    case A::ColumnFocusTabNext:
-    case A::ColumnFocusTabPrevious:
-    case A::WindowFocusUp:
-    case A::WindowFocusDown:
-    case A::WindowFocusOrWorkspaceUp:
-    case A::WindowFocusOrWorkspaceDown:
-    case A::WindowFocusOrOutputUp:
-    case A::WindowFocusOrOutputDown:
-    case A::WindowFocusNext:
-    case A::WindowFocusPrevious:
-    case A::WindowFocusId:
-    case A::WindowFocusWarpId:
-    case A::WindowFocusSwitchFloating:
-    case A::WindowFocusLast:
-    case A::WorkspaceFocusLast:
-      return Group::Focus;
-    case A::ColumnMoveLeft:
-    case A::ColumnMoveRight:
-    case A::WindowMoveOrOutputLeft:
-    case A::WindowMoveOrOutputRight:
-    case A::ColumnMoveToFirst:
-    case A::ColumnMoveToLast:
-    case A::ColumnCenter:
-    case A::WindowMoveUp:
-    case A::WindowMoveDown:
-    case A::WindowMoveLeft:
-    case A::WindowMoveRight:
-    case A::WindowMoveOrWorkspaceUp:
-    case A::WindowMoveOrWorkspaceDown:
-    case A::WindowMoveOrOutputUp:
-    case A::WindowMoveOrOutputDown:
-    case A::WindowConsumeFromLeft:
-    case A::WindowConsumeFromRight:
-    case A::WindowConsumeLeft:
-    case A::WindowConsumeOrExpelLeft:
-    case A::WindowConsumeRight:
-    case A::WindowConsumeOrExpelRight:
-    case A::WindowCyclePrimaryExtent:
-    case A::WindowCyclePrimaryExtentBack:
-    case A::WindowSetPrimaryExtent:
-    case A::WindowModifyPrimaryExtent:
-    case A::WindowModifyWidthLeft:
-    case A::WindowModifyWidthRight:
-    case A::WindowSetSecondaryExtent:
-    case A::WindowModifySecondaryExtent:
-    case A::WindowModifyHeightUp:
-    case A::WindowModifyHeightDown:
-    case A::WindowCycleSecondaryExtent:
-    case A::WindowCycleSecondaryExtentBack:
-    case A::WindowSetRegion:
-    case A::WindowClearRegion:
-    case A::WindowCenter:
-    case A::WindowMoveTo:
-    case A::WindowMoveBy:
-    case A::LayoutScrollLeft:
-    case A::LayoutScrollRight:
-    case A::LayoutScrollUp:
-    case A::LayoutScrollDown:
-    case A::LayoutScrollDrag:
-    case A::WindowMoveToOutputLeft:
-    case A::WindowMoveToOutputRight:
-    case A::WindowMoveToOutputUp:
-    case A::WindowMoveToOutputDown:
-    case A::WindowMoveToOutputNext:
-    case A::WindowMoveToOutputPrevious:
-    case A::ColumnMoveToOutputLeft:
-    case A::ColumnMoveToOutputRight:
-    case A::ColumnMoveToOutputUp:
-    case A::ColumnMoveToOutputDown:
-    case A::WindowSwapNext:
-    case A::WindowSwapPrevious:
-    case A::WindowSwapLeft:
-    case A::WindowSwapRight:
-    case A::WindowSwapUp:
-    case A::WindowSwapDown:
-    case A::LayoutMasterCountIncrease:
-    case A::LayoutMasterCountDecrease:
-    case A::LayoutToggleSplit:
-      return Group::MoveSize;
-    case A::WindowClose:
-    case A::WindowKill:
-    case A::WindowMinimize:
-    case A::WindowRestoreMinimized:
-    case A::ToggleFloating:
-    case A::ToggleMaximize:
-    case A::ToggleMaximizeToEdges:
-    case A::ToggleFullscreen:
-    case A::ToggleWindowedFullscreen:
-    case A::TogglePinned:
-    case A::ColumnToggleTabbed:
-    case A::ColumnSetDisplay:
-    case A::ColumnMoveTabNext:
-    case A::ColumnMoveTabPrevious:
-    case A::ColumnToggleTabBar:
-    case A::ColumnShowTabBar:
-    case A::ColumnHideTabBar:
-      return Group::Windows;
-    case A::WindowMoveToScratchpad:
-    case A::WindowRestoreFromScratchpad:
-    case A::WindowToggleScratchpad:
-    case A::ScratchpadToggle:
-    case A::ScratchpadFocusNext:
-    case A::ScratchpadWindowShowNext:
-    case A::ScratchpadWindowShowPrevious:
-    case A::ScratchpadWindowCycle:
-    case A::ScratchpadWindowCyclePrevious:
-      return Group::Scratchpad;
-    case A::WorkspaceSwitch:
-    case A::WorkspaceToggleShowDesktop:
-    case A::ColumnMoveToWorkspace:
-    case A::ColumnMoveToWorkspaceNext:
-    case A::ColumnMoveToWorkspacePrevious:
-    case A::WindowMoveToWorkspace:
-    case A::WindowMoveToWorkspaceSilent:
-    case A::WindowMoveToWorkspaceSilentNext:
-    case A::WindowMoveToWorkspaceSilentPrevious:
-    case A::WindowMoveToWorkspaceNext:
-    case A::WindowMoveToWorkspacePrevious:
-    case A::WorkspaceNext:
-    case A::WorkspacePrevious:
-    case A::WorkspaceMoveDown:
-    case A::WorkspaceMoveUp:
-    case A::WorkspaceSetLayout:
-    case A::WorkspaceArrange:
-    case A::WorkspaceMoveToOutput:
-    case A::WorkspaceMoveToOutputLeft:
-    case A::WorkspaceMoveToOutputRight:
-    case A::WorkspaceMoveToOutputUp:
-    case A::WorkspaceMoveToOutputDown:
-    case A::WorkspaceMoveToOutputNext:
-    case A::WorkspaceMoveToOutputPrevious:
-    case A::WorkspaceSwapActiveOutputLeft:
-    case A::WorkspaceSwapActiveOutputRight:
-    case A::WorkspaceSwapActiveOutputUp:
-    case A::WorkspaceSwapActiveOutputDown:
-    case A::WorkspaceSwapActiveOutputNext:
-    case A::WorkspaceSwapActiveOutputPrevious:
-    case A::WorkspaceSwap:
-    case A::WorkspaceReturnHome:
-      return Group::Workspaces;
-    case A::OutputFocusLeft:
-    case A::OutputFocusRight:
-    case A::OutputFocusUp:
-    case A::OutputFocusDown:
-    case A::OutputFocusNext:
-    case A::OutputFocusPrevious:
-      return Group::Focus;
-    case A::OverviewToggle:
-    case A::OverviewOpen:
-    case A::OverviewClose:
-    case A::WindowSwitcherOpen:
-    case A::WindowSwitcherClose:
-    case A::WindowSwitcherCycle:
-    case A::WindowSwitcherHold:
-      return Group::Overview;
-    case A::ConfigReload:
-    case A::CursorHide:
-    case A::CursorShow:
-    case A::ZoomIn:
-    case A::ZoomOut:
-    case A::ZoomReset:
-    case A::DpmsOff:
-    case A::DpmsOn:
-    case A::OutputDisable:
-    case A::OutputEnable:
-    case A::OutputToggle:
-    case A::OutputSdrWhite:
-    case A::SessionLock:
-    case A::SessionQuit:
-    case A::Submap:
-    case A::CheatsheetToggle:
-    case A::CheatsheetOpen:
-    case A::CheatsheetClose:
-    case A::KeyboardLayoutNext:
-    case A::KeyboardLayoutSet:
-    case A::ShortcutsInhibitToggle:
-      return Group::System;
-    default:
-      return Group::System;
+  private:
+    static std::string withFlag(std::string text, std::string_view flag, const std::string& value) {
+      appendFlag(text, flag, value);
+      return text;
     }
+  };
+
+  std::string actionLabel(const umbriel::ActionSpec& spec, const umbriel::Keybind& bind) {
+    const std::string arguments = std::visit(ArgumentText{.kind = spec.argKind}, bind.payload);
+    return arguments.empty() ? std::string(spec.name) : std::format("{} {}", spec.name, arguments);
   }
 
   // Merge key: groups keybinds with identical action for stacked display.
@@ -691,18 +367,6 @@ namespace umbriel {
     return low;
   }
 
-  const char* groupTitle(Group group) { return groupTitleImpl(group); }
-
-  Group groupForAction(KeybindAction action) { return groupForActionImpl(action); }
-
-  std::span<const Group> fixedGroupOrder() {
-    static constexpr Group kFixedGroups[] = {
-        Group::Apps,    Group::Screencasting, Group::Screenshots, Group::Focus,    Group::MoveSize,
-        Group::Windows, Group::Scratchpad,    Group::Workspaces,  Group::Overview, Group::System,
-    };
-    return kFixedGroups;
-  }
-
   std::vector<CheatsheetRow> buildCheatsheetRows(std::span<const Keybind> keybinds) {
 
     // Collect rows, merging keybinds with identical action into one group. Each group becomes multiple display rows:
@@ -711,6 +375,7 @@ namespace umbriel {
       std::vector<std::string> chords;
       std::string actionStr;
       KeybindAction actionType;
+      ActionGroup group;
       std::string submap;
       std::string submapAfter;
       // From the first bind in the group (for workspace collapse).
@@ -725,12 +390,13 @@ namespace umbriel {
     std::vector<RawRow> rawRows;
 
     for (const auto& bind : keybinds) {
-      if (bind.action == KeybindAction::None) {
+      const ActionSpec* spec = findActionSpec(bind.action);
+      if (spec == nullptr) {
         continue;
       }
 
       std::string chord = buildChordLabel(bind);
-      std::string aLabel = actionLabel(bind);
+      std::string aLabel = actionLabel(*spec, bind);
       const std::string submapAfter = bind.submapAfter.has_value() ? bind.submapAfter->name : std::string{};
 
       MergeKey key{
@@ -752,6 +418,7 @@ namespace umbriel {
             .chords = {std::move(chord)},
             .actionStr = std::move(aLabel),
             .actionType = bind.action,
+            .group = spec->group,
             .submap = bind.submap,
             .submapAfter = submapAfter,
             .keysym = bind.keysym,
@@ -793,6 +460,7 @@ namespace umbriel {
             .chord = std::move(raw.chords[i]),
             .action = i == 0 ? displayAction : "\xe2\x80\xb3", // ″ ditto
             .actionType = raw.actionType,
+            .group = raw.group,
             .submap = raw.submap,
             .submapAfter = raw.submapAfter,
             .spawnBinary = spawn.binary,
@@ -890,20 +558,11 @@ namespace umbriel {
           modPrefix += '+';
         }
 
-        // Find the action spec name.
-        std::string_view specName;
-        for (const auto& spec : actionSpecs()) {
-          if (spec.action == wsAction) {
-            specName = spec.name;
-            break;
-          }
-        }
-
         // Replace the first digit index row with the collapsed version.
         rows[digitIndices[0]].chord = modPrefix
             + "1\xe2\x80\xa6"
               "9"; // 1…9
-        rows[digitIndices[0]].action = std::string(specName) + " 1-9";
+        rows[digitIndices[0]].action = std::format("{} 1-9", findActionSpec(wsAction)->name);
         if (!rk.submapAfter.empty()) {
           rows[digitIndices[0]].action += " \xe2\x86\x92 " + rk.submapAfter;
         }

@@ -22,8 +22,11 @@ namespace umbriel {
     bool rejectInput(wlr_scene_buffer*, double*, double*) { return false; }
   } // namespace
 
-  SsdFrame::SsdFrame(wlr_scene_tree* parent, std::shared_ptr<TabLabelCache> labels, wlr_scene_tree* inputParent)
-      : m_backgroundTree(wlr_scene_tree_create(parent)), m_tree(wlr_scene_tree_create(parent)),
+  SsdFrame::SsdFrame(
+      EffectRegistry& effects, wlr_scene_tree* parent, std::shared_ptr<TabLabelCache> labels,
+      wlr_scene_tree* inputParent
+  )
+      : m_effects(effects), m_backgroundTree(wlr_scene_tree_create(parent)), m_tree(wlr_scene_tree_create(parent)),
         m_gripTree(wlr_scene_tree_create(inputParent != nullptr ? inputParent : parent)), m_labels(std::move(labels)) {
     if (inputParent != nullptr && parent->node.parent == inputParent) {
       // Client surfaces and popups keep input priority over invisible resize grips.
@@ -46,7 +49,7 @@ namespace umbriel {
 
   SsdFrame::~SsdFrame() {
     if (m_backdrop != nullptr) {
-      effectRegistry().removeInstance(m_blur);
+      m_effects.removeInstance(m_blur);
     }
     if (m_blur != nullptr) {
       wlr_scene_node_destroy(&m_blur->node);
@@ -165,7 +168,7 @@ namespace umbriel {
     updateBlur();
   }
 
-  void SsdFrame::setStyle(const Config::Appearance::TitleBar& style) {
+  void SsdFrame::setStyle(const AppearanceConfig::TitleBar& style) {
     if (m_style == style) {
       return;
     }
@@ -173,7 +176,7 @@ namespace umbriel {
     redraw();
   }
 
-  void SsdFrame::setColors(const Config::Colors::TitleBar& colors) {
+  void SsdFrame::setColors(const ColorsConfig::TitleBar& colors) {
     if (m_colors == colors) {
       return;
     }
@@ -187,7 +190,7 @@ namespace umbriel {
     const float backgroundAlpha = (m_focused ? colors.background : colors.backgroundUnfocused)[3];
     fx_effect_shader* backdrop = m_blurOptions.backdropEffect.empty()
         ? nullptr
-        : effectRegistry().preset(m_blurOptions.backdropEffect, EffectKind::Backdrop);
+        : m_effects.preset(m_blurOptions.backdropEffect, EffectKind::Backdrop);
     // The title bar has its own transparency, independent of the client's opaque region or alpha mask.
     const bool enabled = m_tree->node.enabled
         && m_blurOptions.frameTop == 0
@@ -196,7 +199,7 @@ namespace umbriel {
         && backgroundAlpha >= m_blurOptions.ignoreAlpha;
     if (m_backdrop != nullptr && (!enabled || backdrop == nullptr)) {
       wlr_scene_node_set_animation(&m_blur->node, FX_SLOT_WINDOW, nullptr, nullptr);
-      effectRegistry().removeInstance(m_blur);
+      m_effects.removeInstance(m_blur);
       m_backdrop = nullptr;
     }
     if (!enabled) {
@@ -248,6 +251,10 @@ namespace umbriel {
     const auto clip = frameClip(buffer->node.x, buffer->node.y);
     wlr_scene_buffer_set_corner_radii(buffer, clip.corners);
     wlr_scene_buffer_set_corner_box(buffer, clip.inside ? &clip.area : nullptr);
+  }
+
+  TitleBarButtonRow SsdFrame::buttonRow() const {
+    return {.side = m_style.buttonPosition, .shown = visibleButtons(), .geometry = m_style.buttonGeometry()};
   }
 
   std::span<const TitleBarButton> SsdFrame::visibleButtons() const {
@@ -418,8 +425,8 @@ namespace umbriel {
     );
     const auto& style = m_style;
     const int radius = nestedRadius(g.cornerRadius, g.borderInset);
-    TitleBarLayout parts =
-        titleBarLayout(g.contentWidth, h, style.buttonPosition, visibleButtons(), style.buttonGeometry(), radius);
+    const TitleBarButtonRow buttons = buttonRow();
+    TitleBarLayout parts = titleBarLayout(g.contentWidth, h, buttons, radius);
     const auto drawButton = [&](wlr_scene_rect* button, const std::optional<wlr_box>& slot) {
       if (!slot) {
         wlr_scene_node_set_enabled(&button->node, false);
@@ -447,9 +454,7 @@ namespace umbriel {
     const TabLabel* label = m_labels->label(request);
     if (label != nullptr) {
       // The line's measured height determines how far the arc reaches into its horizontal space.
-      parts = titleBarLayout(
-          g.contentWidth, h, style.buttonPosition, visibleButtons(), style.buttonGeometry(), radius, label->height
-      );
+      parts = titleBarLayout(g.contentWidth, h, buttons, radius, label->height);
       if (label->width > parts.title.width) {
         request.maxWidth = parts.title.width;
         label = m_labels->label(request);
@@ -492,11 +497,15 @@ namespace umbriel {
     if (m_preview || m_geometry.suppressed || (!m_tree->node.enabled && !m_gripTree->node.enabled)) {
       return {};
     }
-    const auto& style = m_style;
     return ssdFramePointAt(
-        m_geometry.contentWidth, m_geometry.contentHeight, m_geometry.titleBarHeight, m_geometry.borderInset,
-        m_resizable, style.buttonPosition, visibleButtons(), style.buttonGeometry(), x, y,
-        nestedRadius(m_geometry.cornerRadius, m_geometry.borderInset)
+        {.contentWidth = m_geometry.contentWidth,
+         .contentHeight = m_geometry.contentHeight,
+         .titleBarHeight = m_geometry.titleBarHeight,
+         .borderWidth = m_geometry.borderInset,
+         .resizable = m_resizable,
+         .buttons = buttonRow(),
+         .radius = nestedRadius(m_geometry.cornerRadius, m_geometry.borderInset)},
+        x, y
     );
   }
 
@@ -510,8 +519,8 @@ namespace umbriel {
     // Close snapshots copy client buffers, not the live combined blur node.
     // Retain the existing title-only snapshot blur even when its live SSD node
     // was suppressed by the shared frame path.
-    const bool sharedNative = m_blurOptions.frameTop > 0
-        && effectRegistry().preset(m_blurOptions.backdropEffect, EffectKind::Backdrop) == nullptr;
+    const bool sharedNative =
+        m_blurOptions.frameTop > 0 && m_effects.preset(m_blurOptions.backdropEffect, EffectKind::Backdrop) == nullptr;
     if (sharedNative || (m_blur != nullptr && m_blur->node.enabled && m_backdrop == nullptr)) {
       auto* copy = wlr_scene_blur_create(backgroundTree, m_background->width, m_background->height);
       if (copy != nullptr) {
@@ -549,7 +558,7 @@ namespace umbriel {
     }
   }
   std::unique_ptr<ViewChromeAttachment> SsdFrame::makePreview(wlr_scene_tree* parent) const {
-    auto preview = std::make_unique<SsdFrame>(parent, m_labels);
+    auto preview = std::make_unique<SsdFrame>(m_effects, parent, m_labels);
     preview->m_preview = true;
     preview->m_configGeneration = configStore().generation();
     syncPreview(*preview);

@@ -89,7 +89,7 @@ for _ in $(seq 120); do
   windows=$("$UMBRIEL" windows --json)
   first_x=$(jq -r '.[] | select(.title == "data-drag-edge-a") | .x' <<< "$windows")
   target_x=$(jq -r '.[] | select(.title == "data-drag-edge-target") | .x' <<< "$windows")
-  if ((first_x < initial_first_x && target_x <= 700)); then
+  if ((first_x < initial_first_x && target_x <= OUTPUT_W - 624 - 10)); then
     moved=true
     break
   fi
@@ -102,6 +102,13 @@ fi
 wait_for_log "$TARGET_LOG" '^drag-enter$' "stationary edge drop target"
 
 pointer_step target
+# The strip stopped exactly at its end. The windows have to be drawn where the layout says they are: the scene
+# under the pointer decides who gets the drop.
+"$UMBRIEL" settle
+if [[ $(tail -n 1 "$TARGET_LOG") != drag-enter ]]; then
+  echo "drop target is not under the resting pointer: $(< "$TARGET_LOG")"
+  exit 1
+fi
 pointer_release
 
 wait_for_log "$TARGET_LOG" '^drop-received$' "drop target"

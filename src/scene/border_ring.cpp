@@ -2,15 +2,15 @@
 
 namespace umbriel {
 
-  BorderRing
-  makeBorderRing(int contentWidth, int contentHeight, int outerRadius, int innerWidth, int outerWidth, int padding) {
-    const int thickness = innerWidth + outerWidth;
+  BorderRing makeBorderRing(int contentWidth, int contentHeight, const BorderMetrics& border) {
+    const auto& [outerRadius, innerWidth, outerWidth, padding] = border;
+    const float thickness = innerWidth + outerWidth;
     // One transparent logical pixel gives fractional outer coverage a fragment
     // to land in instead of clipping it at the scene box.
-    const int renderMargin = thickness > 0 ? 1 : 0;
-    const int extent = thickness + renderMargin + (padding > 0 ? padding : 0);
-    const int innerRadius = nestedRadius(outerRadius, thickness);
-    const int seamRadius = nestedRadius(outerRadius, outerWidth);
+    const int renderMargin = thickness > 0.0F ? 1 : 0;
+    const int extent = static_cast<int>(std::ceil(thickness)) + renderMargin + (padding > 0 ? padding : 0);
+    const int innerRadius = nestedRadius(outerRadius, static_cast<int>(std::lround(thickness)));
+    const int seamRadius = nestedRadius(outerRadius, static_cast<int>(std::lround(outerWidth)));
     return {
         .box = {-extent, -extent, contentWidth + 2 * extent, contentHeight + 2 * extent},
         .hole = {extent, extent, contentWidth, contentHeight},
@@ -32,14 +32,10 @@ namespace umbriel {
     return frame.insideBorder ? corner_radii_all(radius) : seamCorners(radius, frame.extension);
   }
 
-  BorderRing makeFrameRing(
-      int contentWidth, int contentHeight, const ChromeFrame& frame, int outerRadius, int innerWidth, int outerWidth,
-      int padding
-  ) {
+  BorderRing makeFrameRing(int contentWidth, int contentHeight, const ChromeFrame& frame, const BorderMetrics& border) {
     const FrameExtension wrapped = frame.borderExtension();
     BorderRing ring = makeBorderRing(
-        contentWidth + wrapped.left + wrapped.right, contentHeight + wrapped.top + wrapped.bottom, outerRadius,
-        innerWidth, outerWidth, padding
+        contentWidth + wrapped.left + wrapped.right, contentHeight + wrapped.top + wrapped.bottom, border
     );
     ring.box.x -= wrapped.left;
     ring.box.y -= wrapped.top;

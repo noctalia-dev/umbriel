@@ -1,5 +1,8 @@
 #include "check.h"
-#include "config/resolve.h"
+#include "config/resolve_layout.h"
+#include "config/resolve_outputs.h"
+#include "config/resolve_rules.h"
+#include "config/resolve_workspaces.h"
 
 #include <algorithm>
 #include <optional>
@@ -217,6 +220,31 @@ UMBRIEL_TEST(outputScrollingDefaultPrecedesWorkspaceRulesAndFollowsGlobalLayout)
 
   const auto globalDefault = umbriel::resolveWorkspaceLayout(config, identity("DP-2"), "chat", 1);
   CHECK_EQ(*globalDefault.scrolling.defaultExtentFraction, 0.2);
+}
+
+UMBRIEL_TEST(outputStripAlignmentInheritsAndAllowsWorkspaceOverrides) {
+  using umbriel::UnderfullStripAlign;
+  Config config;
+  config.layout.scrolling.underfullStripAlign = UnderfullStripAlign::Left;
+  OutputRule output;
+  output.name = "DP-1";
+  output.layout.scrolling.underfullStripAlign = UnderfullStripAlign::Right;
+  config.outputs.push_back(std::move(output));
+  WorkspaceConfig rule;
+  rule.name = "dev";
+  rule.layout.scrolling.centerUnderfullStrip = true;
+  config.workspaceRules.push_back(std::move(rule));
+
+  const auto alignment = [&](const char* connector, const char* name) {
+    return umbriel::resolveWorkspaceLayout(config, identity(connector), name, 0).scrolling.underfullStrip;
+  };
+  CHECK(alignment("DP-2", "chat") == UnderfullStripAlign::Left);
+  CHECK(alignment("DP-1", "chat") == UnderfullStripAlign::Right);
+  CHECK(alignment("DP-1", "dev") == UnderfullStripAlign::Center);
+  config.workspaceRules.front().layout.scrolling.centerUnderfullStrip = false;
+  CHECK(alignment("DP-1", "dev") == UnderfullStripAlign::Start);
+  config.workspaceRules.front().layout.scrolling.underfullStripAlign = UnderfullStripAlign::Center;
+  CHECK(alignment("DP-1", "dev") == UnderfullStripAlign::Center);
 }
 
 UMBRIEL_TEST(outputLayoutModePrecedesWorkspaceRulesAndFollowsGlobalLayout) {
@@ -607,8 +635,7 @@ UMBRIEL_TEST(windowRulesMergeMatchingFieldsInOrder) {
   unfocused.defaultFloating = true;
   config.windowRules.push_back(std::move(unfocused));
 
-  const auto resolved =
-      umbriel::resolveWindowRules(config, "foot", "project shell", std::nullopt, ContentType::None, {}, 0);
+  const auto resolved = umbriel::resolveWindowRules(config, {.appId = "foot", .title = "project shell"}, 0);
   CHECK(resolved.opacity && *resolved.opacity == 0.8);
   CHECK(resolved.blur && *resolved.blur);
   CHECK(resolved.defaultFloating && *resolved.defaultFloating);
@@ -626,7 +653,7 @@ UMBRIEL_TEST(windowRulesMergeMatchingFieldsInOrder) {
   CHECK(resolved.allowShortcutsInhibit && *resolved.allowShortcutsInhibit);
   CHECK(resolved.hdr == umbriel::HdrMode::On);
 
-  const auto appOnly = umbriel::resolveWindowRules(config, "foot", "editor", std::nullopt, ContentType::None, {}, 0);
+  const auto appOnly = umbriel::resolveWindowRules(config, {.appId = "foot", .title = "editor"}, 0);
   CHECK(appOnly.defaultPinned && *appOnly.defaultPinned);
   CHECK(appOnly.defaultScrollingColumn && *appOnly.defaultScrollingColumn == "browser-stack");
   CHECK(appOnly.defaultScrollingColumnOrder && *appOnly.defaultScrollingColumnOrder == 20);
@@ -635,9 +662,8 @@ UMBRIEL_TEST(windowRulesMergeMatchingFieldsInOrder) {
   CHECK(appOnly.allowShortcutsInhibit && !*appOnly.allowShortcutsInhibit);
   CHECK(appOnly.hdr == umbriel::HdrMode::Off);
 
-  const auto focused = umbriel::resolveWindowRules(
-      config, "foot", "project shell", std::nullopt, ContentType::None, {.focused = true}, 0
-  );
+  const auto focused =
+      umbriel::resolveWindowRules(config, {.appId = "foot", .title = "project shell", .state = {.focused = true}}, 0);
   CHECK(focused.opacity && *focused.opacity == 0.8);
   CHECK(!focused.defaultFloating);
   CHECK(umbriel::anyWindowRuleHasTitlePattern(config));
@@ -663,16 +689,73 @@ UMBRIEL_TEST(windowRuleDecorationOverridesMergePerField) {
   title.shadow = true;
   config.windowRules.push_back(std::move(title));
 
-  const auto both = umbriel::resolveWindowRules(config, "foot", "editor", std::nullopt, ContentType::None, {}, 0);
+  const auto both = umbriel::resolveWindowRules(config, {.appId = "foot", .title = "editor"}, 0);
   CHECK(both.borderWidth && *both.borderWidth == 0);
   CHECK(both.outerBorderWidth && *both.outerBorderWidth == 3);
   CHECK(both.cornerRadius && *both.cornerRadius == 0);
   CHECK(both.shadow && *both.shadow);
 
-  const auto appOnly = umbriel::resolveWindowRules(config, "foot", "docs", std::nullopt, ContentType::None, {}, 0);
+  const auto appOnly = umbriel::resolveWindowRules(config, {.appId = "foot", .title = "docs"}, 0);
   CHECK(appOnly.borderWidth && *appOnly.borderWidth == 0);
   CHECK(appOnly.shadow && !*appOnly.shadow);
   CHECK(!appOnly.cornerRadius);
+}
+
+// A rule's animation overrides resolve per field for the windows it matches, and nothing else: the last matching rule
+// wins a field, a field no rule sets stays unset so the window keeps the global [animation] value, an explicit false
+// survives, and an unmatched window resolves nothing.
+UMBRIEL_TEST(windowRuleAnimationOverridesMergePerField) {
+  Config config;
+
+  WindowRule app;
+  app.appIdPatterns.add("^foot$");
+  app.animationWindowsInStyle = umbriel::WindowAnimationStyle::Slide;
+  app.animationWindowsInDurationMs = 1200;
+  app.animationWindowsOutEnabled = false;
+  app.animationWindowsMoveCurve = umbriel::AnimationCurve{.easing = umbriel::Easing::Linear};
+  config.windowRules.push_back(std::move(app));
+
+  WindowRule title;
+  title.titlePatterns.add("editor");
+  title.animationWindowsInStyle = umbriel::WindowAnimationStyle::Fade;
+  title.animationWindowsInScale = 0.3;
+  config.windowRules.push_back(std::move(title));
+
+  const auto both = umbriel::resolveWindowRules(config, {.appId = "foot", .title = "editor"}, 0);
+  CHECK(both.animationWindowsInStyle && *both.animationWindowsInStyle == umbriel::WindowAnimationStyle::Fade);
+  CHECK(both.animationWindowsInDurationMs && *both.animationWindowsInDurationMs == 1200);
+  CHECK(both.animationWindowsInScale && *both.animationWindowsInScale == 0.3);
+  CHECK(both.animationWindowsOutEnabled && !*both.animationWindowsOutEnabled);
+  CHECK(both.animationWindowsMoveCurve && both.animationWindowsMoveCurve->easing == umbriel::Easing::Linear);
+
+  const auto appOnly = umbriel::resolveWindowRules(config, {.appId = "foot", .title = "docs"}, 0);
+  CHECK(appOnly.animationWindowsInStyle && *appOnly.animationWindowsInStyle == umbriel::WindowAnimationStyle::Slide);
+  CHECK(!appOnly.animationWindowsInScale);
+
+  const auto unmatched = umbriel::resolveWindowRules(config, {.appId = "other"}, 0);
+  CHECK(!unmatched.animationWindowsInStyle.has_value());
+  CHECK(!unmatched.animationWindowsOutEnabled.has_value());
+}
+
+// Effect names merge by the same last-writer-wins rule, and an explicit "" clears an inherited override.
+UMBRIEL_TEST(windowRuleAnimationEffectOverridesUseLastWriterWins) {
+  Config config;
+  WindowRule first;
+  first.appIdPatterns.add("foot");
+  first.animationWindowsInEffect = "wipe";
+  first.animationWindowsOutEffect = "fade";
+  WindowRule second = first;
+  second.animationWindowsInEffect = "spin";
+  second.animationWindowsOutEffect.reset();
+  config.windowRules = {first, second};
+
+  const auto resolved = umbriel::resolveWindowRules(config, {.appId = "foot"}, 0);
+  CHECK(resolved.animationWindowsInEffect == "spin");
+  CHECK(resolved.animationWindowsOutEffect == "fade");
+
+  config.windowRules[1].animationWindowsOutEffect = "";
+  const auto cleared = umbriel::resolveWindowRules(config, {.appId = "foot"}, 0);
+  CHECK(cleared.animationWindowsOutEffect == "");
 }
 
 UMBRIEL_TEST(windowRuleEffectOverridesUseLastWriterWins) {
@@ -689,8 +772,7 @@ UMBRIEL_TEST(windowRuleEffectOverridesUseLastWriterWins) {
   second.windowEffect.reset();
   second.backdropEffect = "off";
   config.windowRules = {first, second};
-  const auto resolved =
-      umbriel::resolveWindowRules(config, "foot", std::nullopt, std::nullopt, ContentType::None, {}, 0);
+  const auto resolved = umbriel::resolveWindowRules(config, {.appId = "foot"}, 0);
   CHECK(resolved.borderEffect == "off");
   CHECK(resolved.borderUnfocused == false);
   CHECK(resolved.windowEffect == "lines");
@@ -698,12 +780,10 @@ UMBRIEL_TEST(windowRuleEffectOverridesUseLastWriterWins) {
 
   config.windowRules[1].borderUnfocused.reset();
   config.windowRules[1].backdropEffect.reset();
-  const auto inherited =
-      umbriel::resolveWindowRules(config, "foot", std::nullopt, std::nullopt, ContentType::None, {}, 0);
+  const auto inherited = umbriel::resolveWindowRules(config, {.appId = "foot"}, 0);
   CHECK(inherited.borderUnfocused == true);
   CHECK(inherited.backdropEffect == "glass");
-  const auto unmatched =
-      umbriel::resolveWindowRules(config, "other", std::nullopt, std::nullopt, ContentType::None, {}, 0);
+  const auto unmatched = umbriel::resolveWindowRules(config, {.appId = "other"}, 0);
   CHECK(!unmatched.borderUnfocused.has_value());
   CHECK(!unmatched.backdropEffect.has_value());
 }
@@ -721,14 +801,13 @@ UMBRIEL_TEST(windowRulesMergeWorkspaceTargetsAcrossSelectorKinds) {
   title.defaultWorkspace = umbriel::WorkspaceReference{umbriel::WorkspaceName{"2"}};
   config.windowRules.push_back(std::move(title));
 
-  const auto appOnly = umbriel::resolveWindowRules(config, "foot", "editor", std::nullopt, ContentType::None, {}, 0);
+  const auto appOnly = umbriel::resolveWindowRules(config, {.appId = "foot", .title = "editor"}, 0);
   const auto* position =
       appOnly.defaultWorkspace ? std::get_if<umbriel::WorkspaceIndex>(&*appOnly.defaultWorkspace) : nullptr;
   CHECK(position != nullptr);
   CHECK(position != nullptr && position->value == 2);
 
-  const auto merged =
-      umbriel::resolveWindowRules(config, "foot", "project chat", std::nullopt, ContentType::None, {}, 0);
+  const auto merged = umbriel::resolveWindowRules(config, {.appId = "foot", .title = "project chat"}, 0);
   const auto* name = merged.defaultWorkspace ? std::get_if<umbriel::WorkspaceName>(&*merged.defaultWorkspace) : nullptr;
   CHECK(name != nullptr);
   CHECK(name != nullptr && name->value == "2");
@@ -744,7 +823,7 @@ UMBRIEL_TEST(windowRulesMatchExactWorkspaceNamesAndOutputScopedPositions) {
   const auto left = identity("DP-1");
   const auto right = identity("DP-2");
   const auto resolve = [&](const umbriel::WindowRuleState& state, const OutputIdentity* output = nullptr) {
-    return umbriel::resolveWindowRules(config, "app", "title", std::nullopt, ContentType::None, state, 0, output);
+    return umbriel::resolveWindowRules(config, {.appId = "app", .title = "title", .state = state, .output = output}, 0);
   };
   CHECK(!resolve({}).blockCapture);
   CHECK(!resolve({.workspaceIndex = 2}).blockCapture);
@@ -767,7 +846,7 @@ UMBRIEL_TEST(windowRulesMatchExactWorkspaceNamesAndOutputScopedPositions) {
   CHECK(!resolve({.workspaceIndex = 2}, &right).blockCapture);
   CHECK(!resolve({.workspaceIndex = 2}).blockCapture);
   CHECK(!umbriel::resolveWindowRules(
-             config, "other", "title", std::nullopt, ContentType::None, {.workspaceIndex = 2}, 0, &left
+             config, {.appId = "other", .title = "title", .state = {.workspaceIndex = 2}, .output = &left}, 0
   )
              .blockCapture);
   config.windowRules.front().blockCapture = false;
@@ -793,31 +872,26 @@ UMBRIEL_TEST(windowRuleOutputMatchesConnectorOrDescriptor) {
   const OutputIdentity otherPanel = identity("DP-3", "AU Optronics", "0x6693", "Unknown");
 
   // The connector rule is the only one matching the HDMI output's identity.
-  const auto onHdmi =
-      umbriel::resolveWindowRules(config, "obsidian", std::nullopt, std::nullopt, ContentType::None, {}, 0, &hdmi);
+  const auto onHdmi = umbriel::resolveWindowRules(config, {.appId = "obsidian", .output = &hdmi}, 0);
   CHECK(onHdmi.defaultScrollingExtent && *onHdmi.defaultScrollingExtent == 1.0);
 
   // The descriptor form matches make/model/serial as `umbriel outputs` prints it.
-  const auto onDp3 = umbriel::resolveWindowRules(
-      config, "obsidian", std::nullopt, std::nullopt, ContentType::None, {}, 0, &otherPanel
-  );
+  const auto onDp3 = umbriel::resolveWindowRules(config, {.appId = "obsidian", .output = &otherPanel}, 0);
   CHECK(onDp3.defaultScrollingExtent && *onDp3.defaultScrollingExtent == 0.5);
 
   // An EDID-less output only answers to its connector, never "Unknown Unknown Unknown".
-  const auto unknown =
-      umbriel::resolveWindowRules(config, "obsidian", std::nullopt, std::nullopt, ContentType::None, {}, 0, &edidless);
+  const auto unknown = umbriel::resolveWindowRules(config, {.appId = "obsidian", .output = &edidless}, 0);
   CHECK(!unknown.defaultScrollingExtent);
 
   // No output context matches no output selector.
-  const auto noOutput =
-      umbriel::resolveWindowRules(config, "obsidian", std::nullopt, std::nullopt, ContentType::None, {}, 0);
+  const auto noOutput = umbriel::resolveWindowRules(config, {.appId = "obsidian"}, 0);
   CHECK(!noOutput.defaultScrollingExtent);
 }
 
 UMBRIEL_TEST(windowRulesMergeClientBlurRequestsLastWriterWins) {
   Config config;
   const auto resolve = [&](std::string_view appId, std::string_view title) {
-    return umbriel::resolveWindowRules(config, appId, title, std::nullopt, ContentType::None, {}, 0);
+    return umbriel::resolveWindowRules(config, {.appId = appId, .title = title}, 0);
   };
   CHECK(!resolve("app", "window").blurClientRequests.has_value());
 
@@ -851,10 +925,10 @@ UMBRIEL_TEST(windowRulesMergeDefaultScratchpadLastWriterWins) {
   title.defaultScratchpad = "media";
   config.windowRules.push_back(std::move(title));
 
-  const auto appOnly = umbriel::resolveWindowRules(config, "foot", "shell", std::nullopt, ContentType::None, {}, 0);
+  const auto appOnly = umbriel::resolveWindowRules(config, {.appId = "foot", .title = "shell"}, 0);
   CHECK(appOnly.defaultScratchpad == "terminal");
 
-  const auto merged = umbriel::resolveWindowRules(config, "foot", "music", std::nullopt, ContentType::None, {}, 0);
+  const auto merged = umbriel::resolveWindowRules(config, {.appId = "foot", .title = "music"}, 0);
   CHECK(merged.defaultScratchpad == "media");
 }
 
@@ -871,8 +945,7 @@ UMBRIEL_TEST(windowRulesMergeSizingFieldsLastWriterWins) {
   first.defaultScrollingExtentPx = 800;
   config.windowRules.push_back(std::move(first));
 
-  const auto sameRule =
-      umbriel::resolveWindowRules(config, "utility", std::nullopt, std::nullopt, ContentType::None, {}, 0);
+  const auto sameRule = umbriel::resolveWindowRules(config, {.appId = "utility"}, 0);
   CHECK(sameRule.defaultFloatingWidthPx && *sameRule.defaultFloatingWidthPx == 800);
   CHECK(sameRule.defaultFloatingWidth && *sameRule.defaultFloatingWidth == 0.5);
   CHECK(sameRule.defaultScrollingExtentPx && *sameRule.defaultScrollingExtentPx == 800);
@@ -885,8 +958,7 @@ UMBRIEL_TEST(windowRulesMergeSizingFieldsLastWriterWins) {
   second.defaultFloatingHeight = 0.75;
   config.windowRules.push_back(std::move(second));
 
-  const auto resolved =
-      umbriel::resolveWindowRules(config, "utility", std::nullopt, std::nullopt, ContentType::None, {}, 0);
+  const auto resolved = umbriel::resolveWindowRules(config, {.appId = "utility"}, 0);
   CHECK(resolved.defaultFloating && *resolved.defaultFloating);
   CHECK(!resolved.defaultFloatingWidthPx);
   CHECK(resolved.defaultFloatingWidth && *resolved.defaultFloatingWidth == 0.6);
@@ -910,14 +982,13 @@ UMBRIEL_TEST(windowRulesMergeBorderColorsLastWriterWins) {
   title.borderColorOuter = std::array<float, 4>{0.1F, 0.2F, 0.3F, 1.0F};
   config.windowRules.push_back(std::move(title));
 
-  const auto appOnly = umbriel::resolveWindowRules(config, "foot", "editor", std::nullopt, ContentType::None, {}, 0);
+  const auto appOnly = umbriel::resolveWindowRules(config, {.appId = "foot", .title = "editor"}, 0);
   CHECK(appOnly.borderColorFocused && (*appOnly.borderColorFocused)[0] == 1.0F);
   CHECK(!appOnly.borderColorUnfocused);
   CHECK(!appOnly.borderColorOuter);
 
   // Each key is independent: the later rule replaces only the keys it sets.
-  const auto merged =
-      umbriel::resolveWindowRules(config, "foot", "project shell", std::nullopt, ContentType::None, {}, 0);
+  const auto merged = umbriel::resolveWindowRules(config, {.appId = "foot", .title = "project shell"}, 0);
   CHECK(merged.borderColorFocused && (*merged.borderColorFocused)[1] == 1.0F);
   CHECK(!merged.borderColorUnfocused);
   CHECK(merged.borderColorOuter && (*merged.borderColorOuter)[2] == 0.3F);
@@ -933,7 +1004,7 @@ UMBRIEL_TEST(windowRulesMergeAndClampAppearanceOverrides) {
   first.titleBarButtonGlyphStroke = 0.1; // clamped to 0.5
   config.windowRules.push_back(std::move(first));
 
-  const auto resolved = umbriel::resolveWindowRules(config, "foot", "shell", std::nullopt, ContentType::None, {}, 0);
+  const auto resolved = umbriel::resolveWindowRules(config, {.appId = "foot", .title = "shell"}, 0);
   const auto style = umbriel::resolveTitleBarStyle(config.appearance.titleBar, resolved);
   CHECK_EQ(style.height, 20);
   CHECK_EQ(style.buttonSize, 20);
@@ -954,7 +1025,7 @@ UMBRIEL_TEST(windowRulesMergeTitleBarColors) {
   second.titleBarText = std::array<float, 4>{0.8F, 0.8F, 0.8F, 1.0F};
   config.windowRules.push_back(std::move(second));
 
-  const auto merged = umbriel::resolveWindowRules(config, "foot", "override", std::nullopt, ContentType::None, {}, 0);
+  const auto merged = umbriel::resolveWindowRules(config, {.appId = "foot", .title = "override"}, 0);
   const auto colors = umbriel::resolveTitleBarColors(config.colors.titleBar, merged);
   CHECK(colors.background == (std::array<float, 4>{0.2F, 0.3F, 0.4F, 1.0F}));
   CHECK(colors.close == (std::array<float, 4>{0.9F, 0.1F, 0.1F, 1.0F}));
@@ -990,36 +1061,40 @@ UMBRIEL_TEST(windowRulesMatchContentTypesAndComposeSelectors) {
   none.defaultFloating = true;
   config.windowRules.push_back(std::move(none));
 
-  const auto matchingGame =
-      umbriel::resolveWindowRules(config, "runner", "now playing", std::nullopt, ContentType::Game, {}, 0);
+  const auto matchingGame = umbriel::resolveWindowRules(
+      config, {.appId = "runner", .title = "now playing", .contentType = ContentType::Game}, 0
+  );
   CHECK(matchingGame.opacity && *matchingGame.opacity == 0.75);
   CHECK(!matchingGame.defaultFloating);
 
-  const auto wrongApp =
-      umbriel::resolveWindowRules(config, "launcher", "now playing", std::nullopt, ContentType::Game, {}, 0);
+  const auto wrongApp = umbriel::resolveWindowRules(
+      config, {.appId = "launcher", .title = "now playing", .contentType = ContentType::Game}, 0
+  );
   CHECK(!wrongApp.opacity);
   const auto wrongTitle =
-      umbriel::resolveWindowRules(config, "runner", "paused", std::nullopt, ContentType::Game, {}, 0);
+      umbriel::resolveWindowRules(config, {.appId = "runner", .title = "paused", .contentType = ContentType::Game}, 0);
   CHECK(!wrongTitle.opacity);
   const auto wrongFocus = umbriel::resolveWindowRules(
-      config, "runner", "now playing", std::nullopt, ContentType::Game, {.focused = true}, 0
+      config, {.appId = "runner", .title = "now playing", .contentType = ContentType::Game, .state = {.focused = true}},
+      0
   );
   CHECK(!wrongFocus.opacity);
   const auto afterStartupRule = umbriel::resolveWindowRules(
-      config, "runner", "now playing", std::nullopt, ContentType::Game, {}, umbriel::kStartupRuleDurationMs
+      config, {.appId = "runner", .title = "now playing", .contentType = ContentType::Game},
+      umbriel::kStartupRuleDurationMs
   );
   CHECK(!afterStartupRule.opacity);
   CHECK(afterStartupRule.defaultFloating && *afterStartupRule.defaultFloating);
 
   const auto matchingPhoto =
-      umbriel::resolveWindowRules(config, "viewer", "photo", std::nullopt, ContentType::Photo, {}, 0);
+      umbriel::resolveWindowRules(config, {.appId = "viewer", .title = "photo", .contentType = ContentType::Photo}, 0);
   CHECK(matchingPhoto.opacity && *matchingPhoto.opacity == 0.25);
 
-  const auto matchingNone =
-      umbriel::resolveWindowRules(config, "terminal", "shell", std::nullopt, ContentType::None, {}, 0);
+  const auto matchingNone = umbriel::resolveWindowRules(config, {.appId = "terminal", .title = "shell"}, 0);
   CHECK(matchingNone.defaultFloating && *matchingNone.defaultFloating);
 
-  const auto video = umbriel::resolveWindowRules(config, "viewer", "video", std::nullopt, ContentType::Video, {}, 0);
+  const auto video =
+      umbriel::resolveWindowRules(config, {.appId = "viewer", .title = "video", .contentType = ContentType::Video}, 0);
   CHECK(!video.opacity);
   CHECK(!video.defaultFloating);
 }
@@ -1053,35 +1128,35 @@ UMBRIEL_TEST(windowRulesMatchWindowStateSelectors) {
   maximizedRule.borderWidth = 0;
   config.windowRules.push_back(std::move(maximizedRule));
 
-  const auto tiled = umbriel::resolveWindowRules(config, "foot", "shell", std::nullopt, ContentType::None, {}, 0);
+  const auto tiled = umbriel::resolveWindowRules(config, {.appId = "foot", .title = "shell"}, 0);
   CHECK(!tiled.opacity);
   CHECK(!tiled.blur);
   CHECK(!tiled.borderWidth);
   CHECK(!tiled.allowTearing);
 
   const auto fullscreen =
-      umbriel::resolveWindowRules(config, "foot", "shell", std::nullopt, ContentType::None, {.fullscreen = true}, 0);
+      umbriel::resolveWindowRules(config, {.appId = "foot", .title = "shell", .state = {.fullscreen = true}}, 0);
   CHECK(fullscreen.allowTearing && *fullscreen.allowTearing);
 
   const auto maximized =
-      umbriel::resolveWindowRules(config, "foot", "shell", std::nullopt, ContentType::None, {.maximized = true}, 0);
+      umbriel::resolveWindowRules(config, {.appId = "foot", .title = "shell", .state = {.maximized = true}}, 0);
   CHECK(maximized.borderWidth && *maximized.borderWidth == 0);
 
   const auto floating =
-      umbriel::resolveWindowRules(config, "foot", "shell", std::nullopt, ContentType::None, {.floating = true}, 0);
+      umbriel::resolveWindowRules(config, {.appId = "foot", .title = "shell", .state = {.floating = true}}, 0);
   CHECK(floating.opacity && *floating.opacity == 0.4);
   CHECK(!floating.blur);
 
   // A pinned window is floating too, so both selectors hold at once.
   const auto pinned = umbriel::resolveWindowRules(
-      config, "foot", "shell", std::nullopt, ContentType::None, {.floating = true, .pinned = true}, 0
+      config, {.appId = "foot", .title = "shell", .state = {.floating = true, .pinned = true}}, 0
   );
   CHECK(pinned.opacity && *pinned.opacity == 0.4);
   CHECK(pinned.blur && !*pinned.blur);
 
   // is_scratchpad = false excludes the floating rule; the scratchpad rule wins the opacity.
   const auto scratchpad = umbriel::resolveWindowRules(
-      config, "foot", "shell", std::nullopt, ContentType::None, {.floating = true, .scratchpad = true}, 0
+      config, {.appId = "foot", .title = "shell", .state = {.floating = true, .scratchpad = true}}, 0
   );
   CHECK(scratchpad.opacity && *scratchpad.opacity == 0.9);
 }
@@ -1109,39 +1184,57 @@ UMBRIEL_TEST(windowRulesMatchXdgTagsAndComposeSelectors) {
   running.opacity = 0.5;
   config.windowRules.push_back(std::move(running));
 
-  const auto matchingLauncher =
-      umbriel::resolveWindowRules(config, "runner", "now playing", "game-launcher", ContentType::Game, {}, 0);
+  const auto matchingLauncher = umbriel::resolveWindowRules(
+      config, {.appId = "runner", .title = "now playing", .xdgTag = "game-launcher", .contentType = ContentType::Game},
+      0
+  );
   CHECK(matchingLauncher.opacity && *matchingLauncher.opacity == 0.9);
   CHECK(matchingLauncher.defaultFloating && *matchingLauncher.defaultFloating);
 
-  const auto matchingRunning =
-      umbriel::resolveWindowRules(config, "runner", "now playing", "game-running", ContentType::Game, {}, 0);
+  const auto matchingRunning = umbriel::resolveWindowRules(
+      config, {.appId = "runner", .title = "now playing", .xdgTag = "game-running", .contentType = ContentType::Game}, 0
+  );
   CHECK(matchingRunning.opacity && *matchingRunning.opacity == 0.5);
 
-  const auto matchingSecondTag =
-      umbriel::resolveWindowRules(config, "runner", "now playing", "game-settings", ContentType::Game, {}, 0);
+  const auto matchingSecondTag = umbriel::resolveWindowRules(
+      config, {.appId = "runner", .title = "now playing", .xdgTag = "game-settings", .contentType = ContentType::Game},
+      0
+  );
   CHECK(matchingSecondTag.opacity && *matchingSecondTag.opacity == 0.5);
 
-  const auto wrongApp =
-      umbriel::resolveWindowRules(config, "launcher", "now playing", "game-running", ContentType::Game, {}, 0);
+  const auto wrongApp = umbriel::resolveWindowRules(
+      config, {.appId = "launcher", .title = "now playing", .xdgTag = "game-running", .contentType = ContentType::Game},
+      0
+  );
   CHECK(wrongApp.opacity && *wrongApp.opacity == 0.25);
-  const auto wrongTitle =
-      umbriel::resolveWindowRules(config, "runner", "paused", "game-running", ContentType::Game, {}, 0);
+  const auto wrongTitle = umbriel::resolveWindowRules(
+      config, {.appId = "runner", .title = "paused", .xdgTag = "game-running", .contentType = ContentType::Game}, 0
+  );
   CHECK(wrongTitle.opacity && *wrongTitle.opacity == 0.25);
-  const auto wrongContent =
-      umbriel::resolveWindowRules(config, "runner", "now playing", "game-running", ContentType::Video, {}, 0);
+  const auto wrongContent = umbriel::resolveWindowRules(
+      config, {.appId = "runner", .title = "now playing", .xdgTag = "game-running", .contentType = ContentType::Video},
+      0
+  );
   CHECK(wrongContent.opacity && *wrongContent.opacity == 0.25);
   const auto wrongFocus = umbriel::resolveWindowRules(
-      config, "runner", "now playing", "game-running", ContentType::Game, {.focused = true}, 0
+      config,
+      {.appId = "runner",
+       .title = "now playing",
+       .xdgTag = "game-running",
+       .contentType = ContentType::Game,
+       .state = {.focused = true}},
+      0
   );
   CHECK(wrongFocus.opacity && *wrongFocus.opacity == 0.25);
 
-  const auto missingTag =
-      umbriel::resolveWindowRules(config, "runner", "now playing", std::nullopt, ContentType::Game, {}, 0);
+  const auto missingTag = umbriel::resolveWindowRules(
+      config, {.appId = "runner", .title = "now playing", .contentType = ContentType::Game}, 0
+  );
   CHECK(!missingTag.opacity);
   CHECK(!missingTag.defaultFloating);
-  const auto unknownTag =
-      umbriel::resolveWindowRules(config, "runner", "now playing", "browser", ContentType::Game, {}, 0);
+  const auto unknownTag = umbriel::resolveWindowRules(
+      config, {.appId = "runner", .title = "now playing", .xdgTag = "browser", .contentType = ContentType::Game}, 0
+  );
   CHECK(!unknownTag.opacity);
   CHECK(!unknownTag.defaultFloating);
 }
@@ -1168,33 +1261,63 @@ UMBRIEL_TEST(windowRulesAcceptSeveralPatternsPerSelector) {
   byTag.defaultMaximize = true;
   config.windowRules.push_back(std::move(byTag));
 
-  const auto firstApp =
-      umbriel::resolveWindowRules(config, "mpv", std::nullopt, std::nullopt, ContentType::None, {}, 0);
+  const auto firstApp = umbriel::resolveWindowRules(config, {.appId = "mpv"}, 0);
   CHECK(firstApp.opacity && *firstApp.opacity == 0.5);
-  const auto secondApp =
-      umbriel::resolveWindowRules(config, "celluloid", std::nullopt, std::nullopt, ContentType::None, {}, 0);
+  const auto secondApp = umbriel::resolveWindowRules(config, {.appId = "celluloid"}, 0);
   CHECK(secondApp.opacity && *secondApp.opacity == 0.5);
-  const auto neitherApp =
-      umbriel::resolveWindowRules(config, "foot", std::nullopt, std::nullopt, ContentType::None, {}, 0);
+  const auto neitherApp = umbriel::resolveWindowRules(config, {.appId = "foot"}, 0);
   CHECK(!neitherApp.opacity);
 
-  const auto firstTitle =
-      umbriel::resolveWindowRules(config, "foot", "Big Picture", std::nullopt, ContentType::None, {}, 0);
+  const auto firstTitle = umbriel::resolveWindowRules(config, {.appId = "foot", .title = "Big Picture"}, 0);
   CHECK(firstTitle.defaultFloating && *firstTitle.defaultFloating);
-  const auto secondTitle =
-      umbriel::resolveWindowRules(config, "foot", "Small Picture", std::nullopt, ContentType::None, {}, 0);
+  const auto secondTitle = umbriel::resolveWindowRules(config, {.appId = "foot", .title = "Small Picture"}, 0);
   CHECK(secondTitle.defaultFloating && *secondTitle.defaultFloating);
-  const auto otherTitle =
-      umbriel::resolveWindowRules(config, "foot", "Huge Picture", std::nullopt, ContentType::None, {}, 0);
+  const auto otherTitle = umbriel::resolveWindowRules(config, {.appId = "foot", .title = "Huge Picture"}, 0);
   CHECK(!otherTitle.defaultFloating);
 
-  const auto firstTag =
-      umbriel::resolveWindowRules(config, "foot", std::nullopt, "media-player", ContentType::None, {}, 0);
+  const auto firstTag = umbriel::resolveWindowRules(config, {.appId = "foot", .xdgTag = "media-player"}, 0);
   CHECK(firstTag.defaultMaximize && *firstTag.defaultMaximize);
-  const auto secondTag = umbriel::resolveWindowRules(config, "foot", std::nullopt, "picture", ContentType::None, {}, 0);
+  const auto secondTag = umbriel::resolveWindowRules(config, {.appId = "foot", .xdgTag = "picture"}, 0);
   CHECK(secondTag.defaultMaximize && *secondTag.defaultMaximize);
-  const auto otherTag = umbriel::resolveWindowRules(config, "foot", std::nullopt, "media", ContentType::None, {}, 0);
+  const auto otherTag = umbriel::resolveWindowRules(config, {.appId = "foot", .xdgTag = "media"}, 0);
   CHECK(!otherTag.defaultMaximize);
+}
+
+UMBRIEL_TEST(windowRulesMatchSandboxEngineOnlyInsideASecurityContext) {
+  Config config;
+
+  WindowRule exampleSandbox;
+  exampleSandbox.sandboxEnginePatterns.add("^org\\.example\\.sandbox$");
+  exampleSandbox.blockCapture = true;
+  config.windowRules.push_back(std::move(exampleSandbox));
+
+  WindowRule anySandbox;
+  anySandbox.sandboxEnginePatterns.add("flatpak");
+  anySandbox.sandboxEnginePatterns.add("example");
+  anySandbox.opacity = 0.9;
+  config.windowRules.push_back(std::move(anySandbox));
+
+  const auto resolve = [&](std::optional<std::string_view> engine) {
+    return umbriel::resolveWindowRules(config, {.appId = "foot", .sandboxEngine = engine}, 0);
+  };
+
+  const auto inExampleSandbox = resolve("org.example.sandbox");
+  CHECK(inExampleSandbox.blockCapture && *inExampleSandbox.blockCapture);
+  CHECK(inExampleSandbox.opacity && *inExampleSandbox.opacity == 0.9);
+
+  // Like the other window-rule patterns, an unanchored one matches any part of the engine.
+  const auto inFlatpak = resolve("org.flatpak");
+  CHECK(!inFlatpak.blockCapture);
+  CHECK(inFlatpak.opacity && *inFlatpak.opacity == 0.9);
+
+  // A client outside any security context matches no sandbox_engine selector.
+  const auto unsandboxed = resolve(std::nullopt);
+  CHECK(!unsandboxed.blockCapture);
+  CHECK(!unsandboxed.opacity);
+
+  // The other selectors still apply alongside it.
+  config.windowRules[0].appIdPatterns.add("^firefox$");
+  CHECK(!resolve("org.example.sandbox").blockCapture);
 }
 
 UMBRIEL_TEST(windowRulesMatchEmptyIdentityOnlyWhenTheClientSetIt) {
@@ -1216,24 +1339,55 @@ UMBRIEL_TEST(windowRulesMatchEmptyIdentityOnlyWhenTheClientSetIt) {
   config.windowRules.push_back(std::move(blankTag));
 
   // A window whose title, app ID, and tag are all set to the empty string.
-  const auto allEmpty = umbriel::resolveWindowRules(config, "", "", "", ContentType::None, {}, 0);
+  const auto allEmpty = umbriel::resolveWindowRules(config, {.appId = "", .title = "", .xdgTag = ""}, 0);
   CHECK(allEmpty.defaultFloating && *allEmpty.defaultFloating);
   CHECK(allEmpty.opacity && *allEmpty.opacity == 0.5);
   CHECK(allEmpty.defaultMaximize && *allEmpty.defaultMaximize);
 
   // A window that never sent any of them matches nothing: an unset value is not an empty one.
-  const auto allUnset =
-      umbriel::resolveWindowRules(config, std::nullopt, std::nullopt, std::nullopt, ContentType::None, {}, 0);
+  const auto allUnset = umbriel::resolveWindowRules(config, {}, 0);
   CHECK(!allUnset.defaultFloating);
   CHECK(!allUnset.opacity);
   CHECK(!allUnset.defaultMaximize);
 
   // Selectors are independent: an empty title matches while a non-empty app ID and an unset tag do not.
-  const auto emptyTitleOnly =
-      umbriel::resolveWindowRules(config, "firefox", "", std::nullopt, ContentType::None, {}, 0);
+  const auto emptyTitleOnly = umbriel::resolveWindowRules(config, {.appId = "firefox", .title = ""}, 0);
   CHECK(emptyTitleOnly.defaultFloating && *emptyTitleOnly.defaultFloating);
   CHECK(!emptyTitleOnly.opacity);
   CHECK(!emptyTitleOnly.defaultMaximize);
+}
+
+UMBRIEL_TEST(windowRuleInitialTitleIsIndependentOfTheCurrentTitle) {
+  Config config;
+
+  WindowRule popup;
+  popup.initialTitlePatterns.add("^Untitled$");
+  popup.defaultFloating = true;
+  config.windowRules.push_back(std::move(popup));
+
+  WindowRule both;
+  both.initialTitlePatterns.add("^Untitled$");
+  both.titlePatterns.add("^Sign in$");
+  both.opacity = 0.5;
+  config.windowRules.push_back(std::move(both));
+
+  const auto resolve = [&](const char* title, const char* initialTitle) {
+    return umbriel::resolveWindowRules(
+        config,
+        {.appId = "browser", .title = umbriel::ruleText(title), .initialTitle = umbriel::ruleText(initialTitle)}, 0
+    );
+  };
+  const auto opening = resolve("Untitled", "Untitled");
+  CHECK(opening.defaultFloating == true);
+  CHECK(!opening.opacity);
+  const auto retitled = resolve("Sign in", "Untitled");
+  CHECK(retitled.defaultFloating == true);
+  CHECK(retitled.opacity == 0.5);
+  CHECK(!resolve("Untitled", "Sign in").defaultFloating);
+  CHECK(!resolve("Untitled", nullptr).defaultFloating);
+  // Only rules on the current title wait for a late one.
+  config.windowRules.pop_back();
+  CHECK(!umbriel::anyWindowRuleHasTitlePattern(config));
 }
 
 UMBRIEL_TEST(windowRulesMatchLayout) {
@@ -1252,9 +1406,7 @@ UMBRIEL_TEST(windowRulesMatchLayout) {
   config.windowRules.push_back(tiled);
 
   const auto resolve = [&](std::optional<LayoutMode> layout, bool floating) {
-    return umbriel::resolveWindowRules(
-        config, "app", std::nullopt, std::nullopt, ContentType::None, {.floating = floating, .layout = layout}, 0
-    );
+    return umbriel::resolveWindowRules(config, {.appId = "app", .state = {.floating = floating, .layout = layout}}, 0);
   };
   for (const bool floating : {false, true}) {
     for (const auto mode : {LayoutMode::Scrolling, LayoutMode::Dwindle, LayoutMode::Master}) {
@@ -1290,14 +1442,12 @@ UMBRIEL_TEST(windowRulesMatchIsAlone) {
   config.windowRules.push_back(std::move(notAloneOnly));
 
   // Alone windows take the is_alone=true rule and skip the is_alone=false one.
-  const auto alone =
-      umbriel::resolveWindowRules(config, "player", std::nullopt, std::nullopt, ContentType::None, {.alone = true}, 0);
+  const auto alone = umbriel::resolveWindowRules(config, {.appId = "player", .state = {.alone = true}}, 0);
   CHECK(alone.defaultMaximize && *alone.defaultMaximize);
   CHECK(!alone.defaultFloating);
 
   // Windows that are not alone skip the is_alone=true rule and take the is_alone=false one.
-  const auto notAlone =
-      umbriel::resolveWindowRules(config, "player", std::nullopt, std::nullopt, ContentType::None, {}, 0);
+  const auto notAlone = umbriel::resolveWindowRules(config, {.appId = "player"}, 0);
   CHECK(notAlone.defaultFloating && *notAlone.defaultFloating);
   CHECK(!notAlone.defaultMaximize);
 
@@ -1307,11 +1457,9 @@ UMBRIEL_TEST(windowRulesMatchIsAlone) {
   anyState.defaultPinned = true;
   config.windowRules.push_back(std::move(anyState));
 
-  const auto anyStateAlone =
-      umbriel::resolveWindowRules(config, "worker", std::nullopt, std::nullopt, ContentType::None, {.alone = true}, 0);
+  const auto anyStateAlone = umbriel::resolveWindowRules(config, {.appId = "worker", .state = {.alone = true}}, 0);
   CHECK(anyStateAlone.defaultPinned && *anyStateAlone.defaultPinned);
-  const auto anyStateNotAlone =
-      umbriel::resolveWindowRules(config, "worker", std::nullopt, std::nullopt, ContentType::None, {}, 0);
+  const auto anyStateNotAlone = umbriel::resolveWindowRules(config, {.appId = "worker"}, 0);
   CHECK(anyStateNotAlone.defaultPinned && *anyStateNotAlone.defaultPinned);
 }
 
@@ -1331,15 +1479,13 @@ UMBRIEL_TEST(windowRulesMatchIsOnlyWindow) {
   config.windowRules.push_back(std::move(sharedRule));
 
   // Nothing else on the workspace: the is_only_window=true rule applies.
-  const auto solo = umbriel::resolveWindowRules(
-      config, "player", std::nullopt, std::nullopt, ContentType::None, {.alone = true, .onlyWindow = true}, 0
-  );
+  const auto solo =
+      umbriel::resolveWindowRules(config, {.appId = "player", .state = {.alone = true, .onlyWindow = true}}, 0);
   CHECK(solo.borderWidth && *solo.borderWidth == 0);
 
   // A float beside a tile: still alone in the layout, so is_alone keeps holding, but no longer the only window.
-  const auto tiledBesideFloat = umbriel::resolveWindowRules(
-      config, "player", std::nullopt, std::nullopt, ContentType::None, {.alone = true, .onlyWindow = false}, 0
-  );
+  const auto tiledBesideFloat =
+      umbriel::resolveWindowRules(config, {.appId = "player", .state = {.alone = true, .onlyWindow = false}}, 0);
   CHECK(tiledBesideFloat.borderWidth && *tiledBesideFloat.borderWidth == 4);
 
   // The selector is independent: a rule carrying only is_alone matches in both states.
@@ -1349,9 +1495,8 @@ UMBRIEL_TEST(windowRulesMatchIsOnlyWindow) {
   aloneRule.defaultMaximize = true;
   config.windowRules.push_back(std::move(aloneRule));
 
-  const auto aloneBesideFloat = umbriel::resolveWindowRules(
-      config, "player", std::nullopt, std::nullopt, ContentType::None, {.alone = true, .onlyWindow = false}, 0
-  );
+  const auto aloneBesideFloat =
+      umbriel::resolveWindowRules(config, {.appId = "player", .state = {.alone = true, .onlyWindow = false}}, 0);
   CHECK(aloneBesideFloat.defaultMaximize && *aloneBesideFloat.defaultMaximize);
 }
 
@@ -1364,12 +1509,10 @@ UMBRIEL_TEST(windowRulesMatchIsDialog) {
   dialogRule.attachToParent = false;
   config.windowRules.push_back(std::move(dialogRule));
 
-  const auto dialog =
-      umbriel::resolveWindowRules(config, "editor", std::nullopt, std::nullopt, ContentType::None, {.dialog = true}, 0);
+  const auto dialog = umbriel::resolveWindowRules(config, {.appId = "editor", .state = {.dialog = true}}, 0);
   CHECK(dialog.attachToParent && !*dialog.attachToParent);
 
-  const auto toplevel =
-      umbriel::resolveWindowRules(config, "editor", std::nullopt, std::nullopt, ContentType::None, {}, 0);
+  const auto toplevel = umbriel::resolveWindowRules(config, {.appId = "editor"}, 0);
   CHECK(!toplevel.attachToParent);
 }
 
@@ -1383,14 +1526,11 @@ UMBRIEL_TEST(windowRulesMatchIsCastTarget) {
   castRule.borderColorFocused = std::array<float, 4>{0.25F, 0.75F, 0.25F, 1.0F};
   config.windowRules.push_back(std::move(castRule));
 
-  const auto cast = umbriel::resolveWindowRules(
-      config, "browser", std::nullopt, std::nullopt, ContentType::None, {.castTarget = true}, 0
-  );
+  const auto cast = umbriel::resolveWindowRules(config, {.appId = "browser", .state = {.castTarget = true}}, 0);
   CHECK(cast.borderWidth && *cast.borderWidth == 5);
   CHECK(cast.borderColorFocused.has_value());
 
-  const auto notCast =
-      umbriel::resolveWindowRules(config, "browser", std::nullopt, std::nullopt, ContentType::None, {}, 0);
+  const auto notCast = umbriel::resolveWindowRules(config, {.appId = "browser"}, 0);
   CHECK(!notCast.borderWidth);
   CHECK(!notCast.borderColorFocused);
 }
@@ -1580,9 +1720,7 @@ UMBRIEL_TEST(securityContextRulesGrantGlobalsByMetadata) {
 UMBRIEL_TEST(pointerConfinementLastMatchingRuleWins) {
   Config config;
   const auto resolve = [&](bool focused) {
-    return umbriel::resolveWindowRules(
-        config, "game", "menu", std::nullopt, ContentType::None, {.focused = focused}, 0
-    );
+    return umbriel::resolveWindowRules(config, {.appId = "game", .title = "menu", .state = {.focused = focused}}, 0);
   };
   CHECK(!resolve(true).confinePointer.has_value());
   WindowRule enabled;
@@ -1604,7 +1742,7 @@ UMBRIEL_TEST(pointerConfinementLastMatchingRuleWins) {
 UMBRIEL_TEST(backgroundRenderLastMatchingRuleWins) {
   Config config;
   const auto resolve = [&](std::string_view appId) {
-    return umbriel::resolveWindowRules(config, appId, "video", std::nullopt, ContentType::None, {}, 0);
+    return umbriel::resolveWindowRules(config, {.appId = appId, .title = "video"}, 0);
   };
   CHECK(!resolve("firefox").backgroundRender.has_value());
   WindowRule enabled;
@@ -1623,7 +1761,7 @@ UMBRIEL_TEST(backgroundRenderLastMatchingRuleWins) {
 UMBRIEL_TEST(blockCaptureLastMatchingRuleWins) {
   Config config;
   const auto resolve = [&](std::string_view appId) {
-    return umbriel::resolveWindowRules(config, appId, "private", std::nullopt, ContentType::None, {}, 0);
+    return umbriel::resolveWindowRules(config, {.appId = appId, .title = "private"}, 0);
   };
   CHECK(!resolve("secret").blockCapture.has_value());
   WindowRule enabled;
@@ -1639,11 +1777,28 @@ UMBRIEL_TEST(blockCaptureLastMatchingRuleWins) {
   CHECK(!*resolve("secret").blockCapture);
 }
 
+UMBRIEL_TEST(blockMoveLastMatchingRuleWins) {
+  Config config;
+  const auto resolve = [&](std::string_view appId) {
+    return umbriel::resolveWindowRules(config, {.appId = appId, .title = "private"}, 0);
+  };
+  CHECK(!resolve("secret").blockMove.has_value());
+  WindowRule enabled;
+  enabled.appIdPatterns.add("^secret$");
+  enabled.blockMove = true;
+  config.windowRules.push_back(enabled);
+  CHECK(resolve("secret").blockMove.value_or(false));
+  CHECK(!resolve("editor").blockMove.has_value());
+  WindowRule disabled;
+  disabled.blockMove = false;
+  config.windowRules.push_back(disabled);
+  CHECK(resolve("secret").blockMove.has_value());
+  CHECK(!*resolve("secret").blockMove);
+}
+
 UMBRIEL_TEST(titleBarAutoResetsAnEarlierOverride) {
   Config config;
-  const auto resolve = [&] {
-    return umbriel::resolveWindowRules(config, "editor", "file", std::nullopt, ContentType::None, {}, 0);
-  };
+  const auto resolve = [&] { return umbriel::resolveWindowRules(config, {.appId = "editor", .title = "file"}, 0); };
   CHECK(!resolve().titleBar.has_value());
   WindowRule rule;
   rule.titleBar = umbriel::TitleBarMode::Forced;
@@ -1672,11 +1827,10 @@ UMBRIEL_TEST(maximizedToEdgesSelectsCurrentState) {
   maximized.matchMaximizedToEdges = true;
   maximized.titleBar = umbriel::TitleBarMode::Off;
   config.windowRules.push_back(std::move(maximized));
-  const auto normal = umbriel::resolveWindowRules(config, "app", "title", std::nullopt, ContentType::None, {}, 0);
+  const auto normal = umbriel::resolveWindowRules(config, {.appId = "app", .title = "title"}, 0);
   CHECK(normal.titleBar == umbriel::TitleBarMode::Forced);
-  const auto edges = umbriel::resolveWindowRules(
-      config, "app", "title", std::nullopt, ContentType::None, {.maximizedToEdges = true}, 0
-  );
+  const auto edges =
+      umbriel::resolveWindowRules(config, {.appId = "app", .title = "title", .state = {.maximizedToEdges = true}}, 0);
   CHECK(edges.titleBar == umbriel::TitleBarMode::Off);
 }
 
@@ -1702,7 +1856,7 @@ UMBRIEL_TEST(scratchpadLayoutDefaultsToStackingAndTakesItsOwnOverrides) {
 UMBRIEL_TEST(windowedFullscreenRuleMatchesAppsAndAllowsFalseOverrides) {
   Config config;
   const auto resolve = [&](std::string_view appId, std::string_view title) {
-    return umbriel::resolveWindowRules(config, appId, title, std::nullopt, ContentType::None, {}, 0);
+    return umbriel::resolveWindowRules(config, {.appId = appId, .title = title}, 0);
   };
   CHECK(!resolve("player", "video").windowedFullscreen.has_value());
   WindowRule enabled;
@@ -1732,11 +1886,11 @@ UMBRIEL_TEST(windowRuleMatchingCapsOverlongClientTitles) {
   config.windowRules.push_back(std::move(prefixRule));
 
   const std::string earlyTitle = "needle" + std::string(4096, 'a');
-  const auto early = umbriel::resolveWindowRules(config, "app", earlyTitle, std::nullopt, ContentType::None, {}, 0);
+  const auto early = umbriel::resolveWindowRules(config, {.appId = "app", .title = earlyTitle}, 0);
   CHECK(early.defaultFloating.value_or(false));
 
   const std::string lateTitle = std::string(2048, 'a') + "needle";
-  const auto late = umbriel::resolveWindowRules(config, "app", lateTitle, std::nullopt, ContentType::None, {}, 0);
+  const auto late = umbriel::resolveWindowRules(config, {.appId = "app", .title = lateTitle}, 0);
   CHECK(!late.defaultFloating.has_value());
 }
 

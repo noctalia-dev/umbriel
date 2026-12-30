@@ -1,6 +1,6 @@
 #include "check.h"
-#include "server/toplevel_icon_protocol.h"
-#include "view/view.h"
+#include "view/toplevel_icon_protocol.h"
+#include "view/view_icon.h"
 
 #include <memory>
 #include <wayland-server-core.h>
@@ -43,7 +43,7 @@ UMBRIEL_TEST(selectBestIconBufferPrefersHigherPixelResolutionOverScale) {
   wl_list_insert(&iconA.buffers, &entry32.link);
   wl_list_insert(&iconA.buffers, &entry48.link);
 
-  const wlr_xdg_toplevel_icon_v1_buffer* bestA = umbriel::View::selectBestIconBuffer(&iconA);
+  const wlr_xdg_toplevel_icon_v1_buffer* bestA = umbriel::ViewIcon::bestBuffer(&iconA);
   CHECK(bestA == &entry48);
 
   // Reverse insertion order: 32x32 @2 before 48x48 @1.
@@ -52,7 +52,7 @@ UMBRIEL_TEST(selectBestIconBufferPrefersHigherPixelResolutionOverScale) {
   wl_list_insert(&iconB.buffers, &entry48.link);
   wl_list_insert(&iconB.buffers, &entry32.link);
 
-  const wlr_xdg_toplevel_icon_v1_buffer* bestB = umbriel::View::selectBestIconBuffer(&iconB);
+  const wlr_xdg_toplevel_icon_v1_buffer* bestB = umbriel::ViewIcon::bestBuffer(&iconB);
   CHECK(bestB == &entry48);
 }
 

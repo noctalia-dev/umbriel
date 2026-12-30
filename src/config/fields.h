@@ -9,10 +9,13 @@
 #include "config/config_registry.h"
 #include "config/effects.h"
 #include "config/section.h"
+#include "core/easing.h"
+#include "core/spring.h"
 
 #include <filesystem>
 #include <format>
 #include <functional>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -22,14 +25,16 @@
 
 namespace umbriel {
 
+  struct ParsedConfig;
+
   // A selector recorded while parsing and checked once every table is read, so forward and cross-include references
   // resolve.
   struct EffectReference {
     std::string context;
     std::string name;
     EffectKind kind;
-    bool allowOff;
-    EffectReferenceConstraint constraint;
+    bool allowOff = false;
+    EffectReferenceConstraint constraint = EffectReferenceConstraint::PresetOnly;
     toml::source_region source;
     std::function<void()> clear;
   };
@@ -51,6 +56,19 @@ namespace umbriel {
     emitDiag(ConfigDiagnostic::Severity::Warning, &src, std::format(fmt, std::forward<A>(args)...));
   }
 
+  // A curve name resolved against [animation.beziers] and [animation.springs], then the built-in easings. Null when the
+  // name is not a curve.
+  std::optional<AnimationCurve> parseAnimationCurve(
+      std::string_view str, const std::map<std::string, BezierCurve>& beziers,
+      const std::map<std::string, SpringConfig>& springs
+  );
+
+  // The node adapter over a `curve`-format value: a non-string or an unknown name warns at `path`.
+  std::optional<AnimationCurve> parseCurve(
+      const toml::node& node, const std::string& path, const std::map<std::string, BezierCurve>& beziers,
+      const std::map<std::string, SpringConfig>& springs
+  );
+
   template <typename... A> void warnNoSrc(std::format_string<A...> fmt, A&&... args) {
     emitDiag(ConfigDiagnostic::Severity::Warning, nullptr, std::format(fmt, std::forward<A>(args)...));
   }
@@ -69,6 +87,7 @@ namespace umbriel {
   const registry::Choices<HdrMode>& hdrModes();
   const registry::Choices<ContentType>& contentTypes();
   const registry::Choices<LayoutMode>& layoutModes();
+  const registry::Choices<UnderfullStripAlign>& underfullStripAligns();
   // The `layout` keys of a [[workspace]] rule, shared by [[scratchpad]].
   const registry::Fields<WorkspaceLayoutOverrides>& workspaceLayoutFields();
   // Shared by [layout.tabs] and window rules.
@@ -86,15 +105,10 @@ namespace umbriel {
   // Why an effect action may not name its preset or pool, or nullopt when it may. Effects are read first.
   std::optional<std::string> effectActionError(const Config& loaded, const Keybind& binding);
 
-  void addEffectReference(
-      std::vector<EffectReference>& references, std::string context,
-      const std::pair<std::string, toml::source_region>& selector, EffectKind kind, bool allowOff,
-      std::function<void()> clear, EffectReferenceConstraint constraint = EffectReferenceConstraint::PresetOnly
-  );
-
   // Record the effect selector a rule holds under `key`, once the rule is kept.
   void recordRuleEffect(
-      registry::ReadContext& context, Section& keys, std::string_view key, EffectKind kind, std::function<void()> clear
+      registry::ReadContext& context, Section& keys, std::string_view key, EffectKind kind, std::function<void()> clear,
+      EffectReferenceConstraint constraint = EffectReferenceConstraint::PresetOrPool
   );
 
   // An effect selector, validated after all definitions are loaded.
@@ -109,11 +123,15 @@ namespace umbriel {
           }
           std::string& selected = target.*member;
           selected = *value;
-          addEffectReference(
-              context.effectReferences, path, {*value, node.source()}, kind, false, [&selected] { selected.clear(); },
-              kind == EffectKind::Animation ? EffectReferenceConstraint::PresetOnly
-                                            : EffectReferenceConstraint::PresetOrPool
-          );
+          context.effectReferences.push_back({
+              .context = path,
+              .name = *value,
+              .kind = kind,
+              .constraint = kind == EffectKind::Animation ? EffectReferenceConstraint::PresetOnly
+                                                          : EffectReferenceConstraint::PresetOrPool,
+              .source = node.source(),
+              .clear = [&selected] { selected.clear(); },
+          });
         },
         [member](const T& defaults) { return nlohmann::ordered_json(defaults.*member); }
     );
@@ -139,6 +157,7 @@ namespace umbriel {
   registry::Field<Config> appearanceTable();
   registry::Field<Config> overviewTable();
   registry::Field<Config> hotCornersTable();
+  registry::Field<Config> hotEdgesTable();
   registry::Field<Config> generalTable();
   registry::Field<Config> environmentTable();
   registry::Field<Config> eventsTable();
@@ -171,12 +190,8 @@ namespace umbriel {
   };
 
   // Merge `rootPath` with its includes, lay the store's runtime overrides over the result, and read every table into
-  // `out`. A null `rootPath` reads the overrides alone. `out`, `base`, `baseConfig` (the base read on its own) and
-  // `effective` (the merged document) are left alone unless the result is Loaded. The caller has already found the
-  // file and reset the store for this load.
-  ConfigParseOutcome parseConfig(
-      Config& out, toml::table& base, Config& baseConfig, toml::table& effective, const std::filesystem::path* rootPath,
-      std::vector<std::filesystem::path>* baseFiles = nullptr
-  );
+  // `out`. A null `rootPath` reads the overrides alone. Only the files read are filled in unless the result is Loaded.
+  // The caller has already found the file and reset the store for this load.
+  ConfigParseOutcome parseConfig(ParsedConfig& out, const std::filesystem::path* rootPath);
 
 } // namespace umbriel

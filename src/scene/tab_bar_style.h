@@ -20,7 +20,7 @@ namespace umbriel {
     // Already resolved: never -1.
     int cornerRadius = 0;
     TitleAlign titleAlign = TitleAlign::Center;
-    Config::Colors::TabBar colors;
+    ColorsConfig::TabBar colors;
     bool operator==(const TabBarStyle&) const = default;
   };
 

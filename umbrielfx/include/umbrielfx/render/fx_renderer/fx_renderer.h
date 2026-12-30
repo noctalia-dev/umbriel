@@ -19,6 +19,20 @@ struct wlr_renderer* fx_renderer_create(struct wlr_backend* backend);
 struct fx_renderer* fx_get_renderer(struct wlr_renderer* wlr_renderer);
 
 bool fx_renderer_check_ext(struct wlr_renderer* renderer, const char* ext);
+
+/**
+ * Whether passes reach this DMA-BUF layout only by reading pixels back into it.
+ */
+bool fx_renderer_layout_needs_readback(struct wlr_renderer* renderer, uint32_t format, uint64_t modifier);
+
+/**
+ * Call before destroying an output's allocator: if the renderer still uses it
+ * for buffers of its own, it switches to `replacement`. Other renderers are ignored.
+ */
+void fx_renderer_replace_allocator(
+    struct wlr_renderer* renderer, struct wlr_allocator* allocator, struct wlr_allocator* replacement
+);
+
 bool fx_renderer_ignores_implicit_fences(struct wlr_renderer* renderer);
 
 enum fx_corner_shape {

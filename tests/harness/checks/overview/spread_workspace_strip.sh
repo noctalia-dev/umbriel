@@ -120,6 +120,31 @@ fi
 "$UMBRIEL" msg overview-close > /dev/null
 "$UMBRIEL" settle
 
+# Below the drag threshold a short press-and-move stays a click that closes the spread onto the card; at the threshold
+# the card drags and a release over its own workspace keeps the spread open.
+"$UMBRIEL" msg overview-open spread > /dev/null
+"$UMBRIEL" settle
+pointer move "$CARD_X" 360 press "$BTN_LEFT" move $((CARD_X + 19)) 360 release "$BTN_LEFT"
+"$UMBRIEL" settle
+if [[ $(state) != false* ]]; then
+  echo "RED: a 19 px move did not stay a click (state: $(state))"
+  exit 1
+fi
+"$UMBRIEL" msg overview-open spread > /dev/null
+"$UMBRIEL" settle
+pointer move "$CARD_X" 360 press "$BTN_LEFT" move $((CARD_X + 20)) 360 release "$BTN_LEFT"
+"$UMBRIEL" settle
+if [[ $(state) != "true spread" ]]; then
+  echo "RED: a 20 px move did not start a card drag (state: $(state))"
+  exit 1
+fi
+if [[ $(window_workspace) != "$(ws_id 2)" ]]; then
+  echo "RED: the threshold drag moved the window off workspace 2: $("$UMBRIEL" windows --json)"
+  exit 1
+fi
+"$UMBRIEL" msg overview-close > /dev/null
+"$UMBRIEL" settle
+
 # Without the strip the grid takes the whole output and a drag toward the left edge drops nothing.
 cat >> "$UMBRIEL_CONFIG" <<'EOF'
 

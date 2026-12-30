@@ -3,7 +3,7 @@
 namespace umbriel {
 
   TabBarStyle resolveTabBarStyle(const Config& config) {
-    const Config::Appearance::TabBar& bar = config.appearance.tabBar;
+    const AppearanceConfig::TabBar& bar = config.appearance.tabBar;
     return {
         .titles = !bar.titleFormat.empty(),
         .position = bar.position,

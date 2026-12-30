@@ -1,16 +1,44 @@
 #include "render/fx_renderer/corner_shape.h"
-#include "render/fx_renderer/effect.h"
 #include "types/scene/effects.h"
 #include "types/scene/presentation.h"
 #include "types/scene/update.h"
 #include "types/wlr_scene.h"
+#include "umbrielfx/types/scene/blur.h"
+#include "umbrielfx/types/scene/border.h"
+#include "umbrielfx/types/scene/buffer.h"
+#include "umbrielfx/types/scene/rect.h"
+#include "umbrielfx/types/scene/shadow.h"
 #include "umbrielfx/types/wlr_scene.h"
-#include "util/array.h"
 
 #include <assert.h>
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/param.h>
+
+struct wlr_scene_border* wlr_scene_border_from_node(struct wlr_scene_node* node) {
+  assert(node->type == WLR_SCENE_NODE_BORDER);
+  struct wlr_scene_border* border = wl_container_of(node, border, node);
+  return border;
+}
+
+struct wlr_scene_shadow* wlr_scene_shadow_from_node(struct wlr_scene_node* node) {
+  assert(node->type == WLR_SCENE_NODE_SHADOW);
+  struct wlr_scene_shadow* shadow = wl_container_of(node, shadow, node);
+  return shadow;
+}
+
+struct wlr_scene_blur* wlr_scene_blur_from_node(struct wlr_scene_node* node) {
+  assert(node->type == WLR_SCENE_NODE_BLUR);
+  struct wlr_scene_blur* blur = wl_container_of(node, blur, node);
+  return blur;
+}
+
+struct wlr_scene_optimized_blur* wlr_scene_optimized_blur_from_node(struct wlr_scene_node* node) {
+  assert(node->type == WLR_SCENE_NODE_OPTIMIZED_BLUR);
+  struct wlr_scene_optimized_blur* blur_node = wl_container_of(node, blur_node, node);
+  return blur_node;
+}
 
 struct wlr_scene_border* wlr_scene_border_create(
     struct wlr_scene_tree* parent, const float inner_color[static 4], const float outer_color[static 4]
@@ -30,11 +58,11 @@ struct wlr_scene_border* wlr_scene_border_create(
 }
 
 void wlr_scene_border_set_geometry(
-    struct wlr_scene_border* border, int width, int height, int inner_width, int outer_width,
+    struct wlr_scene_border* border, int width, int height, float inner_width, float outer_width,
     struct clipped_region clipped_region, struct fx_corner_radii seam_corners, struct fx_corner_radii outer_corners
 ) {
   assert(width >= 0 && height >= 0);
-  assert(inner_width >= 0 && outer_width >= 0);
+  assert(isfinite(inner_width) && isfinite(outer_width) && inner_width >= 0.0f && outer_width >= 0.0f);
   assert(!clipped_region.inside);
   if (border->width == width
       && border->height == height
@@ -135,6 +163,14 @@ void wlr_scene_border_set_colors(
   pixman_region32_fini(&interior);
 }
 
+void wlr_scene_border_set_continuous_sampling(struct wlr_scene_border* border, bool enabled) {
+  if (border->continuous_sampling == enabled) {
+    return;
+  }
+  border->continuous_sampling = enabled;
+  scene_node_update(&border->node, NULL);
+}
+
 inline void wlr_scene_rect_set_corner_radius(struct wlr_scene_rect* rect, int corner_radius) {
   wlr_scene_rect_set_corner_radii(rect, corner_radii_all(corner_radius));
 }
@@ -146,6 +182,29 @@ void wlr_scene_rect_set_corner_radii(struct wlr_scene_rect* rect, struct fx_corn
 
   rect->corners = corners;
   scene_node_update(&rect->node, NULL);
+}
+
+inline void wlr_scene_buffer_set_corner_radius(struct wlr_scene_buffer* scene_buffer, int radii) {
+  wlr_scene_buffer_set_corner_radii(scene_buffer, corner_radii_all(radii));
+}
+
+void wlr_scene_buffer_set_corner_radii(struct wlr_scene_buffer* scene_buffer, struct fx_corner_radii corner_radii) {
+  if (fx_corner_radii_eq(scene_buffer->corners, corner_radii)) {
+    return;
+  }
+
+  scene_buffer->corners = corner_radii;
+  scene_node_update(&scene_buffer->node, NULL);
+}
+
+void wlr_scene_buffer_set_corner_box(struct wlr_scene_buffer* scene_buffer, const struct wlr_box* box) {
+  const struct wlr_box next = box != NULL ? *box : (struct wlr_box){0};
+  if (wlr_box_equal(&scene_buffer->corner_box, &next)) {
+    return;
+  }
+
+  scene_buffer->corner_box = next;
+  scene_node_update(&scene_buffer->node, NULL);
 }
 
 void wlr_scene_rect_set_clipped_region(struct wlr_scene_rect* rect, struct clipped_region clipped_region) {
@@ -384,19 +443,6 @@ void wlr_scene_blur_set_clipped_region(struct wlr_scene_blur* blur, struct clipp
 
   blur->clipped_region = clipped_region;
   scene_node_update(&blur->node, NULL);
-}
-
-void wlr_scene_set_background_color(struct wlr_scene* scene, const float color[static 4]) {
-  if (memcmp(scene->background_color, color, sizeof(scene->background_color)) == 0) {
-    return;
-  }
-
-  memcpy(scene->background_color, color, sizeof(scene->background_color));
-
-  // The color decides both what the clear paints and which rects leave the
-  // render list, so every output's whole surface is stale.
-  struct wlr_scene_output* scene_output;
-  wl_list_for_each(scene_output, &scene->outputs, link) { scene_output_damage_whole(scene_output); }
 }
 
 void wlr_scene_set_blur_data(

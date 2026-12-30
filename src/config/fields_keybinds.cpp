@@ -1,9 +1,10 @@
 // [keybinds], and the warning for binds the mouse scroll button takes over.
 
+#include "config/action_parse.h"
+#include "config/chord.h"
 #include "config/fields.h"
-#include "config/keybind_parse.h"
+#include "config/global_shortcuts.h"
 #include "config/store.h"
-#include "input/global_shortcuts.h"
 
 extern "C" {
 #include <wlr/types/wlr_keyboard.h>
@@ -33,7 +34,7 @@ namespace umbriel {
   bool nestedSession() { return g_nestedSession; }
   void setNestedSession(bool nested) { g_nestedSession = nested; }
 
-  uint32_t Config::General::modMask() const {
+  uint32_t GeneralConfig::modMask() const {
     switch (modKey.value_or(nestedSession() ? ModifierKey::Alt : ModifierKey::Super)) {
     case ModifierKey::Super:
       return WLR_MODIFIER_LOGO;
@@ -45,6 +46,20 @@ namespace umbriel {
       return WLR_MODIFIER_SHIFT;
     }
     return WLR_MODIFIER_LOGO;
+  }
+
+  std::string_view GeneralConfig::modKeyName() const {
+    switch (modKey.value_or(nestedSession() ? ModifierKey::Alt : ModifierKey::Super)) {
+    case ModifierKey::Super:
+      return "Super";
+    case ModifierKey::Alt:
+      return "Alt";
+    case ModifierKey::Control:
+      return "Ctrl";
+    case ModifierKey::Shift:
+      return "Shift";
+    }
+    return "Super";
   }
 
   namespace {
@@ -189,12 +204,17 @@ namespace umbriel {
           Keybind phase = binding;
           phase.onRelease = onRelease;
           phase.repeat = phase.repeat && !onRelease;
-          if (!parseAction(action, phase)) {
-            warnAt(key.source(), "ignoring keybind '{}' (unknown action '{}')", chord, action);
+          if (const auto parsed = parseAction(action, phase); !parsed) {
+            // ConfigStore tells warnings apart by message, so the text must include the rejected action
+            // (keybindOverridesRejectDifferentInvalidArguments).
+            const auto reason = parsed.spec != nullptr
+                ? std::format("invalid arguments in '{}'; usage: {}", action, parsed.spec->usage())
+                : std::format("unknown action '{}'", action);
+            warnAt(key.source(), "ignoring keybind '{}' ({})", chord, reason);
             return false;
           }
-          if (onRelease && phase.action == KeybindAction::LayoutScrollDrag) {
-            warnAt(key.source(), "ignoring keybind '{}' (layout-scroll-drag requires a press binding)", chord);
+          if (onRelease && isPointerDragAction(phase.action)) {
+            warnAt(key.source(), "ignoring keybind '{}' ({} requires a press binding)", chord, action);
             return false;
           }
           if (const auto invalid =
@@ -322,7 +342,7 @@ namespace umbriel {
       );
     };
     report(loaded.input.mouse.scrollButton, "input.mouse.scroll_button");
-    for (const Config::Input::Device& device : loaded.input.devices) {
+    for (const InputConfig::Device& device : loaded.input.devices) {
       report(device.scrollButton, "input.device.scroll_button");
     }
   }

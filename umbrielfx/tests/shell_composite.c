@@ -1,6 +1,8 @@
 // Exercise a single material over a live, striped backdrop without a shell client.
 #include "render_fixture.h"
 #include "types/wlr_scene.h"
+#include "umbrielfx/types/scene/blur.h"
+#include "umbrielfx/types/scene/clip.h"
 
 #include <math.h>
 #include <wlr/util/log.h>
@@ -16,7 +18,7 @@ static bool draw(struct fixture* f, struct wlr_scene_output* out, struct wlr_swa
   struct wlr_scene_output_state_options options = {.swapchain = chain, .timer = &timer};
   bool ok = wlr_scene_output_build_state(out, &state, &options) && state.buffer != NULL;
   if (ok) {
-    wlr_scene_output_acknowledge_damage_for_test(out, &state);
+    scene_output_acknowledge_damage(out, &state);
     ok = read_buffer(f, state.buffer, DRM_FORMAT_ARGB8888, W * 4, pixels);
     const pixman_box32_t* box = pixman_region32_extents(&state.damage);
     if (tick) {

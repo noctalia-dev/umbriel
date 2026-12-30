@@ -20,6 +20,10 @@ namespace umbriel {
     int y = 0;
   };
 
+  // Place a frame that fits inside the usable area. All boxes use layout coordinates.
+  FloatingPoint
+  remainingOrigin(const wlr_box& area, int width, int height, std::span<const wlr_box> taken, const wlr_box& output);
+
   constexpr FloatingPoint keepTitleBarReachable(FloatingPoint origin, int titleBarHeight, const wlr_box& usable) {
     if (titleBarHeight > 0 && origin.y < usable.y + titleBarHeight) {
       origin.y = usable.y + titleBarHeight;
@@ -127,10 +131,23 @@ namespace umbriel {
     };
   }
 
+  enum class FloatingResizeMode : std::uint8_t { Edges, Center };
+
+  // Opposing edges travel the same distance. Round once, relative to the initial size.
+  inline int centeredResizeExtent(int initial, double travel) {
+    return std::max(1, initial + static_cast<int>(std::lround(2 * travel)));
+  }
+
   // Where the window's content sits mid-resize. The edge being dragged moves and the opposite one stays put, which
   // matters because the client's geometry catches up asynchronously: without an anchor, a left- or top-edge drag would
   // visibly walk the far edge as each configure lands.
-  constexpr FloatingPoint anchoredContentOrigin(const wlr_box& anchor, uint32_t edges, const wlr_box& geometry) {
+  constexpr FloatingPoint anchoredContentOrigin(
+      const wlr_box& anchor, uint32_t edges, const wlr_box& geometry,
+      FloatingResizeMode mode = FloatingResizeMode::Edges
+  ) {
+    if (mode == FloatingResizeMode::Center) {
+      return {anchor.x + (anchor.width - geometry.width) / 2, anchor.y + (anchor.height - geometry.height) / 2};
+    }
     return {
         .x = (edges & WLR_EDGE_LEFT) != 0 ? anchor.x + anchor.width - geometry.width : anchor.x,
         .y = (edges & WLR_EDGE_TOP) != 0 ? anchor.y + anchor.height - geometry.height : anchor.y,
@@ -198,11 +215,16 @@ namespace umbriel {
     return origin;
   }
 
+  struct AxisSpan {
+    int start = 0;
+    int length = 0;
+  };
+
   // Keep an attachment on the output while the parent rests there. A scrolled-away column takes it along.
-  constexpr int attachmentOffset(
-      int start, int length, int size, int areaStart, int areaLength, int inset,
-      std::optional<int> preferred = std::nullopt
-  ) {
+  constexpr int
+  attachmentOffset(AxisSpan parent, int size, AxisSpan area, int inset, std::optional<int> preferred = std::nullopt) {
+    const auto [start, length] = parent;
+    const auto [areaStart, areaLength] = area;
     const int offset = preferred.value_or((length - size) / 2);
     if (areaLength <= 0 || start + length <= areaStart || start >= areaStart + areaLength) {
       return offset;
@@ -244,12 +266,9 @@ namespace umbriel {
     return floatingSizeFraction(size, extent);
   }
 
-  // The remembered state of a window's floating identity, kept across tiled round trips so that floating a window twice
-  // puts it back where it was. A pending size stays compositor-owned until FloatingSizeConfigure accepts the client's
-  // response. After handoff, adopting client geometry must not echo another configure back.
-  class FloatingGeometry {
+  // Where a float was, kept across tiled round trips so that floating a window twice puts it back.
+  class FloatingMemory {
   public:
-    // Remembered size and position
     void rememberSize(int width, int height) { m_size = {{width, height}}; }
     const std::optional<std::array<int, 2>>& size() const { return m_size; }
     // Position is stored as a fraction of the usable area so a float restored on
@@ -257,6 +276,16 @@ namespace umbriel {
     void rememberPositionFraction(FloatingPoint origin, const wlr_box& usable);
     std::optional<FloatingPoint> restoredOrigin(const wlr_box& usable) const;
 
+  private:
+    std::optional<std::array<int, 2>> m_size;
+    std::optional<std::array<double, 2>> m_posFrac;
+  };
+
+  // The size a float is asked for and the edges it keeps while the client answers. A pending size stays
+  // compositor-owned until FloatingSizeConfigure accepts the client's response. After handoff, adopting client geometry
+  // must not echo another configure back.
+  class FloatingSizeRequest {
+  public:
     // The latest desired size is the basis resize actions accumulate against.
     void recordSizeRequest(int width, int height, uint32_t serial) {
       setPendingSize(width, height);
@@ -282,7 +311,8 @@ namespace umbriel {
     [[nodiscard]] bool retireSizeRequestIfSettled(uint32_t committedSerial);
 
     // Interactive resize
-    void beginResize(const wlr_box& anchor, uint32_t edges);
+    void beginResize(const wlr_box& anchor, uint32_t edges, FloatingResizeMode mode = FloatingResizeMode::Edges);
+    FloatingResizeMode resizeMode() const { return m_resizeMode; }
     void endResize();
     const std::optional<wlr_box>& anchor() const { return m_anchor; }
     uint32_t edges() const { return m_edges; }
@@ -290,12 +320,11 @@ namespace umbriel {
   private:
     void clearAnchor();
 
-    std::optional<std::array<int, 2>> m_size;
-    std::optional<std::array<double, 2>> m_posFrac;
     std::optional<uint32_t> m_sizeRequestSerial;
     std::optional<std::array<int, 2>> m_pendingSize;
     std::optional<wlr_box> m_anchor;
     uint32_t m_edges = 0;
+    FloatingResizeMode m_resizeMode = FloatingResizeMode::Edges;
     bool m_resizeActive = false;
   };
 

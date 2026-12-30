@@ -1,6 +1,6 @@
 #include "check.h"
+#include "core/output_identity.h"
 #include "output/greeter_layout.h"
-#include "output/identity.h"
 #include "output/mode_selection.h"
 
 // Pulls the C++ math headers in before `static` is defined away below.

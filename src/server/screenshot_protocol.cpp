@@ -1,23 +1,20 @@
 #include "server/screenshot_protocol.h"
 
-#include "config/config.h"
-#include "config/keybind_parse.h"
+#include "config/capture.h"
+#include "config/keybind.h"
 #include "core/log.h"
-#include "server/screenshot.h"
-#include "server/server.h"
+#include "server/screenshot_capture.h"
 #include "umbriel-screen-capture-v1-server-protocol.h"
 #include "view/view.h"
 #include "wlr.h"
 
 #include <algorithm>
-#include <array>
 #include <cstdint>
 #include <new>
 #include <ranges>
 #include <string>
 #include <unistd.h>
 #include <utility>
-#include <variant>
 #include <wlr/types/wlr_ext_foreign_toplevel_list_v1.h>
 
 namespace umbriel {
@@ -25,19 +22,16 @@ namespace umbriel {
     constexpr Logger kLog("screenshot");
     constexpr uint32_t kHandlerSerials = 0x80000000U;
 
-    struct Target {
-      KeybindAction action;
-      ScreenshotProtocol::Mode mode = ScreenshotProtocol::Mode::Image;
-    };
-    constexpr std::array kTargets{
-        Target{KeybindAction::ScreenshotOutput},
-        Target{KeybindAction::ScreenshotAll},
-        Target{KeybindAction::ScreenshotWindow},
-        Target{KeybindAction::ScreenshotRegion},
-        Target{KeybindAction::ScreenshotAll, ScreenshotProtocol::Mode::PickOutput},
-        Target{KeybindAction::ScreenshotAll, ScreenshotProtocol::Mode::Outputs},
-        Target{KeybindAction::ScreenshotAll, ScreenshotProtocol::Mode::PickColor},
-    };
+    static_assert(
+        static_cast<uint32_t>(ScreenshotTarget::Output) == UMBRIEL_SCREEN_CAPTURE_MANAGER_V1_KIND_OUTPUT
+        && static_cast<uint32_t>(ScreenshotTarget::Desktop) == UMBRIEL_SCREEN_CAPTURE_MANAGER_V1_KIND_DESKTOP
+        && static_cast<uint32_t>(ScreenshotTarget::Window) == UMBRIEL_SCREEN_CAPTURE_MANAGER_V1_KIND_WINDOW
+        && static_cast<uint32_t>(ScreenshotTarget::Region) == UMBRIEL_SCREEN_CAPTURE_MANAGER_V1_KIND_REGION
+        && static_cast<uint32_t>(ScreenshotTarget::PickOutput) == UMBRIEL_SCREEN_CAPTURE_MANAGER_V1_KIND_PICK_OUTPUT
+        && static_cast<uint32_t>(ScreenshotTarget::Outputs) == UMBRIEL_SCREEN_CAPTURE_MANAGER_V1_KIND_OUTPUTS
+        && static_cast<uint32_t>(ScreenshotTarget::PickColor) == UMBRIEL_SCREEN_CAPTURE_MANAGER_V1_KIND_PICK_COLOR
+        && kScreenshotTargetCount == UMBRIEL_SCREEN_CAPTURE_MANAGER_V1_KIND_PICK_COLOR + 1
+    );
 
     struct Binding {
       ScreenshotProtocol& protocol;
@@ -46,7 +40,7 @@ namespace umbriel {
 
     Binding& binding(wl_resource* resource) { return *static_cast<Binding*>(wl_resource_get_user_data(resource)); }
 
-    std::optional<ScreenshotProtocol::RegionOptions>
+    std::optional<RegionOptions>
     regionOptions(uint32_t modifier, wl_fixed_t border, wl_fixed_t opacity, uint32_t hint, uint32_t dimensions) {
       if (modifier > UMBRIEL_SCREEN_CAPTURE_MANAGER_V1_REGION_MODIFIER_SPACE
           || border < 0
@@ -57,10 +51,59 @@ namespace umbriel {
           || dimensions > 1) {
         return std::nullopt;
       }
-      return ScreenshotProtocol::RegionOptions{
-          static_cast<RegionModifier>(modifier), static_cast<float>(wl_fixed_to_double(border)),
-          static_cast<float>(wl_fixed_to_double(opacity)), hint != 0, dimensions != 0
+      return RegionOptions{
+          .modifier = static_cast<RegionModifier>(modifier),
+          .style = {
+              .borderWidth = static_cast<float>(wl_fixed_to_double(border)),
+              .dimOpacity = static_cast<float>(wl_fixed_to_double(opacity)),
+              .showHint = hint != 0,
+              .showDimensions = dimensions != 0
+          },
       };
+    }
+
+    // The part every request and the handler's options share. Empty when a flag or the region options are invalid.
+    std::optional<ScreenshotRequest> clientRequest(
+        ScreenshotTarget target, uint32_t confirm, uint32_t freeze, const wlr_box& area,
+        const std::optional<RegionOptions>& region
+    ) {
+      if (!region || confirm > 1 || freeze > 1) {
+        return std::nullopt;
+      }
+      return ScreenshotRequest{
+          .target = target,
+          .output = {},
+          .freeze = freeze != 0,
+          .confirm = confirm != 0,
+          .region = *region,
+          .area = area,
+          .destination = ScreenshotToClient{},
+      };
+    }
+
+    // The first version has no region options: direct dragging, and the hints the compositor uses.
+    RegionOptions defaultRegionOptions() {
+      const auto& settings = config().screenshot;
+      return {
+          .modifier = RegionModifier::None,
+          .style = {.showHint = settings.showRegionHint, .showDimensions = settings.showRegionDimensions},
+      };
+    }
+
+    // The window a client names, null when it is gone.
+    View* toplevelView(wl_resource* toplevel) {
+      auto* handle = wlr_ext_foreign_toplevel_handle_v1_from_resource(toplevel);
+      auto* view = handle ? static_cast<View*>(handle->data) : nullptr;
+      return view != nullptr && view->foreign().extHandle() == handle ? view : nullptr;
+    }
+
+    const ScreenshotOptionSpec& optionSpec(const ScreenshotArg::Option& given) {
+      return screenshotOptionSpecs()[static_cast<size_t>(given.option)];
+    }
+
+    // Options the capture itself does not use are the shell's to apply.
+    bool forwarded(const ScreenshotArg::Option& given) {
+      return optionSpec(given).scope != ScreenshotOptionSpec::Scope::Capture;
     }
 
     pid_t clientPid(const wl_client* client) {
@@ -70,42 +113,52 @@ namespace umbriel {
     }
   } // namespace
 
-  bool ScreenshotProtocol::visible(Server& server, const wl_client* client) {
+  bool ScreenshotProtocol::admits(const wl_client* client, const wlr_security_context_v1_state* context) {
     pid_t pid{};
     uid_t uid{};
     wl_client_get_credentials(client, &pid, &uid, nullptr);
-    return pid > 0 && uid == getuid() && server.clientSecurityContext(client) == nullptr;
+    return pid > 0 && uid == getuid() && context == nullptr;
   }
 
-  void ScreenshotProtocol::initialize(Server& server, Screenshots& owner) {
-    m_owner = &owner;
-    m_server = &server;
-    wl_global_create(server.display(), &umbriel_screen_capture_manager_v1_interface, 2, this, bind);
-    wl_global_create(server.display(), &umbriel_screenshot_handler_v1_interface, 2, this, bindHandler);
+  ScreenshotProtocol::ScreenshotProtocol(wl_display* display, Hooks hooks) : m_hooks(std::move(hooks)) {
+    wl_global_create(display, &umbriel_screen_capture_manager_v1_interface, 2, this, bind);
+    wl_global_create(display, &umbriel_screenshot_handler_v1_interface, 2, this, bindHandler);
   }
 
   void ScreenshotProtocol::bind(wl_client* client, void* data, uint32_t version, uint32_t id) {
     static constexpr struct umbriel_screen_capture_manager_v1_interface impl{
         .destroy = [](wl_client*, wl_resource* resource) { wl_resource_destroy(resource); },
         .capture =
-            [](wl_client* client, wl_resource* resource, uint32_t serial, uint32_t kind, const char* output,
+            [](wl_client*, wl_resource* resource, uint32_t serial, uint32_t kind, const char* output,
                wl_resource* toplevel, uint32_t confirm, uint32_t freeze, int32_t x, int32_t y, int32_t width,
                int32_t height) {
-              request(client, resource, serial, kind, output, toplevel, confirm, freeze, x, y, width, height);
+              const auto target = static_cast<ScreenshotTarget>(kind);
+              const bool named = *output != '\0';
+              View* window = toplevel ? toplevelView(toplevel) : nullptr;
+              if (kind >= kScreenshotTargetCount
+                  || (toplevel && (target != ScreenshotTarget::Window || !window))
+                  || (named && target != ScreenshotTarget::Output)) {
+                request(resource, serial, std::nullopt);
+                return;
+              }
+              auto asked = clientRequest(target, confirm, freeze, {x, y, width, height}, defaultRegionOptions());
+              if (asked) {
+                asked->output = output;
+                asked->window = window;
+              }
+              request(resource, serial, asked);
             },
         .release = [](wl_client*, wl_resource* resource) { binding(resource).outstanding = false; },
         .capture_region =
-            [](wl_client* client, wl_resource* resource, uint32_t serial, uint32_t confirm, uint32_t freeze, int32_t x,
+            [](wl_client*, wl_resource* resource, uint32_t serial, uint32_t confirm, uint32_t freeze, int32_t x,
                int32_t y, int32_t width, int32_t height, uint32_t modifier, wl_fixed_t border, wl_fixed_t opacity,
                uint32_t hint, uint32_t dimensions) {
-              const auto region = regionOptions(modifier, border, opacity, hint, dimensions);
-              if (!region) {
-                umbriel_screen_capture_manager_v1_send_failed(resource, serial);
-                return;
-              }
               request(
-                  client, resource, serial, UMBRIEL_SCREEN_CAPTURE_MANAGER_V1_KIND_REGION, "", nullptr, confirm, freeze,
-                  x, y, width, height, region
+                  resource, serial,
+                  clientRequest(
+                      ScreenshotTarget::Region, confirm, freeze, {x, y, width, height},
+                      regionOptions(modifier, border, opacity, hint, dimensions)
+                  )
               );
             },
     };
@@ -137,7 +190,7 @@ namespace umbriel {
 
   void ScreenshotProtocol::releaseRequester() {
     m_requester = nullptr;
-    m_owner->cancelRequest();
+    m_hooks.abandoned();
   }
 
   void ScreenshotProtocol::bindHandler(wl_client* client, void* data, uint32_t version, uint32_t id) {
@@ -151,12 +204,15 @@ namespace umbriel {
               if (!self) {
                 return;
               }
-              const auto region = regionOptions(modifier, border, opacity, hint, dimensions);
-              if (!region || confirm > 1 || freeze > 1) {
+              auto options = clientRequest(
+                  ScreenshotTarget::Region, confirm, freeze, {x, y, width, height},
+                  regionOptions(modifier, border, opacity, hint, dimensions)
+              );
+              if (!options) {
                 kLog.warn("ignoring invalid options from the screenshot handler");
                 return;
               }
-              self->m_handlerOptions = {Mode::Image, nullptr, confirm != 0, freeze != 0, x, y, width, height, region};
+              self->m_handlerOptions = *std::move(options);
               self->m_target = manager;
             },
         .set_remember_region =
@@ -173,7 +229,7 @@ namespace umbriel {
       return;
     }
     auto& self = *static_cast<ScreenshotProtocol*>(data);
-    if (self.m_handler || !visible(*self.m_server, client)) {
+    if (self.m_handler || !self.m_hooks.admits(client)) {
       kLog.warn("refused screenshot handler from pid {}", clientPid(client));
       wl_resource_set_implementation(resource, &impl, nullptr, nullptr);
       umbriel_screenshot_handler_v1_send_unavailable(resource);
@@ -201,35 +257,30 @@ namespace umbriel {
     return false;
   }
 
-  bool ScreenshotProtocol::captureForHandler(const Keybind& bind, std::string* error) {
+  std::optional<ScreenshotRequest>
+  ScreenshotProtocol::handlerRequest(ScreenshotTarget target, const ScreenshotArg& arg, std::string* error) const {
     if (m_requester || binding(m_target).outstanding) {
-      return reject(error, "a screenshot is already in progress");
+      reject(error, "a screenshot is already in progress");
+      return std::nullopt;
     }
-    const auto& arg = std::get<ScreenshotArg>(bind.payload);
-    const auto optionSpec = [](const ScreenshotArg::Option& given) -> const ScreenshotOptionSpec& {
-      return screenshotOptionSpecs()[static_cast<size_t>(given.option)];
-    };
-    const auto forwarded = [&](const ScreenshotArg::Option& given) {
-      return optionSpec(given).scope != ScreenshotOptionSpec::Scope::Capture;
-    };
     if (wl_resource_get_version(m_handler) < UMBRIEL_SCREENSHOT_HANDLER_V1_OPTION_SINCE_VERSION
-        && (arg.pick || std::ranges::any_of(arg.options, forwarded))) {
-      return reject(error, "the running shell does not support screenshot options");
+        && (target == ScreenshotTarget::PickOutput || std::ranges::any_of(arg.options, forwarded))) {
+      reject(error, "the running shell does not support screenshot options");
+      return std::nullopt;
     }
     // The action's options apply to this capture only.
-    Request options = m_handlerOptions;
-    options.mode = arg.pick ? Mode::PickOutput : Mode::Image;
+    ScreenshotRequest options = m_handlerOptions;
+    options.target = target;
+    options.output = arg.output;
     options.confirm = arg.enabled(ScreenshotOption::ConfirmRegion, options.confirm);
     options.freeze = arg.enabled(ScreenshotOption::FreezeScreen, options.freeze);
     if (!arg.enabled(ScreenshotOption::RememberLastRegion, m_handlerRemembers)) {
-      options.width = options.height = 0;
+      options.area.width = options.area.height = 0;
     }
-    const auto* const kind = std::ranges::find_if(kTargets, [&](const Target& target) {
-      return target.mode == options.mode && (arg.pick || target.action == bind.action);
-    });
-    if (!m_owner->capture(*m_server, bind, error, &options)) {
-      return false;
-    }
+    return options;
+  }
+
+  void ScreenshotProtocol::handlerStarted(ScreenshotTarget target, const ScreenshotArg& arg, bool locked) {
     for (const auto& given : arg.options | std::views::filter(forwarded)) {
       umbriel_screenshot_handler_v1_send_option(
           m_handler, std::string(optionSpec(given).name).c_str(), given.value.c_str()
@@ -239,48 +290,19 @@ namespace umbriel {
     m_handlerRequest = true;
     m_handlerSerial = (m_handlerSerial + 1) & ~kHandlerSerials;
     m_serial = m_handlerSerial | kHandlerSerials;
-    umbriel_screenshot_handler_v1_send_started(
-        m_handler, m_serial, static_cast<uint32_t>(kind - kTargets.begin()), m_server->sessionLocked() ? 1 : 0
-    );
-    return true;
+    umbriel_screenshot_handler_v1_send_started(m_handler, m_serial, static_cast<uint32_t>(target), locked ? 1 : 0);
   }
 
-  void ScreenshotProtocol::request(
-      wl_client* client, wl_resource* resource, uint32_t serial, uint32_t kind, const char* output,
-      wl_resource* toplevel, uint32_t confirm, uint32_t freeze, int32_t x, int32_t y, int32_t width, int32_t height,
-      std::optional<RegionOptions> region
-  ) {
+  void
+  ScreenshotProtocol::request(wl_resource* resource, uint32_t serial, const std::optional<ScreenshotRequest>& request) {
     auto& state = binding(resource);
     auto& self = state.protocol;
-    if (!visible(*self.m_server, client)
+    if (!request
+        || !self.m_hooks.admits(wl_resource_get_client(resource))
         || state.outstanding
         || self.m_requester
         || serial == 0
-        || confirm > 1
-        || freeze > 1
-        || kind >= kTargets.size()
-        || (toplevel && kind != UMBRIEL_SCREEN_CAPTURE_MANAGER_V1_KIND_WINDOW)
-        || (*output != '\0' && kind != UMBRIEL_SCREEN_CAPTURE_MANAGER_V1_KIND_OUTPUT)) {
-      umbriel_screen_capture_manager_v1_send_failed(resource, serial);
-      return;
-    }
-    View* window = nullptr;
-    if (toplevel) {
-      auto* handle = wlr_ext_foreign_toplevel_handle_v1_from_resource(toplevel);
-      window = handle ? static_cast<View*>(handle->data) : nullptr;
-      if (!window || window->extForeignHandle() != handle) {
-        umbriel_screen_capture_manager_v1_send_failed(resource, serial);
-        return;
-      }
-    }
-    Keybind bind;
-    bind.action = kTargets[kind].action;
-    ScreenshotArg arg;
-    arg.output = output;
-    bind.payload = std::move(arg);
-    const Request options{kTargets[kind].mode, window, confirm != 0, freeze != 0, x, y, width, height, region};
-    std::string error;
-    if (!self.m_owner->capture(*self.m_server, bind, &error, &options)) {
+        || !self.m_hooks.capture(*request)) {
       umbriel_screen_capture_manager_v1_send_failed(resource, serial);
       return;
     }
@@ -295,15 +317,17 @@ namespace umbriel {
     }
   }
 
-  void ScreenshotProtocol::image(int fd, std::span<const Frame> frames, const Pointer& cursor, Action action) {
+  void ScreenshotProtocol::image(
+      int fd, std::span<const ScreenshotImageSize> images, const ScreenshotPointer& cursor, SelectionAction action
+  ) {
     auto* target = std::exchange(m_requester, nullptr);
     if (!target) {
       return;
     }
     binding(target).outstanding = true;
-    for (size_t i = 0; i < frames.size(); ++i) {
-      const auto& frame = frames[i];
-      umbriel_screen_capture_manager_v1_send_frame(target, m_serial, frame.output.c_str(), frame.width, frame.height);
+    for (size_t i = 0; i < images.size(); ++i) {
+      const auto& image = images[i];
+      umbriel_screen_capture_manager_v1_send_frame(target, m_serial, image.output.c_str(), image.width, image.height);
       if (cursor.fd >= 0 && cursor.frame == i) {
         umbriel_screen_capture_manager_v1_send_cursor(
             target, m_serial, cursor.fd, cursor.x, cursor.y, cursor.width, cursor.height

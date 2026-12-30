@@ -1,8 +1,9 @@
 #pragma once
 
 #include "layout/layout.h"
+#include "layout/master_areas.h"
+#include "layout/master_geometry.h"
 
-#include <array>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -18,12 +19,6 @@ namespace umbriel {
 
   class MasterStackLayout final : public Layout, public TabbedContainers {
   public:
-    struct Area {
-      std::vector<View*> views;
-      std::vector<double> weights;
-      TabState tabs;
-    };
-
     // An empty stack a drop can start beside the master area: `gap` is the gap index openStack takes (0 before every
     // area, columns().size() after them), `box` where arrange puts the stack once a window joins it.
     struct EmptyStack {
@@ -88,52 +83,22 @@ namespace umbriel {
     bool setTabBar(const View* view, std::optional<bool> shown) override;
 
   private:
-    // Row changes for every area, keeping the tab selection on its view. An area that fills from empty takes the
-    // display new columns start with.
-    void insertRow(Area& area, size_t row, View* view, double weight) const;
-    double eraseRow(Area& area, size_t row);
-    // The row a window joining `area` by consume lands on.
-    size_t joinRow(const Area& area) const;
-    // The window focus entering `area` from outside lands on: its shown tab when it is tabbed, else its first row.
-    View* areaEntry(const Area& area) const;
+    MasterRules rules() const;
+    MasterGeometry geometry(const wlr_box& usable) const;
+    double masterFrac() const;
+    bool masterIsCenter() const { return rules().center(); }
     // Targets other than hidden tabs, which share the box of the tab on show and would otherwise tie with it.
     std::vector<LayoutTarget> visibleTargets() const;
-    // The size a window joining `area`, `width` wide, gets, matching what arrange will assign.
-    InitialSize joiningSize(const Area& area, int width, int contentHeight, int gap) const;
-    double masterFrac() const;
-    bool masterIsLeft() const;
-    bool masterIsCenter() const;
-    // The areas in visual order, master centered between both stacks in center mode. Unused slots are null.
-    std::array<Area*, 3> orderedAreas();
-    std::array<const Area*, 3> orderedAreas() const;
-    // Where a new stack row goes: the emptier stack in center mode, ties to m_stack.
-    Area& insertionStack();
-    const Area& insertionStack() const;
-    // Where a promotion takes its row from: the fuller stack in center mode, ties to m_stack. Null when every stack
-    // is empty.
-    Area* promotionStack();
-    // Outside center mode the second stack cannot exist, so a reload that leaves center appends it to m_stack.
-    void foldSecondStack();
-    // Whether primary extent actions have a boundary to move: the master margins in center mode, both areas otherwise.
-    bool widthAdjustable() const;
-    Area* areaOf(const View* view);
-    const Area* areaOf(const View* view) const;
-    Area* visualArea(int columnIndex);
-    const Area* visualArea(int columnIndex) const;
-    // The empty stack at the outer gap index `gap` beside a non-empty master area, else null.
-    const Area* emptyStackAt(int gap) const;
-    int rowInArea(const Area& area, const View* view) const;
+    // The size a window joining `area` gets from the area's `box`, matching what arrange will assign.
+    InitialSize joiningSize(const MasterArea& area, const wlr_box& box, int gap) const;
+    void arrangeArea(const MasterArea& area, const wlr_box& box, int gap);
     uint32_t resizableEdges(const View* view) const;
-    void eraseFromAreas(View* view);
+    // Exports the areas as columns; every change to them ends here.
     void rebuildColumns();
 
-    Area m_master;
-    Area m_stack;
-    // Center mode splits the stack in two: m_stack is the left column, m_secondStack the right one.
-    // Always empty with position "left" or "right".
-    Area m_secondStack;
+    MasterAreas m_areas;
     double m_masterFrac = -1.0;
-    mutable std::vector<Column> m_columns;
+    std::vector<Column> m_columns;
     std::vector<LayoutTarget> m_targets;
     // True between a structural change and the arrange that re-sizes the rows: m_targets still hold the old boxes.
     bool m_geometryStale = true;

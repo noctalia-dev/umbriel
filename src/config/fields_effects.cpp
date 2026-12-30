@@ -185,10 +185,13 @@ namespace umbriel {
         effects.presets.push_back(std::move(preset));
         if (overlay) {
           const size_t index = effects.presets.size() - 1;
-          addEffectReference(
-              context.effectReferences, path + ".overlay", *overlay, EffectKind::Window, false,
-              [&effects, index] { effects.presets[index].overlay.clear(); }
-          );
+          context.effectReferences.push_back({
+              .context = path + ".overlay",
+              .name = overlay->first,
+              .kind = EffectKind::Window,
+              .source = overlay->second,
+              .clear = [&effects, index] { effects.presets[index].overlay.clear(); },
+          });
         }
       }
     }
@@ -214,10 +217,10 @@ namespace umbriel {
         const auto kind = kindNode != nullptr && kindNode->is_string()
             ? parseEffectKind(kindNode->value<std::string>().value_or(""))
             : std::nullopt;
-        if (!kind || *kind == EffectKind::Animation || *kind == EffectKind::Backdrop) {
+        if (!kind || *kind == EffectKind::Animation) {
           warnAt(
               kindNode != nullptr ? kindNode->source() : declaration.source,
-              "ignoring {} (kind must be border|window|screen|cursor)", path
+              "ignoring {} (kind must be border|window|backdrop|screen|cursor)", path
           );
           keys.freeform();
           continue;
@@ -265,10 +268,13 @@ namespace umbriel {
           auto& members = effects.pools[poolIndex].members;
           const size_t memberIndex = members.size();
           members.push_back(*value);
-          addEffectReference(
-              context.effectReferences, path + ".choose", {*value, member.source()}, *kind, false,
-              [&effects, poolIndex, memberIndex] { effects.pools[poolIndex].members[memberIndex].clear(); }
-          );
+          context.effectReferences.push_back({
+              .context = path + ".choose",
+              .name = *value,
+              .kind = *kind,
+              .source = member.source(),
+              .clear = [&effects, poolIndex, memberIndex] { effects.pools[poolIndex].members[memberIndex].clear(); },
+          });
         }
       }
     }
@@ -281,6 +287,7 @@ namespace umbriel {
           registry::boolean("border_unfocused", &Effects::borderUnfocused),
           effectField("border", &Effects::border, EffectKind::Border),
           effectField("window", &Effects::window, EffectKind::Window),
+          effectField("backdrop", &Effects::backdrop, EffectKind::Backdrop),
           effectField("screen", &Effects::screen, EffectKind::Screen),
           effectField("screen_cast", &Effects::screenCast, EffectKind::Screen),
           effectField("cursor", &Effects::cursor, EffectKind::Cursor),
@@ -326,7 +333,7 @@ namespace umbriel {
           ),
           registry::map<Effects>("pool", KeyDescription("table"), readEffectPools, [] {
             registry::Descriptions keys;
-            auto kind = KeyDescription("enum").withValues({"border", "window", "screen", "cursor"});
+            auto kind = KeyDescription("enum").withValues({"border", "window", "backdrop", "screen", "cursor"});
             kind.path = "kind";
             keys.push_back(std::move(kind));
             auto choose = KeyDescription("string_array").withFormat("effect");

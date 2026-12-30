@@ -1,815 +1,198 @@
 #include "input/cursor.h"
 
 #include "config/config.h"
-#include "input/cursor_internal.h"
-#include "input/event_time.h"
+#include "core/animation_clock.h"
+#include "core/event_time.h"
+#include "core/seat_focus.h"
+#include "core/session_state.h"
+#include "focus/focus_manager.h"
+#include "focus/hit_test.h"
+#include "input/bindings.h"
 #include "input/gestures.h"
+#include "input/input_activity.h"
 #include "input/input_capture.h"
 #include "input/seat.h"
-#include "layer/layer_surface.h"
+#include "input/window_drag.h"
+#include "layer/layer_surfaces.h"
 #include "layout/layout.h"
-#include "layout/scrolling.h"
 #include "output/output.h"
 #include "output/output_zoom.h"
 #include "overview/overview.h"
+#include "scene/desktop_outputs.h"
+#include "scene/effect_registry.h"
+#include "scene/scene_roots.h"
+#include "scene/screenshot_selection.h"
 #include "scene/ssd_frame.h"
-#include "server/overlays.h"
-#include "server/server.h"
+#include "view/pointer_hold.h"
 #include "view/view.h"
-#include "workspace/drop_target.h"
-// clang-format off
-#include <algorithm>
-#include <cmath>
-#include <utility>
 #include "wlr.h"
-// clang-format on
 #include "workspace/workspace.h"
-#include "xwayland/xwayland.h"
+
+#include <cmath>
+#include <linux/input-event-codes.h>
+#include <utility>
 
 namespace umbriel {
 
-  namespace {
-    constexpr double kHotCornerExtent = 8.0;
-    constexpr int kDataDragEdgeScrollTickMs = 16;
-    constexpr uint32_t kDataDragEdgeScrollMaxElapsedMs = 50;
+  void Cursor::Destroy::operator()(wlr_cursor* cursor) const { wlr_cursor_destroy(cursor); }
 
-    // Application scroll multiplier for one axis event. Touchpads use `[input.touchpad] scroll_factor` times the
-    // `touchpad_scroll_factor` rule of the window under the pointer; other libinput pointers use
-    // `[input.mouse] scroll_factor`. Read per event so a reload applies on the next axis; unset values stay at 1.0.
-    double appScrollFactor(wlr_pointer* pointer, bool vertical, View* view) {
-      if (pointer == nullptr || !wlr_input_device_is_libinput(&pointer->base)) {
-        return 1.0;
-      }
-      libinput_device* device = wlr_libinput_get_device_handle(&pointer->base);
-      if (device == nullptr) {
-        return 1.0;
-      }
-      const bool touchpad = libinput_device_config_tap_get_finger_count(device) != 0;
-      const std::optional<Config::Input::Touchpad::ScrollFactor>& factor =
-          touchpad ? config().input.touchpad.scrollFactor : config().input.mouse.scrollFactor;
-      const double windowFactor = touchpad && view != nullptr ? view->touchpadScrollFactor() : 1.0;
-      return windowFactor * (factor ? (vertical ? factor->vertical : factor->horizontal).value_or(1.0) : 1.0);
-    }
-  } // namespace
-
-  namespace cursor_detail {
-    // Panels (top/overlay) keep working inside the overview. Background- and bottom-layer surfaces are part of the
-    // inert backdrop behind the filmstrip, so their clicks belong to the overview instead.
-    bool overviewPassthroughLayer(const LayerSurface* layer) {
-      if (layer == nullptr) {
-        return false;
-      }
-      const uint32_t which = layer->layerSurface()->current.layer;
-      return which == ZWLR_LAYER_SHELL_V1_LAYER_TOP || which == ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY;
-    }
-
-    bool isXdgPopupSurface(wlr_surface* surface) {
-      return surface != nullptr && wlr_xdg_popup_try_from_wlr_surface(wlr_surface_get_root_surface(surface)) != nullptr;
-    }
-
-    // The tab bar slot under a layout point on that output's active workspace. A bar is compositor-drawn, so the scene
-    // hit test never reports it: what the hit test did find wins when it sits above the bar. Windows, their popups, X11
-    // menus, and top or overlay panels do; background and bottom layer surfaces, a wallpaper, lie below it.
-    std::optional<TabHit> tabBarHitAt(
-        Server& server, double lx, double ly, const wlr_surface* hitSurface, const View* hitView,
-        const LayerSurface* hitLayer
-    ) {
-      const bool covered =
-          hitView != nullptr || (hitLayer != nullptr ? overviewPassthroughLayer(hitLayer) : hitSurface != nullptr);
-      if (covered) {
-        return std::nullopt;
-      }
-      Output* output = server.outputFromWlr(wlr_output_layout_output_at(server.outputLayout(), lx, ly));
-      WorkspaceGroup* group = output != nullptr ? output->workspaceGroup() : nullptr;
-      Workspace* workspace = group != nullptr ? group->active() : nullptr;
-      return workspace != nullptr ? workspace->tabs().tabAt(lx, ly) : std::nullopt;
-    }
-
-    // `scale` is the surface-local units per layout unit in `target`.
-    bool surfaceLocalCoordinates(
-        wlr_scene* scene, wlr_surface* target, double scale, double lx, double ly, double* sx, double* sy
-    ) {
-      if (target == nullptr) {
-        return false;
-      }
-
-      struct SurfacePosition {
-        wlr_surface* target;
-        int x = 0;
-        int y = 0;
-        wlr_box clip{};
-        bool found = false;
-      } position{target};
-
-      wlr_scene_node_for_each_buffer(
-          &scene->tree.node,
-          [](wlr_scene_buffer* buffer, int x, int y, void* data) {
-            auto* position = static_cast<SurfacePosition*>(data);
-            if (position->found) {
-              return;
+  Cursor::Cursor(
+      SessionContext session, SceneContext scene, InputTargets targets, InputPath path, Gestures& gestures, Hooks hooks
+  )
+      : m_session(session), m_scene(scene), m_targets(targets), m_path(path), m_gestures(gestures),
+        m_hooks(std::move(hooks)), m_cursor(wlr_cursor_create()),
+        m_image(
+            wlr(), wl_display_get_event_loop(session.seat.seat()->display), session.seat,
+            CursorImage::Hooks{
+                .visibilityChanged =
+                    [this] {
+                      forwardEffectPointer();
+                      if (m_image.visible()) {
+                        return;
+                      }
+                      m_targets.focus.notePointerHover(nullptr);
+                      // An invisible cursor must not keep a client looking pointed at: drop pointer focus so the
+                      // surface under it receives leave and stops drawing hover state. A pointer constraint (a game's
+                      // lock or confinement) owns that focus instead: clearing it would strand the lock and churn
+                      // leave/enter on every hide, so PointerFocus keeps focus on the constrained surface while hidden.
+                      if (m_constraints.active() == nullptr) {
+                        m_focus.clear();
+                      }
+                    },
+                .restored = [this] { m_focus.refresh(); },
+                .themeChanged = m_hooks.themeChanged,
+                .fromXwayland = m_hooks.fromXwayland,
             }
-            wlr_scene_surface* sceneSurface = wlr_scene_surface_try_from_buffer(buffer);
-            if (sceneSurface != nullptr && sceneSurface->surface == position->target) {
-              position->x = x;
-              position->y = y;
-              wlr_scene_surface_get_clip(sceneSurface, &position->clip);
-              position->found = true;
-            }
-          },
-          &position
-      );
-
-      if (!position.found) {
-        return false;
-      }
-      // A clipped surface's buffer starts at the clip origin; add the clip back, as the scene hit test does, so motion
-      // matches the coordinates the surface got on press.
-      *sx = (lx - position.x + position.clip.x) * scale;
-      *sy = (ly - position.y + position.clip.y) * scale;
-      return true;
-    }
-
-  } // namespace cursor_detail
-
-  using cursor_detail::isXdgPopupSurface;
-  using cursor_detail::overviewPassthroughLayer;
-  using cursor_detail::tabBarHitAt;
-
-  Cursor::Cursor(Server& server) : m_server(&server) {
-    m_cursor = wlr_cursor_create();
-    wlr_cursor_attach_output_layout(m_cursor, m_server->outputLayout());
-    const Config::Input::Cursor& configured = config().input.cursor;
-    m_xcursorTheme = configured.theme;
-    m_xcursorSize = configured.size;
-    m_xcursorManager =
-        wlr_xcursor_manager_create(m_xcursorTheme.empty() ? nullptr : m_xcursorTheme.c_str(), m_xcursorSize);
-
+        ),
+        m_lastHit(scene.roots.scene(), session.state), m_constraints(*this, session, targets, path.seat),
+        m_focus(*this, session, targets, path), m_hover(*this, session, targets, scene.clock, gestures),
+        m_hotZones(*wlr(), session, targets, m_hover, path.bindings), m_tiledEdges(targets, scene.roots),
+        m_grab(*this, session, scene, targets, gestures), m_dragEdgeScroll(*wlr(), session, targets, m_grab),
+        m_frameControls(*this, session, targets, path.bindings), m_wheel(*this, session, targets, path),
+        m_buttons(*this, session, targets, path, m_hooks.buttons), m_touchPoints(*this, session, targets, path),
+        m_tabletTools(*this, session, targets, path) {
+    wlr_cursor_attach_output_layout(wlr(), m_targets.outputs.layout());
+    auto& events = wlr()->events;
     m_motion.notify = onMotion;
-    wl_signal_add(&m_cursor->events.motion, &m_motion);
+    wl_signal_add(&events.motion, &m_motion);
     m_motionAbsolute.notify = onMotionAbsolute;
-    wl_signal_add(&m_cursor->events.motion_absolute, &m_motionAbsolute);
+    wl_signal_add(&events.motion_absolute, &m_motionAbsolute);
     m_button.notify = onButton;
-    wl_signal_add(&m_cursor->events.button, &m_button);
+    wl_signal_add(&events.button, &m_button);
     m_axis.notify = onAxis;
-    wl_signal_add(&m_cursor->events.axis, &m_axis);
+    wl_signal_add(&events.axis, &m_axis);
     m_frame.notify = onFrame;
-    wl_signal_add(&m_cursor->events.frame, &m_frame);
-
-    m_touchDown.notify = onTouchDown;
-    wl_signal_add(&m_cursor->events.touch_down, &m_touchDown);
-    m_touchUp.notify = onTouchUp;
-    wl_signal_add(&m_cursor->events.touch_up, &m_touchUp);
-    m_touchMotion.notify = onTouchMotion;
-    wl_signal_add(&m_cursor->events.touch_motion, &m_touchMotion);
-    m_touchCancel.notify = onTouchCancel;
-    wl_signal_add(&m_cursor->events.touch_cancel, &m_touchCancel);
-    m_touchFrame.notify = onTouchFrame;
-    wl_signal_add(&m_cursor->events.touch_frame, &m_touchFrame);
-
-    m_tabletToolAxis.notify = onTabletToolAxis;
-    wl_signal_add(&m_cursor->events.tablet_tool_axis, &m_tabletToolAxis);
-    m_tabletToolProximity.notify = onTabletToolProximity;
-    wl_signal_add(&m_cursor->events.tablet_tool_proximity, &m_tabletToolProximity);
-    m_tabletToolTip.notify = onTabletToolTip;
-    wl_signal_add(&m_cursor->events.tablet_tool_tip, &m_tabletToolTip);
-    m_tabletToolButton.notify = onTabletToolButton;
-    wl_signal_add(&m_cursor->events.tablet_tool_button, &m_tabletToolButton);
-
-    m_constraintDestroy.link.next = nullptr;
-    m_clientCursorOwnerDestroy.notify = onClientCursorOwnerDestroy;
-    m_clientCursorOwnerDestroy.link.next = nullptr;
-    m_clientCursorDestroy.notify = onClientCursorDestroy;
-    m_clientCursorDestroy.link.next = nullptr;
-    m_clientCursorClientCommit.notify = onClientCursorClientCommit;
-    m_clientCursorClientCommit.link.next = nullptr;
-    m_clientCursorCommit.notify = onClientCursorCommit;
-    m_clientCursorCommit.link.next = nullptr;
-    // Without the watch, no hit test can be known to be current: every lookup walks the scene.
-    m_sceneUpdate.notify = onSceneUpdate;
-    if (!wlr_scene_node_add_update_listener(&m_server->scene()->tree.node, &m_sceneUpdate)) {
-      m_sceneUpdate.link.next = nullptr;
-    }
-    m_sceneInput.notify = onSceneInput;
-    if (!wlr_scene_node_add_input_listener(&m_server->scene()->tree.node, &m_sceneInput)) {
-      m_sceneInput.link.next = nullptr;
-    }
-    updateHideTimer();
+    wl_signal_add(&events.frame, &m_frame);
   }
 
   Cursor::~Cursor() {
-    if (m_dropZoneDwellTimer != nullptr) {
-      wl_event_source_remove(m_dropZoneDwellTimer);
+    for (wl_listener* listener : {&m_motion, &m_motionAbsolute, &m_button, &m_axis, &m_frame}) {
+      wl_list_remove(&listener->link);
     }
-    if (m_dataDragEdgeScrollTimer != nullptr) {
-      wl_event_source_remove(m_dataDragEdgeScrollTimer);
-    }
-    if (m_hotCornerTimer != nullptr) {
-      wl_event_source_remove(m_hotCornerTimer);
-    }
-    if (m_hideTimer != nullptr) {
-      wl_event_source_remove(m_hideTimer);
-    }
-    if (m_sceneRefocusIdle != nullptr) {
-      wl_event_source_remove(m_sceneRefocusIdle);
-    }
-    if (m_constraintDestroy.link.next != nullptr) {
-      wl_list_remove(&m_constraintDestroy.link);
-    }
-    if (m_clientCursorOwnerDestroy.link.next != nullptr) {
-      wl_list_remove(&m_clientCursorOwnerDestroy.link);
-    }
-    if (m_clientCursorDestroy.link.next != nullptr) {
-      wl_list_remove(&m_clientCursorDestroy.link);
-    }
-    if (m_clientCursorClientCommit.link.next != nullptr) {
-      wl_list_remove(&m_clientCursorClientCommit.link);
-    }
-    if (m_clientCursorCommit.link.next != nullptr) {
-      wl_list_remove(&m_clientCursorCommit.link);
-    }
-    if (m_sceneUpdate.link.next != nullptr) {
-      wl_list_remove(&m_sceneUpdate.link);
-    }
-    if (m_sceneInput.link.next != nullptr) {
-      wl_list_remove(&m_sceneInput.link);
-    }
-    wl_list_remove(&m_motion.link);
-    wl_list_remove(&m_motionAbsolute.link);
-    wl_list_remove(&m_button.link);
-    wl_list_remove(&m_axis.link);
-    wl_list_remove(&m_frame.link);
-    wl_list_remove(&m_touchDown.link);
-    wl_list_remove(&m_touchUp.link);
-    wl_list_remove(&m_touchMotion.link);
-    wl_list_remove(&m_touchCancel.link);
-    wl_list_remove(&m_touchFrame.link);
-    wl_list_remove(&m_tabletToolAxis.link);
-    wl_list_remove(&m_tabletToolProximity.link);
-    wl_list_remove(&m_tabletToolTip.link);
-    wl_list_remove(&m_tabletToolButton.link);
-    wlr_cursor_destroy(m_cursor);
-    wlr_xcursor_manager_destroy(m_xcursorManager);
   }
 
-  void Cursor::attachInputDevice(wlr_input_device* device) { wlr_cursor_attach_input_device(m_cursor, device); }
-  void Cursor::resetWheelAccumulation() { m_wheelAccum[0] = m_wheelAccum[1] = 0; }
+  void Cursor::attachInputDevice(wlr_input_device* device) { wlr_cursor_attach_input_device(wlr(), device); }
+
+  void Cursor::forgetAbsoluteDevice(const wlr_input_device* device) {
+    m_buttons.forgetSource(device);
+    m_constraints.forgetDevice(device);
+  }
+
+  void Cursor::forgetView(const View* view) {
+    m_grab.forgetView(view);
+    m_wheel.forgetView(view);
+    m_buttons.forgetView(view);
+    m_frameControls.forgetView(view);
+    m_hover.forgetView(view);
+  }
 
   void Cursor::handleDataDragStarted() {
-    m_server->focus().notePointerHover(nullptr);
-    updateDataDragEdgeScroll();
+    m_targets.focus.notePointerHover(nullptr);
+    m_dragEdgeScroll.update();
   }
+
   void Cursor::handleDataDragEnded() {
-    cancelDataDragEdgeScroll();
-    m_server->screenshots().resumeSelection();
+    m_dragEdgeScroll.cancel();
+    m_path.selection.resume();
   }
 
   void Cursor::applyConfig() {
-    const Config::Input::Cursor& configured = config().input.cursor;
-    updateHideTimer();
-    cancelHotCorner();
-    updateHotCorner();
-    if (configured.theme == m_xcursorTheme && configured.size == m_xcursorSize) {
-      return;
-    }
-
-    wlr_xcursor_manager* manager =
-        wlr_xcursor_manager_create(configured.theme.empty() ? nullptr : configured.theme.c_str(), configured.size);
-    if (manager == nullptr) {
-      return;
-    }
-
-    wlr_xcursor_manager* oldManager = m_xcursorManager;
-    m_xcursorManager = manager;
-    m_xcursorTheme = configured.theme;
-    m_xcursorSize = configured.size;
-
-    const bool hasXwaylandClientCursor = m_clientCursorFromXwayland && m_clientCursorSurface != nullptr;
-    if (hasXwaylandClientCursor) {
-      if (const std::optional<std::string> match = matchXwaylandCursor()) {
-        m_clientCursorShape = *match;
-      } else {
-        m_clientCursorShape.clear();
-      }
-    }
-
-    if (m_compositorOwnsCursor) {
-      setXcursor(m_compositorCursorName.c_str());
-    } else if (hasXwaylandClientCursor) {
-      applyClientCursor();
-    } else if (m_activeXcursorManager == oldManager) {
-      setXcursor(m_activeXcursorName.c_str());
-    } else if (m_server->seat()->wlr()->pointer_state.focused_surface == nullptr) {
-      setXcursor("default");
-    }
-    if (hasXwaylandClientCursor && !m_clientCursorShape.empty()) {
-      finishClientCursorFrame();
-    }
-    // Xwayland's default cursor is a buffer of the manager's image, so it moves over before the old manager dies.
-    if (Xwayland* xwayland = m_server->xwayland()) {
-      xwayland->applyCursor(manager);
-    }
-    wlr_xcursor_manager_destroy(oldManager);
+    m_image.applyConfig();
+    m_hotZones.applyConfig();
   }
 
   void Cursor::noteActivity() {
-    if (InputCapture* capture = m_server->inputCapture(); capture != nullptr && (capture->capabilities() & 2U) != 0) {
-      return;
-    }
-    if (m_cursorHidden) {
-      m_cursorHidden = false;
-      forwardEffectPointer();
-      if (m_compositorOwnsCursor) {
-        setXcursor(m_compositorCursorName.c_str());
-        refreshPointerFocus();
-      } else {
-        restoreClientCursor();
-      }
-    }
-    updateHideTimer();
-  }
-
-  void Cursor::noteTyping() {
-    if (config().input.cursor.hideWhenTyping) {
-      hideCursor();
-    }
-  }
-
-  void Cursor::updateHideTimer() {
-    const int timeoutMs = config().input.cursor.hideTimeoutMs;
-    if (timeoutMs == 0) {
-      if (m_hideTimer != nullptr) {
-        wl_event_source_timer_update(m_hideTimer, 0);
-      }
-      if (m_cursorHidden) {
-        m_cursorHidden = false;
-        forwardEffectPointer();
-        if (m_compositorOwnsCursor) {
-          setXcursor(m_compositorCursorName.c_str());
-          refreshPointerFocus();
-        } else {
-          restoreClientCursor();
-        }
-      }
-      return;
-    }
-    if (m_hideTimer == nullptr) {
-      m_hideTimer = wl_event_loop_add_timer(wl_display_get_event_loop(m_server->display()), onHideTimer, this);
-      if (m_hideTimer == nullptr) {
-        return;
-      }
-    }
-    if (!m_cursorHidden) {
-      wl_event_source_timer_update(m_hideTimer, timeoutMs);
-    }
-  }
-
-  void Cursor::hideCursor() {
-    // Detaching the cursor surface in the middle of an implicit pointer grab
-    // disrupts simultaneous mouse and keyboard input in games and other
-    // interactive clients. The release restarts the inactivity timer, and a
-    // later keypress can hide the cursor normally.
-    if (m_cursorHidden || m_server->seat()->wlr()->pointer_state.button_count != 0) {
-      return;
-    }
-    m_cursorHidden = true;
-    m_server->focus().notePointerHover(nullptr);
-    forwardEffectPointer();
-    wlr_cursor_set_surface(m_cursor, nullptr, 0, 0);
-    // An invisible cursor must not keep a client looking pointed at: drop pointer focus so the surface under it
-    // receives leave and stops drawing hover state. A pointer constraint (a game's lock or confinement) owns that
-    // focus instead: clearing it would strand the lock and churn leave/enter on every hide, so setPointerFocus keeps
-    // focus on the constrained surface while hidden.
-    if (m_activeConstraint == nullptr) {
-      clearPointerFocus();
+    if (!m_path.capture.capturesPointer()) {
+      m_image.show();
     }
   }
 
   void Cursor::forwardEffectPointer() const {
-    for (const auto& output : m_server->outputs()) {
-      output->zoom().pointerMoved(m_cursor->x, m_cursor->y);
+    for (DesktopOutput* output : m_targets.outputs.all()) {
+      Output::from(output)->zoom().pointerMoved(wlr()->x, wlr()->y);
     }
-    if (m_server->effects().cursorEffectActive()) {
-      m_server->effects().pointerMoved(m_cursor->x, m_cursor->y, !m_cursorHidden);
+    if (m_scene.effects.cursorEffectActive()) {
+      m_scene.effects.pointerMoved(wlr()->x, wlr()->y, m_image.visible());
     }
   }
 
   void Cursor::handleOutputLayoutChange() {
-    m_lockedMotion = {};
-    if (!m_placedOnOutput && !wl_list_empty(&m_server->outputLayout()->outputs)) {
+    m_constraints.forgetDevices();
+    wlr_output_layout* layout = m_targets.outputs.layout();
+    if (!m_placedOnOutput && !wl_list_empty(&layout->outputs)) {
       // Start on the first output's center rather than the layout origin corner.
       m_placedOnOutput = true;
       const wlr_output_layout_output* first = nullptr;
-      first = wl_container_of(m_server->outputLayout()->outputs.next, first, link);
+      first = wl_container_of(layout->outputs.next, first, link);
       wlr_box box{};
-      wlr_output_layout_get_box(m_server->outputLayout(), first->output, &box);
-      wlr_cursor_warp(m_cursor, nullptr, box.x + box.width / 2.0, box.y + box.height / 2.0);
+      wlr_output_layout_get_box(layout, first->output, &box);
+      wlr_cursor_warp(wlr(), nullptr, box.x + box.width / 2.0, box.y + box.height / 2.0);
     }
-    m_server->effects().forgetPointerOutput();
+    m_scene.effects.forgetPointerOutput();
     forwardEffectPointer();
   }
 
-  int Cursor::onHideTimer(void* data) {
-    static_cast<Cursor*>(data)->hideCursor();
-    return 0;
+  std::optional<SurfacePoint> Cursor::surfacePointAt(wlr_surface* surface, double lx, double ly) const {
+    return umbriel::surfacePointAt(m_scene.roots.scene(), surface, surfaceScale(surface), lx, ly);
   }
 
-  const Keybind* Cursor::hotCornerAction(size_t* cornerIndex) const {
-    const Config::HotCorners& configured = config().hotCorners;
-    // The open overview owns the pointer regardless of exclusive-keyboard layers (a shell may keep a keyboard capture
-    // over it), so those layers do not block corners there. A closing overview follows the desktop rule.
-    const bool overviewOpen = m_server->overview() != nullptr && m_server->overview()->interactive();
-    if (!isPassthrough()
-        || m_server->sessionLocked()
-        || (!overviewOpen && m_server->focus().exclusiveKeyboardLayer() != nullptr)) {
-      return nullptr;
+  std::optional<TiledEdges::Hit> Cursor::tiledEdge() const {
+    if (!config().input.tiledEdgeResize
+        || m_targets.desktop.layers.exclusiveKeyboard() != nullptr
+        || m_focus.pinned()
+        || m_constraints.active() != nullptr) {
+      return std::nullopt;
     }
-    const wlr_seat* seat = m_server->seat()->wlr();
-    if (seat->drag != nullptr || seat->pointer_state.button_count != 0) {
-      return nullptr;
-    }
-
-    wlr_output* output = wlr_output_layout_output_at(m_server->outputLayout(), m_cursor->x, m_cursor->y);
-    wlr_box box{};
-    if (output == nullptr) {
-      return nullptr;
-    }
-    wlr_output_layout_get_box(m_server->outputLayout(), output, &box);
-
-    // A small logical area lets delayed corners remain reachable beside another output.
-    const double horizontalExtent = std::min(kHotCornerExtent, box.width / 2.0);
-    const double verticalExtent = std::min(kHotCornerExtent, box.height / 2.0);
-    const bool left = m_cursor->x < box.x + horizontalExtent;
-    const bool right = m_cursor->x >= box.x + box.width - horizontalExtent;
-    const bool top = m_cursor->y < box.y + verticalExtent;
-    const bool bottom = m_cursor->y >= box.y + box.height - verticalExtent;
-    size_t index = configured.corners.size();
-    if (left && top) {
-      index = 0;
-    } else if (right && top) {
-      index = 1;
-    } else if (left && bottom) {
-      index = 2;
-    } else if (right && bottom) {
-      index = 3;
-    }
-    if (index == configured.corners.size()) {
-      return nullptr;
-    }
-    const Config::HotCorner& corner = configured.corners[index];
-    if (!corner.enabled || !corner.action) {
-      return nullptr;
-    }
-    const Output* umbrielOutput = m_server->outputFromWlr(output);
-    View* focused = View::fromSurface(seat->keyboard_state.focused_surface);
-    // Corner handling precedes pointer-output refocus. Use the destination's remembered focus when the seat is
-    // elsewhere, including click-to-focus sessions where crossing outputs does not move keyboard focus at all.
-    if (umbrielOutput != nullptr && (focused == nullptr || focused->currentOutput() != umbrielOutput)) {
-      const WorkspaceGroup* group = umbrielOutput->workspaceGroup();
-      const Workspace* workspace = group != nullptr ? group->active() : nullptr;
-      focused = workspace != nullptr ? workspace->focusedView() : nullptr;
-    }
-    if (focused != nullptr
-        && focused->mapped()
-        && focused->onActiveWorkspace()
-        && focused->currentOutput() == umbrielOutput
-        && (focused->layoutFullscreen() || focused->currentFullscreen())) {
-      return nullptr;
-    }
-    if (cornerIndex != nullptr) {
-      *cornerIndex = index;
-    }
-    return &*corner.action;
-  }
-
-  void Cursor::cancelHotCorner() {
-    m_hotCornerPending = false;
-    m_hotCornerTriggered = false;
-    m_hotCornerIndex = config().hotCorners.corners.size();
-    if (m_hotCornerTimer != nullptr) {
-      wl_event_source_timer_update(m_hotCornerTimer, 0);
-    }
-  }
-
-  void Cursor::updateHotCorner() {
-    size_t cornerIndex = 0;
-    const Keybind* action = hotCornerAction(&cornerIndex);
-    if (action == nullptr) {
-      cancelHotCorner();
-      return;
-    }
-    if (cornerIndex != m_hotCornerIndex) {
-      cancelHotCorner();
-      m_hotCornerIndex = cornerIndex;
-    }
-    updatePointerOutput();
-    if (m_hotCornerTriggered) {
-      return;
-    }
-    const int delayMs = config().hotCorners.corners[cornerIndex].delayMs;
-    if (delayMs == 0) {
-      m_hotCornerTriggered = true;
-      Keybind triggered = *action;
-      m_server->executeAction(triggered);
-      return;
-    }
-    if (m_hotCornerPending) {
-      return;
-    }
-    if (m_hotCornerTimer == nullptr) {
-      m_hotCornerTimer =
-          wl_event_loop_add_timer(wl_display_get_event_loop(m_server->display()), onHotCornerTimer, this);
-      if (m_hotCornerTimer == nullptr) {
-        return;
-      }
-    }
-    m_hotCornerPending = true;
-    wl_event_source_timer_update(m_hotCornerTimer, delayMs);
-  }
-
-  int Cursor::onHotCornerTimer(void* data) {
-    auto* cursor = static_cast<Cursor*>(data);
-    cursor->m_hotCornerPending = false;
-    size_t cornerIndex = 0;
-    if (const Keybind* action = cursor->hotCornerAction(&cornerIndex);
-        action != nullptr && cornerIndex == cursor->m_hotCornerIndex) {
-      cursor->m_hotCornerTriggered = true;
-      Keybind triggered = *action;
-      cursor->m_server->executeAction(triggered);
-    }
-    return 0;
-  }
-
-  bool Cursor::tiledMoveDragActive() const {
-    const auto* grab = std::get_if<MoveGrab>(&m_grab);
-    return grab != nullptr && grab->view != nullptr && !grab->pending && grab->target == DragTarget::Tiled;
-  }
-
-  Cursor::EdgeScrollTargets Cursor::edgeScrollTargets() const {
-    EdgeScrollTargets targets;
-    const Config::Input::DragEdgeScroll& edge = config().input.dragEdgeScroll;
-    Overview* overview = m_server->overview();
-    const bool overviewActive = overview != nullptr && overview->active();
-    // An overview card drag is a first-class drag here: it may slide the strip AND the workspace filmstrip. Data
-    // drags AND compositor tiled moves keep the overview exclusion (DnD-overview semantics, pinned by
-    // drag/data_drag_edge_scroll.sh; the MoveGrab-in-overview drag model belongs to a later wave). A concurrent
-    // pointer-scroll button press owns the motion while it runs, so the card's frozen drop row must not pair
-    // with the live pointer's edge ramp; the machinery stands down until the hold is the card's alone. The
-    // target maths resolve the real usable-area edges, not the row under the pointer or the preview bounds.
-    const bool cardDrag = overview != nullptr && overview->cardDragging() && !overview->pointerScrollPressed();
-    const bool tiledMove = tiledMoveDragActive();
-    if (!edge.enabled
-        || m_server->sessionLocked()
-        || (m_server->seat()->wlr()->drag == nullptr && !tiledMove && !cardDrag)
-        || (overviewActive && !cardDrag)) {
-      return targets;
-    }
-
-    wlr_output* wlrOutput = wlr_output_layout_output_at(m_server->outputLayout(), m_cursor->x, m_cursor->y);
-    Output* output = m_server->outputFromWlr(wlrOutput);
-    WorkspaceGroup* group = output != nullptr ? output->workspaceGroup() : nullptr;
-    Workspace* active = group != nullptr ? group->active() : nullptr;
-    if (output == nullptr || active == nullptr) {
-      return targets;
-    }
-
-    // A held card aims at the row under the drag pointer (its drop target, the same row the finger-pan path
-    // resolves through navigationWorkspace()), so the strip it must reveal is that workspace's, not the active
-    // one's. A card over an insertion gap has no row to slide. Data drags and tiled moves keep the active
-    // workspace. The shared edge ramp runs on the target workspace's real usable-area edges.
-    Workspace* workspace = cardDrag ? overview->dragTargetWorkspace() : active;
-
-    const wlr_box area = workspace != nullptr ? workspace->usableArea() : active->usableArea();
-    // The shared edge ramp: signed screen px/s from the pointer's depth into the trigger zone at either end of
-    // the usable area along `verticalAxis`.
-    const auto edgeSpeed = [&](bool verticalAxis, double* speed) {
-      *speed = 0;
-      const double origin = verticalAxis ? area.y : area.x;
-      const double extent = verticalAxis ? area.height : area.width;
-      if (extent <= 0) {
-        return false;
-      }
-      const double trigger = std::min(static_cast<double>(edge.triggerZone), extent / 2.0);
-      const double position = verticalAxis ? m_cursor->y : m_cursor->x;
-      if (position < origin + trigger) {
-        *speed = -edge.maxSpeed * std::clamp((origin + trigger - position) / trigger, 0.0, 1.0);
-      } else if (position > origin + extent - trigger) {
-        *speed = edge.maxSpeed * std::clamp((position - (origin + extent - trigger)) / trigger, 0.0, 1.0);
-      }
-      return *speed != 0;
-    };
-
-    ScrollingLayout* scrolling = workspace != nullptr ? workspace->scrollingLayout() : nullptr;
-    if (scrolling != nullptr && !scrolling->columns().empty()) {
-      const bool vertical = workspace->scrollingVertical();
-      double speed = 0;
-      if (edgeSpeed(vertical, &speed)) {
-        const double oldScroll = scrolling->scroll();
-        const auto maximum = static_cast<double>(scrolling->maxScroll(workspace->scrollViewportExtent()));
-        const bool atScrollLimit = (speed < 0 && oldScroll <= 0) || (speed > 0 && oldScroll >= maximum);
-        if (maximum > 0 && !atScrollLimit) {
-          targets.workspace = workspace;
-          targets.workspaceSpeed = speed;
-        }
-      }
-    }
-
-    // The workspace-axis twin (overview card drags only): the filmstrip slides under the same edge mechanic so a
-    // held card can ride the rows to a far workspace like it rides the columns to a far column.
-    if (cardDrag) {
-      const bool verticalAxis = group->workspaceAxis() == WorkspaceAxis::Vertical;
-      double speed = 0;
-      if (edgeSpeed(verticalAxis, &speed) && overview->filmstripEdgeScrolling(*output, speed)) {
-        targets.filmstrip = output;
-        targets.filmstripSpeed = speed;
-      }
-    }
-    return targets;
-  }
-
-  void Cursor::updateDataDragEdgeScroll() {
-    const Config::Input::DragEdgeScroll& edge = config().input.dragEdgeScroll;
-    const EdgeScrollTargets targets = edgeScrollTargets();
-    if (targets.workspace == nullptr && targets.filmstrip == nullptr) {
-      cancelDataDragEdgeScroll();
-      return;
-    }
-    const auto direction = [](double speed) { return (speed > 0) - (speed < 0); };
-    // A sink appearing or an active sink changing direction starts a fresh scroll (delay and all); a sink
-    // vanishing (its dimension hit the end) drops out of the set without disturbing the other sink's timeline.
-    const bool restart = (targets.workspace != nullptr
-                          && (targets.workspace != m_dataDragEdgeScrollWorkspace
-                              || direction(targets.workspaceSpeed) != direction(m_dataDragEdgeScrollSpeed)))
-        || (targets.filmstrip != nullptr
-            && (targets.filmstrip != m_dataDragEdgeScrollFilmstrip
-                || direction(targets.filmstripSpeed) != direction(m_dataDragEdgeScrollFilmstripSpeed)));
-    if (restart || m_dataDragEdgeScrollWorkspace != targets.workspace) {
-      settleDataDragEdgeScrollStrip();
-      m_dataDragEdgeScrollWorkspace = targets.workspace;
-    }
-    m_dataDragEdgeScrollFilmstrip = targets.filmstrip;
-    m_dataDragEdgeScrollSpeed = targets.workspaceSpeed;
-    m_dataDragEdgeScrollFilmstripSpeed = targets.filmstripSpeed;
-    if (!restart) {
-      return;
-    }
-    if (m_dataDragEdgeScrollTimer == nullptr) {
-      m_dataDragEdgeScrollTimer =
-          wl_event_loop_add_timer(wl_display_get_event_loop(m_server->display()), onDataDragEdgeScrollTimer, this);
-      if (m_dataDragEdgeScrollTimer == nullptr) {
-        return;
-      }
-    }
-    m_dataDragEdgeScrollLastMsec = 0;
-    m_dataDragEdgeScrollPending = true;
-    if (edge.delayMs > 0) {
-      wl_event_source_timer_update(m_dataDragEdgeScrollTimer, edge.delayMs);
-    } else {
-      handleDataDragEdgeScrollTimer();
-    }
-  }
-
-  void Cursor::cancelDataDragEdgeScroll() {
-    if (m_dataDragEdgeScrollTimer != nullptr) {
-      wl_event_source_timer_update(m_dataDragEdgeScrollTimer, 0);
-    }
-    settleDataDragEdgeScrollStrip();
-    m_dataDragEdgeScrollFilmstrip = nullptr;
-    m_dataDragEdgeScrollSpeed = 0;
-    m_dataDragEdgeScrollFilmstripSpeed = 0;
-    m_dataDragEdgeScrollLastMsec = 0;
-    m_dataDragEdgeScrollPending = false;
-  }
-
-  void Cursor::settleDataDragEdgeScrollStrip() {
-    if (Workspace* workspace = m_dataDragEdgeScrollWorkspace) {
-      m_dataDragEdgeScrollWorkspace = nullptr;
-      if (ScrollingLayout* scrolling = workspace->scrollingLayout();
-          scrolling != nullptr && scrolling->settleScroll()) {
-        workspace->markArrange(false);
-      }
-    }
-  }
-
-  void Cursor::forgetDataDragEdgeScrollWorkspace(const Workspace* workspace) {
-    if (m_dataDragEdgeScrollWorkspace == workspace) {
-      m_dataDragEdgeScrollWorkspace = nullptr;
-    }
-  }
-
-  int Cursor::onDataDragEdgeScrollTimer(void* data) {
-    return static_cast<Cursor*>(data)->handleDataDragEdgeScrollTimer();
-  }
-
-  int Cursor::handleDataDragEdgeScrollTimer() {
-    const EdgeScrollTargets targets = edgeScrollTargets();
-    if (targets.workspace == nullptr && targets.filmstrip == nullptr) {
-      cancelDataDragEdgeScroll();
-      return 0;
-    }
-    const auto direction = [](double speed) { return (speed > 0) - (speed < 0); };
-    const bool restart = (targets.workspace != nullptr
-                          && (targets.workspace != m_dataDragEdgeScrollWorkspace
-                              || direction(targets.workspaceSpeed) != direction(m_dataDragEdgeScrollSpeed)))
-        || (targets.filmstrip != nullptr
-            && (targets.filmstrip != m_dataDragEdgeScrollFilmstrip
-                || direction(targets.filmstripSpeed) != direction(m_dataDragEdgeScrollFilmstripSpeed)));
-    if (restart) {
-      updateDataDragEdgeScroll();
-      return 0;
-    }
-    if (m_dataDragEdgeScrollWorkspace != targets.workspace) {
-      settleDataDragEdgeScrollStrip();
-    }
-    m_dataDragEdgeScrollFilmstrip = targets.filmstrip;
-    m_dataDragEdgeScrollSpeed = targets.workspaceSpeed;
-    m_dataDragEdgeScrollFilmstripSpeed = targets.filmstripSpeed;
-
-    const uint32_t now = monotonicMsec();
-    if (m_dataDragEdgeScrollPending) {
-      m_dataDragEdgeScrollPending = false;
-      m_dataDragEdgeScrollLastMsec = now;
-      wl_event_source_timer_update(m_dataDragEdgeScrollTimer, kDataDragEdgeScrollTickMs);
-      return 0;
-    }
-
-    const uint32_t elapsed = std::min(now - m_dataDragEdgeScrollLastMsec, kDataDragEdgeScrollMaxElapsedMs);
-    m_dataDragEdgeScrollLastMsec = now;
-    if (elapsed == 0) {
-      wl_event_source_timer_update(m_dataDragEdgeScrollTimer, kDataDragEdgeScrollTickMs);
-      return 0;
-    }
-
-    bool moved = false;
-    if (m_dataDragEdgeScrollWorkspace != nullptr) {
-      ScrollingLayout* scrolling = m_dataDragEdgeScrollWorkspace->scrollingLayout();
-      const auto maximum = scrolling != nullptr
-          ? static_cast<double>(scrolling->maxScroll(m_dataDragEdgeScrollWorkspace->scrollViewportExtent()))
-          : 0.0;
-      const double oldScroll = scrolling != nullptr ? scrolling->scroll() : 0.0;
-      const double nextScroll = scrolling != nullptr
-          ? std::clamp(oldScroll + m_dataDragEdgeScrollSpeed * static_cast<double>(elapsed) / 1000.0, 0.0, maximum)
-          : oldScroll;
-      if (nextScroll == oldScroll) {
-        // Nothing left to move: sink the strip and let the filmstrip (if any) carry the machine, else stop.
-        settleDataDragEdgeScrollStrip();
-        m_dataDragEdgeScrollSpeed = 0;
-      } else {
-        scrolling->setInteractiveScroll(nextScroll);
-        m_dataDragEdgeScrollWorkspace->markArrange(false);
-        // The strip moved under a stationary pointer: a live card drag must drop where it visibly sits now.
-        if (Overview* overview = m_server->overview(); overview != nullptr && overview->cardDragging()) {
-          overview->refreshDragTarget();
-        }
-        moved = true;
-      }
-    }
-    if (m_dataDragEdgeScrollFilmstrip != nullptr) {
-      Overview* overview = m_server->overview();
-      if (overview != nullptr
-          && overview->advanceFilmstripEdgeScroll(
-              *m_dataDragEdgeScrollFilmstrip, m_dataDragEdgeScrollFilmstripSpeed, elapsed
-          )) {
-        moved = true;
-      } else {
-        m_dataDragEdgeScrollFilmstrip = nullptr;
-        m_dataDragEdgeScrollFilmstripSpeed = 0;
-      }
-    }
-    if (!moved) {
-      cancelDataDragEdgeScroll();
-      return 0;
-    }
-    wl_event_source_timer_update(m_dataDragEdgeScrollTimer, kDataDragEdgeScrollTickMs);
-    return 0;
+    return m_tiledEdges.at(wlr()->x, wlr()->y);
   }
 
   void Cursor::warpToPreservingFocus(double lx, double ly) { warpTo(lx, ly, false); }
 
   wlr_box Cursor::viewTargetBox(View& view) {
-    Output* output = view.currentOutput();
+    DesktopOutput* output = view.currentOutput();
     if (output == nullptr) {
       return {};
     }
     wlr_box outputBox{};
-    wlr_output_layout_get_box(m_server->outputLayout(), output->wlr(), &outputBox);
+    wlr_output_layout_get_box(m_targets.outputs.layout(), output->wlr(), &outputBox);
     if (outputBox.width <= 0 || outputBox.height <= 0) {
       return {};
     }
 
-    wlr_box target = view.presentedBox();
+    wlr_box target = view.presentation().box();
     Workspace* workspace = view.workspace();
-    if (view.layoutFullscreen()) {
+    if (view.role().scheduledFullscreen()) {
       target = outputBox;
-    } else if (view.maximizedToEdges()) {
+    } else if (view.maximize().toEdges()) {
       target = output->usableArea();
-    } else if (view.tiled() && workspace != nullptr) {
+    } else if (view.placement().tiled() && workspace != nullptr) {
       // A focus or move may have updated the scrolling offset and marked the layout stale. Flush it before reading the
       // final logical target, while leaving its visual transition animated.
       workspace->flushArrange();
       target = workspace->layout().targetBox(&view);
     } else {
-      target.x = view.layoutTargetX();
-      target.y = view.layoutTargetY();
+      target.x = view.motion().targetX();
+      target.y = view.motion().targetY();
     }
     if (target.width <= 0 || target.height <= 0) {
       target = outputBox;
@@ -821,7 +204,7 @@ namespace umbriel {
     // The part of `target` on the view's output, where the cursor can land; the whole output when none of it is.
     wlr_box visibleWarpBox(wlr_output_layout* layout, View& view, const wlr_box& target) {
       wlr_box outputBox{};
-      if (const Output* output = view.currentOutput(); output != nullptr) {
+      if (const DesktopOutput* output = view.currentOutput(); output != nullptr) {
         wlr_output_layout_get_box(layout, output->wlr(), &outputBox);
       }
       wlr_box visible{};
@@ -837,7 +220,7 @@ namespace umbriel {
     if (wlr_box_empty(&target)) {
       return false;
     }
-    const wlr_box visible = visibleWarpBox(m_server->outputLayout(), view, target);
+    const wlr_box visible = visibleWarpBox(m_targets.outputs.layout(), view, target);
     warpToPreservingFocus(visible.x + visible.width / 2.0, visible.y + visible.height / 2.0);
     return true;
   }
@@ -845,180 +228,119 @@ namespace umbriel {
   void Cursor::warpTo(double lx, double ly, bool allowFocusChange) {
     // A compositor warp is not pointer activity: a cursor hidden by typing or inactivity stays hidden at its new
     // position until the user touches a pointing device.
-    if (!m_cursorHidden) {
+    if (m_image.visible()) {
       noteActivity();
     }
-    const double oldX = m_cursor->x;
-    const double oldY = m_cursor->y;
-    wlr_cursor_warp(m_cursor, nullptr, lx, ly);
-    processMotion(monotonicMsec(), oldX, oldY, allowFocusChange);
+    const Motion motion{.oldX = wlr()->x, .oldY = wlr()->y, .allowFocusChange = allowFocusChange};
+    wlr_cursor_warp(wlr(), nullptr, lx, ly);
+    processMotion(monotonicMsec(), motion);
     if (!allowFocusChange) {
-      // The cursor was carried to a window rather than moved onto it, so the window it lands on counts as already seen.
-      wlr_surface* surface = nullptr;
-      double sx = 0;
-      double sy = 0;
-      LayerSurface* layer = nullptr;
-      View* view = m_server->focus().viewAt(m_cursor->x, m_cursor->y, &surface, &sx, &sy, &layer);
-      if (layer == nullptr && view != nullptr) {
-        m_hoverView = view;
+      const SurfaceHit hit = m_targets.hitTest.viewAt(wlr()->x, wlr()->y);
+      if (hit.layer == nullptr && hit.view != nullptr) {
+        m_hover.noteCarriedTo(hit.view);
       }
     }
   }
 
-  void Cursor::resetMode() {
-    clearDropZonePreview();
-    hideMoveHint();
-    cancelDataDragEdgeScroll();
-    View* view = grabbedView();
-    if (std::holds_alternative<ScrollDragGrab>(m_grab)) {
-      m_server->gestures()->endPointerScroll(true, 0);
-    }
-    const bool restoreDragPresentation = isDraggingView(view);
-    std::optional<MoveGrab> move;
-    if (auto* grab = std::get_if<MoveGrab>(&m_grab); grab != nullptr && grab->view != nullptr) {
-      if (grab->physics) {
-        grab->view->endDragPhysics();
-      }
-      move = std::move(*grab);
-    }
-    const auto* tiledResize = std::get_if<TiledResizeGrab>(&m_grab);
-    Workspace* resizedWorkspace = tiledResize != nullptr ? tiledResize->workspace : nullptr;
-    const bool restoreResizePresentation = std::holds_alternative<FloatingResizeGrab>(m_grab);
-    if (std::holds_alternative<FloatingResizeGrab>(m_grab) && view != nullptr) {
-      view->finishFloatingResize();
-    }
-    m_toplevelDrag = false;
-    m_grab = PassthroughGrab{};
-    m_grabButton = 0;
-    if (restoreDragPresentation && view != nullptr) {
-      view->restoreHomePresentation();
-      // A drag abandoned outside its drop path (session lock mid-drag, the
-      // toplevel-drag detach endings) never runs finishFloatMove. Settle here
-      // exactly like a drop: nothing else re-clamps where the drag parked the
-      // window, and the margin must hold without waiting for a usable change.
-      if (view->floating()) {
-        view->settleFloatingDrop(view->layoutX(), view->layoutY());
-      }
-    }
-    if (move.has_value()) {
-      Workspace* workspace = view->workspace();
-      // Puts back a tile the drag left out of the layout by ending without a drop, as when the overview cancels it.
-      if (view->mapped()
-          && view->tiled()
-          && move->tabGroup.tabs.empty()
-          && move->sourceColumn >= 0
-          && workspace == move->sourceWorkspace
-          && workspace->layout().columnOf(view) < 0) {
-        returnTile(*workspace, *view, move->sourceColumn, move->sourceRow, move->sourceWidth, move->sourceHeights);
-        workspace->markArrange(true);
-      }
-      if (!move->tabGroup.tabs.empty()) {
-        landTabGroup(*view, move->tabGroup, /*closing=*/!view->mapped());
-      }
-      if (view->mapped() && workspace != nullptr) {
-        restoreColumnHeights(*workspace, *view, move->sourceHeights, /*animate=*/true);
-      }
-    }
-    if (view != nullptr) {
-      view->closeReleaseRehomeWindow();
-    }
-    // Resize scaling belongs to the grab, including every sibling tile it resizes. Clear it before restoring clips:
-    // an unchanged clip otherwise keeps the scaled source/destination until the client commits again.
-    if (resizedWorkspace != nullptr) {
-      for (View* resized : resizedWorkspace->allViews()) {
-        if (resized->mapped() && resized->tiled()) {
-          resized->resetPresentedSurface();
-          resized->syncOwnedPresentation();
-        }
-      }
-    } else if (restoreResizePresentation && view != nullptr && view->mapped()) {
-      view->resetPresentedSurface();
-      view->adoptFloatingClientSize();
-      view->syncOwnedPresentation();
-    }
-    refreshInteractiveCursor();
-  }
-
-  void Cursor::cancelStaleTiledResize() {
-    if (const auto* pending = std::get_if<PendingResizeGrab>(&m_grab); pending != nullptr) {
-      // The deferred press carries press-time edges; a layout swap since then
-      // makes them mean something else.
-      if (pending->view == nullptr
-          || (pending->layout != nullptr
-              && (pending->view->workspace() != pending->workspace
-                  || &pending->workspace->layout() != pending->layout))) {
-        resetMode();
-      }
+  void Cursor::warpPointerForClient(
+      wlr_surface* surface, wlr_seat_client* seatClient, double sx, double sy, uint32_t serial
+  ) {
+    wlr_seat* seat = m_session.seat.seat();
+    // wlroots does not keep the enter serial, so this accepts any recent serial the client received from the seat.
+    if (seat->pointer_state.focused_surface != surface
+        || seat->pointer_state.focused_client != seatClient
+        || !wlr_seat_client_validate_event_serial(seatClient, serial)) {
       return;
     }
-    const auto* grab = std::get_if<TiledResizeGrab>(&m_grab);
-    if (grab != nullptr
-        && (grab->workspace == nullptr
-            || grab->session == nullptr
-            || grab->session->ownerLayout() != &grab->workspace->layout())) {
-      resetMode();
+    if (m_session.state.hidden()
+        || m_path.selection.selecting()
+        || !m_grab.isPassthrough()
+        || m_targets.desktop.overview.active()
+        || seat->drag != nullptr
+        || m_path.capture.capturesPointer()) {
+      return;
     }
-  }
-
-  void Cursor::cancelLayoutInteraction() {
-    // An axis change keeps the same layout object, so cancelStaleTiledResize()
-    // cannot see it; the session's edges would still mean the old orientation.
-    // A deferred resize press stores the same kind of press-time edges.
-    if (std::holds_alternative<ScrollDragGrab>(m_grab)
-        || std::holds_alternative<TiledResizeGrab>(m_grab)
-        || std::holds_alternative<PendingResizeGrab>(m_grab)) {
-      resetMode();
+    // Hovering a background window must not let it pull the pointer away from the focused one. A button held on the
+    // surface is the user's own interaction with it.
+    const bool pinned = m_focus.pinned();
+    if (!pinned && !sameConstraintWindow(seat->keyboard_state.focused_surface, surface)) {
+      return;
     }
-  }
-
-  void Cursor::onSceneUpdate(wl_listener* listener, void* /*data*/) {
-    Cursor* self;
-    self = wl_container_of(listener, self, m_sceneUpdate);
-    ++self->m_sceneUpdates;
-  }
-
-  void Cursor::onSceneInput(wl_listener* listener, void* /*data*/) {
-    Cursor* self;
-    self = wl_container_of(listener, self, m_sceneInput);
-    ++self->m_sceneUpdates;
-  }
-
-  void Cursor::rememberPointerHit(PointerHit hit) {
-    hit.sceneUpdates = m_sceneUpdates;
-    // A lock hides every window from the pointer without necessarily touching the scene first.
-    hit.valid = m_sceneUpdate.link.next != nullptr && m_sceneInput.link.next != nullptr && !m_server->sessionLocked();
-    m_pointerHit = hit;
-  }
-
-  const Cursor::PointerHit* Cursor::currentPointerHit(const PointerHit& hit, double x, double y) const {
-    if (!hit.valid || hit.x != x || hit.y != y || hit.sceneUpdates != m_sceneUpdates || m_server->sessionLocked()) {
-      return nullptr;
+    if (sx < 0.0 || sy < 0.0 || sx >= surface->current.width || sy >= surface->current.height) {
+      return;
     }
-    return &hit;
+    if (m_constraints.refreshLock() || !m_constraints.allows(surface, sx, sy)) {
+      return;
+    }
+
+    // An implicit grab keeps the coordinate space of its press. Otherwise the surface may have moved under a still
+    // pointer since the client last saw a position, so measure from where the pointer is on it now.
+    SurfacePoint from{.sx = seat->pointer_state.sx, .sy = seat->pointer_state.sy};
+    if (!pinned) {
+      const SurfaceHit hit = m_targets.hitTest.viewAt(wlr()->x, wlr()->y);
+      if (hit.surface != surface) {
+        return;
+      }
+      from = {.sx = hit.sx, .sy = hit.sy};
+    }
+    const double scale = surfaceScale(surface);
+    // Rounding under a fractional Xwayland scale must not put a whole coordinate just outside the surface's edge.
+    const auto snap = [](double value) {
+      const double whole = std::round(value);
+      return std::abs(value - whole) < 1e-6 ? whole : value;
+    };
+    const double lx = snap(wlr()->x + ((sx - from.sx) / scale));
+    const double ly = snap(wlr()->y + ((sy - from.sy) / scale));
+    if (!wlr_output_layout_contains_point(m_targets.outputs.layout(), nullptr, lx, ly)) {
+      return;
+    }
+    if (const auto bounds = m_constraints.ruleBounds(); bounds && !wlr_box_contains_point(&*bounds, lx, ly)) {
+      return;
+    }
+    if (!pinned && m_targets.hitTest.viewAt(lx, ly).surface != surface) {
+      return;
+    }
+
+    // A client must not run the user's hot corner actions, nor change which window has focus.
+    const Motion motion{.oldX = wlr()->x, .oldY = wlr()->y, .allowFocusChange = false, .allowHotCorner = false};
+    wlr_cursor_warp(wlr(), nullptr, lx, ly);
+    processMotion(monotonicMsec(), motion);
+    wlr_seat_pointer_notify_frame(seat);
+  }
+
+  void Cursor::releaseRuleConfinement(View& view) {
+    m_hover.keepFocusAway();
+    m_constraints.releaseRule(view);
+  }
+
+  void Cursor::noteWarp() {
+    forwardEffectPointer();
+    m_lastHit.forget();
+    m_hover.crossOutput(false);
   }
 
   void Cursor::onMotion(wl_listener* listener, void* data) {
     Cursor* self;
     self = wl_container_of(listener, self, m_motion);
-    self->handleMotion(data);
+    self->handleMotion(*static_cast<wlr_pointer_motion_event*>(data));
   }
 
   void Cursor::onMotionAbsolute(wl_listener* listener, void* data) {
     Cursor* self;
     self = wl_container_of(listener, self, m_motionAbsolute);
-    self->handleMotionAbsolute(data);
+    self->handleMotionAbsolute(*static_cast<wlr_pointer_motion_absolute_event*>(data));
   }
 
   void Cursor::onButton(wl_listener* listener, void* data) {
     Cursor* self;
     self = wl_container_of(listener, self, m_button);
-    self->handleButton(data);
+    self->handleButton(*static_cast<wlr_pointer_button_event*>(data));
   }
 
   void Cursor::onAxis(wl_listener* listener, void* data) {
     Cursor* self;
     self = wl_container_of(listener, self, m_axis);
-    self->handleAxis(data);
+    self->m_wheel.handle(*static_cast<wlr_pointer_axis_event*>(data));
   }
 
   void Cursor::onFrame(wl_listener* listener, void* /*data*/) {
@@ -1027,166 +349,177 @@ namespace umbriel {
     self->handleFrame();
   }
 
-  void Cursor::sendRelativeMotion(uint32_t timeMsec, double dx, double dy, double unaccelDx, double unaccelDy) {
-    const uint64_t timeUsec = static_cast<uint64_t>(timeMsec) * 1000;
-    wlr_relative_pointer_manager_v1_send_relative_motion(
-        m_server->relativePointerManager(), m_server->seat()->wlr(), timeUsec, dx, dy, unaccelDx, unaccelDy
-    );
-  }
-
-  void Cursor::handleMotion(void* data) {
-    auto* event = static_cast<wlr_pointer_motion_event*>(data);
+  void Cursor::handleMotion(const wlr_pointer_motion_event& event) {
+    wlr_input_device* device = &event.pointer->base;
     noteActivity();
-    m_server->notifyInputActivity();
+    m_path.activity.noteStarted();
 
-    if (m_server->screenshots().selecting()) {
-      wlr_cursor_move(m_cursor, &event->pointer->base, event->delta_x, event->delta_y);
-      setCompositorCursor(m_server->screenshots().motion());
+    if (m_path.selection.selecting()) {
+      wlr_cursor_move(wlr(), device, event.delta_x, event.delta_y);
+      m_image.setOverride(m_path.selection.motion());
       return;
     }
 
     // Ahead of relative-pointer broadcasts, pointer constraints, and output clamping, so a barrier crossing sees the
     // unclipped motion and its overshoot.
-    if (InputCapture* capture = m_server->inputCapture(); capture != nullptr) {
-      if (m_server->physicalInputDevice(&event->pointer->base)) {
-        if (capture->captureMotion(
-                event->time_msec, m_cursor->x, m_cursor->y, event->delta_x, event->delta_y, canCaptureInput()
-            )) {
-          return;
-        }
-      } else if ((capture->capabilities() & 2U) != 0) {
+    if (m_path.capture.observesPointer(device)) {
+      if (m_path.capture.captureMotion(wlr()->x, wlr()->y, event.delta_x, event.delta_y, canCaptureInput())) {
         return;
       }
-    }
-
-    sendRelativeMotion(event->time_msec, event->delta_x, event->delta_y, event->unaccel_dx, event->unaccel_dy);
-
-    if (refreshPointerLock()) {
-      rememberHintBeforeRelativeMotion();
+    } else if (m_path.capture.capturesPointer()) {
       return;
     }
 
-    double dx = event->delta_x;
-    double dy = event->delta_y;
-    if (m_activeConstraint != nullptr
-        && m_activeConstraint->type == WLR_POINTER_CONSTRAINT_V1_CONFINED
-        && !confineDelta(&dx, &dy)) {
+    m_path.seat.sendRelativeMotion(event.time_msec, event.delta_x, event.delta_y, event.unaccel_dx, event.unaccel_dy);
+
+    if (m_constraints.refreshLock()) {
+      m_hotZones.resetEdges();
+      m_constraints.noteRelativeMotion();
       return;
     }
 
-    confineRuleDelta(&dx, &dy);
-    promotePendingModRightResize(m_cursor->x + dx, m_cursor->y + dy);
-    const double oldX = m_cursor->x;
-    const double oldY = m_cursor->y;
-    wlr_cursor_move(m_cursor, &event->pointer->base, dx, dy);
-    processMotion(event->time_msec, oldX, oldY);
+    double dx = event.delta_x;
+    double dy = event.delta_y;
+    if (!m_constraints.confine(&dx, &dy)) {
+      m_hotZones.resetEdges();
+      return;
+    }
+
+    const double requestedDx = dx;
+    const double requestedDy = dy;
+    m_constraints.confineToRule(&dx, &dy);
+    m_grab.promotePendingResize(wlr()->x + dx, wlr()->y + dy);
+    const Motion motion{.oldX = wlr()->x, .oldY = wlr()->y};
+    wlr_cursor_move(wlr(), device, dx, dy);
+    if (m_constraints.active() == nullptr && dx == requestedDx && dy == requestedDy) {
+      m_hotZones.pushEdge(dx, dy, motion.oldX, motion.oldY);
+    } else {
+      m_hotZones.resetEdges();
+    }
+    processMotion(event.time_msec, motion);
   }
 
-  void Cursor::handleMotionAbsolute(void* data) {
-    auto* event = static_cast<wlr_pointer_motion_absolute_event*>(data);
+  void Cursor::handleMotionAbsolute(const wlr_pointer_motion_absolute_event& event) {
+    wlr_input_device* device = &event.pointer->base;
     noteActivity();
-    m_server->notifyInputActivity();
+    m_path.activity.noteStarted();
+    m_hotZones.resetEdges();
     double lx = 0;
     double ly = 0;
-    wlr_cursor_absolute_to_layout_coords(m_cursor, &event->pointer->base, event->x, event->y, &lx, &ly);
-    if (m_server->screenshots().selecting()) {
-      if (m_lockedMotion.selectionOrigin) {
-        // Resume relative input from the device's last sample, without replaying the selection drag.
-        m_lockedMotion.positions[&event->pointer->base] = {lx, ly};
-        m_lockedMotion.hintBeforeRelative.reset();
-      }
-      wlr_cursor_warp_closest(m_cursor, &event->pointer->base, lx, ly);
-      setCompositorCursor(m_server->screenshots().motion());
+    wlr_cursor_absolute_to_layout_coords(wlr(), device, event.x, event.y, &lx, &ly);
+    if (m_path.selection.selecting()) {
+      m_constraints.selectionMotion(device, lx, ly);
+      wlr_cursor_warp_closest(wlr(), device, lx, ly);
+      m_image.setOverride(m_path.selection.motion());
       return;
     }
-    const bool locked = refreshPointerLock();
+    const bool locked = m_constraints.refreshLock();
 
-    if (InputCapture* capture = m_server->inputCapture(); capture != nullptr) {
-      if (m_server->physicalInputDevice(&event->pointer->base)) {
-        if (capture->captureAbsoluteMotion(
-                event->time_msec, m_cursor->x, m_cursor->y, lx, ly, canCaptureInput(), &event->pointer->base
-            )) {
-          return;
-        }
-      } else if ((capture->capabilities() & 2U) != 0) {
+    if (m_path.capture.observesPointer(device)) {
+      if (m_path.capture.captureAbsoluteMotion(wlr()->x, wlr()->y, lx, ly, canCaptureInput(), device)) {
         return;
       }
+    } else if (m_path.capture.capturesPointer()) {
+      return;
     }
 
     if (locked) {
-      sendLockedAbsoluteMotion(&event->pointer->base, event->time_msec, lx, ly);
+      m_constraints.lockedAbsoluteMotion(device, event.time_msec, lx, ly);
       return;
     }
 
-    const double oldX = m_cursor->x;
-    const double oldY = m_cursor->y;
-    double dx = lx - m_cursor->x;
-    double dy = ly - m_cursor->y;
-    if (m_activeConstraint != nullptr
-        && m_activeConstraint->type == WLR_POINTER_CONSTRAINT_V1_CONFINED
-        && !confineDelta(&dx, &dy)) {
+    const Motion motion{.oldX = wlr()->x, .oldY = wlr()->y};
+    double dx = lx - wlr()->x;
+    double dy = ly - wlr()->y;
+    if (!m_constraints.confine(&dx, &dy)) {
       return;
     }
-    confineRuleDelta(&dx, &dy);
-    promotePendingModRightResize(m_cursor->x + dx, m_cursor->y + dy);
-    wlr_cursor_move(m_cursor, &event->pointer->base, dx, dy);
-    processMotion(event->time_msec, oldX, oldY);
+    m_constraints.confineToRule(&dx, &dy);
+    m_grab.promotePendingResize(wlr()->x + dx, wlr()->y + dy);
+    wlr_cursor_move(wlr(), device, dx, dy);
+    processMotion(event.time_msec, motion);
   }
 
-  void Cursor::handleButton(void* data) {
-    auto* event = static_cast<wlr_pointer_button_event*>(data);
-    if (InputCapture* capture = m_server->inputCapture(); capture != nullptr && (capture->capabilities() & 2U) != 0) {
-      m_server->notifyIdleActivity();
-      if (event->state == WL_POINTER_BUTTON_STATE_RELEASED) {
-        m_server->pendingReleases().forgetPress(&event->pointer->base, event->button);
-        std::erase(m_swallowedButtons, event->button);
-      }
-      if (m_server->physicalInputDevice(&event->pointer->base)) {
-        capture->captureButton(event->time_msec, event->button, event->state == WL_POINTER_BUTTON_STATE_PRESSED);
-      }
+  void Cursor::handleButton(const wlr_pointer_button_event& event) {
+    const wlr_input_device* device = &event.pointer->base;
+    if (!m_path.capture.capturesPointer()) {
+      m_buttons.handle(device, event.time_msec, event.button, event.state);
       return;
     }
-    processButton(&event->pointer->base, event->time_msec, event->button, event->state);
+    m_path.activity.noteContinued();
+    if (event.state == WL_POINTER_BUTTON_STATE_RELEASED) {
+      m_buttons.forgetRelease(device, event.button);
+    }
+    if (m_path.capture.observesPointer(device)) {
+      m_path.capture.captureButton(event.button, event.state == WL_POINTER_BUTTON_STATE_PRESSED);
+    }
+  }
+
+  void Cursor::handleFrame() {
+    if (m_path.capture.captureFrame()) {
+      return;
+    }
+    m_targets.desktop.overview.navigation().frame();
+    wlr_seat_pointer_notify_frame(m_session.seat.seat());
   }
 
   bool Cursor::pointerBusy() const {
-    const wlr_seat* seat = m_server->seat()->wlr();
-    const auto* overview = m_server->overview();
-    return !isPassthrough()
-        || m_ssdButtonPress.view != nullptr
-        || !m_switcherPresses.empty()
+    const wlr_seat* seat = m_session.seat.seat();
+    return !m_grab.isPassthrough()
+        || m_frameControls.holdsButton()
+        || m_buttons.switcherHeld()
         || seat->pointer_state.button_count != 0
         || seat->drag != nullptr
-        || (overview != nullptr && overview->hasPointerPress());
+        || m_targets.desktop.overview.hasPointerPress();
   }
 
   bool Cursor::canCaptureInput() const {
-    const auto* seat = m_server->seat()->wlr();
+    wlr_seat* seat = m_session.seat.seat();
     return !pointerBusy()
         && wl_list_empty(&seat->touch_state.touch_points)
-        && !m_server->sessionLocked()
-        && m_server->sessionLock() == nullptr
-        && (m_server->session() == nullptr || m_server->session()->active)
-        && !m_server->overlays().modalVisible()
-        && m_activeConstraint == nullptr
-        && !m_server->gestures()->movingContent()
-        && (m_server->overview() == nullptr || !m_server->overview()->active())
-        && !wlr_seat_keyboard_has_grab(m_server->seat()->wlr());
+        && m_session.state.interactive()
+        && !m_hooks.modalVisible()
+        && m_constraints.active() == nullptr
+        && !m_gestures.movingContent()
+        && !m_targets.desktop.overview.active()
+        && !wlr_seat_keyboard_has_grab(seat);
   }
 
-  Cursor::SelectionInput Cursor::selectionInput() const {
-    auto* seat = m_server->seat()->wlr();
-    const auto* capture = m_server->inputCapture();
-    if ((capture && capture->active())
-        || m_server->overlays().permissionVisible()
-        || !wl_list_empty(&seat->touch_state.touch_points)) {
+  bool Cursor::rests() const {
+    wlr_seat* seat = m_session.seat.seat();
+    return m_grab.isPassthrough()
+        && !m_path.selection.selecting()
+        && m_image.visible()
+        && seat->drag == nullptr
+        && seat->pointer_state.button_count == 0
+        && !wlr_seat_pointer_has_grab(seat)
+        && !wlr_seat_keyboard_has_grab(seat)
+        && !m_session.state.hidden()
+        && m_targets.desktop.layers.exclusiveKeyboard() == nullptr
+        && !m_targets.desktop.overview.active();
+  }
+
+  View* Cursor::hoverRaiseTarget() const {
+    if (!rests()
+        || m_gestures.movingContent()
+        || m_hooks.modalVisible()
+        || m_path.capture.capturesPointer()
+        || m_tabletTools.tipDown()) {
+      return nullptr;
+    }
+    return m_targets.hitTest.viewAt(wlr()->x, wlr()->y).view;
+  }
+
+  SelectionInput Cursor::selectionInput() const {
+    wlr_seat* seat = m_session.seat.seat();
+    if (m_path.capture.active() || m_hooks.approvalPending() || !wl_list_empty(&seat->touch_state.touch_points)) {
       return SelectionInput::Blocked;
     }
     if (seat->drag != nullptr) {
       return seat->drag->grab_type == WLR_DRAG_GRAB_KEYBOARD_POINTER ? SelectionInput::WaitForRelease
                                                                      : SelectionInput::Blocked;
     }
-    if ((wlr_seat_pointer_has_grab(seat) || wlr_seat_keyboard_has_grab(seat)) && !m_server->hasPopupGrab()) {
+    if ((wlr_seat_pointer_has_grab(seat) || wlr_seat_keyboard_has_grab(seat)) && !m_hooks.popupGrabbed()) {
       return SelectionInput::Blocked;
     }
     return pointerBusy() ? SelectionInput::WaitForRelease : SelectionInput::Ready;
@@ -1194,887 +527,298 @@ namespace umbriel {
 
   void Cursor::beginSelection() {
     // The frozen frame is already captured. Settle the interrupted swipe before it loses its end event.
-    m_server->gestures()->cancelActive();
-    if (auto* overview = m_server->overview()) {
-      overview->cancelNavigation();
-    }
-    cancelHotCorner();
-    if (m_activeConstraint != nullptr) {
-      // Keep client focus and even one-shot locks intact while the selector borrows the cursor.
-      m_lockedMotion.selectionOrigin = PointerPosition{m_cursor->x, m_cursor->y};
-    } else {
-      clearPointerFocus();
+    m_gestures.cancelActive();
+    m_targets.desktop.overview.navigation().cancel();
+    m_hotZones.cancelCorner();
+    if (!m_constraints.beginSelection()) {
+      m_focus.clear();
     }
     updateRegionCursor();
   }
 
   void Cursor::updateRegionCursor() {
-    if (m_server->screenshots().selecting()) {
+    if (m_path.selection.selecting()) {
       noteActivity();
-      setCompositorCursor(m_server->screenshots().motion());
+      m_image.setOverride(m_path.selection.motion());
     } else {
-      if (const auto origin = std::exchange(m_lockedMotion.selectionOrigin, std::nullopt)) {
-        wlr_cursor_warp_closest(m_cursor, nullptr, origin->x, origin->y);
-      }
-      setCompositorCursor(nullptr);
-      refreshPointerFocus();
+      m_constraints.endSelection();
+      m_image.setOverride(nullptr);
+      m_focus.refresh();
+      // Also picks up a constraint requested while the selection held the pointer focus.
+      m_constraints.update(m_session.seat.seat()->pointer_state.focused_surface);
     }
   }
 
   void Cursor::setInputCaptured(bool captured) {
     if (captured) {
-      cancelHotCorner();
-      clearPointerFocus();
-      hideCursor();
+      m_hotZones.cancelCorner();
+      m_focus.clear();
+      m_image.hide();
     } else {
       noteActivity();
-      refreshPointerFocus();
+      m_focus.refresh();
     }
   }
 
-  void Cursor::handleAxis(void* data) {
-    auto* event = static_cast<wlr_pointer_axis_event*>(data);
-    if (m_server->screenshots().selecting()) {
-      m_server->notifyInputActivity();
-      if (event->orientation == WL_POINTER_AXIS_VERTICAL_SCROLL) {
-        m_server->screenshots().axis(event->delta != 0 ? event->delta : event->delta_discrete / 8.0);
-      }
+  void Cursor::replayMotion(uint32_t timeMsec) {
+    processMotion(timeMsec, {.oldX = wlr()->x, .oldY = wlr()->y, .allowFocusChange = false});
+  }
+
+  void Cursor::processMotion(uint32_t timeMsec, const Motion& motion) {
+    if (m_path.selection.selecting()) {
+      m_image.setOverride(m_path.selection.motion());
       return;
     }
-    if (InputCapture* capture = m_server->inputCapture(); capture != nullptr && (capture->capabilities() & 2U) != 0) {
-      m_server->notifyIdleActivity();
-      if (m_server->physicalInputDevice(&event->pointer->base)) {
-        capture->captureAxis(event->time_msec, event->orientation, event->delta, event->delta_discrete);
-      }
-      return;
-    }
-    noteActivity();
-    if (event->delta == 0 && event->delta_discrete == 0) {
-      m_server->notifyIdleActivity();
+    if (motion.allowHotCorner) {
+      m_hotZones.updateCorner();
     } else {
-      m_server->notifyInputActivity();
+      m_hotZones.leaveCorner();
     }
-    m_server->cancelModifierTap();
-    cancelHotCorner();
-
-    const uint32_t modifiers = m_server->keyboardModifiers();
-    const uint32_t effective = modifiers & ~(WLR_MODIFIER_CAPS | WLR_MODIFIER_MOD2);
-
-    // Determine this event's signed wheel direction from delta and orientation.
-    const bool isVertical = event->orientation == WL_POINTER_AXIS_VERTICAL_SCROLL;
-    const double rawDelta = event->delta_discrete != 0 ? static_cast<double>(event->delta_discrete) : event->delta;
-    WheelDirection eventDir;
-    if (isVertical) {
-      eventDir = rawDelta < 0 ? WheelDirection::Up : WheelDirection::Down;
-    } else {
-      eventDir = rawDelta < 0 ? WheelDirection::Left : WheelDirection::Right;
-    }
-
-    const bool shiftWheel = effective == WLR_MODIFIER_SHIFT && event->source != WL_POINTER_AXIS_SOURCE_FINGER;
-    const bool boundShiftWheel = shiftWheel && std::ranges::any_of(config().keybinds, [&](const Keybind& bind) {
-                                   return bind.submap == m_server->activeSubmap()
-                                       && bind.wheel == eventDir
-                                       && effective == (bind.modifiers | (bind.useMod ? m_server->modKey() : 0));
-                                 });
-    // Shift maps vertical wheel travel onto the horizontal axis. The switcher owns scrolling even with Alt held.
-    if (Overview* overview = m_server->overview(); overview != nullptr
-        && overview->active()
-        && (overview->switching() || effective == 0 || (shiftWheel && !boundShiftWheel))) {
-      double sx = 0;
-      double sy = 0;
-      wlr_surface* surface = nullptr;
-      LayerSurface* layer = nullptr;
-      m_server->focus().viewAt(m_cursor->x, m_cursor->y, &surface, &sx, &sy, &layer);
-      if (overview->switching() || !overviewPassthroughLayer(layer)) {
-        if (!overview->interactive()) {
-          return;
-        }
-        if (event->source == WL_POINTER_AXIS_SOURCE_FINGER) {
-          resetWheelAccumulation();
-          // libinput already applies natural scrolling to axis events.
-          overview->handleTouchpadAxis(
-              event->pointer, isVertical, event->delta, event->time_msec, m_cursor->x, m_cursor->y
-          );
-          return;
-        }
-        const bool overviewVertical = isVertical && !shiftWheel;
-        const int axis = overviewVertical ? 0 : 1;
-        const double factor =
-            overviewVertical ? config().overview.scrollFactorVertical : config().overview.scrollFactorHorizontal;
-        m_wheelAccum[axis] +=
-            (event->delta_discrete != 0 ? static_cast<double>(event->delta_discrete) / 120.0 : event->delta / 15.0)
-            * factor;
-        double& accumulated = m_wheelAccum[axis];
-        while (std::abs(accumulated) >= 1.0) {
-          overview->handleAxisNotch(overviewVertical, accumulated, m_cursor->x, m_cursor->y);
-          accumulated -= std::copysign(1.0, accumulated);
-        }
-        return;
-      }
-    }
-
-    // The axis is not going to the filmstrip: a modifier chord, a panel underneath, or no overview at all. Whatever
-    // gesture was in flight has lost its input stream.
-    if (Overview* overview = m_server->overview()) {
-      overview->cancelNavigation();
-    }
-    // Arm only when a bind matches this exact direction and modifier set.
-    bool armed = false;
-    for (const Keybind& bind : config().keybinds) {
-      if (bind.wheel != eventDir) {
-        continue;
-      }
-      const uint32_t expected = bind.modifiers | (bind.useMod ? m_server->modKey() : 0);
-      if (effective == expected) {
-        armed = true;
-        break;
-      }
-    }
-
-    const int orientation = isVertical ? 0 : 1;
-    // An unmodified wheel over a tab bar steps through its tabs.
-    if (!armed && effective == 0 && scrollTabBar(event, orientation)) {
-      return;
-    }
-    if (!armed) {
-      m_wheelAccum[orientation] = 0;
-      wlr_surface* focused = m_server->seat()->wlr()->pointer_state.focused_surface;
-      View* view = focused != nullptr ? View::fromSurface(wlr_surface_get_root_surface(focused)) : nullptr;
-      const double scale = appScrollFactor(event->pointer, isVertical, view);
-      // Touchpads send no value120, so this only scales wheel notches; wlroots accumulates partial ones.
-      wlr_seat_pointer_notify_axis(
-          m_server->seat()->wlr(), event->time_msec, event->orientation, event->delta * scale,
-          static_cast<int32_t>(std::lround(event->delta_discrete * scale)), event->source, event->relative_direction
-      );
-      return;
-    }
-
-    // Accumulate normalized notches.
-    const double notches =
-        event->delta_discrete != 0 ? static_cast<double>(event->delta_discrete) / 120.0 : event->delta / 15.0;
-    m_wheelAccum[orientation] += notches;
-
-    double& acc = m_wheelAccum[orientation];
-    while (std::abs(acc) >= 1.0) {
-      WheelDirection direction;
-      if (isVertical) {
-        direction = acc < 0 ? WheelDirection::Up : WheelDirection::Down;
-      } else {
-        direction = acc < 0 ? WheelDirection::Left : WheelDirection::Right;
-      }
-      if (m_server->handleWheelBind(direction, modifiers)) {
-        // A wheel action can move the strip without pointer motion. Recompute
-        // the active target so release drops where the pointer now points.
-        updateDropTarget();
-      }
-      acc -= std::copysign(1.0, acc);
-    }
-  }
-
-  bool Cursor::scrollTabBar(const wlr_pointer_axis_event* event, int orientation) {
-    double sx = 0;
-    double sy = 0;
-    wlr_surface* surface = nullptr;
-    LayerSurface* layer = nullptr;
-    View* view = m_server->focus().viewAt(m_cursor->x, m_cursor->y, &surface, &sx, &sy, &layer);
-    const std::optional<TabHit> hit = tabBarHitAt(*m_server, m_cursor->x, m_cursor->y, surface, view, layer);
-    Workspace* workspace = hit ? hit->tab->workspace() : nullptr;
-    if (workspace == nullptr || !workspace->layoutConfig().tabs.scrollSwitchesTabs) {
-      return false;
-    }
-    double& accumulated = m_wheelAccum[orientation];
-    accumulated +=
-        event->delta_discrete != 0 ? static_cast<double>(event->delta_discrete) / 120.0 : event->delta / 15.0;
-    while (std::abs(accumulated) >= 1.0) {
-      const int direction = accumulated < 0 ? -1 : 1;
-      accumulated -= direction;
-      if (View* target = workspace->tabs().stepFrom(hit->tab, direction)) {
-        m_server->focus().focusView(target, FocusReason::PointerPress);
-      }
-    }
-    return true;
-  }
-
-  void Cursor::handleFrame() {
-    if (InputCapture* capture = m_server->inputCapture();
-        capture != nullptr && capture->captureFrame(monotonicMsec())) {
-      return;
-    }
-    if (Overview* overview = m_server->overview()) {
-      overview->handleTouchpadFrame();
-    }
-    wlr_seat_pointer_notify_frame(m_server->seat()->wlr());
-  }
-
-  void Cursor::processMotion(uint32_t timeMsec, double oldX, double oldY, bool allowFocusChange) {
-    if (m_server->screenshots().selecting()) {
-      setCompositorCursor(m_server->screenshots().motion());
-      return;
-    }
-    updateHotCorner();
     forwardEffectPointer();
-    if (const wlr_drag* drag = m_server->seat()->wlr()->drag; drag != nullptr && drag->dropped) {
+    const wlr_drag* drag = m_session.seat.seat()->drag;
+    if ((drag != nullptr && drag->dropped) || m_grab.scrollMotion(timeMsec)) {
       return;
     }
-    if (auto* grab = std::get_if<ScrollDragGrab>(&m_grab)) {
-      if (m_server->sessionLocked()) {
-        m_server->gestures()->endPointerScroll(true, timeMsec);
-        resetMode();
-      } else {
-        m_server->gestures()->updatePointerScroll(m_cursor->x - grab->lastX, m_cursor->y - grab->lastY, timeMsec);
-        grab->lastX = m_cursor->x;
-        grab->lastY = m_cursor->y;
-      }
-      return;
+    if (m_targets.desktop.overview.active() && !m_session.state.hidden() && drag == nullptr) {
+      moveInOverview(timeMsec, motion);
+    } else if (!m_grab.motion(timeMsec)) {
+      moveOnDesktop(timeMsec, motion);
     }
-    // Overview owns motion: cards follow a drag, panels keep passthrough, and
-    // the inert desktop underneath never receives enter/motion or hover focus.
-    if (Overview* overview = m_server->overview(); overview != nullptr
-        && overview->active()
-        && !m_server->sessionLocked()
-        && m_server->seat()->wlr()->drag == nullptr) {
-      overview->handleMotion(m_cursor->x, m_cursor->y, timeMsec, m_cursor->x != oldX || m_cursor->y != oldY);
-      if (overview->dragging()) {
-        clearPointerFocus();
-        if (overview->cardDragging()) {
-          updateDataDragEdgeScroll();
-        }
-        return;
-      }
-      double sx = 0;
-      double sy = 0;
-      wlr_surface* surface = nullptr;
-      LayerSurface* layer = nullptr;
-      m_server->focus().viewAt(m_cursor->x, m_cursor->y, &surface, &sx, &sy, &layer);
-      if (!overview->hasPointerGrab() && overviewPassthroughLayer(layer) && surface != nullptr) {
-        setPointerFocus(surface, sx, sy, timeMsec);
-        wlr_seat_pointer_notify_motion(m_server->seat()->wlr(), timeMsec, sx, sy);
-        return;
-      }
-      clearPointerFocus();
-      if (!m_compositorOwnsCursor) {
-        setXcursor("default");
-      }
-      return;
-    }
+  }
 
-    if (auto* grab = std::get_if<MoveGrab>(&m_grab)) {
-      if (m_server->sessionLocked()) {
-        resetMode();
-      } else {
-        if (grab->pending) {
-          constexpr double kDragThreshold = 10.0;
-          const double dx = m_cursor->x - grab->startX;
-          const double dy = m_cursor->y - grab->startY;
-          if (dx * dx + dy * dy < kDragThreshold * kDragThreshold) {
-            return;
-          }
-          beginDrag(*grab);
-        }
-        processMove();
-        updateDropTarget();
-        updateDropZonePreview();
-        updateDataDragEdgeScroll();
-        // A toplevel drag moves a real window while wlroots keeps delivering
-        // data-device enter and motion to the surfaces underneath it.
-        if (!m_toplevelDrag) {
-          return;
-        }
+  void Cursor::moveInOverview(uint32_t timeMsec, const Motion& motion) {
+    Overview& overview = m_targets.desktop.overview;
+    overview.handleMotion(wlr()->x, wlr()->y, timeMsec, wlr()->x != motion.oldX || wlr()->y != motion.oldY);
+    if (overview.dragging()) {
+      m_focus.clear();
+      if (overview.cardDrag().active()) {
+        m_dragEdgeScroll.update();
       }
+      return;
     }
-    if (std::holds_alternative<FloatingResizeGrab>(m_grab)) {
-      if (m_server->sessionLocked()) {
-        resetMode();
-      } else {
-        processResize();
-        return;
-      }
+    const SurfaceHit hit = m_targets.hitTest.viewAt(wlr()->x, wlr()->y);
+    if (!overview.hasPointerGrab() && overviewPassthroughLayer(hit.layer) && hit.surface != nullptr) {
+      m_focus.set(hit, timeMsec);
+      wlr_seat_pointer_notify_motion(m_session.seat.seat(), timeMsec, hit.sx, hit.sy);
+      return;
     }
-    if (std::holds_alternative<TiledResizeGrab>(m_grab)) {
-      if (m_server->sessionLocked()) {
-        resetMode();
-      } else {
-        processResizeTile();
-        return;
-      }
-    }
-    if (std::holds_alternative<PendingResizeGrab>(m_grab)) {
-      // Motion inside the slop belongs to the deferred press, not to clients
-      // or focus-follows-mouse.
-      if (!m_server->sessionLocked()) {
-        return;
-      }
-      resetMode();
-    }
+    m_focus.clear();
+    m_image.setDefault();
+  }
 
-    wlr_seat* seat = m_server->seat()->wlr();
-    updateDataDragEdgeScroll();
-    if (seat->drag == nullptr
-        && seat->pointer_state.button_count > 0
-        && seat->pointer_state.focused_surface != nullptr) {
+  void Cursor::moveOnDesktop(uint32_t timeMsec, const Motion& motion) {
+    wlr_seat* seat = m_session.seat.seat();
+    m_dragEdgeScroll.update();
+    if (m_focus.pinned()) {
       // Keep an implicit grab in the coordinate space established by the press. Re-resolving against the scene
       // would turn compositor-driven window animation into apparent pointer travel and make small clicks look like
       // client drags.
       const double scale = surfaceScale(seat->pointer_state.focused_surface);
-      const double sx = seat->pointer_state.sx + ((m_cursor->x - oldX) * scale);
-      const double sy = seat->pointer_state.sy + ((m_cursor->y - oldY) * scale);
+      const double sx = seat->pointer_state.sx + ((wlr()->x - motion.oldX) * scale);
+      const double sy = seat->pointer_state.sy + ((wlr()->y - motion.oldY) * scale);
       wlr_seat_pointer_notify_motion(seat, timeMsec, sx, sy);
-      updateConstraintForSurface(seat->pointer_state.focused_surface);
+      m_constraints.update(seat->pointer_state.focused_surface);
       return;
     }
-    updatePointerOutput(allowFocusChange);
+    m_hover.crossOutput(motion.allowFocusChange);
 
-    double sx = 0;
-    double sy = 0;
-    wlr_surface* surface = nullptr;
-    LayerSurface* layer = nullptr;
     // One scene walk serves the surface, the title bar and the cursor shape below, until something changes the scene.
-    SceneHit hit = m_server->focus().sceneHitAt(m_cursor->x, m_cursor->y);
-    View* view = m_server->focus().viewAt(hit, &surface, &sx, &sy, &layer);
+    SceneHit hit = m_targets.hitTest.sceneHitAt(wlr()->x, wlr()->y);
+    SurfaceHit pointed = m_targets.hitTest.viewAt(hit);
     // The previous walk still describes the old position for hover, unless the scene changed since.
-    const PointerHit origin = m_pointerHit;
-    rememberPointerHit(
-        {.x = m_cursor->x, .y = m_cursor->y, .view = view, .surface = surface, .sx = sx, .sy = sy, .layer = layer}
-    );
+    const PointerHit::Found origin = m_lastHit.last();
+    m_lastHit.remember(wlr()->x, wlr()->y, pointed);
 
-    m_server->focus().notePointerHover(view);
-    if (allowFocusChange
+    m_targets.focus.notePointerHover(pointed.view);
+    if (motion.allowFocusChange
         && config().input.focus.followsMouseEnabled()
-        && layer == nullptr
-        && view != nullptr
-        && view->mapped()) {
-      view = hoverFocus(view, &surface, &sx, &sy, &layer, oldX, oldY, &hit, &origin);
+        && pointed.layer == nullptr
+        && pointed.view != nullptr
+        && pointed.view->mapped()) {
+      pointed = m_hover.follow(pointed, {.oldX = motion.oldX, .oldY = motion.oldY, .origin = &origin}, &hit);
     }
 
-    if (surface != nullptr) {
-      setPointerFocus(surface, sx, sy, timeMsec);
-      wlr_seat_pointer_notify_motion(seat, timeMsec, sx, sy);
+    if (pointed.surface != nullptr) {
+      m_focus.set(pointed, timeMsec);
+      wlr_seat_pointer_notify_motion(seat, timeMsec, pointed.sx, pointed.sy);
     } else {
-      if (!m_compositorOwnsCursor) {
-        setXcursor("default");
-      }
-      clearPointerFocus();
+      m_image.setDefault();
+      m_focus.clear();
     }
 
     // Update the drag icon after seat motion so drop targets are recognized.
     if (seat->drag != nullptr && seat->drag->icon != nullptr) {
       wlr_scene_node_set_position(
-          &m_server->sceneRoots().tree(SceneRoot::DragIcon)->node, static_cast<int>(m_cursor->x),
-          static_cast<int>(m_cursor->y)
+          &m_scene.roots.tree(SceneRoot::DragIcon)->node, static_cast<int>(wlr()->x), static_cast<int>(wlr()->y)
       );
-      hit = m_server->focus().sceneHitAt(m_cursor->x, m_cursor->y);
+      hit = m_targets.hitTest.sceneHitAt(wlr()->x, wlr()->y);
     }
 
-    const auto frameHit = m_server->focus().ssdFrameAt(hit);
-    View* frameView = frameHit ? frameHit->view : nullptr;
-    if (m_ssdHoverView != frameView && m_ssdHoverView != nullptr && m_ssdHoverView->ssdFrame() != nullptr) {
-      m_ssdHoverView->ssdFrame()->setHovered(SsdFramePart::None);
-    }
-    m_ssdHoverView = frameView;
-    if (frameView != nullptr) {
-      frameView->ssdFrame()->setHovered(frameHit->part);
-    }
-    if (m_ssdButtonPress.view != nullptr && m_ssdButtonPress.view->ssdFrame() != nullptr) {
-      m_ssdButtonPress.view->ssdFrame()->setPressed(
-          frameHit && frameView == m_ssdButtonPress.view && frameHit->part == m_ssdButtonPress.part
-              ? m_ssdButtonPress.part
-              : SsdFramePart::None
-      );
-    }
-    updateConstraintForSurface(surface);
-    updateInteractiveCursor(view, &frameHit);
+    const auto frameHit = m_targets.hitTest.ssdFrameAt(hit);
+    m_frameControls.hover(frameHit);
+    m_constraints.update(pointed.surface);
+    updateInteractiveCursor(pointed.view, &frameHit);
   }
 
-  void Cursor::updatePointerOutput(bool allowFocusChange) {
-    // Crossing outputs updates keyboard / foreign-toplevel focus so clients that follow the
-    // focused screen match preferredOutput() / workspace-switch behavior.
-    wlr_output* pointerOutput = wlr_output_layout_output_at(m_server->outputLayout(), m_cursor->x, m_cursor->y);
-    if (pointerOutput != m_pointerOutput) {
-      m_pointerOutput = pointerOutput;
-      // `focused` in the workspaces payload is the active workspace of the cursor's output, so crossing heads changes
-      // it even when no workspace activates: a switch to a workspace already active elsewhere only warps the cursor.
-      m_server->scheduleIpcWorkspacesEvent();
-      wlr_seat* seat = m_server->seat()->wlr();
-      if (allowFocusChange
-          && config().input.focus.followsMouseEnabled()
-          && !wlr_seat_pointer_has_grab(seat)
-          && !wlr_seat_keyboard_has_grab(seat)
-          && !m_server->sessionLocked()
-          && m_server->focus().exclusiveKeyboardLayer() == nullptr) {
-        m_server->focus().refocusExplicit(m_server->outputFromWlr(pointerOutput));
-      }
-    }
-  }
-
-  View* Cursor::hoverFocus(
-      View* view, wlr_surface** surface, double* sx, double* sy, LayerSurface** layer, double oldX, double oldY,
-      SceneHit* hit, const PointerHit* origin
-  ) {
-    wlr_seat* seat = m_server->seat()->wlr();
-    // Hover must preserve a popup's seat grabs. Transferring keyboard focus would cancel the grab and dismiss it.
-    // Leave explicit focus actions and outside clicks free to transfer focus through their normal paths.
-    if (seat->drag != nullptr
-        || wlr_seat_pointer_has_grab(seat)
-        || wlr_seat_keyboard_has_grab(seat)
-        || m_server->sessionLocked()
-        || *layer != nullptr
-        || view == nullptr
-        || !view->mapped()) {
-      return view;
-    }
-    Workspace* workspace = view->workspace();
-    const bool scrollRefocus = workspace != nullptr && workspace->scrollHoverFocusDeferred();
-    if (scrollRefocus) {
-      // Keep the refresh through rapid scroll retargets and zero-distance synthetic motion, such as button release.
-      if (workspace->arrangePending()
-          || workspace->layoutMotionActive()
-          || m_server->gestures()->movingContent()
-          || (oldX == m_cursor->x && oldY == m_cursor->y)) {
-        return view;
-      }
-      workspace->resumeScrollHoverFocus();
-    }
-    const bool always = config().input.focus.followsMouse == FollowsMouse::Always;
-    const bool layoutMoving =
-        (workspace != nullptr && workspace->layoutMotionActive()) || m_server->gestures()->movingContent();
-    // Consume the invalidation only after every hover-focus eligibility gate. PointerHover never arms it, so layout
-    // motion caused by this focus cannot turn into another focus on the next input event. Sloppy hover refreshes only
-    // when the scene put another window under the pointer: focus given to a window elsewhere stays while the pointer
-    // remains over the window it was already on. Always hover refocuses on any motion while the layout is at rest.
-    const bool invalidated = std::exchange(m_hoverFocusInvalidated, false);
-    const View* lastHovered = std::exchange(m_hoverView, view);
-    const bool refocus = always ? !layoutMoving : (scrollRefocus || invalidated) && view != lastHovered;
-    bool entered = refocus && !hoverKeepsFocus(*view, scrollRefocus);
-    // Nothing changed the scene since `view` was found, so the old position only matters when the pointer moved.
-    if (!entered && (oldX != m_cursor->x || oldY != m_cursor->y)) {
-      if (const PointerHit* old = origin != nullptr ? currentPointerHit(*origin, oldX, oldY) : nullptr) {
-        entered = view != old->view;
-      } else {
-        wlr_surface* oldSurface = nullptr;
-        double oldSx = 0;
-        double oldSy = 0;
-        entered = view != m_server->focus().viewAt(oldX, oldY, &oldSurface, &oldSx, &oldSy);
-      }
-    }
-    // Workspace focus is remembered independently from the seat. A pinned window that kept focus across a workspace
-    // switch can own the seat while this view remains its workspace's remembered focus, so only seat-global activation
-    // of the window that would take the keyboard (a dialog attached to this one) makes this handoff redundant.
-    const bool alreadyFocused = view->inputDelegate()->activated();
-    if (entered && alreadyFocused) {
-      m_server->focus().notePointerHover(view, true);
-    } else if (entered) {
-      m_server->focus().focusView(view, FocusReason::PointerHover);
-      // Scroll may have moved another surface under the cursor; refresh hit-test for
-      // pointer notify only. Keyboard focus stays on the entered view until a real enter.
-      const SceneHit refreshed = m_server->focus().sceneHitAt(m_cursor->x, m_cursor->y);
-      if (hit != nullptr) {
-        *hit = refreshed;
-      }
-      view = m_server->focus().viewAt(refreshed, surface, sx, sy, layer);
-      rememberPointerHit(
-          {.x = m_cursor->x, .y = m_cursor->y, .view = view, .surface = *surface, .sx = *sx, .sy = *sy, .layer = *layer}
-      );
-      m_server->focus().notePointerHover(view);
-    }
-    return view;
-  }
-
-  bool Cursor::hoverKeepsFocus(View& view, bool afterStripScroll) const {
-    // Keyboard focus is an escape from rule confinement. While the pointer remains inside that window, hover must not
-    // immediately focus it again. A real re-entry (or a click) can still focus it.
-    if (ruleConstraintApplies(view)) {
-      return true;
-    }
-    if (afterStripScroll) {
-      return false;
-    }
-    // A transient can open while the pointer remains over its parent. Hover within that ancestor must leave the child
-    // focused so the pointer can reach it; crossing back into the ancestor still transfers focus.
-    const View* focused = View::fromSurface(m_server->seat()->wlr()->keyboard_state.focused_surface);
-    if (focused == nullptr || focused->workspace() != view.workspace()) {
-      return false;
-    }
-    const View* parent = focused->transientParent();
-    for (int depth = 0; depth < 16 && parent != nullptr; ++depth, parent = parent->transientParent()) {
-      if (parent == &view) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  void Cursor::refocusAfterSceneChange() {
-    if (config().input.focus.followsMouse != FollowsMouse::Always) {
+  // The notify APIs route through the data-device grab, so layout movement under a still pointer updates the
+  // drop focus instead of only base pointer focus.
+  void Cursor::refreshDragContents() {
+    wlr_seat* seat = m_session.seat.seat();
+    m_dragEdgeScroll.update();
+    if (seat->drag->dropped) {
       return;
     }
-    m_sceneRefocusPending = true;
-    scheduleSceneRefocus();
-  }
-
-  void Cursor::scheduleSceneRefocus() {
-    if (!m_sceneRefocusPending || m_sceneRefocusIdle != nullptr) {
-      return;
-    }
-    m_sceneRefocusIdle =
-        wl_event_loop_add_idle(wl_display_get_event_loop(m_server->display()), onSceneRefocusIdle, this);
-  }
-
-  void Cursor::onSceneRefocusIdle(void* data) {
-    auto* self = static_cast<Cursor*>(data);
-    self->m_sceneRefocusIdle = nullptr;
-    self->applySceneRefocus();
-  }
-
-  void Cursor::applySceneRefocus() {
-    const Output* output =
-        m_server->outputFromWlr(wlr_output_layout_output_at(m_server->outputLayout(), m_cursor->x, m_cursor->y));
-    if (!m_sceneRefocusPending || config().input.focus.followsMouse != FollowsMouse::Always || output == nullptr) {
-      m_sceneRefocusPending = false;
-      return;
-    }
-    // Content still moving keeps the request: the frame that settles it schedules this again.
-    if (m_server->animationsActiveFor(output)
-        || (m_server->gestures() != nullptr && m_server->gestures()->movingContent())) {
-      return;
-    }
-    wlr_surface* surface = nullptr;
-    double sx = 0;
-    double sy = 0;
-    LayerSurface* layer = nullptr;
-    View* view = m_server->focus().viewAt(m_cursor->x, m_cursor->y, &surface, &sx, &sy, &layer);
-    if (Workspace* workspace = view != nullptr ? view->workspace() : nullptr;
-        workspace != nullptr && (workspace->arrangePending() || workspace->layoutMotionActive())) {
-      return;
-    }
-    m_sceneRefocusPending = false;
-    // The same gates as hover: grabs, lock, exclusive layers, and the overview keep their focus.
-    wlr_seat* seat = m_server->seat()->wlr();
-    if (!isPassthrough()
-        || m_server->screenshots().selecting()
-        || m_cursorHidden
-        || seat->drag != nullptr
-        || seat->pointer_state.button_count != 0
-        || wlr_seat_pointer_has_grab(seat)
-        || wlr_seat_keyboard_has_grab(seat)
-        || m_server->sessionLocked()
-        || m_server->focus().exclusiveKeyboardLayer() != nullptr
-        || (m_server->overview() != nullptr && m_server->overview()->active())
-        || std::ranges::any_of(m_tools, [](const auto& tool) { return tool->inProximity; })
-        || layer != nullptr
-        || view == nullptr
-        || !view->mapped()) {
-      return;
-    }
-    m_hoverView = view;
-    if (!view->inputDelegate()->activated() && !hoverKeepsFocus(*view, false)) {
-      m_server->focus().focusView(view, FocusReason::PointerScene);
-    }
-  }
-
-  View* Cursor::hoverRaiseTarget() const {
-    wlr_seat* seat = m_server->seat()->wlr();
-    const InputCapture* capture = m_server->inputCapture();
-    if (!isPassthrough()
-        || m_server->screenshots().selecting()
-        || m_cursorHidden
-        || seat->drag != nullptr
-        || seat->pointer_state.button_count != 0
-        || wlr_seat_pointer_has_grab(seat)
-        || wlr_seat_keyboard_has_grab(seat)
-        || m_server->sessionLocked()
-        || m_server->focus().exclusiveKeyboardLayer() != nullptr
-        || (m_server->overview() != nullptr && m_server->overview()->active())
-        || m_server->gestures()->movingContent()
-        || m_server->overlays().modalVisible()
-        || (capture != nullptr && (capture->capabilities() & 2U) != 0)
-        || std::ranges::any_of(m_tools, [](const auto& tool) { return tool->tipDown; })) {
-      return nullptr;
-    }
-    double sx = 0;
-    double sy = 0;
-    wlr_surface* surface = nullptr;
-    return m_server->focus().viewAt(m_cursor->x, m_cursor->y, &surface, &sx, &sy);
-  }
-
-  bool Cursor::pointerFocusPinned() const {
-    const wlr_seat* seat = m_server->seat()->wlr();
-    // A client drag owns the seat grab and moves its own focus, so it is not an
-    // implicit grab.
-    return seat->drag == nullptr
-        && seat->pointer_state.button_count > 0
-        && seat->pointer_state.focused_surface != nullptr;
-  }
-
-  bool Cursor::pointerContentsStale(const wlr_surface* surface, double sx, double sy) const {
-    const wlr_seat* seat = m_server->seat()->wlr();
-    if (surface != seat->pointer_state.focused_surface) {
-      return true;
-    }
-    // Compare what the client receives, as wlroots does before sending motion.
-    return surface != nullptr
-        && (wl_fixed_from_double(sx) != wl_fixed_from_double(seat->pointer_state.sx)
-            || wl_fixed_from_double(sy) != wl_fixed_from_double(seat->pointer_state.sy));
-  }
-
-  void Cursor::setPointerFocus(wlr_surface* surface, double sx, double sy, uint32_t timeMsec) {
-    if (m_server->screenshots().selecting()) {
-      return;
-    }
-    // Compositor warps and refreshes run while the cursor is hidden; none of them may hand pointer focus to the
-    // surface under the invisible cursor. The constrained surface is the exception: the locking client keeps its
-    // focus across hides so the lock is not stranded, but a warp elsewhere still releases it.
-    if (m_cursorHidden && (m_activeConstraint == nullptr || surface != m_activeConstraint->surface)) {
-      clearPointerFocus();
-      return;
-    }
-    // A tile's edge band inside its window is the compositor's: the window neither sees the pointer there nor sets its
-    // cursor over the resize arrows.
-    const bool modHeld = (m_server->keyboardModifiers() & m_server->modKey()) != 0;
-    if (surface == nullptr || (!modHeld && tiledEdgeAtPointer())) {
-      clearPointerFocus();
-      return;
-    }
-    if (pointerFocusPinned()) {
-      return;
-    }
-    wlr_seat* seat = m_server->seat()->wlr();
-    // Drop placement can change the scene before wlroots releases its grab.
-    // Retargeting then would invalidate the offer the recipient must finish.
-    if (seat->drag != nullptr && seat->drag->dropped) {
-      return;
-    }
-    if (surface == seat->pointer_state.focused_surface) {
-      wlr_seat_pointer_notify_motion(seat, timeMsec, sx, sy);
+    const SurfaceHit hit = m_session.state.hidden() ? SurfaceHit{} : m_targets.hitTest.viewAt(wlr()->x, wlr()->y);
+    if (hit.surface != nullptr) {
+      wlr_seat_pointer_notify_enter(seat, hit.surface, hit.sx, hit.sy);
+      wlr_seat_pointer_notify_motion(seat, monotonicMsec(), hit.sx, hit.sy);
     } else {
-      wlr_seat_pointer_notify_enter(seat, surface, sx, sy);
+      wlr_seat_pointer_notify_clear_focus(seat);
     }
+    wlr_seat_pointer_notify_frame(seat);
   }
 
-  void Cursor::clearPointerFocus() {
-    if (pointerFocusPinned()) {
-      return;
-    }
-    wlr_seat_pointer_notify_clear_focus(m_server->seat()->wlr());
-  }
-
-  void Cursor::clearPointerFocusOverridingGrab() { wlr_seat_pointer_clear_focus(m_server->seat()->wlr()); }
-
-  void Cursor::refreshPointerFocus() {
-    if (InputCapture* capture = m_server->inputCapture(); capture != nullptr && (capture->capabilities() & 2U) != 0) {
-      return;
-    }
-    double sx = 0;
-    double sy = 0;
-    wlr_surface* surface = nullptr;
-    LayerSurface* layer = nullptr;
-    View* view = m_server->focus().viewAt(m_cursor->x, m_cursor->y, &surface, &sx, &sy, &layer);
-    m_server->focus().notePointerHover(view);
-    if (const Overview* overview = m_server->overview(); overview != nullptr
-        && overview->active()
-        && !m_server->sessionLocked()
-        && (overview->hasPointerGrab() || !overviewPassthroughLayer(layer))) {
-      surface = nullptr;
-    }
-    const bool stale = !pointerFocusPinned() && pointerContentsStale(surface, sx, sy);
-    setPointerFocus(surface, sx, sy, monotonicMsec());
-    if (stale) {
-      wlr_seat_pointer_notify_frame(m_server->seat()->wlr());
-    }
-  }
-
-  void Cursor::refreshPointerContents(const Output* output) {
-    if (m_server->screenshots().selecting()) {
+  void Cursor::refreshPointerContents(const DesktopOutput* output) {
+    if (m_path.selection.selecting()) {
       return;
     }
     // A pending scene refocus checks for itself whether the content under the pointer has settled.
-    scheduleSceneRefocus();
-    wlr_seat* seat = m_server->seat()->wlr();
+    m_hover.sceneSettled();
+    wlr_seat* seat = m_session.seat.seat();
     if (output == nullptr
-        || m_cursorHidden
-        || std::ranges::any_of(m_tools, [](const auto& tool) { return tool->inProximity; })
-        || wlr_output_layout_output_at(m_server->outputLayout(), m_cursor->x, m_cursor->y) != output->wlr()) {
+        || !m_image.visible()
+        || m_tabletTools.near()
+        || m_targets.outputs.at(wlr()->x, wlr()->y) != output) {
       return;
     }
     if (seat->drag != nullptr) {
-      updateDataDragEdgeScroll();
-      if (seat->drag->dropped) {
-        return;
-      }
-      if (m_server->sessionLocked()) {
-        wlr_seat_pointer_notify_clear_focus(seat);
-        wlr_seat_pointer_notify_frame(seat);
-        return;
-      }
-      double sx = 0;
-      double sy = 0;
-      wlr_surface* surface = nullptr;
-      // The notify APIs route through the data-device grab, so layout movement under a still pointer updates the
-      // drop focus instead of only base pointer focus.
-      m_server->focus().viewAt(m_cursor->x, m_cursor->y, &surface, &sx, &sy);
-      if (surface != nullptr) {
-        const uint32_t timeMsec = monotonicMsec();
-        wlr_seat_pointer_notify_enter(seat, surface, sx, sy);
-        wlr_seat_pointer_notify_motion(seat, timeMsec, sx, sy);
-      } else {
-        wlr_seat_pointer_notify_clear_focus(seat);
-      }
-      wlr_seat_pointer_notify_frame(seat);
+      refreshDragContents();
       return;
     }
-    if (tiledMoveDragActive()) {
+    if (m_grab.isDraggingIntoLayout()) {
       // The compositor owns drop targeting during a window move; client pointer focus stays suspended.
-      updateDataDragEdgeScroll();
-      updateDropTarget();
+      m_dragEdgeScroll.update();
+      m_grab.updateDropTarget();
       return;
     }
     // A held button keeps an implicit grab in the coordinate space of its press.
-    if (!isPassthrough() || seat->pointer_state.button_count != 0) {
+    if (!m_grab.isPassthrough() || seat->pointer_state.button_count != 0) {
       return;
     }
     // Content still in motion would flicker hover state on every frame. The next press resolves it regardless.
-    if (!m_server->sessionLocked()
-        && ((m_server->overview() != nullptr && m_server->overview()->active())
-            || m_server->animationsActiveFor(output)
-            || (m_server->gestures() != nullptr && m_server->gestures()->movingContent()))) {
+    if (!m_session.state.hidden()
+        && (m_targets.desktop.overview.active() || m_scene.clock.activeFor(output) || m_gestures.movingContent())) {
       return;
     }
 
-    double sx = 0;
-    double sy = 0;
-    wlr_surface* surface = nullptr;
-    LayerSurface* layer = nullptr;
-    View* view = nullptr;
     // A frame where only the cursor moved finds the scene as the motion left it, with nothing new under the pointer.
-    if (const PointerHit* known = currentPointerHit(m_pointerHit, m_cursor->x, m_cursor->y)) {
-      view = known->view;
-      surface = known->surface;
-      sx = known->sx;
-      sy = known->sy;
-      layer = known->layer;
-    } else {
-      view = m_server->focus().viewAt(m_cursor->x, m_cursor->y, &surface, &sx, &sy, &layer);
-      rememberPointerHit(
-          {.x = m_cursor->x, .y = m_cursor->y, .view = view, .surface = surface, .sx = sx, .sy = sy, .layer = layer}
-      );
+    const SurfaceHit* known = m_lastHit.current(m_lastHit.last(), wlr()->x, wlr()->y);
+    const SurfaceHit hit = known != nullptr ? *known : m_targets.hitTest.viewAt(wlr()->x, wlr()->y);
+    if (known == nullptr) {
+      m_lastHit.remember(wlr()->x, wlr()->y, hit);
     }
-    m_server->focus().notePointerHover(view);
-    if (!pointerContentsStale(surface, sx, sy)) {
+    m_targets.focus.notePointerHover(hit.view);
+    if (!m_focus.stale(hit)) {
       return;
     }
-    if (surface != nullptr) {
-      setPointerFocus(surface, sx, sy, monotonicMsec());
+    if (hit.surface != nullptr) {
+      m_focus.set(hit, monotonicMsec());
     } else {
-      if (!m_compositorOwnsCursor) {
-        setXcursor("default");
-      }
-      clearPointerFocus();
+      m_image.setDefault();
+      m_focus.clear();
     }
-    wlr_seat_pointer_notify_frame(m_server->seat()->wlr());
-    updateConstraintForSurface(surface);
-    updateInteractiveCursor(view);
+    wlr_seat_pointer_notify_frame(seat);
+    m_constraints.update(hit.surface);
+    updateInteractiveCursor(hit.view);
+  }
+
+  void Cursor::showResizeCursor(uint32_t edges) {
+    const char* name = wlr_xcursor_get_resize_name(static_cast<enum wlr_edges>(edges));
+    m_image.setOverride(name != nullptr ? name : "default");
   }
 
   void Cursor::updateInteractiveCursor(View* under, const std::optional<SsdFrameHit>* frameHit) {
-    if (m_server->sessionLocked()) {
-      setCompositorCursor(nullptr);
+    if (m_session.state.hidden()) {
+      m_image.setOverride(nullptr);
       return;
     }
     // The overview owns the cursor ahead of desktop resize and hover hints (pinned by overview/card_close_button).
-    if (const Overview* overview = m_server->overview(); overview != nullptr && overview->active()) {
-      setCompositorCursor(overview->desiredCursor());
+    if (const Overview& overview = m_targets.desktop.overview; overview.active()) {
+      m_image.setOverride(overview.desiredCursor());
       return;
     }
 
-    uint32_t resizeEdges = 0;
-    if (const auto* grab = std::get_if<FloatingResizeGrab>(&m_grab)) {
-      resizeEdges = grab->edges;
-    } else if (const auto* grab = std::get_if<TiledResizeGrab>(&m_grab)) {
-      resizeEdges = grab->edges;
-    } else if (const auto* grab = std::get_if<PendingResizeGrab>(&m_grab)) {
-      resizeEdges = grab->edges;
-    }
-    if (resizeEdges != 0) {
-      const char* name = wlr_xcursor_get_resize_name(static_cast<enum wlr_edges>(resizeEdges));
-      setCompositorCursor(name != nullptr ? name : "default");
+    if (m_grab.resizesAroundCenter()) {
+      m_image.setOverride("all-scroll");
       return;
     }
-    if (const auto* grab = std::get_if<MoveGrab>(&m_grab)) {
-      if (!grab->pending) {
-        setCompositorCursor("grabbing");
+    if (const uint32_t edges = m_grab.resizeEdges(); edges != 0) {
+      showResizeCursor(edges);
+      return;
+    }
+    if (m_grab.isMove()) {
+      if (m_targets.hold.moves(m_grab.grabbedView())) {
+        m_image.setOverride("grabbing");
       }
       return;
     }
 
-    // Mod hover hints the edges Mod+Right-click will resize; a move shows its cursor once the drag starts.
-    const bool modHeld = (m_server->keyboardModifiers() & m_server->modKey()) != 0;
-    if (modHeld && under != nullptr && under->mapped()) {
-      const uint32_t edges = hoverResizeEdges(under);
-      if (edges != 0) {
-        const char* name = wlr_xcursor_get_resize_name(static_cast<enum wlr_edges>(edges));
-        setCompositorCursor(name != nullptr ? name : "default");
+    // Hover hints the edges a resize drag will take; a move shows its cursor once the drag starts.
+    if (under != nullptr && under->mapped() && resizeDragReady(m_path.bindings)) {
+      // Mod+right on an attached utility resizes the window it belongs to.
+      View* resized = under->attachment().utility() ? under->attachment().root() : under;
+      if (const uint32_t edges = resizeEdgesAt(resized, wlr()->x, wlr()->y); edges != 0) {
+        showResizeCursor(edges);
         return;
       }
     }
 
-    if (!modHeld) {
-      if (const auto hit = frameHit != nullptr ? *frameHit : m_server->focus().ssdFrameAt(m_cursor->x, m_cursor->y)) {
-        const char* name = "default";
+    if (!windowDragFor(m_path.bindings, BTN_LEFT)) {
+      if (const auto hit = frameHit != nullptr ? *frameHit : m_targets.hitTest.ssdFrameAt(wlr()->x, wlr()->y)) {
         if (hit->part == SsdFramePart::Resize) {
-          name = wlr_xcursor_get_resize_name(static_cast<enum wlr_edges>(hit->edges));
-        } else if (
-            !hit->view->blocked()
-            && (hit->part == SsdFramePart::Close
-                || hit->part == SsdFramePart::Minimize
-                || (hit->part == SsdFramePart::Maximize && hit->view->ssdFrame()->maximizeEnabled()))
-        ) {
-          name = "pointer";
+          showResizeCursor(hit->edges);
+        } else {
+          m_image.setOverride(FrameControls::actsOnClick(*hit->view, hit->part) ? "pointer" : "default");
         }
-        setCompositorCursor(name != nullptr ? name : "default");
         return;
       }
-      if (const auto hit = tiledEdgeAtPointer()) {
-        const char* name = wlr_xcursor_get_resize_name(static_cast<enum wlr_edges>(hit->edges));
-        setCompositorCursor(name != nullptr ? name : "default");
+      if (const auto hit = tiledEdge()) {
+        showResizeCursor(hit->edges);
         return;
       }
     }
-    setCompositorCursor(nullptr);
+    m_image.setOverride(nullptr);
   }
 
   void Cursor::refreshInteractiveCursor() {
-    if (m_server->screenshots().selecting()) {
+    if (m_session.state.stopping() || m_path.selection.selecting()) {
       return;
     }
-    if (!isPassthrough()) {
-      updateInteractiveCursor(grabbedView());
-      return;
-    }
-    double sx = 0;
-    double sy = 0;
-    wlr_surface* surface = nullptr;
-    View* view = m_server->focus().viewAt(m_cursor->x, m_cursor->y, &surface, &sx, &sy);
-    updateInteractiveCursor(view);
+    updateInteractiveCursor(
+        m_grab.isPassthrough() ? m_targets.hitTest.viewAt(wlr()->x, wlr()->y).view : m_grab.grabbedView()
+    );
   }
 
-  void Cursor::processResizeTile() {
-    auto* grab = std::get_if<TiledResizeGrab>(&m_grab);
-    if (grab == nullptr
-        || grab->workspace == nullptr
-        || grab->workspace->group() == nullptr
-        || grab->workspace->group()->output() == nullptr
-        || grab->view == nullptr
-        || grab->session == nullptr) {
-      resetMode();
-      return;
+#ifdef UMBRIEL_HARNESS
+  std::optional<Cursor::RenderedCursorStateForTest> Cursor::renderedCursorStateForTest() const {
+    wlr_output* output = wlr_output_layout_output_at(m_targets.outputs.layout(), wlr()->x, wlr()->y);
+    if (output == nullptr) {
+      return std::nullopt;
     }
-    if (grab->session->ownerLayout() != &grab->workspace->layout()) {
-      resetMode();
-      return;
+
+    wlr_output_cursor* outputCursor = nullptr;
+    wl_list_for_each(outputCursor, &output->cursors, link) {
+      if (outputCursor->enabled && outputCursor->visible && outputCursor->texture != nullptr) {
+        return RenderedCursorStateForTest{
+            .textureWidth = outputCursor->texture->width,
+            .textureHeight = outputCursor->texture->height,
+            .renderWidth = outputCursor->width,
+            .renderHeight = outputCursor->height,
+        };
+      }
     }
-    const wlr_box usable = grab->workspace->tiledArea();
-    grab->session->applyDelta(m_cursor->x - grab->startX, m_cursor->y - grab->startY, usable);
-    grab->view->setMaximizedState(false);
-    grab->workspace->markArrange(false);
+    return std::nullopt;
   }
+#endif
 
 } // namespace umbriel

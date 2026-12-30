@@ -11,6 +11,18 @@
 
 namespace umbriel {
 
+  // One load of the configuration.
+  struct ParsedConfig {
+    Config config;
+    // The files merged without any override, and the same document read on its own.
+    toml::table base;
+    Config baseConfig;
+    // The document `config` was read from.
+    toml::table effective;
+    // The config file and what it includes.
+    std::vector<std::filesystem::path> files;
+  };
+
   // One loaded configuration and everything learned while loading it: `Config`, diagnostics, the set of files to watch
   // (a config that stops `include`-ing a file must stop watching it), and whether a config file exists. A reload
   // replaces all of them at once. `generation()` counts successful reloads; consumers that cache derived state compare
@@ -20,8 +32,9 @@ namespace umbriel {
     // Resolve the user, system, or packaged config and load it. Any error,
     // including a missing explicit path, starts with defaults and leaves the
     // diagnostics for the error banner. When `overridesPath` is non-null, that
-    // sparse TOML file is layered after the config and its includes.
-    void load(const char* explicitPath, const char* overridesPath = nullptr);
+    // sparse TOML file is layered after the config and its includes. `dataDir`
+    // replaces the installed data directory, so a test does not depend on it.
+    void load(const char* explicitPath, const char* overridesPath = nullptr, const char* dataDir = nullptr);
     // Replace the root config file. On failure the previous configuration is kept
     // and the generation does not move: a config with a syntax error must not take
     // the session down.
@@ -84,10 +97,7 @@ namespace umbriel {
     // last (after a section has finished), so without this the list jumps around the file.
     void sortDiagnostics();
     // Adopt a successfully parsed config and the documents it was read from, and bump the generation.
-    ConfigReloadResult commit(
-        Config&& config, toml::table&& base, Config&& baseConfig, toml::table&& effective,
-        std::filesystem::path rootPath, bool fileMissing
-    );
+    ConfigReloadResult commit(ParsedConfig&& parsed, std::filesystem::path rootPath, bool fileMissing);
     void setMissingIncludes(bool missing) { m_missingIncludes = missing; }
     void setRootPath(std::filesystem::path path, bool explicitPath);
 
