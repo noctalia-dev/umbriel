@@ -683,7 +683,6 @@ namespace umbriel {
     const std::optional<wlr_box> floatingRestore = keepMaximized && !wasTiled ? m_maximizeRestoreBox : std::nullopt;
     if (floatingRestore
         && !m_savedScrollingExtent
-        && !m_savedScrollingExtentPx
         && m_workspace != nullptr
         && m_workspace->scrollingLayout() != nullptr
         && !m_workspace->layoutConfig().scrolling.defaultExtentFraction) {
@@ -691,7 +690,7 @@ namespace umbriel {
       // size rather than the maximized client buffer; explicit layout defaults still choose their own extent. A
       // client-chosen width is one tile (same boundary as Workspace::layoutAttach) and never creates a wide column.
       const int primary = m_workspace->scrollingVertical() ? floatingRestore->height : floatingRestore->width;
-      m_savedScrollingExtentPx = std::min(primary, m_workspace->scrollViewportExtent());
+      m_savedScrollingExtent.px = std::min(primary, m_workspace->scrollViewportExtent());
     }
     if (keepMaximized && wasTiled) {
       // Recover the ordinary column geometry before detaching. A first-time float restores that size; a window
@@ -916,8 +915,7 @@ namespace umbriel {
           slot = *released.slot;
         }
         if (released.extent) {
-          m_savedScrollingExtentPx.reset();
-          m_savedScrollingExtent = released.extent;
+          m_savedScrollingExtent = {.px = std::nullopt, .fraction = released.extent};
           m_remaximizeOnTile = released.remaximize;
         }
       }
@@ -1056,11 +1054,10 @@ namespace umbriel {
     if (!wantFullscreen
         && m_workspace != nullptr
         && m_workspace->restoreTileExtent(
-            *this, m_savedScrollingExtentPx, m_savedScrollingExtent,
+            *this, m_savedScrollingExtent.px, m_savedScrollingExtent.fraction,
             !m_namedScrollingColumnName || m_ownsNamedScrollingColumnExtent
         )) {
-      m_savedScrollingExtentPx.reset();
-      m_savedScrollingExtent.reset();
+      m_savedScrollingExtent = {};
     }
     if (remaximize && !wantFullscreen && placement == TilePlacement::Layout) {
       setMaximized(true);

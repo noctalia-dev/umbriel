@@ -1439,6 +1439,29 @@ namespace umbriel {
     }
   }
 
+  bool View::advanceBackgroundTick(int64_t nowMsec, int interval, int& remaining) {
+    bool due = false;
+    if (!m_lastBackgroundTickMsec) {
+      m_lastBackgroundTickMsec = nowMsec;
+    } else if (nowMsec >= *m_lastBackgroundTickMsec + interval) {
+      due = true;
+      *m_lastBackgroundTickMsec += interval;
+      if (nowMsec >= *m_lastBackgroundTickMsec + interval) {
+        *m_lastBackgroundTickMsec = nowMsec;
+      }
+    }
+    remaining = static_cast<int>(*m_lastBackgroundTickMsec + interval - nowMsec);
+    return due;
+  }
+
+  void View::shiftPresentedPosition(double dx, double dy) {
+    const double x = layoutX() + m_fractionalX + dx;
+    const double y = layoutY() + m_fractionalY + dy;
+    setScenePosition(x, y);
+    m_posX.snap(x);
+    m_posY.snap(y);
+  }
+
   bool View::tickAnimations(double nowMsec) {
     bool active = false;
     bool openingFinished = false;

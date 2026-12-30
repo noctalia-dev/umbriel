@@ -562,8 +562,7 @@ namespace umbriel {
       applyOpeningColumnExtent(rule);
     }
     if (defaultExtentChanged && !m_tiled) {
-      m_savedScrollingExtentPx = rule.defaultScrollingExtentPx;
-      m_savedScrollingExtent = rule.defaultScrollingExtent;
+      m_savedScrollingExtent = {.px = rule.defaultScrollingExtentPx, .fraction = rule.defaultScrollingExtent};
     }
 
     if (!inScratchpad && !floatingGeometryAppliedOnTransition && (floatingWidthChanged || floatingHeightChanged)) {

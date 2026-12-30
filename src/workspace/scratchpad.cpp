@@ -852,17 +852,12 @@ namespace umbriel {
       box.x = std::clamp(newX, targetArea.x, targetArea.x + std::max(0, targetArea.width - box.width));
       box.y = std::clamp(newY, targetArea.y, targetArea.y + std::max(0, targetArea.height - box.height));
     };
-    if (view->m_maximizeRestoreBox) {
-      remap(*view->m_maximizeRestoreBox);
-    }
-    if (view->m_fullscreenRestoreBox) {
-      remap(*view->m_fullscreenRestoreBox);
-    }
+    view->mapRestoreBoxes(remap);
 
     const bool managedSize = view->scheduledFullscreen()
         || view->currentFullscreen()
         || view->maximizedToEdges()
-        || view->m_floatingMaximized;
+        || view->floatingMaximized();
     const auto [width, height] = proportionalSize && !managedSize
         ? view->floatingSize()
         : std::array{view->currentSize().width, view->currentSize().height};
@@ -1827,7 +1822,7 @@ namespace umbriel {
           const bool managerOwnedGeometry = entry.view->scheduledFullscreen()
               || entry.view->currentFullscreen()
               || entry.view->maximizedToEdges()
-              || entry.view->m_floatingMaximized
+              || entry.view->floatingMaximized()
               || entry.view->tiled();
           if (entry.displacedPosition && !managerOwnedGeometry && homeArea.width > 0 && homeArea.height > 0) {
             entry.view->cancelPositionAnimation();

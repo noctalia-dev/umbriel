@@ -1000,8 +1000,7 @@ namespace umbriel {
     m_pendingFloatingWidth.reset();
     m_pendingFloatingHeight.reset();
     m_pendingFloatingPosition.reset();
-    m_savedScrollingExtentPx.reset();
-    m_savedScrollingExtent.reset();
+    m_savedScrollingExtent = {};
     if (m_windowedFullscreen && roleInitialized()) {
       sendClientFullscreen(false);
     }
@@ -1327,8 +1326,7 @@ namespace umbriel {
         }
 
         // Keep the configured unit until the window first enters the scrolling layout.
-        m_savedScrollingExtentPx = rule.defaultScrollingExtentPx;
-        m_savedScrollingExtent = rule.defaultScrollingExtent;
+        m_savedScrollingExtent = {.px = rule.defaultScrollingExtentPx, .fraction = rule.defaultScrollingExtent};
       }
     }
     commitFloatingSize();

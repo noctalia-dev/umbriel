@@ -384,12 +384,12 @@ namespace umbriel {
     }
 
     // Claimed at the opening configure, so an explicit activation request can claim the destination earlier.
-    view.m_inheritedActivationToken = environmentValue(environment, "XDG_ACTIVATION_TOKEN");
+    view.setInheritedActivationToken(environmentValue(environment, "XDG_ACTIVATION_TOKEN"));
   }
 
   void Activation::claimInheritedLauncherOrigin(View& view) {
-    const std::string tokenName = std::exchange(view.m_inheritedActivationToken, {});
-    if (tokenName.empty() || view.m_launchPlacementPending) {
+    const std::string tokenName = view.takeInheritedActivationToken();
+    if (tokenName.empty() || view.launchPlacementPending()) {
       return;
     }
     auto* token = wlr_xdg_activation_v1_find_token(m_activation, tokenName.c_str());

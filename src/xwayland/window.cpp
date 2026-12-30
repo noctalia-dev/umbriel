@@ -173,7 +173,7 @@ namespace umbriel {
     if (m_view != nullptr && m_xsurface->override_redirect) {
       // A client can configure directly after enabling override-redirect. ConfigureNotify already applied those
       // coordinates before the flag event, so retain axes that differ from the retiring view's last configure.
-      const auto& configured = m_view->m_xConfigured;
+      const auto& configured = m_view->configuredXwaylandGeometry();
       if (m_xsurface->x != configured.x) {
         m_clientGeometry.x = m_xsurface->x;
       }

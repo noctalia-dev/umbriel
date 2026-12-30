@@ -276,7 +276,7 @@ namespace umbriel {
 
   void Workspace::rejoin(View* view, bool ownsNamedScrollingColumnExtent) {
     view->setWorkspace(this, false);
-    view->m_ownsNamedScrollingColumnExtent = ownsNamedScrollingColumnExtent;
+    view->setOwnsNamedScrollingColumnExtent(ownsNamedScrollingColumnExtent);
   }
 
   Workspace::~Workspace() {
@@ -590,7 +590,7 @@ namespace umbriel {
       const SceneNode* tag = sceneNodeFrom(sibling->data);
       if (sibling->enabled && tag != nullptr && tag->kind == SceneNodeKind::View) {
         const auto* above = static_cast<const View*>(tag);
-        if (above->minimized() && above->m_minimizeFade) {
+        if (above->minimized() && above->minimizeFading()) {
           return true;
         }
       }
@@ -757,7 +757,7 @@ namespace umbriel {
     std::ranges::copy_if(from.m_views, std::back_inserter(pinned), [](const View* view) { return view->pinned(); });
     for (View* view : pinned) {
       from.removeView(view, false);
-      view->m_workspace = this;
+      view->adoptWorkspace(*this);
       addView(view, false, LayoutAttachOrigin::ExistingView, false);
     }
     if (!pinned.empty()) {
@@ -923,7 +923,7 @@ namespace umbriel {
     const std::optional<NamedScrollingColumnPlacement> placement = scrolling != nullptr && name
         ? namedScrollingColumnPlacement(*scrolling, view, *name, view->namedScrollingColumnOrder())
         : std::nullopt;
-    view->m_ownsNamedScrollingColumnExtent = scrolling != nullptr && name.has_value() && !placement;
+    view->setOwnsNamedScrollingColumnExtent(scrolling != nullptr && name.has_value() && !placement);
     if (placement) {
       joinNamedScrollingColumn(*scrolling, view, *placement);
     } else if (DwindleLayout* dwindle = dwindleLayout(); dwindle != nullptr && m_layoutConfig.dwindle.newTowardCursor) {
@@ -946,8 +946,8 @@ namespace umbriel {
     }
     // An opening window's rules can set how the column it opens in shows its windows.
     if (TabbedContainers* containers = m_layout->tabbedContainers();
-        containers != nullptr && origin == LayoutAttachOrigin::OpeningView && view->m_ruleColumnDisplay) {
-      containers->setTabbed(view, *view->m_ruleColumnDisplay == ColumnDisplay::Tabbed);
+        containers != nullptr && origin == LayoutAttachOrigin::OpeningView && view->ruleColumnDisplay()) {
+      containers->setTabbed(view, *view->ruleColumnDisplay() == ColumnDisplay::Tabbed);
     }
 
     if (tilesCover()) {
@@ -1067,7 +1067,7 @@ namespace umbriel {
         namedScrollingColumnPlacement(*scrolling, view, name, view->namedScrollingColumnOrder());
     switch (change) {
     case NamedScrollingColumnChange::Name:
-      view->m_ownsNamedScrollingColumnExtent = !placement;
+      view->setOwnsNamedScrollingColumnExtent(!placement);
       break;
     case NamedScrollingColumnChange::Order:
       if (placement && static_cast<int>(placement->column) != scrolling->columnOf(view)) {
@@ -1885,11 +1885,9 @@ namespace umbriel {
               && m_layout->columnOf(view) >= 0
               && view->positioned()
               && (view->onActiveWorkspace() || overviewActive)) {
-            const double startX = view->layoutX() + view->m_fractionalX + (verticalScroll ? 0.0 : releasedScrollOffset);
-            const double startY = view->layoutY() + view->m_fractionalY + (verticalScroll ? releasedScrollOffset : 0.0);
-            view->setScenePosition(startX, startY);
-            view->m_posX.snap(startX);
-            view->m_posY.snap(startY);
+            view->shiftPresentedPosition(
+                verticalScroll ? 0.0 : releasedScrollOffset, verticalScroll ? releasedScrollOffset : 0.0
+            );
           }
           view->animateTo(target.x, target.y);
         } else {
@@ -3745,12 +3743,12 @@ namespace umbriel {
     if (isMovingFromScroll) {
       for (const Column& column : scrollingLayout()->columns()) {
         for (View* view : column.views) {
-          view->m_savedScrollingExtentPx.reset();
-          view->m_savedScrollingExtent.reset();
+          view->setSavedScrollingExtent({});
         }
         if (!column.views.empty()) {
-          column.views.front()->m_savedScrollingExtent =
-              column.savedWidthFrac > 0 ? column.savedWidthFrac : column.widthFrac;
+          column.views.front()->setSavedScrollingExtent(
+              {.px = std::nullopt, .fraction = column.savedWidthFrac > 0 ? column.savedWidthFrac : column.widthFrac}
+          );
         }
       }
     }
@@ -3799,13 +3797,13 @@ namespace umbriel {
       ScrollingLayout* scrolling = scrollingLayout();
       for (int i = 0; i < static_cast<int>(scrolling->columns().size()); ++i) {
         View* view = scrolling->columns()[static_cast<size_t>(i)].views.front();
-        if (view->m_savedScrollingExtentPx) {
-          scrolling->setWidthFromPixels(i, scrollViewportExtent(), *view->m_savedScrollingExtentPx);
-        } else if (view->m_savedScrollingExtent) {
-          scrolling->setWidthFraction(i, *view->m_savedScrollingExtent);
+        const View::SavedScrollingExtent saved = view->savedScrollingExtent();
+        if (saved.px) {
+          scrolling->setWidthFromPixels(i, scrollViewportExtent(), *saved.px);
+        } else if (saved.fraction) {
+          scrolling->setWidthFraction(i, *saved.fraction);
         }
-        view->m_savedScrollingExtentPx.reset();
-        view->m_savedScrollingExtent.reset();
+        view->setSavedScrollingExtent({});
       }
       if (m_focusedView != nullptr) {
         scrolling->ensureVisible(scrolling->columnOf(m_focusedView), scrollViewportExtent());

@@ -243,17 +243,14 @@ namespace umbriel {
     const int64_t nowMsec = now.tv_sec * 1000 + now.tv_nsec / 1'000'000;
     int delay = 0;
     for (const auto& view : m_registry.all()) {
-      std::optional<int64_t>& lastTick = view->m_lastBackgroundTickMsec;
       if (!needsBackgroundRender(*this, *view)) {
-        lastTick.reset();
+        view->stopBackgroundTick();
         continue;
       }
 
       // Recompute the deadline at the current output rate without restarting the clock on every suspension sync.
-      const int interval = backgroundRenderIntervalMs(*view);
-      if (!lastTick) {
-        lastTick = nowMsec;
-      } else if (nowMsec >= *lastTick + interval) {
+      int remaining = 0;
+      if (view->advanceBackgroundTick(nowMsec, backgroundRenderIntervalMs(*view), remaining)) {
         if (view->presented()) {
           sendUndrawnFrameDone(*view, now);
         } else {
@@ -264,12 +261,7 @@ namespace umbriel {
               &now
           );
         }
-        *lastTick += interval;
-        if (nowMsec >= *lastTick + interval) {
-          *lastTick = nowMsec;
-        }
       }
-      const int remaining = static_cast<int>(*lastTick + interval - nowMsec);
       delay = delay == 0 ? remaining : std::min(delay, remaining);
     }
     // Zero disarms the timer.

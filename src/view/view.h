@@ -615,6 +615,147 @@ namespace umbriel {
     // applyDynamicRules.
     void refreshStateRuleEffects(bool present = true);
 
+    enum class FullscreenExitLayout {
+      Immediate,
+      DeferToCaller,
+    };
+    // Move the frame, and a lent shadow with it.
+    void setScenePosition(
+        double x, double y, std::optional<int> anchorX = std::nullopt, std::optional<int> anchorY = std::nullopt
+    );
+    // Send a size configure and return its serial; X11 configures carry none and return 0.
+    uint32_t configureSize(int width, int height);
+    void handleMap();
+    void handleUnmap(bool animateClose = true);
+    // Stages an xdg-toplevel-icon-v1 update; takes effect on the next wl_surface.commit.
+    void setXdgToplevelIcon(wlr_xdg_toplevel_icon_v1* icon);
+    void setXdgTag(std::string_view tag);
+    void recordOpeningParentRequest(bool parentRequested);
+    void setFullscreen(
+        bool fullscreen, FullscreenExitLayout exitLayout = FullscreenExitLayout::Immediate, bool reveal = true
+    );
+    void refreshConfigChrome();
+    SurfaceBlurOptions blurOptions() const;
+    SurfaceBlurOptions popupBlurOptions() const { return m_decoration.popupBlurOptions(); }
+    // A frozen copy of this view's content and border, held over it until Server::releaseCloseSnapshot. The live view
+    // stays under it at the same box and keeps drawing its own shadow, so the copy takes none.
+    [[nodiscard]] CloseSnapshotId captureHeldSnapshot();
+    // Refresh presentation through whichever owner currently holds the view.
+    // Scratchpads are detached from workspaces but still need animated crop
+    // and chrome updates.
+    void syncOwnedPresentation();
+    // Presentation for a window held by an interactive move: derived from the
+    // presented size at the node's current position, so a drag that changes the
+    // window's target size keeps its chrome and crop while the layout stays out
+    // of it.
+    void applyDragPresentation();
+    // Undo applyPresentedCrop/size-anim buffer state when the animation ends.
+    void resetPresentedSurface();
+    void requestTiledSize(int width, int height);
+    // A layout size configure the client has not yet answered with a commit at that size.
+    bool tiledSizeRequestPending() const { return m_tiledSizeRequest.has_value(); }
+    // The same for a window that opens fullscreen: the layout owns the output box it rests in, windows_in owns the
+    // scaled box it is presented at until the fade ends.
+    bool fullscreenOpeningActive() const;
+    // Last fractional tiled box before the opening inset. A retarget starts here
+    // while windows_in can retain its independent lifecycle effect.
+    std::optional<wlr_fbox> tiledMotionPresentationBox() const;
+    // Cursor owns when a drag starts and ends; View owns the scene invariants
+    // for the temporary global presentation and its resting presentation.
+    void enterDragPresentation(bool preservePendingSize = false);
+    void setDragHintVisible(bool visible);
+    void restoreHomePresentation();
+    // Drag physics follows the pointer grab: the grabbed point in frame-local coordinates, then pointer deltas. The
+    // sheet keeps settling after the release. False when the sheet did not take the grab (physics off, or nothing
+    // drawn); the drag then makes none of the calls below.
+    [[nodiscard]] bool beginDragPhysics(double localX, double localY);
+    void beginResizePhysics(uint32_t edges);
+    // The grabbed point moved within the frame (a retarget resized the window under the pointer).
+    void setDragPhysicsGrab(double localX, double localY);
+    void moveDragPhysics(double dx, double dy);
+    void endDragPhysics();
+    // The release's say over where the view rests: the window closes when the
+    // release handler ends, flush lands the wait immediately.
+    void closeReleaseRehomeWindow();
+    void flushReleaseRehome();
+    void endResizePhysics();
+    void unconstrainPopup(wlr_xdg_popup* popup);
+    void beginFloatingResize(uint32_t edges);
+    void resizeFloating(int width, int height);
+    void finishFloatingResize();
+    void adoptFloatingClientSize();
+    void setPinned(bool pinned, bool focus);
+    View* transientParent() const;
+    void reconcileAttachment();
+    // Re-homes this node under the tree its transient parent now lives in. Returns true when the move changed the
+    // view's presentation tree, so the caller re-homes the subtree and collapses the drag elevation.
+    bool syncTransientSceneParent();
+    void enterForeignOutput();
+    void enterForeignOutput(Output* output);
+    bool assignLaunchOrigin(
+        std::string_view token, std::shared_ptr<WorkspaceLaunchAnchor> workspace, uint32_t timeoutMsec,
+        std::string_view scratchpad, bool floating
+    );
+    bool consumeLaunchActivation(std::string_view token);
+    bool cancelLaunchOrigin(std::string_view token);
+    // `resolved` lets a caller that already resolved the rules pass them in, avoiding a second regex pass. `present`
+    // redraws the window at its layout slot; a caller about to arrange passes false, so that the motion starts from the
+    // box on screen.
+    void applyDynamicRules(const ResolvedWindowRule* resolved = nullptr, bool present = true);
+    void refreshStartupRuleEffects();
+    // Applies or undoes the alone size effect after the workspace's tiled set changes.
+    bool notifyAloneStateChanged();
+    // Releases a maximize or scrolling extent this window owns on a shared column before it leaves the layout.
+    void releaseColumnWideAloneEffect();
+    // Window rules, resolved at most once per (config, app-id, titles, XDG tag, content type, window state).
+    // Resolution runs every rule's regexes, and it is reached on focus changes and on every identity change; a
+    // terminal that retitles per command would otherwise pay the whole rule set on each one. Window state is part of
+    // the key because `match.is_focused` and its siblings make it a matching criterion, not just a consumer of the
+    // result.
+    const ResolvedWindowRule& resolvedRules();
+    std::optional<CloseSnapshotOverrides> windowsOutAnimation();
+    Config::Animation::DimUnfocused dimUnfocusedAnimation();
+    // Follows the workspace a pinned window is carried to, without the placement a move implies.
+    void adoptWorkspace(Workspace& workspace) { m_workspace = &workspace; }
+    // Shifts what is drawn now without moving the target, so the next motion starts from there.
+    void shiftPresentedPosition(double dx, double dy);
+    // Calls `map` on every box a maximize or fullscreen would restore.
+    template <typename Map> void mapRestoreBoxes(Map&& map) {
+      for (std::optional<wlr_box>* box : {&m_maximizeRestoreBox, &m_fullscreenRestoreBox}) {
+        if (*box) {
+          map(**box);
+        }
+      }
+    }
+    // The scrolling extent to restore when returned to tiled. A pixel rule stays pixel-based until first use.
+    struct SavedScrollingExtent {
+      std::optional<int> px;
+      std::optional<double> fraction;
+      explicit operator bool() const { return px || fraction; }
+    };
+    const SavedScrollingExtent& savedScrollingExtent() const { return m_savedScrollingExtent; }
+    void setSavedScrollingExtent(const SavedScrollingExtent& extent) { m_savedScrollingExtent = extent; }
+    void setOwnsNamedScrollingColumnExtent(bool owns) { m_ownsNamedScrollingColumnExtent = owns; }
+    // The display the column this window opens in takes, from its opening rules.
+    std::optional<ColumnDisplay> ruleColumnDisplay() const { return m_ruleColumnDisplay; }
+    bool minimizeFading() const { return m_minimizeFade; }
+    bool launchPlacementPending() const { return m_launchPlacementPending; }
+    // The activation token found in the client's environment, claimed at the opening configure.
+    void setInheritedActivationToken(std::string token) { m_inheritedActivationToken = std::move(token); }
+    std::string takeInheritedActivationToken() { return std::exchange(m_inheritedActivationToken, {}); }
+    // The X11 window geometry last configured, in X coordinates.
+    struct XwaylandGeometry {
+      int x = INT_MIN;
+      int y = INT_MIN;
+      int width = 0;
+      int height = 0;
+    };
+    const XwaylandGeometry& configuredXwaylandGeometry() const { return m_xConfigured; }
+    // Paces the frames a hidden client draws in the background. True when one is due at `nowMsec`; `remaining` is the
+    // time to the next.
+    bool advanceBackgroundTick(int64_t nowMsec, int interval, int& remaining);
+    void stopBackgroundTick() { m_lastBackgroundTickMsec.reset(); }
+
   private:
     // Lays the workspace out again after a fact its placement depends on changed.
     void placementFactsChanged() const;
@@ -624,32 +765,17 @@ namespace umbriel {
     // dialog loses its link; null falls back to this view's own workspace.
     CloseSnapshotId
     captureSnapshot(CloseSnapshotOverrides overrides, bool withShadow, Workspace* resolvedWorkspace = nullptr);
-    friend class Activation;
-    friend class Cursor;
-    friend class ScratchpadManager;
-    friend class Output;
-    friend class Server;
-    friend class Popup;
     // Size and place a maximized float in `box`, sliding there when `animate`, and remember it as its maximized box.
     void placeFloatingMaximized(const wlr_box& box, bool animate);
-    friend class Overview;
-    friend class Workspace;
-    friend class XwaylandWindow;
 
     bool canUseRegionGeometry() const;
 
-    // Move the frame, and a lent shadow with it.
-    void setScenePosition(
-        double x, double y, std::optional<int> anchorX = std::nullopt, std::optional<int> anchorY = std::nullopt
-    );
     void syncFractionalPresentation();
     // Shared by both constructors once the role pointer is set.
     void initCommon();
     // Role mechanism behind the opening and configure paths.
     bool requestedFullscreen() const;
     bool requestedMaximized() const;
-    // Send a size configure and return its serial; X11 configures carry none and return 0.
-    uint32_t configureSize(int width, int height);
     // Take a size the client chose as the scheduled one, without sending a configure.
     void adoptScheduledSize(int width, int height);
     bool configureSettled(uint32_t serial) const;
@@ -703,11 +829,6 @@ namespace umbriel {
     // Lend the shadow to the workspace's tile shadow layer while the frame is in the tiled layer, or take it back.
     void syncShadowPool();
 
-    enum class FullscreenExitLayout {
-      Immediate,
-      DeferToCaller,
-    };
-
     struct ViewSurfaceWatch {
       View* view = nullptr;
       wlr_surface* surface = nullptr;
@@ -743,14 +864,9 @@ namespace umbriel {
     static void onViewSubsurfaceDestroy(wl_listener* listener, void* data);
     static void onViewSurfaceDestroy(wl_listener* listener, void* data);
 
-    void handleMap();
-    void handleUnmap(bool animateClose = true);
     void handleCommit(bool reconfigureOpeningState = false);
-    // Stages an xdg-toplevel-icon-v1 update; takes effect on the next wl_surface.commit.
-    void setXdgToplevelIcon(wlr_xdg_toplevel_icon_v1* icon);
     void applyPendingXdgToplevelIcon();
     void notifyIconChanged();
-    void setXdgTag(std::string_view tag);
     void syncContentType(wlr_surface* committedSurface = nullptr);
     void handleRequestMove(void* data);
     void handleRequestResize(void* data);
@@ -759,12 +875,8 @@ namespace umbriel {
     void setMaximized(bool maximized, bool animate = true);
     void handleRequestFullscreen();
     Output* requestedFullscreenOutput() const;
-    void recordOpeningParentRequest(bool parentRequested);
     bool openingParented() const;
     void handleSetParent();
-    void setFullscreen(
-        bool fullscreen, FullscreenExitLayout exitLayout = FullscreenExitLayout::Immediate, bool reveal = true
-    );
     void handleSetTitle();
     void handleSetAppId();
     // Drop the minimized state of a window that can no longer be minimized, and offer the client and the title bar
@@ -778,17 +890,14 @@ namespace umbriel {
     float chromeAlpha() const { return (fadeComposited() ? 1.0F : m_fadeAlpha) * m_dragOpacity * m_overviewOpacity; }
     void applyCornerRadius();
     void reloadBackdropColor() { m_presentation.reloadBackdropColor(); }
-    void refreshConfigChrome();
     void updateBlur();
     void updateBlur(int contentWidth, int contentHeight);
     // Picks up a committed ext_background_effect_v1 request for the root surface. Subsurfaces keep their own owners,
     // and popups have theirs, so only the root surface is tracked here.
     void syncClientBlur(wlr_surface* surface);
-    SurfaceBlurOptions blurOptions() const;
     float blurAlpha() const;
     // Blur alpha that also counts a client's ext_background_effect_v1 request, which opts in without a rule.
     float surfaceBlurAlpha() const;
-    SurfaceBlurOptions popupBlurOptions() const { return m_decoration.popupBlurOptions(); }
     void updateShadow();
     void updateShadow(int contentWidth, int contentHeight);
     // Show the borders and refresh everything derived from them. The four steps are always wanted together: a ring that
@@ -819,24 +928,10 @@ namespace umbriel {
     // `resolvedWorkspace` is the workspace the closing window was drawn in, resolved before an attached dialog loses
     // its link; null falls back to this view's own.
     [[nodiscard]] CloseSnapshotId beginCloseAnimation(Workspace* resolvedWorkspace);
-    // A frozen copy of this view's content and border, held over it until Server::releaseCloseSnapshot. The live view
-    // stays under it at the same box and keeps drawing its own shadow, so the copy takes none.
-    [[nodiscard]] CloseSnapshotId captureHeldSnapshot();
     void applyPresentedSize();
-    // Refresh presentation through whichever owner currently holds the view.
-    // Scratchpads are detached from workspaces but still need animated crop
-    // and chrome updates.
-    void syncOwnedPresentation();
-    // Presentation for a window held by an interactive move: derived from the
-    // presented size at the node's current position, so a drag that changes the
-    // window's target size keeps its chrome and crop while the layout stays out
-    // of it.
-    void applyDragPresentation();
     // Scale-then-crop presentation of the primary buffer during a size
     // animation; surfaceClip is the visible presented region in surface coords.
     void applyPresentedCrop(const wlr_box& content, const wlr_box& surfaceClip);
-    // Undo applyPresentedCrop/size-anim buffer state when the animation ends.
-    void resetPresentedSurface();
     // Refresh a finished/cancelled resize, retaining layout and pending floating frame ownership.
     void finishSizeAnimation();
     bool sizeAnimating() const {
@@ -847,16 +942,10 @@ namespace umbriel {
           || openingInsetActive();
     }
     bool layoutPresentationOwned() const { return sizeAnimating() || m_layoutPresentationHeld; }
-    void requestTiledSize(int width, int height);
     [[nodiscard]] bool settleTiledSizeRequest();
-    // A layout size configure the client has not yet answered with a commit at that size.
-    bool tiledSizeRequestPending() const { return m_tiledSizeRequest.has_value(); }
     // While windows_in owns a freshly admitted tiled view, presentation follows its final layout slot rather than the
     // client's possibly stale committed geometry. A later arrange can move its cached logical box independently.
     bool tiledOpeningActive() const;
-    // The same for a window that opens fullscreen: the layout owns the output box it rests in, windows_in owns the
-    // scaled box it is presented at until the fade ends.
-    bool fullscreenOpeningActive() const;
     // A floating window that opens with an inset scales from the box it rests in at the size its client last drew, so
     // a client that resizes itself while opening grows toward its new size instead of being squeezed into the old one.
     bool floatingOpeningActive() const;
@@ -884,9 +973,6 @@ namespace umbriel {
     void placePresentedBox(
         const wlr_fbox& box, std::optional<int> anchorX = std::nullopt, std::optional<int> anchorY = std::nullopt
     );
-    // Last fractional tiled box before the opening inset. A retarget starts here
-    // while windows_in can retain its independent lifecycle effect.
-    std::optional<wlr_fbox> tiledMotionPresentationBox() const;
     // Drop the opening inset and put the node back on its resting origin; the caller settles the presented size.
     void dropOpeningInset();
     // Fade toward the current minimized state from wherever the window is drawn; the node stays enabled until a
@@ -915,20 +1001,6 @@ namespace umbriel {
     // A pointer resize, and the final request it flushes on release until the client answers, shows the client's frame
     // as drawn: never scaled, cropped 1:1 to a smaller tile, with the opposite edges of a float held in place.
     bool presentsCommittedSize() const;
-    // Cursor owns when a drag starts and ends; View owns the scene invariants
-    // for the temporary global presentation and its resting presentation.
-    void enterDragPresentation(bool preservePendingSize = false);
-    void setDragHintVisible(bool visible);
-    void restoreHomePresentation();
-    // Drag physics follows the pointer grab: the grabbed point in frame-local coordinates, then pointer deltas. The
-    // sheet keeps settling after the release. False when the sheet did not take the grab (physics off, or nothing
-    // drawn); the drag then makes none of the calls below.
-    [[nodiscard]] bool beginDragPhysics(double localX, double localY);
-    void beginResizePhysics(uint32_t edges);
-    // The grabbed point moved within the frame (a retarget resized the window under the pointer).
-    void setDragPhysicsGrab(double localX, double localY);
-    void moveDragPhysics(double dx, double dy);
-    void endDragPhysics();
     // True while the physics sheet is displaced from its resting box: grabbed,
     // or still settling after the release.
     bool dragSheetDisplaced() const;
@@ -936,13 +1008,8 @@ namespace umbriel {
     // or still displaced after the release. Resting under the drag tree once the
     // spring settles is not presentation.
     bool dragPresented() const;
-    // The release's say over where the view rests: the window closes when the
-    // release handler ends, flush lands the wait immediately.
-    void closeReleaseRehomeWindow();
-    void flushReleaseRehome();
     // True while another view rests under the drag tree.
     bool dragTreeOccupied() const;
-    void endResizePhysics();
     DragPhysics::Tuning dragTuning() const;
     bool dragPhysicsEnabled() const;
     void resetDragPhysics();
@@ -973,19 +1040,14 @@ namespace umbriel {
     uint32_t edgeDragEndEdges(const wlr_box& target);
     // Apply subsurface clip to the toplevel surface only, not xdg popup children.
     void setSurfaceTreeClip(const wlr_box* clip);
-    void unconstrainPopup(wlr_xdg_popup* popup);
     // Keep floats visually at the last requested size while client geometry lags.
     void syncFloatingSurfaceClip();
-    void beginFloatingResize(uint32_t edges);
-    void resizeFloating(int width, int height);
-    void finishFloatingResize();
     void sendFloatingSize(int width, int height);
     void commitFloatingSize();
     void clearFloatingSizeRequest();
     bool openingAnimationActive() const;
     void releaseOpeningPresentation(bool completed = false, bool pointerTakeover = false);
     void syncFloatingResizePosition();
-    void adoptFloatingClientSize();
     // Where `origin` has to move to satisfy the clamp, or nullopt if it already does. `resize` selects
     // clampFloatingOriginForResize over clampFloatingOrigin.
     std::optional<FloatingPoint> floatingClampTarget(FloatingPoint origin, int width, int height, bool resize);
@@ -1001,11 +1063,8 @@ namespace umbriel {
     );
     // The output box a fullscreen window covers: its workspace's output, else the one under it.
     wlr_box fullscreenArea() const;
-    void setPinned(bool pinned, bool focus);
-    View* transientParent() const;
     // Resolve the declared parent, role and attachment rules together.
     bool wantsAttach();
-    void reconcileAttachment();
     // Re-check the dialogs this window parents, whose `attach_to_parent` can come from this window's rules.
     void reconcileDialogAttachments();
     // Leave whatever placement this view has, then hang its frame in `parent`'s attachment tree.
@@ -1029,9 +1088,6 @@ namespace umbriel {
     void syncFocusShade();
     void releaseDialog();
     [[nodiscard]] bool inheritScratchpadFromParent(bool restoreTiled);
-    // Re-homes this node under the tree its transient parent now lives in. Returns true when the move changed the
-    // view's presentation tree, so the caller re-homes the subtree and collapses the drag elevation.
-    bool syncTransientSceneParent();
     // The one reparent policy: waits out a displaced sheet, moves the node with its shadow and X11 state, and returns
     // whether the move entered or left a presentation tree (the drag tree or a pinned root), so the caller re-homes
     // the transient subtree. The caller owns that subtree.
@@ -1050,28 +1106,13 @@ namespace umbriel {
     void walkTransientTree(std::vector<wlr_scene_node*>* frames, int depth);
     void updateForeignIdentity();
     void updateForeignState();
-    void enterForeignOutput();
-    void enterForeignOutput(Output* output);
     void leaveForeignOutput();
-    bool assignLaunchOrigin(
-        std::string_view token, std::shared_ptr<WorkspaceLaunchAnchor> workspace, uint32_t timeoutMsec,
-        std::string_view scratchpad, bool floating
-    );
-    bool consumeLaunchActivation(std::string_view token);
-    bool cancelLaunchOrigin(std::string_view token);
     void clearLaunchPlacement(bool reconcile, bool clearToken);
     void applyWindowRules();
     void applyOpeningColumnExtent(const ResolvedWindowRule& rule);
     bool attachToAvailableWorkspace(const ResolvedWindowRule& rule, LayoutAttachOrigin origin);
-    // `resolved` lets a caller that already resolved the rules pass them in, avoiding a second regex pass. `present`
-    // redraws the window at its layout slot; a caller about to arrange passes false, so that the motion starts from the
-    // box on screen.
-    void applyDynamicRules(const ResolvedWindowRule* resolved = nullptr, bool present = true);
     void updateBorderColor(bool focusChanged);
     void applyBorderColors();
-    void refreshStartupRuleEffects();
-    // Applies or undoes the alone size effect after the workspace's tiled set changes.
-    bool notifyAloneStateChanged();
     // Resolves the rules with `alone` forced, so the alone effect can compare both outcomes, and so the opening paths
     // can read the alone rules before the view is in the layout. `output` selects what `match.output` tests; null
     // resolves against the window's current output.
@@ -1087,8 +1128,6 @@ namespace umbriel {
     ResolvedWindowRule aloneRuleDiff(const ResolvedWindowRule& alone, const ResolvedWindowRule& other) const;
     bool applyAloneRuleEffects(const ResolvedWindowRule& delta);
     void revertAloneRuleEffects();
-    // Releases a maximize or scrolling extent this window owns on a shared column before it leaves the layout.
-    void releaseColumnWideAloneEffect();
     // Hands the state the opening configure seeded from the alone rules to the alone effect, or drops it when the
     // window did not open alone after all.
     void settleOpeningAloneState();
@@ -1096,22 +1135,14 @@ namespace umbriel {
     void registerOpeningAloneColumn();
     // The live window state the `match.is_*` selectors test.
     WindowRuleState ruleState() const;
-    // Window rules, resolved at most once per (config, app-id, titles, XDG tag, content type, window state).
-    // Resolution runs every rule's regexes, and it is reached on focus changes and on every identity change; a
-    // terminal that retitles per command would otherwise pay the whole rule set on each one. Window state is part of
-    // the key because `match.is_focused` and its siblings make it a matching criterion, not just a consumer of the
-    // result.
-    const ResolvedWindowRule& resolvedRules();
 
     // [animation] event settings for this window's own transitions, with matching rule overrides merged over the
     // global values. Reflow and other multi-window timelines keep global timing, so these never affect another window.
     Config::Animation::WindowsIn windowsInAnimation();
-    std::optional<CloseSnapshotOverrides> windowsOutAnimation();
     Config::Animation::WindowsMove windowsMoveAnimation();
     Config::Animation::WindowsResize windowsResizeAnimation();
     Config::Animation::WindowsOpacity windowsOpacityAnimation();
     Config::Animation::Border borderAnimation();
-    Config::Animation::DimUnfocused dimUnfocusedAnimation();
     // The animation preset a rule selects for `event`'s slot, or null when the rule leaves it to [animation]; "" clears
     // the global selection. Resolved per call, never cached.
     const std::string* animationEffectOverride(AnimationEvent event);
@@ -1169,7 +1200,6 @@ namespace umbriel {
     // True for the member that created its current named scrolling column.
     // Its own late width rule still applies after peers have joined.
     bool m_ownsNamedScrollingColumnExtent = false;
-    // The display the column this window opens in takes, from its opening rules.
     std::optional<ColumnDisplay> m_ruleColumnDisplay;
 
     Server* m_server = nullptr;
@@ -1181,13 +1211,7 @@ namespace umbriel {
       bool maximized = false;
       bool activated = false;
     } m_xState;
-    // The X11 window geometry last configured, in X coordinates.
-    struct {
-      int x = INT_MIN;
-      int y = INT_MIN;
-      int width = 0;
-      int height = 0;
-    } m_xConfigured;
+    XwaylandGeometry m_xConfigured;
     double m_xScale = 1.0;
     // Keep the requested offset even when an output edge constrains the tool.
     FloatingPoint m_xUtilityOffset;
@@ -1434,9 +1458,7 @@ namespace umbriel {
     std::optional<double> m_pendingFloatingWidth;
     std::optional<double> m_pendingFloatingHeight;
     std::optional<WindowPosition> m_pendingFloatingPosition;
-    // The scrolling extent to restore when returned to tiled. A pixel rule stays pixel-based until first use.
-    std::optional<int> m_savedScrollingExtentPx;
-    std::optional<double> m_savedScrollingExtent;
+    SavedScrollingExtent m_savedScrollingExtent;
 
     wl_listener m_map{};
     wl_listener m_unmap{};
