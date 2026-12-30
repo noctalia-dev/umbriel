@@ -32,6 +32,7 @@
 #include "wlr.h"
 #include "workspace/scratchpad.h"
 #include "workspace/workspace.h"
+#include "workspace/workspace_displacement.h"
 
 #include <umbrielfx/render/icc.h>
 
@@ -1802,7 +1803,7 @@ namespace umbriel {
         m_server->updateLockBlank();
       }
       wlr_output_schedule_frame(m_output);
-      m_server->scheduleDisplacedViewRestore();
+      m_server->workspaceDisplacement().scheduleRestore();
     }
     if (SessionLock* lock = m_server->sessionLock()) {
       lock->handleOutputStateChanged(*this);

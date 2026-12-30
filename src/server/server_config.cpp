@@ -19,6 +19,7 @@
 #include "wlr.h"
 #include "workspace/scratchpad.h"
 #include "workspace/workspace.h"
+#include "workspace/workspace_displacement.h"
 #include "xwayland/xwayland.h"
 
 #include <string>
@@ -127,9 +128,9 @@ namespace umbriel {
             break;
           }
         }
-        reassignOutputViews(output.get(), fallback);
+        m_displacement->evacuate(*output, fallback);
       }
-      scheduleDisplacedViewRestore();
+      m_displacement->scheduleRestore();
       updateOutputManagerConfig();
       // A disabled output must not keep keyboard focus: pull it onto a live one.
       m_focus.refocus();

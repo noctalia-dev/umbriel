@@ -42,6 +42,7 @@ extern "C" {
 // clang-format on
 #include "workspace/scratchpad.h"
 #include "workspace/workspace.h"
+#include "workspace/workspace_displacement.h"
 #include "workspace/workspace_inventory.h"
 #include "xwayland/wm_icon.h"
 #include "xwayland/xwayland.h"
@@ -486,7 +487,7 @@ namespace umbriel {
     m_displacedHome.reset();
     setWorkspace(workspace, attachToLayout, origin);
     if (wasDisplaced) {
-      m_server->scheduleDisplacedViewRestore();
+      m_server->workspaceDisplacement().scheduleRestore();
     }
   }
 
@@ -516,16 +517,8 @@ namespace umbriel {
       }
     }
     if (!m_displacedHome && !m_pinned && workspace != nullptr && workspace->displacedWorkspace()) {
-      const auto& home = workspace->displacedWorkspace();
-      m_displacedHome.emplace();
-      m_displacedHome->outputName = home->outputName;
-      m_displacedHome->workspaceName = home->workspaceName;
-      m_displacedHome->workspaceIndex = home->workspaceIndex;
-      m_displacedHome->workspaceNamed = home->workspaceNamed;
-      m_displacedHome->layoutModeOverride = home->layoutModeOverride;
-      m_displacedHome->configGeneration = home->configGeneration;
-      m_displacedHome->workspaceOrigin = home;
-      m_server->scheduleDisplacedViewRestore();
+      m_displacedHome = DisplacedHome::at(workspace->displacedWorkspace());
+      m_server->workspaceDisplacement().scheduleRestore();
     }
     if (m_workspace == workspace) {
       return;
@@ -631,6 +624,38 @@ namespace umbriel {
     if (Overview* overview = m_server->overview(); overview != nullptr && overview->active()) {
       overview->onViewWorkspaceChanged(this);
     }
+  }
+
+  View::DisplacedHome View::DisplacedHome::at(std::shared_ptr<const DisplacedWorkspace> origin) {
+    DisplacedHome home;
+    home.outputName = origin->outputName;
+    home.workspaceName = origin->workspaceName;
+    home.workspaceIndex = origin->workspaceIndex;
+    home.workspaceNamed = origin->workspaceNamed;
+    home.layoutModeOverride = origin->layoutModeOverride;
+    home.configGeneration = origin->configGeneration;
+    home.workspaceOrigin = std::move(origin);
+    return home;
+  }
+
+  bool View::attachOrphan() {
+    const bool wasFloating = floating();
+    const bool wasPositioned = m_positioned;
+    const ResolvedWindowRule rule = resolvedRules();
+    if (!attachToAvailableWorkspace(rule, LayoutAttachOrigin::ExistingView)) {
+      return false;
+    }
+    if (wasFloating) {
+      if (wasPositioned) {
+        restoreFloatingPosition(false);
+      } else {
+        placeInUsableArea(rule.defaultPosition);
+      }
+      if (m_workspace != nullptr) {
+        m_workspace->syncViewPresentation(this);
+      }
+    }
+    return true;
   }
 
   bool View::attachToAvailableWorkspace(const ResolvedWindowRule& rule, LayoutAttachOrigin origin) {

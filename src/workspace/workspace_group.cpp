@@ -11,6 +11,7 @@
 #include "view/view.h"
 #include "workspace/scratchpad.h"
 #include "workspace/workspace.h"
+#include "workspace/workspace_displacement.h"
 #include "workspace/workspace_inventory.h"
 // clang-format off
 #include <algorithm>
@@ -1432,7 +1433,7 @@ namespace umbriel {
       }
     }
     m_server->cursor()->clearConstraint();
-    m_server->scheduleDisplacedViewRestore();
+    m_server->workspaceDisplacement().scheduleRestore();
     return true;
   }
 

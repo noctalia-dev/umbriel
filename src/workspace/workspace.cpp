@@ -275,6 +275,11 @@ namespace umbriel {
     wlr_scene_node_reparent(&m_fullscreenTree->node, m_server->sceneRoots().tree(SceneRoot::Scratchpads));
   }
 
+  void Workspace::rejoin(View* view, bool ownsNamedScrollingColumnExtent) {
+    view->setWorkspace(this, false);
+    view->m_ownsNamedScrollingColumnExtent = ownsNamedScrollingColumnExtent;
+  }
+
   Workspace::~Workspace() {
     m_server->workspaceInventory().forget(this);
     if (Cursor* cursor = m_server->cursor()) {

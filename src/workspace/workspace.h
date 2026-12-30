@@ -225,6 +225,8 @@ namespace umbriel {
         View* view, std::optional<double> initialExtent, std::optional<int> initialExtentPx,
         NamedScrollingColumnChange change
     );
+    // Take back a window whose layout slot the caller restores, with its claim on its named column's extent.
+    void rejoin(View* view, bool ownsNamedScrollingColumnExtent);
     void layoutDetach(View* view, bool animate = false);
     // What a tile leaves behind when its view starts floating: where the layout drew it, and the column extent to
     // restore if the view tiles again. `slot` is empty when the view was not in the layout.

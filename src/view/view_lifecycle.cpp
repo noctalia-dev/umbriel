@@ -31,6 +31,7 @@ extern "C" {
 // clang-format on
 #include "workspace/scratchpad.h"
 #include "workspace/workspace.h"
+#include "workspace/workspace_displacement.h"
 #include "xwayland/xwayland.h"
 
 namespace umbriel {
@@ -664,7 +665,7 @@ namespace umbriel {
     if (m_displacedHome) {
       // Snapshot peers retain their member ids while this view is unmapped.
       // Replay their shared structure now that this member is visible again.
-      m_server->scheduleDisplacedViewRestore();
+      m_server->workspaceDisplacement().scheduleRestore();
     }
     // A window that maps without focus takes its shade at once; focus changes before now found it unmapped.
     retargetFocusShade(false);
@@ -994,7 +995,7 @@ namespace umbriel {
     m_windowedFullscreen = false;
     m_windowedFullscreenExitSerial.reset();
     if (m_displacedHome) {
-      m_server->scheduleDisplacedViewRestore();
+      m_server->workspaceDisplacement().scheduleRestore();
     }
     if (m_workspace != nullptr && m_workspace->group() != nullptr) {
       // A client can keep its unmapped toplevel alive. Reconcile after its workspace and scene cleanup is complete.

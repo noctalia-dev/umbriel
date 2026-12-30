@@ -14,6 +14,7 @@
 #include "view/view.h"
 #include "wlr.h"
 #include "workspace/workspace.h"
+#include "workspace/workspace_displacement.h"
 #include "workspace/workspace_inventory.h"
 
 #include <algorithm>
@@ -1526,7 +1527,7 @@ namespace umbriel {
           }
         }
         if (workspace == nullptr) {
-          workspace = m_server->displacedWorkspaceDestination(origin, restoreOutput);
+          workspace = m_server->workspaceDisplacement().refugeFor(origin, restoreOutput);
         }
       }
       if (workspace != nullptr && workspace->attached()) {
@@ -1566,16 +1567,8 @@ namespace umbriel {
     }
     view->moveToWorkspace(workspace, false);
     if (origin && !homeAvailable && !view->displacedHome()) {
-      View::DisplacedHome home;
-      home.outputName = origin->outputName;
-      home.workspaceName = origin->workspaceName;
-      home.workspaceIndex = origin->workspaceIndex;
-      home.workspaceNamed = origin->workspaceNamed;
-      home.layoutModeOverride = origin->layoutModeOverride;
-      home.configGeneration = origin->configGeneration;
-      home.workspaceOrigin = origin;
-      view->markDisplaced(std::move(home));
-      m_server->scheduleDisplacedViewRestore();
+      view->markDisplaced(View::DisplacedHome::at(origin));
+      m_server->workspaceDisplacement().scheduleRestore();
     }
     if (entry.returnTiled) {
       view->setFloating(false, false);

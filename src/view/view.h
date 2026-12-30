@@ -348,10 +348,17 @@ namespace umbriel {
       // snapshot taken before foreign refugees entered its layout.
       bool layoutProtectionOnly = false;
       std::shared_ptr<const DisplacedWorkspace> workspaceOrigin;
+
+      // A return to `origin`, with no layout slot or position of its own.
+      static DisplacedHome at(std::shared_ptr<const DisplacedWorkspace> origin);
     };
     const std::optional<DisplacedHome>& displacedHome() const { return m_displacedHome; }
     void markDisplaced(DisplacedHome home) { m_displacedHome = std::move(home); }
     void clearDisplaced() { m_displacedHome.reset(); }
+    // Gives a mapped window that never had a workspace one, by its rules. False when no workspace can take it.
+    bool attachOrphan();
+    // True when this window's extent rule sized its named scrolling column.
+    bool ownsNamedScrollingColumnExtent() const { return m_ownsNamedScrollingColumnExtent; }
 
     void setOnActiveWorkspace(bool active);
     // A member of a tabbed column other than the one it shows. It keeps its layout slot and stays mapped and configured

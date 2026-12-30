@@ -56,6 +56,7 @@
 #include "wlr.h"
 #include "workspace/scratchpad.h"
 #include "workspace/workspace.h"
+#include "workspace/workspace_displacement.h"
 #include "xwayland/xwayland.h"
 
 extern "C" {
@@ -616,6 +617,15 @@ namespace umbriel {
     m_sceneRoots = std::make_unique<SceneRoots>(m_scene);
     wlr_scene_node_lower_to_bottom(&m_backdrop->node);
     m_scratchpadManager = std::make_unique<ScratchpadManager>(*this, m_sceneRoots->tree(SceneRoot::Scratchpads));
+    m_displacement = std::make_unique<WorkspaceDisplacement>(
+        wl_display_get_event_loop(m_display), m_outputs, m_registry, m_workspaceInventory, *m_scratchpadManager,
+        WorkspaceDisplacement::Hooks{
+            .preferredOutput = [this] { return outputFromWlr(preferredOutput()); },
+            .refreshSurfaceScales = [this] { refreshSurfaceScales(); },
+            .refocus = [this] { m_focus.refocus(); },
+            .windowsChanged = [this] { scheduleIpcWindowsEvent(); },
+        }
+    );
     m_overlays = std::make_unique<Overlays>(*this, m_sceneRoots->tree(SceneRoot::Overlays));
     m_permissions = std::make_unique<Permissions>(*this);
     m_pointers = std::make_unique<PointerDevices>(*this);
@@ -983,6 +993,7 @@ namespace umbriel {
     // Chrome components destroy scene nodes in their destructors, so they must go before the scene tree does; otherwise
     // the destructor body frees the nodes and the member destructors touch already-freed memory.
     m_overlays.reset();
+    m_displacement.reset();
     m_scratchpadManager.reset();
     wlr_scene_node_destroy(&m_scene->tree.node);
     m_displayGpuAllocators.destroyAll();

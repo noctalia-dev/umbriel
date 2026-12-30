@@ -158,6 +158,7 @@ namespace umbriel {
   struct OutputIdentity;
   struct WorkspaceLaunchAnchor;
   class ScratchpadManager;
+  class WorkspaceDisplacement;
   class Overlays;
   class PointerDevices;
   class Activation;
@@ -435,10 +436,7 @@ namespace umbriel {
     // output (no surface, or an unmapped workspace).
     Output* focusedOutput() const;
     WorkspaceInventory& workspaceInventory() { return m_workspaceInventory; }
-    // Acquire a temporary destination for an absent workspace, including when a scratchpad return outlives its refuge.
-    Workspace* displacedWorkspaceDestination(
-        const std::shared_ptr<const DisplacedWorkspace>& home, Output* preferred, Output* excluded = nullptr
-    );
+    WorkspaceDisplacement& workspaceDisplacement() { return *m_displacement; }
     wlr_box usableAreaAt(double lx, double ly) const;
     void updateOutputManagerConfig();
     // Change logical desktop membership through the same atomic transaction as
@@ -452,8 +450,6 @@ namespace umbriel {
     bool destroyOutput(const std::string& name, std::string* error);
 
     void removeOutput(Output* output);
-    void reassignOutputViews(Output* source, Output* destination);
-    void scheduleDisplacedViewRestore();
     void removeView(View* view);
     void removeLayerSurface(LayerSurface* layerSurface, wlr_output* output);
     void removeSessionLock(SessionLock* lock);
@@ -549,7 +545,6 @@ namespace umbriel {
     static int onStartupRulesTimer(void* data);
     static int onTerminateSignal(int signal, void* data);
     static void onKeyboardFocusChange(wl_listener* listener, void* data);
-    static void onDisplacedRestoreIdle(void* data);
     static void onSuspensionSyncIdle(void* data);
 
     void addOutput(wlr_output* output);
@@ -572,8 +567,6 @@ namespace umbriel {
     bool commitOutputEnabled(Output& target, bool enabled);
     bool initialOutputEnabled(const Output& output);
     void rememberOutputEnableOverride(const Output& output, bool enabled);
-    void restoreDisplacedViews();
-    void refreshDisplacedWorkspace(Workspace& workspace);
     WorkspaceGroup* workspaceGroupFromHandle(wlr_ext_workspace_group_handle_v1* handle) const;
 
     struct IdleInhibitorWatch {
@@ -814,6 +807,7 @@ namespace umbriel {
     std::unique_ptr<SessionLock> m_sessionLock;
     std::unique_ptr<Overview> m_overview;
     std::unique_ptr<ScratchpadManager> m_scratchpadManager;
+    std::unique_ptr<WorkspaceDisplacement> m_displacement;
     std::unique_ptr<HintRect> m_insertHint;
     std::unique_ptr<ConfigWatcher> m_configWatcher;
     std::unique_ptr<Ipc> m_ipc;
@@ -857,20 +851,10 @@ namespace umbriel {
     wl_event_source* m_backgroundRenderTimer = nullptr;
     // One-shot refresh when dynamic startup rules expire.
     wl_event_source* m_startupRulesTimer = nullptr;
-    wl_event_source* m_displacedRestoreIdle = nullptr;
     wl_event_source* m_suspensionSyncIdle = nullptr;
     // Coalesces renderer-loss notifications until their signal dispatch and
     // active render calls have unwound.
     wl_event_source* m_rendererRecoveryIdle = nullptr;
-    struct DisplacedWorkspaceSelection {
-      std::string outputName;
-      std::string workspaceName;
-      size_t workspaceIndex = 0;
-      bool workspaceNamed = false;
-    };
-    // Output objects do not survive physical hotplug, so selected workspaces
-    // wait here until the output with the same stable name returns.
-    std::vector<DisplacedWorkspaceSelection> m_displacedWorkspaceSelections;
     // Name to give the next output the backend hands over, set while createHeadlessOutput is adding one.
     std::string m_pendingOutputName;
     // SIGINT / SIGTERM, delivered on the event loop rather than in a signal

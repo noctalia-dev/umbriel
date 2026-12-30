@@ -24,6 +24,7 @@
 #include "wlr.h"
 #include "workspace/scratchpad.h"
 #include "workspace/workspace.h"
+#include "workspace/workspace_displacement.h"
 
 #include <algorithm>
 #include <memory>
@@ -947,7 +948,7 @@ namespace umbriel {
       }
     }
     m_workspaceInventory.reconcileDeclared();
-    scheduleDisplacedViewRestore();
+    m_displacement->scheduleRestore();
     markDirty(Dirty::Backdrop | Dirty::Banner | Dirty::Cheatsheet | Dirty::QuitConfirm);
     if (m_sessionLocked) {
       updateLockBlank();
@@ -1033,7 +1034,7 @@ namespace umbriel {
       group->reconcileDynamic();
     }
     if (restoreAfterRemoval) {
-      scheduleDisplacedViewRestore();
+      m_displacement->scheduleRestore();
     }
     if (hadKeyboardFocus) {
       m_keyboards->notifyClearFocus();
