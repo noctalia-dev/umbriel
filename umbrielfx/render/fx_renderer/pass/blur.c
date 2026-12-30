@@ -342,9 +342,13 @@ static bool acquire_optimized_source(
   upsample_opts.tex_options.base.transform = WL_OUTPUT_TRANSFORM_NORMAL;
   upsample_opts.tex_options.base.filter_mode = WLR_SCALE_FILTER_BILINEAR;
   upsample_opts.tex_options.base.clip = &damage;
-  fx_blur_render_level(pass, &upsample_opts, 2, 1, &full_bounds, full_buffer);
+  const bool rendered = fx_blur_render_level(pass, &upsample_opts, 2, 1, &full_bounds, full_buffer);
   pixman_region32_fini(&damage);
   fx_framebuffer_bind(pass->buffer);
+  if (!rendered) {
+    fx_scratch_release(fbos, full_buffer);
+    return false;
+  }
   out->buffer = full_buffer;
   out->leased = true;
   return true;

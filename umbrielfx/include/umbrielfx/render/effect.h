@@ -266,6 +266,8 @@ void wlr_scene_output_set_zoom(struct wlr_scene_output* output, double factor, d
 
 // Exists for tests/effects.c: makes fx_render_pass_read_to_buffer fail as if its source could not be sampled.
 void fx_renderer_fail_target_copies_for_test(struct wlr_renderer* renderer, bool fail);
+// Exists for tests/color.c: makes every blur level fail as if its source could not be sampled.
+void fx_renderer_fail_blur_sources_for_test(struct wlr_renderer* renderer, bool fail);
 // Exists for tests/effects.c: makes saving an unfiltered effect capture fail.
 void fx_renderer_fail_effect_capture_for_test(struct wlr_renderer* renderer, bool fail);
 // Exists for tests/effects.c and the animation-capture-fail harness IPC: makes every animation capture fail.

@@ -320,6 +320,7 @@ struct fx_renderer {
   bool content_decode_fallback_logged;
   // Set only through the matching fx_renderer_fail_*_for_test functions.
   bool fail_target_copies_for_test;
+  bool fail_blur_sources_for_test;
   bool fail_effect_capture_for_test;
   bool fail_animation_capture_for_test;
   // Set only through fx_renderer_split_blur_composite_for_test.

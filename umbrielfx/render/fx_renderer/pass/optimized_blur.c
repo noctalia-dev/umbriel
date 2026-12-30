@@ -252,9 +252,9 @@ bool fx_render_pass_add_optimized_blur(
     }
     pixman_region32_fini(&expanded_clip);
     fx_scratch_release(fbos, fx_buffer);
-    fbos->optimized_blur_valid = rendered;
     fbos->optimized_blur_sdr_tf = fx_pass_linear_sdr_tf(pass);
   }
+  fbos->optimized_blur_valid = rendered;
   if (backdrop_leased) {
     fx_scratch_release(fbos, backdrop);
   }

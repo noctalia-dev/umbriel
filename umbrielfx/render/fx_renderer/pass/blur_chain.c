@@ -4,6 +4,7 @@
 #include "render/fx_renderer/pass/draw.h"
 #include "render/fx_renderer/pass/targets.h"
 #include "render/tracy.h"
+#include "umbrielfx/render/effect.h"
 #include "umbrielfx/render/fx_renderer/fx_offscreen_buffers.h"
 #include "umbrielfx/render/pass.h"
 #include "umbrielfx/types/fx/blur_data.h"
@@ -33,7 +34,7 @@ void fx_blur_damage_region(
   pixman_region32_intersect_rect(damage, damage, 0, 0, width, height);
 }
 
-void fx_blur_render_level(
+bool fx_blur_render_level(
     struct fx_gles_render_pass* pass, struct fx_render_blur_pass_options* fx_options, int sample_divisor,
     int dst_divisor, const struct wlr_box* full_bounds, struct fx_framebuffer* dst_buffer
 ) {
@@ -42,6 +43,15 @@ void fx_blur_render_level(
   struct fx_renderer* renderer = pass->buffer->renderer;
   struct blur_data* blur_data = fx_options->blur_data;
 
+  options->texture = renderer->fail_blur_sources_for_test
+      ? NULL
+      : fx_texture_from_buffer(&renderer->wlr_renderer, fx_options->current_buffer->buffer);
+  if (options->texture == NULL) {
+    pass->animation_failed = true;
+    return false;
+  }
+  struct fx_texture* texture = fx_get_texture(options->texture);
+
   TRACY_BOTH_ZONES_START(renderer);
   push_fx_debug(renderer);
 
@@ -49,9 +59,6 @@ void fx_blur_render_level(
   const int dst_w = fx_blur_level_dim(full_bounds->width, dst_divisor);
   const int dst_h = fx_blur_level_dim(full_bounds->height, dst_divisor);
   const struct fx_draw_viewport vp = fx_draw_viewport_begin(pass, dst_w, dst_h);
-
-  options->texture = fx_texture_from_buffer(&renderer->wlr_renderer, fx_options->current_buffer->buffer);
-  struct fx_texture* texture = fx_get_texture(options->texture);
 
   /*
    * Render
@@ -125,6 +132,7 @@ void fx_blur_render_level(
   wlr_texture_destroy(options->texture);
 
   fx_options->current_buffer = dst_buffer;
+  return true;
 }
 
 struct fx_framebuffer* fx_blur_buffer(
@@ -226,20 +234,21 @@ struct fx_framebuffer* fx_blur_buffer(
   TRACY_ZONE_TEXT_f("\tSaturation: %f", fx_options->blur_data->saturation);
   push_fx_debug(renderer);
 
+  bool rendered = true;
   // Downscale
-  for (int i = 0; i < blur_data.num_passes; ++i) {
+  for (int i = 0; rendered && i < blur_data.num_passes; ++i) {
     wlr_region_scale(&scaled_damage, &damage, 1.0F / (1 << (i + 1)));
     struct fx_framebuffer* dst = fx_options->current_buffer == half_buf ? swap_buf : half_buf;
-    fx_blur_render_level(pass, fx_options, 1 << i, 1 << (i + 1), &buffer_bounds, dst);
+    rendered = fx_blur_render_level(pass, fx_options, 1 << i, 1 << (i + 1), &buffer_bounds, dst);
   }
 
   // Upscale
   const int last_upsample = skip_final_upsample ? 1 : 0;
-  for (int i = blur_data.num_passes - 1; i >= last_upsample; --i) {
+  for (int i = blur_data.num_passes - 1; rendered && i >= last_upsample; --i) {
     // when upsampling we make the region twice as big; the final pass also applies the blur effects
     wlr_region_scale(&scaled_damage, &damage, 1.0F / (1 << i));
     struct fx_framebuffer* dst = i == 0 ? full_buf : (fx_options->current_buffer == half_buf ? swap_buf : half_buf);
-    fx_blur_render_level(pass, fx_options, 1 << (i + 1), 1 << i, &buffer_bounds, dst);
+    rendered = fx_blur_render_level(pass, fx_options, 1 << (i + 1), 1 << i, &buffer_bounds, dst);
   }
   if (final_upsample != NULL) {
     *final_upsample = blur_data;
@@ -255,7 +264,7 @@ struct fx_framebuffer* fx_blur_buffer(
   pop_fx_debug(renderer);
   TRACY_BOTH_ZONES_END;
 
-  struct fx_framebuffer* result = fx_options->current_buffer;
+  struct fx_framebuffer* result = rendered ? fx_options->current_buffer : NULL;
   if (half_buf != result) {
     fx_scratch_release(fbos, half_buf);
   }
@@ -266,4 +275,8 @@ struct fx_framebuffer* fx_blur_buffer(
     fx_scratch_release(fbos, full_buf);
   }
   return result;
+}
+
+void fx_renderer_fail_blur_sources_for_test(struct wlr_renderer* renderer, bool fail) {
+  fx_get_renderer(renderer)->fail_blur_sources_for_test = fail;
 }
