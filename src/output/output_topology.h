@@ -104,12 +104,6 @@ namespace umbriel {
     void placeForGreeter();
     ConnectorHdrState& connectorHdrState() { return m_connectorHdrState; }
 
-#ifdef UMBRIEL_HARNESS
-    // Makes the next backend commits of output-management requests fail halfway, as a second GPU refusing its share
-    // would.
-    void failCommitsForTest(unsigned count) { m_failingCommits = count; }
-#endif
-
   private:
     static void onApply(wl_listener* listener, void* data);
     static void onTest(wl_listener* listener, void* data);
@@ -151,9 +145,6 @@ namespace umbriel {
     // Layout mutations emit synchronously. Hold publication until a multi-output transaction has reached its final
     // logical state.
     bool m_deferPublish = false;
-#ifdef UMBRIEL_HARNESS
-    unsigned m_failingCommits = 0;
-#endif
     wl_listener m_apply{};
     wl_listener m_test{};
     wl_listener m_layoutChange{};

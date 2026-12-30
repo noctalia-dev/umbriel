@@ -3,9 +3,11 @@
 #include <algorithm>
 #include <charconv>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <deque>
 #include <print>
+#include <span>
 #include <string>
 #include <string_view>
 #include <wayland-client.h>
@@ -27,6 +29,9 @@ namespace {
     int32_t adaptiveSync = -1;
     zwlr_output_mode_v1* currentMode = nullptr;
     std::deque<Mode> modes;
+    // Requested on the command line, or 0 to keep the mode.
+    int32_t requestedWidth = 0;
+    int32_t requestedHeight = 0;
   };
 
   struct State {
@@ -188,8 +193,17 @@ int main(int argc, char** argv) {
   const bool apply = argc >= 4 && std::string_view(argv[1]) == "apply";
   const bool enable = argc >= 4 && std::string_view(argv[2]) == "enable";
   const bool disable = argc >= 4 && std::string_view(argv[2]) == "disable";
+  // Each trailing `mode OUTPUT WxH` changes one more output in the same request.
+  int modeArgs = argc;
+  while (modeArgs >= 7 && std::string_view(argv[modeArgs - 3]) == "mode") {
+    modeArgs -= 3;
+  }
+  const std::span<char*> modes(argv + modeArgs, static_cast<size_t>(argc - modeArgs));
+  argc = modeArgs;
   if (argc != 4 && argc != 6) {
-    std::println(stderr, "usage: output-management-client <test|apply> <enable|disable> OUTPUT [X Y]");
+    std::println(
+        stderr, "usage: output-management-client <test|apply> <enable|disable> OUTPUT [X Y] [mode OUTPUT WxH]..."
+    );
     return 2;
   }
   if ((!test && !apply) || (!enable && !disable) || (argc == 6 && !enable)) {
@@ -242,6 +256,17 @@ int main(int argc, char** argv) {
     return 1;
   }
 
+  for (size_t i = 0; i < modes.size(); i += 3) {
+    const auto head = std::ranges::find(state.heads, std::string_view(modes[i + 1]), &Head::name);
+    if (head == state.heads.end()
+        || std::sscanf(modes[i + 2], "%dx%d", &head->requestedWidth, &head->requestedHeight) != 2) {
+      std::println(stderr, "output-management-client: invalid mode for {}: {}", modes[i + 1], modes[i + 2]);
+      destroyState(state);
+      wl_display_disconnect(display);
+      return 2;
+    }
+  }
+
   zwlr_output_configuration_v1* configuration =
       zwlr_output_manager_v1_create_configuration(state.manager, state.serial);
   zwlr_output_configuration_v1_add_listener(configuration, &kConfigurationListener, &state);
@@ -254,7 +279,9 @@ int main(int argc, char** argv) {
     }
 
     zwlr_output_configuration_head_v1* configured = zwlr_output_configuration_v1_enable_head(configuration, head.proxy);
-    if (zwlr_output_mode_v1* mode = selectedMode(head)) {
+    if (head.requestedWidth > 0) {
+      zwlr_output_configuration_head_v1_set_custom_mode(configured, head.requestedWidth, head.requestedHeight, 0);
+    } else if (zwlr_output_mode_v1* mode = selectedMode(head)) {
       zwlr_output_configuration_head_v1_set_mode(configured, mode);
     } else {
       // The harness headless backend uses this mode and may expose it as a

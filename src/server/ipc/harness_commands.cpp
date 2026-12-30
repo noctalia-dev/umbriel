@@ -174,6 +174,22 @@ namespace umbriel {
     return ipcError("no such output: " + name);
   }
 
+  nlohmann::json outputCommitFail(const OutputTopology& topology, IpcArgs args) {
+    std::istringstream stream{joinArgs(args)};
+    std::string name;
+    unsigned count = 0;
+    if (!(stream >> name >> count)) {
+      return ipcError("output-commit-fail needs '<output> <count>'");
+    }
+    for (const auto& output : topology.all()) {
+      if (name == output->wlr()->name) {
+        output->refuseCommitsForTest(count);
+        return ipcOk();
+      }
+    }
+    return ipcError("no such output: " + name);
+  }
+
   nlohmann::json effectFrames(const OutputTopology& topology) {
     nlohmann::json outputs = nlohmann::json::array();
     for (const auto& output : topology.all()) {

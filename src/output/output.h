@@ -122,6 +122,12 @@ namespace umbriel {
     // Drive all outputs together under a single shutdown deadline. Returns whether this one is done.
     [[nodiscard]] bool advanceHandoff();
 
+#ifdef UMBRIEL_HARNESS
+    // Makes the backend refuse the next `count` commits that configure this output. A headless one never does.
+    void refuseCommitsForTest(unsigned count) { m_refusals = count; }
+    bool takeRefusalForTest() { return m_refusals > 0 && m_refusals-- > 0; }
+#endif
+
   private:
     struct FramePlan {
       uint64_t nowMsec = 0;
@@ -180,6 +186,9 @@ namespace umbriel {
     bool m_handlingFrame = false;
     bool m_committingFrame = false;
     std::optional<Mode> m_deferredMode; // requested while a frame was being committed
+#ifdef UMBRIEL_HARNESS
+    unsigned m_refusals = 0;
+#endif
 
     wl_listener m_frame{};
     wl_listener m_requestState{};

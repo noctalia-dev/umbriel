@@ -18,10 +18,6 @@ namespace umbriel {
     struct Policy {
       bool loginSession = false;
       bool maskFrames = false;
-#ifdef UMBRIEL_HARNESS
-      // How many of the next backend commits fail halfway, across transactions. A headless backend never refuses one.
-      unsigned* failingCommits = nullptr;
-#endif
     };
 
     OutputTransaction(

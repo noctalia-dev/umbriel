@@ -305,6 +305,11 @@ namespace umbriel {
         frameState,
         [&](wlr_output_state& pending) { return wlr_scene_output_build_state(sceneOutput(), &pending, &options); },
         [&](const wlr_output_state& pending) {
+#ifdef UMBRIEL_HARNESS
+          if (takeRefusalForTest()) {
+            return false;
+          }
+#endif
           ScanoutObserver::SceneCommit observation(m_scanout, pending);
           return wlr_output_commit_state(wlr(), &pending);
         }

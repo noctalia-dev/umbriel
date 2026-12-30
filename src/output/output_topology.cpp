@@ -470,9 +470,6 @@ namespace umbriel {
         {
             .loginSession = m_session.state.login(),
             .maskFrames = m_session.state.hidden(),
-#ifdef UMBRIEL_HARNESS
-            .failingCommits = &m_failingCommits,
-#endif
         }
     );
     // Commits can synchronously emit layout changes for mode, scale, and transform updates. Suppress those partial

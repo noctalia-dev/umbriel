@@ -203,10 +203,13 @@ namespace umbriel {
 
   bool OutputTransaction::commitToBackend(std::span<wlr_backend_output_state> states) {
 #ifdef UMBRIEL_HARNESS
-    if (m_policy.failingCommits != nullptr && *m_policy.failingCommits > 0) {
-      --*m_policy.failingCommits;
-      const auto accepted = states.first(states.size() - 1);
-      (void)wlr_backend_commit(m_backend, accepted.data(), accepted.size());
+    // As when one of several GPUs refuses its share: the outputs of the others have changed by then.
+    const auto refused = std::ranges::find_if(states, [](const wlr_backend_output_state& state) {
+      return outputOf(state)->takeRefusalForTest();
+    });
+    if (refused != states.end()) {
+      std::ranges::rotate(refused, std::next(refused), states.end());
+      (void)wlr_backend_commit(m_backend, states.data(), states.size() - 1);
       return false;
     }
 #endif
