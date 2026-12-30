@@ -520,16 +520,12 @@ namespace umbriel {
     // Client-requested backdrop blur (ext_background_effect_v1). Created after
     // the compositor so ext-background-effect's surfaces can be looked up, and
     // before any client can bind it.
-    const AppearanceConfig::Blur& blur = config().appearance.blur;
     m_backgroundEffect = std::make_unique<BackgroundEffectManager>(m_display, config().clientBlurAvailable());
     if (m_backgroundEffect->global() == nullptr) {
       throw std::runtime_error("failed to create ext-background-effect manager");
     }
     m_shellMaterial = std::make_unique<ShellMaterial>(m_display);
-    wlr_scene_set_blur_data(
-        m_scene, blur.passes, blur.radius, static_cast<float>(blur.noise), static_cast<float>(blur.brightness),
-        static_cast<float>(blur.contrast), static_cast<float>(blur.saturation)
-    );
+    applyConfiguredBlur(m_scene);
     m_sceneLayout = wlr_scene_attach_output_layout(m_scene, m_desktopOutputs.layout());
     wlr_scene_set_background_color(m_scene, config().colors.backdrop.data());
 
@@ -540,16 +536,16 @@ namespace umbriel {
     m_insertHint = std::make_unique<HintRect>(m_animations, m_sceneRoots->tree(SceneRoot::Drag));
     m_scratchpadManager.emplace(*this, m_sceneRoots->tree(SceneRoot::Scratchpads));
     m_hitTest.emplace(m_scene, m_sessionState, m_desktopOutputs, *m_scratchpadManager, m_pointerHold);
+    const Desktop desktop{
+        .views = m_registry,
+        .layers = m_layers,
+        .workspaces = m_workspaceInventory,
+        .scratchpads = m_scratchpadManager.ref(),
+        .overview = m_overview.ref(),
+    };
     m_focus.emplace(
         SessionContext{.state = m_sessionState, .seat = m_seatFocus, .events = m_stateEvents}, m_desktopOutputs,
-        Desktop{
-            .views = m_registry,
-            .layers = m_layers,
-            .workspaces = m_workspaceInventory,
-            .scratchpads = m_scratchpadManager.ref(),
-            .overview = m_overview.ref(),
-        },
-        wl_display_get_event_loop(m_display),
+        desktop, wl_display_get_event_loop(m_display),
         FocusManager::PointerHooks{
             .cancelSceneRefocus = [this] { m_cursor->cancelSceneRefocus(); },
             .invalidateHover = [this] { m_cursor->invalidateHoverFocus(); },
@@ -693,6 +689,27 @@ namespace umbriel {
     );
     m_gestures = std::make_unique<Gestures>(*this);
     m_overview.emplace(*this);
+    m_configReload = std::make_unique<ConfigReload>(
+        desktop, *m_focus, m_outputs,
+        ConfigReload::Input{
+            .keyboards = *m_keyboards,
+            .pointers = *m_pointers,
+            .tablets = *m_tabletDevices,
+            .touch = *m_touchDevices,
+            .seat = *m_seat,
+            .cursor = *m_cursor,
+            .gestures = *m_gestures,
+            .bindings = m_bindings,
+        },
+        ConfigReload::Rendering{
+            .scene = m_scene,
+            .renderer = [this] { return m_renderer; },
+            .effects = m_effects,
+            .selections = m_effectSelections,
+            .backgroundEffect = *m_backgroundEffect,
+        },
+        configReloadHooks()
+    );
     // Focus drives both the advertised layer list and pointer constraints. Register after the components those
     // handlers touch so an early focus event cannot observe a half-built server.
     m_keyboardFocusChange.notify = onKeyboardFocusChange;
@@ -1103,8 +1120,7 @@ namespace umbriel {
 #endif
     if (watchConfig) {
       m_configWatcher = std::make_unique<ConfigWatcher>(wl_display_get_event_loop(m_display), [this] {
-        const ConfigReloadResult result = reloadConfig();
-        handleConfigReload(result);
+        m_configReload->apply(reloadConfig());
       });
       m_configWatcher->watch(configWatchPaths());
     }
@@ -1120,6 +1136,50 @@ namespace umbriel {
       m_launcher->spawn({.command = command.c_str()});
     }
     return true;
+  }
+
+  ConfigReload::Hooks Server::configReloadHooks() {
+    return {
+        .cancelPreview =
+            [this] {
+              if (m_ipc != nullptr) {
+                m_ipc->outputPreview().cancel();
+              }
+            },
+        .shortcutsChanged =
+            [this] {
+              if (m_globalShortcuts != nullptr) {
+                m_globalShortcuts->refreshConfig();
+              }
+            },
+        .generalChanged =
+            [this] {
+              if (m_xwayland != nullptr) {
+                m_xwayland->updatePrimaryOutput();
+              }
+            },
+        .themeChanged =
+            [this] {
+              if (m_ipc != nullptr) {
+                m_ipc->events().changed(IpcEvent::Theme);
+              }
+            },
+        .backdropChanged =
+            [this] {
+              markDirty(Dirty::Backdrop);
+              if (m_sessionState.hidden()) {
+                m_lock.updateBlank();
+              }
+            },
+        .chromeStale = [this](Dirty what) { markDirty(what); },
+        .loadEnded =
+            [this] {
+              showConfigDiagnostics();
+              if (m_configWatcher != nullptr) {
+                m_configWatcher->watch(configWatchPaths());
+              }
+            },
+    };
   }
 
   void Server::showConfigDiagnostics() {

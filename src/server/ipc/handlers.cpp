@@ -39,7 +39,7 @@ namespace umbriel {
     using Handler = nlohmann::json (*)(Server& server, const IpcRequest& request);
 
     ConfigLoadedFn applyTo(Server& server) {
-      return [&server](const ConfigReloadResult& result) { server.handleConfigReload(result); };
+      return [&server](const ConfigReloadResult& result) { server.configReload().apply(result); };
     }
 
     nlohmann::json lock(Server& server, const IpcRequest& /*request*/) {

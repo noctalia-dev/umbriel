@@ -624,8 +624,7 @@ namespace umbriel {
     }
 
     bool actionConfigReload(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
-      const ConfigReloadResult result = reloadConfig();
-      server.handleConfigReload(result);
+      server.configReload().apply(reloadConfig());
       return true;
     }
 

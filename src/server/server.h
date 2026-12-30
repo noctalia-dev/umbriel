@@ -1,5 +1,4 @@
 #pragma once
-#include "config/change.h"
 #include "config/value_parse.h"
 #include "core/animation_clock.h"
 #include "core/dirty.h"
@@ -21,6 +20,7 @@
 #include "server/bindings.h"
 #include "server/capture_sessions.h"
 #include "server/client_frames.h"
+#include "server/config_reload.h"
 #include "server/display_gpu_allocators.h"
 #include "server/effects.h"
 #include "server/late.h"
@@ -111,7 +111,6 @@ struct wlr_virtual_pointer_v1;
 
 namespace umbriel {
   enum class ContentType;
-  struct ConfigEffects;
 
   // Longest a resizing reflow holds for its clients' redraw before it moves on without them.
   inline constexpr double kRedrawWaitMs = 150.0;
@@ -301,9 +300,7 @@ namespace umbriel {
     // The modal choice of an area, output or color, which input is handed to while it is up.
     ScreenshotSelection& screenshotSelection() const { return *m_screenshotSelection; }
     ApplicationLauncher& launcher() { return *m_launcher; }
-    void handleConfigReload(const ConfigReloadResult& result);
-    [[nodiscard]] bool applyOutputPreview();
-    void acceptOutputPreview(ConfigReloadResult result);
+    ConfigReload& configReload() const { return *m_configReload; }
     // Re-evaluate application idle inhibitors after a surface's presentation
     // visibility changes.
     void updateIdleInhibit();
@@ -370,7 +367,7 @@ namespace umbriel {
     };
     static void destroyPendingVirtualKeyboard(PendingVirtualKeyboard* pending);
     void recreateRenderer();
-    bool applyConfig(const ConfigEffects& effects, bool preview = false);
+    ConfigReload::Hooks configReloadHooks();
     void showConfigDiagnostics();
     void handleWorkspaceCommit(void* data);
     Workspace* workspaceFromHandle(wlr_ext_workspace_handle_v1* handle) const;
@@ -469,6 +466,7 @@ namespace umbriel {
     bool m_nested = false;
     SessionRuntime m_runtime;
     Late<ApplicationLauncher> m_launcher;
+    std::unique_ptr<ConfigReload> m_configReload;
 
     std::unique_ptr<Xwayland> m_xwayland;
     std::unique_ptr<EisInput> m_eisInput;

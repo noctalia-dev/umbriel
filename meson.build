@@ -1028,7 +1028,7 @@ core_sources = files(
   'src/server/permissions.cpp',
   'src/server/pointer_devices.cpp',
   'src/scene/scene_roots.cpp',
-  'src/server/server_config.cpp',
+  'src/server/config_reload.cpp',
   'src/server/server_events.cpp',
   'src/server/capture_scale_protocol.cpp',
   'src/server/output_region_capture_protocol.cpp',

@@ -52,8 +52,8 @@ namespace umbriel {
         m_outputPreview(
             server.outputs(), wl_display_get_event_loop(server.display()),
             {
-                .apply = [&server] { return server.applyOutputPreview(); },
-                .accept = [&server](const ConfigReloadResult& result) { server.acceptOutputPreview(result); },
+                .apply = [&server] { return server.configReload().previewOutputs(); },
+                .accept = [&server](const ConfigReloadResult& result) { server.configReload().acceptPreview(result); },
             }
         ),
         m_events(
