@@ -262,7 +262,7 @@ namespace umbriel {
               && view->placement().tiled()
               && m_workspace.layout().columnOf(view) >= 0
               && view->motion().positioned()
-              && m_workspace.presents(*view)) {
+              && (view->onActiveWorkspace() || m_workspace.inOverview())) {
             view->motion().shiftPresented(
                 verticalScroll ? 0.0 : releasedScrollOffset, verticalScroll ? releasedScrollOffset : 0.0
             );

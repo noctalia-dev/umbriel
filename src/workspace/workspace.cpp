@@ -208,10 +208,12 @@ namespace umbriel {
 
   DesktopOutput* Workspace::output() const { return m_group != nullptr ? m_group->output() : nullptr; }
 
-  bool Workspace::onShow() const { return m_active || m_transition.active() || m_context.overviewActive(); }
+  bool Workspace::inOverview() const { return m_context.overviewActive(); }
+
+  bool Workspace::onShow() const { return m_active || m_transition.active() || inOverview(); }
 
   bool Workspace::presents(const View& view) const {
-    return view.onActiveWorkspace() || m_transition.active() || m_context.overviewActive();
+    return view.onActiveWorkspace() || m_transition.active() || inOverview();
   }
 
   void Workspace::setListed(bool listed) { m_handle.setGroup(listed ? &m_group->handle() : nullptr); }

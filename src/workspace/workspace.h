@@ -143,6 +143,8 @@ namespace umbriel {
     wlr_scene_tree* fullscreenTree() const { return m_trees.fullscreen(); }
     // A scratchpad workspace's tree lives in the server's scratchpad tree, above its dim rect and blur.
     wlr_scene_tree* tree() const { return m_trees.windows(); }
+    // Whether the overview is up, which presents every output's workspaces.
+    bool inOverview() const;
     // Whether it is drawn: active, sliding in or out, or presented by the overview.
     bool onShow() const;
     // The same for one window, which a scratchpad's workspace shows and hides on its own.
