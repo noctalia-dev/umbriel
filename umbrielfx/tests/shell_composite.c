@@ -1,6 +1,8 @@
 // Exercise a single material over a live, striped backdrop without a shell client.
 #include "render_fixture.h"
 #include "types/wlr_scene.h"
+#include "umbrielfx/types/scene/blur.h"
+#include "umbrielfx/types/scene/clip.h"
 
 #include <math.h>
 #include <wlr/util/log.h>

@@ -3,6 +3,7 @@
 
 #include "types/scene/render.h"
 
+struct wlr_scene_blur;
 struct fx_gles_render_pass;
 struct fx_offscreen_buffers;
 

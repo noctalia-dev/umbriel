@@ -10,6 +10,10 @@
 #include "types/scene/workspace_render.h"
 #include "types/wlr_scene.h"
 #include "umbrielfx/render/pass.h"
+#include "umbrielfx/types/scene/blur.h"
+#include "umbrielfx/types/scene/border.h"
+#include "umbrielfx/types/scene/clip.h"
+#include "umbrielfx/types/scene/shadow.h"
 #include "umbrielfx/types/wlr_scene.h"
 
 #include <math.h>

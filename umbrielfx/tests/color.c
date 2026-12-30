@@ -1,6 +1,13 @@
 #include "render/fx_renderer/effect.h"
 #include "render_fixture.h"
 #include "types/wlr_scene.h"
+#include "umbrielfx/types/scene/blur.h"
+#include "umbrielfx/types/scene/border.h"
+#include "umbrielfx/types/scene/buffer.h"
+#include "umbrielfx/types/scene/clip.h"
+#include "umbrielfx/types/scene/output.h"
+#include "umbrielfx/types/scene/presentation.h"
+#include "umbrielfx/types/scene/shadow.h"
 
 #include <wlr/interfaces/wlr_buffer.h>
 #include <wlr/util/transform.h>

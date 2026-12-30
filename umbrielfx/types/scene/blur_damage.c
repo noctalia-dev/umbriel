@@ -11,6 +11,8 @@
 #include "types/scene/render_fx_nodes.h"
 #include "types/wlr_scene.h"
 #include "umbrielfx/render/pass.h"
+#include "umbrielfx/types/scene/blur.h"
+#include "umbrielfx/types/scene/clip.h"
 #include "umbrielfx/types/wlr_scene.h"
 
 #include <math.h>

@@ -5,6 +5,7 @@
 #include "types/scene/visibility.h"
 #include "types/wlr_output.h"
 #include "types/wlr_scene.h"
+#include "umbrielfx/types/scene/direct_scanout.h"
 
 #include <pixman.h>
 #include <wlr/types/wlr_output.h>

@@ -5,6 +5,7 @@
 #include "types/scene/presentation.h"
 #include "types/scene/update.h"
 #include "types/wlr_scene.h"
+#include "umbrielfx/types/scene/input.h"
 
 #include <math.h>
 #include <stdlib.h>

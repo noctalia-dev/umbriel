@@ -6,6 +6,8 @@
 #include "types/scene/render.h"
 #include "types/scene/update.h"
 #include "types/wlr_scene.h"
+#include "umbrielfx/types/scene/blur.h"
+#include "umbrielfx/types/scene/shadow.h"
 #include "umbrielfx/types/scene_capture.h"
 #include "umbrielfx/types/wlr_scene.h"
 

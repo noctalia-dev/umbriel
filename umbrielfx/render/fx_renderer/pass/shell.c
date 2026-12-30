@@ -4,6 +4,7 @@
 #include "render/fx_renderer/pass/color.h"
 #include "render/fx_renderer/pass/draw.h"
 #include "render/pass.h"
+#include "umbrielfx/types/scene/blur.h"
 #include "umbrielfx/types/wlr_scene.h"
 
 #include <math.h>

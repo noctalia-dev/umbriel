@@ -2,6 +2,7 @@
 #define TYPES_SCENE_DIRECT_SCANOUT_H
 
 #include "types/scene/render.h"
+#include "umbrielfx/types/scene/direct_scanout.h"
 
 struct wlr_output_state;
 

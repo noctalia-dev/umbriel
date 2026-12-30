@@ -9,6 +9,7 @@
 #include "umbrielfx/render/fx_renderer/fx_renderer.h"
 #include "umbrielfx/render/pass.h"
 #include "umbrielfx/types/fx/blur_data.h"
+#include "umbrielfx/types/scene/output.h"
 
 #include <wlr/render/swapchain.h>
 #include <wlr/render/wlr_renderer.h>

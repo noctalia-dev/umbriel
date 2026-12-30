@@ -1,6 +1,7 @@
 #include "types/scene/buffer_color.h"
 
 #include "types/wlr_scene.h"
+#include "umbrielfx/types/scene/buffer.h"
 
 #include <assert.h>
 #include <math.h>

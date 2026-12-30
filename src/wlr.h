@@ -4,6 +4,20 @@
 extern "C" {
 #include <umbrielfx/render/fx_renderer/fx_renderer.h>
 #include <umbrielfx/types/linux_drm_syncobj.h>
+#include <umbrielfx/types/scene/background.h>
+#include <umbrielfx/types/scene/blur.h>
+#include <umbrielfx/types/scene/border.h>
+#include <umbrielfx/types/scene/buffer.h>
+#include <umbrielfx/types/scene/clip.h>
+#include <umbrielfx/types/scene/direct_scanout.h>
+#include <umbrielfx/types/scene/guard.h>
+#include <umbrielfx/types/scene/input.h>
+#include <umbrielfx/types/scene/output.h>
+#include <umbrielfx/types/scene/presentation.h>
+#include <umbrielfx/types/scene/rect.h>
+#include <umbrielfx/types/scene/shadow.h>
+#include <umbrielfx/types/scene/surface.h>
+#include <umbrielfx/types/scene/update.h>
 #include <umbrielfx/types/scene_capture.h>
 #include <umbrielfx/types/wlr_scene.h>
 #include <wlr/backend.h>

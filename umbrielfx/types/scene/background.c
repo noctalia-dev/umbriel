@@ -3,6 +3,7 @@
 #include "types/scene/buffer_color.h"
 #include "types/scene/presentation.h"
 #include "types/wlr_scene.h"
+#include "umbrielfx/types/scene/background.h"
 
 #include <string.h>
 #include <wlr/types/wlr_buffer.h>

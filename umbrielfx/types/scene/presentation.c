@@ -3,6 +3,8 @@
 #include "types/scene/clip.h"
 #include "types/scene/dim.h"
 #include "types/wlr_scene.h"
+#include "umbrielfx/types/scene/buffer.h"
+#include "umbrielfx/types/scene/presentation.h"
 #include "umbrielfx/types/wlr_scene.h"
 
 #include <assert.h>

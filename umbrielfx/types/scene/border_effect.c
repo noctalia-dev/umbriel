@@ -9,6 +9,7 @@
 #include "types/scene/workspace_render.h"
 #include "types/wlr_scene.h"
 #include "umbrielfx/render/pass.h"
+#include "umbrielfx/types/scene/border.h"
 
 #include <wlr/util/transform.h>
 

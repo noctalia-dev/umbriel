@@ -10,6 +10,16 @@
 #include "types/wlr_scene.h"
 #include "umbrielfx/render/effect.h"
 #include "umbrielfx/render/pass.h"
+#include "umbrielfx/types/scene/background.h"
+#include "umbrielfx/types/scene/blur.h"
+#include "umbrielfx/types/scene/border.h"
+#include "umbrielfx/types/scene/buffer.h"
+#include "umbrielfx/types/scene/clip.h"
+#include "umbrielfx/types/scene/output.h"
+#include "umbrielfx/types/scene/presentation.h"
+#include "umbrielfx/types/scene/rect.h"
+#include "umbrielfx/types/scene/shadow.h"
+#include "umbrielfx/types/scene/update.h"
 #include "umbrielfx/types/scene_capture.h"
 
 #include <stdarg.h>

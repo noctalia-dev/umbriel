@@ -4,6 +4,7 @@
 #include "types/fx/clipped_region.h"
 #include "types/scene/render.h"
 
+struct wlr_scene_shadow;
 struct fx_gles_render_pass;
 
 // Adds to `pass` the output pixels that a buffer at (x, y) in the layout fills with alpha at or above `ignore_alpha`

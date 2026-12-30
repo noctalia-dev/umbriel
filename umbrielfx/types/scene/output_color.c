@@ -4,6 +4,7 @@
 #include "types/scene/blur_damage.h"
 #include "types/wlr_scene.h"
 #include "umbrielfx/render/fx_renderer/fx_offscreen_buffers.h"
+#include "umbrielfx/types/scene/output.h"
 
 #include <assert.h>
 #include <math.h>

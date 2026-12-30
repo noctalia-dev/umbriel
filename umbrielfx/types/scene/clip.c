@@ -3,6 +3,8 @@
 #include "types/scene/presentation.h"
 #include "types/scene/update.h"
 #include "types/wlr_scene.h"
+#include "umbrielfx/types/scene/blur.h"
+#include "umbrielfx/types/scene/clip.h"
 #include "umbrielfx/types/wlr_scene.h"
 
 #include <drm_fourcc.h>

@@ -9,6 +9,7 @@
 #include "types/scene/render_fx_nodes.h"
 #include "types/wlr_scene.h"
 #include "umbrielfx/render/pass.h"
+#include "umbrielfx/types/scene/shadow.h"
 
 #include <math.h>
 #include <wlr/util/region.h>

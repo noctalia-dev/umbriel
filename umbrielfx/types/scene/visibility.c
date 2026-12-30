@@ -7,6 +7,7 @@
 #include "types/scene/presentation.h"
 #include "types/wlr_scene.h"
 #include "umbrielfx/types/fx/blur_data.h"
+#include "umbrielfx/types/scene/blur.h"
 
 #include <math.h>
 #include <wlr/types/wlr_output.h>
