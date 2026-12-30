@@ -111,6 +111,10 @@ namespace umbriel {
     ColumnTabs tabs;
   };
 
+  // The column holding `view`, or -1.
+  int columnHolding(std::span<const Column> columns, const View* view);
+  // The row holding `view`; a null view is in none.
+  std::optional<size_t> rowHolding(const Column& column, const View* view);
   // The tab group holding `view`, else null.
   const TabGroup* tabGroupOf(const Column& column, const View* view);
   // The window the unit holding row `row` shows: the row itself, or the active tab of its group.
@@ -147,6 +151,11 @@ namespace umbriel {
     int width = 0;
     int height = 0;
   };
+
+  // The box `view` was given, empty without one.
+  wlr_box boxOf(std::span<const LayoutTarget> targets, const View* view);
+  // Two views traded places: each takes the other's box.
+  void swapTargetViews(std::span<LayoutTarget> targets, View* a, View* b);
 
   // Nearest center in the requested 90-degree sector, keeping candidate order on ties.
   View* spatialFocusNeighbor(
@@ -378,6 +387,9 @@ namespace umbriel {
     // Space a tab group of `tabs` tabs gives its bar on the bar's edge: the bar and one gap, or nothing while its bar
     // is hidden.
     int tabBarReserve(size_t tabs, std::optional<bool> bar) const;
+    // Gap-aware width of a column occupying `fraction` of the viewport. Solving sum(w) + (N-1)g = V with w = p*(V+g) -
+    // g makes N columns whose fractions sum to 1 tile the viewport exactly.
+    int fractionalWidth(int viewportPrimary, double fraction) const;
 
     // Dwindle and Master maximize one tile: it fills the content area of the last arrange while every other tile keeps
     // its slot underneath. Scrolling widens a column instead and never sets this.
@@ -395,10 +407,6 @@ namespace umbriel {
     bool opensTabbed() const;
     // The display an area created now starts with.
     TabState initialTabState() const;
-
-    // Gap-aware width of a column occupying `fraction` of the viewport. Solving sum(w) + (N-1)g = V with w = p*(V+g) -
-    // g makes N columns whose fractions sum to 1 tile the viewport exactly.
-    int fractionalWidth(int viewportPrimary, double fraction) const;
 
     // The full-width interface of a layout that maximizes one tile: a column is full width while it holds the
     // maximized tile, and turning one on maximizes its first view.

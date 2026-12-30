@@ -7,7 +7,7 @@
 #include <limits>
 #include <ranges>
 
-// wlr_box and WLR_EDGE_* only; see the note in scrolling.cpp.
+// wlr_box and WLR_EDGE_* only; see the note in strip_geometry.cpp.
 extern "C" {
 #include <wlr/util/box.h>
 #include <wlr/util/edges.h>
@@ -309,13 +309,7 @@ namespace umbriel {
     View* firstView = first->view;
     View* secondView = second->view;
     std::swap(first->view, second->view);
-    for (LayoutTarget& target : m_targets) {
-      if (target.view == firstView) {
-        target.view = secondView;
-      } else if (target.view == secondView) {
-        target.view = firstView;
-      }
-    }
+    swapTargetViews(m_targets, firstView, secondView);
     rebuildFlatColumns();
     return true;
   }
@@ -631,11 +625,7 @@ namespace umbriel {
     if (maximizedBox(view, box)) {
       return box;
     }
-    const auto it = std::ranges::find_if(m_targets, [view](const LayoutTarget& t) { return t.view == view; });
-    if (it == m_targets.end()) {
-      return {};
-    }
-    return {.x = it->x, .y = it->y, .width = it->width, .height = it->height};
+    return boxOf(m_targets, view);
   }
 
   int DwindleLayout::leafIndexAt(double cx, double cy) const {
