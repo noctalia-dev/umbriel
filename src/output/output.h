@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <wayland-server-core.h>
@@ -436,5 +437,9 @@ namespace umbriel {
     wl_listener m_backgroundPopupUpdate{};
     wl_listener m_destroy{};
   };
+
+  // The enabled output `name` refers to by connector or descriptor. Disabled outputs are off the desktop: rules and
+  // keybinds must not be able to address them, or windows and focus would land on a blank screen.
+  Output* findEnabledOutput(std::span<const std::unique_ptr<Output>> outputs, std::string_view name);
 
 } // namespace umbriel

@@ -448,7 +448,25 @@ namespace umbriel {
     return pid > 0 ? pid : -1;
   }
 
-  Server::Server() : m_effects(*this) {
+  Server::Server()
+      : m_effects(*this),
+        m_workspaceInventory(
+            m_outputs,
+            {
+                .focusedOutput = [this] { return focusedOutput(); },
+                .preferredOutput = [this] { return outputFromWlr(preferredOutput()); },
+                .createParked =
+                    [this](std::string id, const DeclaredWorkspace& declared, ResolvedLayoutConfig layout) {
+                      wlr_ext_workspace_handle_v1* handle =
+                          wlr_ext_workspace_handle_v1_create(m_workspaceManager, id.c_str(), 0);
+                      return std::make_unique<Workspace>(
+                          *this, handle, std::move(id), declared.name, std::move(layout), WorkspaceOrigin::Declared,
+                          true, declared.homeOutput, declared.order
+                      );
+                    },
+                .changed = [this] { scheduleIpcWorkspacesEvent(); },
+            }
+        ) {
     m_nested = nestedSession();
 
     m_display = wl_display_create();
@@ -924,7 +942,7 @@ namespace umbriel {
     m_tabletDevices.reset();
     m_switches.reset();
     m_outputs.clear();
-    m_unattachedWorkspaces.clear();
+    m_workspaceInventory.clearParked();
     m_inputMethodRelay.reset();
     m_seat.reset();
     // Holds listeners on the wlr_cursor's gesture signals. wlr_cursor_destroy
@@ -1658,14 +1676,6 @@ namespace umbriel {
   void Server::addEmulatedPointer(wlr_input_device* device) { m_pointers->add(device); }
 
   void Server::updateSeatCapabilities() { m_seat->updateCapabilities(!m_keyboards->empty(), !m_touchDevices->empty()); }
-
-  void Server::reconcileDynamicWorkspaces() {
-    for (const auto& output : m_outputs) {
-      if (WorkspaceGroup* group = output->workspaceGroup()) {
-        group->reconcileDynamic();
-      }
-    }
-  }
 
   Server::CloseSnapshot::CloseSnapshot(
       Server& server, CloseSnapshotId id, Output* output, wlr_scene_tree* tree, wlr_scene_tree* content,

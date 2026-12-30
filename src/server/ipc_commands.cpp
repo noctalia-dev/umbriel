@@ -26,6 +26,7 @@
 #include "wlr.h"
 #include "workspace/scratchpad.h"
 #include "workspace/workspace.h"
+#include "workspace/workspace_inventory.h"
 #include "xwayland/xwayland.h"
 
 #include <algorithm>
@@ -1212,7 +1213,7 @@ namespace umbriel {
         });
       }
     }
-    for (const auto& workspace : server.unattachedWorkspaces()) {
+    for (const auto& workspace : server.workspaceInventory().parked()) {
       const auto& views = workspace->allViews();
       const View* focusedView = workspace->focusedView();
       const char* focusedId =

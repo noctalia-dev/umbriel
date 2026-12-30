@@ -106,7 +106,7 @@ assert_workspace "$ws_id" null 1 "$keep_id"
 assert_workspace "$ws_id" HEADLESS-1 1 "$keep_id"
 
 # 5. Detach again and close the last window (setFocusedView(nullptr)), then exit with the workspace still parked
-# so compositor shutdown exercises Server::~Server() tearing down m_unattachedWorkspaces safely.
+# so compositor shutdown exercises Server::~Server() tearing down parked workspaces safely.
 "$UMBRIEL" output-destroy HEADLESS-1 > /dev/null
 "$UMBRIEL" settle
 kill "$keep_pid"

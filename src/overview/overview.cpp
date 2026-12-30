@@ -50,6 +50,7 @@ extern "C" {
 // clang-format on
 #include "workspace/scratchpad.h"
 #include "workspace/workspace.h"
+#include "workspace/workspace_inventory.h"
 #include "xwayland/xwayland.h"
 
 namespace umbriel {
@@ -2601,7 +2602,7 @@ namespace umbriel {
     }
     // The pointer's output decides which workspace is focused, so a window on another one counts only if the cursor
     // follows it there.
-    m_server->endWorkspaceBrowse(m_pendingCursorWarp ? focus->workspace() : preferredWorkspace());
+    m_server->workspaceInventory().endBrowse(m_pendingCursorWarp ? focus->workspace() : preferredWorkspace());
     startAnimation(0.0, true, releaseVelocity);
   }
 
@@ -2621,7 +2622,7 @@ namespace umbriel {
       endDrag(false, false);
     }
     m_pendingFocus = nullptr;
-    m_server->endWorkspaceBrowse(preferredWorkspace());
+    m_server->workspaceInventory().endBrowse(preferredWorkspace());
     teardown();
     restoreFocus(nullptr);
   }
@@ -2632,7 +2633,7 @@ namespace umbriel {
     }
     m_closing = closing;
     if (!closing) {
-      m_server->beginWorkspaceBrowse();
+      m_server->workspaceInventory().beginBrowse();
     }
     m_server->notifyOverviewChanged();
     m_targetProgress = target;
@@ -2904,7 +2905,7 @@ namespace umbriel {
     m_shortcutInput.clear();
     m_shortcutAssignments.clear();
     m_shortcutLabelCapacity = 0;
-    m_server->reconcileDynamicWorkspaces();
+    m_server->workspaceInventory().reconcileDynamic();
     m_server->scheduleSuspensionSync();
   }
 
@@ -2932,7 +2933,7 @@ namespace umbriel {
       state->rowScroll.snap(state->rowScroll.current());
     }
     m_closing = false;
-    m_server->beginWorkspaceBrowse();
+    m_server->workspaceInventory().beginBrowse();
     m_server->notifyOverviewChanged();
     m_progress = progress;
     m_targetProgress = progress;

@@ -1110,6 +1110,7 @@ core_sources = files(
   'src/overview/spread.cpp',
   'src/workspace/workspace.cpp',
   'src/workspace/workspace_group.cpp',
+  'src/workspace/workspace_inventory.cpp',
   'src/workspace/tab_presenter.cpp',
   'src/workspace/scratchpad.cpp',
   'src/workspace/drop_target.cpp',

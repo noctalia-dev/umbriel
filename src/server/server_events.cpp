@@ -823,10 +823,10 @@ namespace umbriel {
     }
     auto* workspace = static_cast<Workspace*>(handle->data);
     if (workspace->group() == nullptr) {
-      const auto it = std::ranges::find_if(m_unattachedWorkspaces, [workspace](const auto& entry) {
+      const bool parked = std::ranges::any_of(m_workspaceInventory.parked(), [workspace](const auto& entry) {
         return entry.get() == workspace;
       });
-      return it != m_unattachedWorkspaces.end() ? workspace : nullptr;
+      return parked ? workspace : nullptr;
     }
     return workspace->group()->workspaceFromHandle(handle);
   }
@@ -946,7 +946,7 @@ namespace umbriel {
         finishGreeterLayout();
       }
     }
-    reconcileDeclaredWorkspaces();
+    m_workspaceInventory.reconcileDeclared();
     scheduleDisplacedViewRestore();
     markDirty(Dirty::Backdrop | Dirty::Banner | Dirty::Cheatsheet | Dirty::QuitConfirm);
     if (m_sessionLocked) {

@@ -60,7 +60,8 @@ namespace umbriel {
         bool named, ResolvedLayoutConfig layoutConfig, WorkspaceOrigin origin = WorkspaceOrigin::Anonymous,
         bool persistent = false, std::string homeOutput = {}, std::optional<int> order = std::nullopt
     );
-    // Unattached named workspace owned by Server (e.g. persistent workspace created while no output can host it).
+    // Parked named workspace owned by WorkspaceInventory (e.g. persistent workspace created while no output can host
+    // it).
     Workspace(
         Server& server, wlr_ext_workspace_handle_v1* handle, std::string id, std::string name,
         ResolvedLayoutConfig layoutConfig, WorkspaceOrigin origin, bool persistent, std::string homeOutput,
@@ -626,11 +627,13 @@ namespace umbriel {
         Workspace& source, WorkspaceGroup& destination, std::string* error, bool clearDisplaced = true,
         bool activateDestination = true
     );
-    // Adopt an existing (unattached) workspace into this group at its canonical sorted position.
     // Drop one ordinary (non-sentinel, non-active) empty anonymous workspace when at capacity so a pending named
     // workspace can attach without consuming either edge sentinel.
     bool reclaimEmptyAnonymousForCapacity();
-    Workspace* adoptWorkspace(std::unique_ptr<Workspace> workspace, bool activateAdopted = false);
+    // Adopt an existing (parked) workspace into this group at its canonical sorted position.
+    // Requires canAdopt(), so a workspace is never dropped by a refused adoption.
+    Workspace* adoptWorkspace(std::unique_ptr<Workspace> workspace);
+    bool canAdopt() const { return m_output != nullptr && hasCapacity(); }
     // Detach a workspace from this group without destroying it (e.g. hotplug evacuation when no fallback fits).
     std::unique_ptr<Workspace> detachWorkspace(Workspace& workspace);
     // Materialize a new named workspace directly on this group at its canonical sorted position.

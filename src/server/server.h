@@ -21,6 +21,7 @@
 #include "server/scene_roots.h"
 #include "server/screenshot.h"
 #include "view/registry.h"
+#include "workspace/workspace_inventory.h"
 
 #include <array>
 #include <chrono>
@@ -430,49 +431,10 @@ namespace umbriel {
     wlr_output* preferredOutput() const;
     Output* outputFromWlr(wlr_output* output) const;
     Output* outputFromName(const std::string& name) const;
-    // The output whose layout defaults a workspace inherits: its home output (live, or by configured name while
-    // absent), else the output holding it. A homed workspace keeps one layout wherever it moves or is evacuated.
-    OutputIdentity workspaceLayoutIdentity(const std::string& homeOutput, const Output* current) const;
     // The output holding keyboard focus, or nullptr when focus is not on any
     // output (no surface, or an unmapped workspace).
     Output* focusedOutput() const;
-    // Immutable session-wide workspace identifier ("ws-1", "ws-2", ...).
-    std::string nextWorkspaceId();
-    const std::vector<std::unique_ptr<Workspace>>& unattachedWorkspaces() const { return m_unattachedWorkspaces; }
-    // Pure session-wide lookup of a live named workspace (attached or unattached). Never mutates or creates.
-    Workspace* findWorkspaceByName(std::string_view name) const;
-    bool isWorkspaceNameClaimed(std::string_view name) const;
-    // The lowest positive number no live or declared workspace uses as its name.
-    int lowestFreeWorkspaceNumber() const;
-    // Pure planner for materializing a declared or `--create` named workspace.
-    struct CreateWorkspacePlan {
-      std::string name;
-      WorkspaceOrigin origin = WorkspaceOrigin::RuntimeNamed;
-      bool persistent = false;
-      std::string homeOutput;
-      std::optional<int> order;
-      Output* targetOutput = nullptr;
-    };
-    [[nodiscard]] std::expected<CreateWorkspacePlan, std::string>
-    planNamedWorkspaceCreation(std::string_view name, bool allowUndeclaredCreate, Output* fallbackOutput) const;
-    [[nodiscard]] std::expected<Workspace*, std::string> materializeNamedWorkspace(const CreateWorkspacePlan& plan);
-    void reconcileDeclaredWorkspaces();
-    void reattachUnattachedWorkspaces();
-    bool returnWorkspaceHome(Workspace& workspace, std::string* error = nullptr);
-    size_t returnAllWorkspacesHome(std::string* error = nullptr);
-    Workspace* lastFocusedWorkspace() const { return m_lastFocusedWorkspace; }
-    void recordFocusedWorkspace(Workspace* workspace);
-    // Records the focused output's active workspace, which focus can reach without a workspace switch.
-    void syncFocusedWorkspace();
-    // Browsing in the overview counts as one switch, from the workspace it began on to `landed`: the workspaces passed
-    // through in between leave the history.
-    void beginWorkspaceBrowse();
-    void endWorkspaceBrowse(Workspace* landed);
-    void onWorkspaceDestroyed(Workspace* workspace);
-    // Pure lookup of a live named workspace across enabled outputs (and unattached workspaces).
-    [[nodiscard]] std::expected<Workspace*, std::string> resolveNamedWorkspace(
-        std::string_view name, WorkspaceGroup* preferred = nullptr, std::string_view output = {}
-    ) const;
+    WorkspaceInventory& workspaceInventory() { return m_workspaceInventory; }
     // Acquire a temporary destination for an absent workspace, including when a scratchpad return outlives its refuge.
     Workspace* displacedWorkspaceDestination(
         const std::shared_ptr<const DisplacedWorkspace>& home, Output* preferred, Output* excluded = nullptr
@@ -506,7 +468,6 @@ namespace umbriel {
     // Input wake applies only when every configured output is powered off. A named DPMS action therefore remains in
     // effect while another configured output is still awake.
     void wakeDpmsOutputs();
-    void reconcileDynamicWorkspaces();
     // Pass the subtree of copied buffers as `content` (the tree itself for layers, the presentation tree for cards).
     // A positive box supplies the captured dimensions for close styles that shrink the snapshot.
     [[nodiscard]] CloseSnapshotId animateCloseSnapshot(
@@ -682,16 +643,7 @@ namespace umbriel {
     wlr_tearing_control_manager_v1* m_tearingControlManager = nullptr;
     wlr_ext_workspace_manager_v1* m_workspaceManager = nullptr;
     wlr_session_lock_manager_v1* m_sessionLockManager = nullptr;
-    uint64_t m_nextWorkspaceId = 1;
-    std::vector<std::unique_ptr<Workspace>> m_unattachedWorkspaces;
-    Workspace* m_currentFocusedWorkspace = nullptr;
-    Workspace* m_lastFocusedWorkspace = nullptr;
-    // The focused workspace history when overview browsing began; empty outside it.
-    struct WorkspaceBrowse {
-      Workspace* current = nullptr;
-      Workspace* last = nullptr;
-    };
-    std::optional<WorkspaceBrowse> m_workspaceBrowse;
+    WorkspaceInventory m_workspaceInventory;
     wlr_pointer_constraints_v1* m_pointerConstraints = nullptr;
     wlr_relative_pointer_manager_v1* m_relativePointerManager = nullptr;
     wlr_pointer_gestures_v1* m_pointerGestures = nullptr;

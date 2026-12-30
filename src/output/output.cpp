@@ -3147,4 +3147,11 @@ namespace umbriel {
     m_server->removeOutput(this);
   }
 
+  Output* findEnabledOutput(std::span<const std::unique_ptr<Output>> outputs, std::string_view name) {
+    const auto it = std::ranges::find_if(outputs, [name](const auto& output) {
+      return output->wlr()->enabled && outputNameMatch(output->identity(), name) != OutputNameMatch::None;
+    });
+    return it != outputs.end() ? it->get() : nullptr;
+  }
+
 } // namespace umbriel

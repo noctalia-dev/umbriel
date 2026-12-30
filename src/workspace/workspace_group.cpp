@@ -11,8 +11,10 @@
 #include "view/view.h"
 #include "workspace/scratchpad.h"
 #include "workspace/workspace.h"
+#include "workspace/workspace_inventory.h"
 // clang-format off
 #include <algorithm>
+#include <cassert>
 #include <cmath>
 #include <cstddef>
 #include <format>
@@ -69,7 +71,7 @@ namespace umbriel {
       const Output* output = workspace.group()->output();
       if (workspace.named()) {
         const OutputIdentity identity =
-            workspace.group()->server()->workspaceLayoutIdentity(workspace.homeOutput(), output);
+            workspace.group()->server()->workspaceInventory().layoutIdentity(workspace.homeOutput(), output);
         return resolveWorkspaceLayout(config(), identity, workspace.name(), index);
       }
       return resolveUnnamedWorkspaceLayout(config(), output->identity(), index);
@@ -133,7 +135,7 @@ namespace umbriel {
       std::optional<int> order
   ) {
     wlr_ext_workspace_manager_v1* manager = m_server->workspaceManager();
-    std::string id = m_server->nextWorkspaceId();
+    std::string id = m_server->workspaceInventory().nextId();
     wlr_ext_workspace_handle_v1* handle = wlr_ext_workspace_handle_v1_create(manager, id.c_str(), kWorkspaceCaps);
     // Group construction and the dynamic append/prepend/insert paths all funnel through here, and the payload is read
     // at idle time, after the caller has pushed the workspace into the list.
@@ -199,7 +201,7 @@ namespace umbriel {
     if (!m_global) {
       return appendDynamicWorkspace();
     }
-    const int number = m_server->lowestFreeWorkspaceNumber();
+    const int number = m_server->workspaceInventory().lowestFreeNumber();
     std::string name = std::to_string(number);
     const size_t index = m_workspaces.size();
     ResolvedLayoutConfig layout = resolveWorkspaceLayout(config(), m_output->identity(), name, index);
@@ -230,7 +232,7 @@ namespace umbriel {
       return;
     }
     // An empty workspace becomes a fallback; one holding windows becomes a runtime workspace.
-    const int number = m_server->lowestFreeWorkspaceNumber();
+    const int number = m_server->workspaceInventory().lowestFreeNumber();
     workspace.rename(std::to_string(number), workspace.index(), true);
     workspace.updateDeclaration(
         workspace.occupied() ? WorkspaceOrigin::RuntimeNamed : WorkspaceOrigin::Fallback, false, {}, number
@@ -697,8 +699,8 @@ namespace umbriel {
       m_active->setActive(true);
     }
     finishInventoryChange();
-    if (!m_server->unattachedWorkspaces().empty()) {
-      m_server->reattachUnattachedWorkspaces();
+    if (!m_server->workspaceInventory().parked().empty()) {
+      m_server->workspaceInventory().reattachParked();
     }
   }
 
@@ -1142,7 +1144,7 @@ namespace umbriel {
     if (workspace == nullptr || workspace->group() != this) {
       return;
     }
-    m_server->syncFocusedWorkspace();
+    m_server->workspaceInventory().syncFocused();
     Workspace* selected = workspace;
     // back_and_forth applies only to the workspace you are on: the active one on the pointer output. Selecting a
     // workspace another output already shows just brings focus there. The way back stays on this output: the
@@ -1151,7 +1153,7 @@ namespace umbriel {
         && config().workspaces.backAndForth
         && m_output != nullptr
         && m_output == m_server->outputFromWlr(m_server->preferredOutput())) {
-      Workspace* last = m_server->lastFocusedWorkspace();
+      Workspace* last = m_server->workspaceInventory().lastFocused();
       if (last != nullptr && last != workspace && last->group() == this) {
         selected = last;
       } else if (m_previous != nullptr && m_previous != m_active) {
@@ -1164,7 +1166,7 @@ namespace umbriel {
       scratchpads->dismissOn(m_output);
     }
     activate(selected);
-    m_server->recordFocusedWorkspace(selected);
+    m_server->workspaceInventory().recordFocused(selected);
     m_server->cursor()->clearConstraint();
     m_server->focus().refocus(m_output);
     m_server->cursor()->refocusAfterSceneChange();
@@ -1211,7 +1213,7 @@ namespace umbriel {
 
   Workspace* WorkspaceGroup::createWorkspace(const char* name) {
     if (name != nullptr && *name != '\0') {
-      if (Workspace* existing = m_server->findWorkspaceByName(name)) {
+      if (Workspace* existing = m_server->workspaceInventory().findByName(name)) {
         return existing;
       }
       std::optional<int> order;
@@ -1249,14 +1251,14 @@ namespace umbriel {
       }
       return nullptr;
     }
-    if (m_server->findWorkspaceByName(name) != nullptr) {
+    if (m_server->workspaceInventory().findByName(name) != nullptr) {
       if (error != nullptr) {
         *error = "workspace already exists: " + name;
       }
       return nullptr;
     }
     ResolvedLayoutConfig layout = resolveWorkspaceLayout(
-        config(), m_server->workspaceLayoutIdentity(homeOutput, m_output), name, m_workspaces.size()
+        config(), m_server->workspaceInventory().layoutIdentity(homeOutput, m_output), name, m_workspaces.size()
     );
     auto workspace = createConfiguredWorkspace(
         {std::move(name), true, std::move(layout)}, m_workspaces.size(), origin, persistent, std::move(homeOutput),
@@ -1284,13 +1286,8 @@ namespace umbriel {
     return result;
   }
 
-  Workspace* WorkspaceGroup::adoptWorkspace(std::unique_ptr<Workspace> workspace, bool activateAdopted) {
-    if (workspace == nullptr
-        || m_output == nullptr
-        || m_output->wlr() == nullptr
-        || storedWorkspaceCount() >= kMaxWorkspaces) {
-      return nullptr;
-    }
+  Workspace* WorkspaceGroup::adoptWorkspace(std::unique_ptr<Workspace> workspace) {
+    assert(workspace != nullptr && canAdopt());
     slideFinish();
     Workspace* result = workspace.get();
     claimGlobalName(*result);
@@ -1298,7 +1295,7 @@ namespace umbriel {
     m_workspaces.insert(m_workspaces.begin() + static_cast<std::ptrdiff_t>(insertIndex), std::move(workspace));
     result->attachToGroup(*this, insertIndex);
     const bool replacingFallback = replacesFallback() && m_workspaces.size() > 1;
-    if (activateAdopted || replacingFallback || m_active == nullptr) {
+    if (replacingFallback || m_active == nullptr) {
       if (m_active != nullptr) {
         if (!replacingFallback) {
           m_previous = m_active;

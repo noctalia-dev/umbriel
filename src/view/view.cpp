@@ -42,6 +42,7 @@ extern "C" {
 // clang-format on
 #include "workspace/scratchpad.h"
 #include "workspace/workspace.h"
+#include "workspace/workspace_inventory.h"
 #include "xwayland/wm_icon.h"
 #include "xwayland/xwayland.h"
 
@@ -130,7 +131,7 @@ namespace umbriel {
     WorkspaceGroup* windowRuleWorkspaceGroup(Server& server, const ResolvedWindowRule& rule, WorkspaceGroup* fallback) {
       if (rule.defaultWorkspace) {
         if (const auto* name = std::get_if<WorkspaceName>(&*rule.defaultWorkspace)) {
-          if (Workspace* existing = server.findWorkspaceByName(name->value);
+          if (Workspace* existing = server.workspaceInventory().findByName(name->value);
               existing != nullptr && existing->attached()) {
             return existing->onPoweredOutput() ? existing->group() : fallback;
           }
@@ -140,8 +141,8 @@ namespace umbriel {
               preferred = explicitOut;
             }
           }
-          if (const auto plan = server.planNamedWorkspaceCreation(name->value, false, preferred)) {
-            if (const auto materialized = server.materializeNamedWorkspace(*plan);
+          if (const auto plan = server.workspaceInventory().planCreation(name->value, false, preferred)) {
+            if (const auto materialized = server.workspaceInventory().materialize(*plan);
                 materialized && (*materialized)->attached()) {
               return (*materialized)->group();
             }
@@ -180,7 +181,7 @@ namespace umbriel {
         if (const auto* position = std::get_if<WorkspaceIndex>(&*rule.defaultWorkspace)) {
           ruleTarget = group->workspaceAtClamped(position->value - 1);
         } else if (const auto* name = std::get_if<WorkspaceName>(&*rule.defaultWorkspace)) {
-          if (Workspace* existing = group->server()->findWorkspaceByName(name->value);
+          if (Workspace* existing = group->server()->workspaceInventory().findByName(name->value);
               existing != nullptr && existing->group() == group) {
             ruleTarget = existing;
           }

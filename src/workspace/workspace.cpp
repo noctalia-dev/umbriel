@@ -22,6 +22,7 @@
 #include "view/view.h"
 #include "workspace/displaced_workspace.h"
 #include "workspace/scratchpad.h"
+#include "workspace/workspace_inventory.h"
 // clang-format off
 #include <algorithm>
 #include <cmath>
@@ -275,7 +276,7 @@ namespace umbriel {
   }
 
   Workspace::~Workspace() {
-    m_server->onWorkspaceDestroyed(this);
+    m_server->workspaceInventory().forget(this);
     if (Cursor* cursor = m_server->cursor()) {
       cursor->forgetDataDragEdgeScrollWorkspace(this);
     }

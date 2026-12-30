@@ -14,6 +14,7 @@
 #include "view/view.h"
 #include "wlr.h"
 #include "workspace/workspace.h"
+#include "workspace/workspace_inventory.h"
 
 #include <algorithm>
 #include <cassert>
@@ -1536,14 +1537,15 @@ namespace umbriel {
       WorkspaceGroup* group = restoreOutput->workspaceGroup();
       if (!origin && !entry.returnWorkspace.empty()) {
         if (entry.returnWorkspaceNamed) {
-          Workspace* found = m_server->findWorkspaceByName(entry.returnWorkspace);
+          Workspace* found = m_server->workspaceInventory().findByName(entry.returnWorkspace);
           if (found != nullptr && found->attached() && found->onPoweredOutput()) {
             workspace = found;
             restoreOutput = found->group()->output();
             group = found->group();
           } else if (found != nullptr && !found->attached()) {
-            if (const auto plan = m_server->planNamedWorkspaceCreation(entry.returnWorkspace, false, restoreOutput)) {
-              if (const auto materialized = m_server->materializeNamedWorkspace(*plan);
+            if (const auto plan =
+                    m_server->workspaceInventory().planCreation(entry.returnWorkspace, false, restoreOutput)) {
+              if (const auto materialized = m_server->workspaceInventory().materialize(*plan);
                   materialized && *materialized != nullptr && (*materialized)->group() != nullptr) {
                 workspace = *materialized;
                 restoreOutput = workspace->group()->output();

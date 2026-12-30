@@ -153,7 +153,7 @@ namespace umbriel {
           group->reconcileInventory();
         }
       }
-      reconcileDeclaredWorkspaces();
+      m_workspaceInventory.reconcileDeclared();
     }
     if (effects.workspaceLayout) {
       for (const auto& output : m_outputs) {

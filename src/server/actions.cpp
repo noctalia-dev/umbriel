@@ -22,6 +22,7 @@
 #include "wlr.h"
 #include "workspace/scratchpad.h"
 #include "workspace/workspace.h"
+#include "workspace/workspace_inventory.h"
 
 #include <algorithm>
 #include <array>
@@ -87,21 +88,21 @@ namespace umbriel {
       Output* preferred = server.outputFromWlr(server.preferredOutput());
       WorkspaceGroup* group = preferred != nullptr ? preferred->workspaceGroup() : nullptr;
       if (const auto* name = std::get_if<WorkspaceName>(&selector.reference)) {
-        if (Workspace* existing = server.findWorkspaceByName(name->value)) {
+        if (Workspace* existing = server.workspaceInventory().findByName(name->value)) {
           if (existing->attached() || allowUnattached) {
             return existing;
           }
           if (!allowMaterialize) {
             return std::unexpected("workspace is not attached to any output: " + name->value);
           }
-          const auto plan = server.planNamedWorkspaceCreation(name->value, selector.create, preferred);
-          return plan ? server.materializeNamedWorkspace(*plan) : std::unexpected(plan.error());
+          const auto plan = server.workspaceInventory().planCreation(name->value, selector.create, preferred);
+          return plan ? server.workspaceInventory().materialize(*plan) : std::unexpected(plan.error());
         }
         if (!allowMaterialize) {
           return std::unexpected("unknown workspace: " + name->value);
         }
-        const auto plan = server.planNamedWorkspaceCreation(name->value, selector.create, preferred);
-        return plan ? server.materializeNamedWorkspace(*plan) : std::unexpected(plan.error());
+        const auto plan = server.workspaceInventory().planCreation(name->value, selector.create, preferred);
+        return plan ? server.workspaceInventory().materialize(*plan) : std::unexpected(plan.error());
       }
       if (!selector.output.empty()) {
         Output* output = server.outputFromName(selector.output);
@@ -1699,8 +1700,8 @@ namespace umbriel {
         return true;
       }
       WorkspaceGroup* currentGroup = current->group();
-      server.syncFocusedWorkspace();
-      Workspace* target = server.lastFocusedWorkspace();
+      server.workspaceInventory().syncFocused();
+      Workspace* target = server.workspaceInventory().lastFocused();
       if (target == nullptr || target == current || !target->attached()) {
         target = currentGroup != nullptr ? currentGroup->previous() : nullptr;
       }
@@ -1808,11 +1809,11 @@ namespace umbriel {
         // Pulling moves the workspace here and never sends this output's workspace away: both outputs keep their
         // own inventories, and the source shows its previous workspace.
         std::string transferError;
-        server.syncFocusedWorkspace();
+        server.workspaceInventory().syncFocused();
         if (!targetGroup->transferTo(*destinationWs, *focusedGroup, &transferError, true)) {
           return reject(error, transferError);
         }
-        server.recordFocusedWorkspace(destinationWs);
+        server.workspaceInventory().recordFocused(destinationWs);
         server.cursor()->clearConstraint();
         server.focus().refocus(preferred);
         server.cursor()->refocusAfterSceneChange();
@@ -2103,7 +2104,7 @@ namespace umbriel {
       }
       if (arg->all) {
         std::string message;
-        server.returnAllWorkspacesHome(&message);
+        server.workspaceInventory().returnAllHome(&message);
         if (!message.empty()) {
           return reject(error, std::move(message));
         }
@@ -2118,7 +2119,7 @@ namespace umbriel {
         return reject(error, "no active workspace");
       }
       std::string message;
-      if (!server.returnWorkspaceHome(**workspace, &message)) {
+      if (!server.workspaceInventory().returnHome(**workspace, &message)) {
         return reject(error, std::move(message));
       }
       return true;
