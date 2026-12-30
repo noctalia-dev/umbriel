@@ -268,6 +268,7 @@ namespace umbriel {
     }
     const int column = workspace.layout().columnOf(view);
     view->maximize().setState(column >= 0 && workspace.layout().isFullWidth(column));
+    workspace.reevaluateFocusedColumn();
     workspace.markArrange();
     return true;
   }
