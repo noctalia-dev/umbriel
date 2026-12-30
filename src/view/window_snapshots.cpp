@@ -198,7 +198,7 @@ namespace umbriel {
       }
       // The copied buffers and chrome already carry the pad's fade as it stood here; the pad's later fades apply
       // relative to this, so an interrupted show does not attenuate the capture twice.
-      m_closeSnapshots.find(id)->setFadeReference(m_scratchpads.fadeFor(workspace));
+      m_closeSnapshots.find(id)->setFadeReference(m_scratchpads.pads().fadeFor(workspace));
     }
     wlr_output_schedule_frame(output->wlr());
     return id;

@@ -1381,7 +1381,7 @@ namespace umbriel {
       }
     }
     return !m_scratchpadManager.alive()
-        || std::ranges::none_of(m_scratchpadManager->workspaces(), [](const Workspace* workspace) {
+        || std::ranges::none_of(m_scratchpadManager->pads().workspaces(), [](const Workspace* workspace) {
              return workspace->arrangePending();
            });
   }

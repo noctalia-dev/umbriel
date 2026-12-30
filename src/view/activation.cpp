@@ -201,7 +201,7 @@ namespace umbriel {
         : nullptr;
     const bool launchAway = launchStartup
         && (m_desktop.scratchpads.contains(entry)
-                ? m_desktop.scratchpads.activeOn(preferredOutput) != m_desktop.scratchpads.nameFor(entry)
+                ? m_desktop.scratchpads.pads().activeOn(preferredOutput) != m_desktop.scratchpads.nameFor(entry)
                 : entry->workspace() != preferredWorkspace);
     const bool alreadyFocused = entry->activation().activated();
     kLog.debug(
@@ -270,11 +270,12 @@ namespace umbriel {
       if (DesktopOutput* output = m_outputs.preferred();
           output != nullptr && m_desktop.workspaces.groupOn(output) != nullptr) {
         launchWorkspace = m_desktop.workspaces.groupOn(output)->active();
-        watch->launchScratchpad = m_desktop.scratchpads.launchDestination(m_desktop.scratchpads.activeOn(output));
+        watch->launchScratchpad =
+            m_desktop.scratchpads.pads().launchDestination(m_desktop.scratchpads.pads().activeOn(output));
       }
     } else if (watch->inputBacked) {
       if (View* source = viewForSurface(token->surface); source != nullptr) {
-        watch->launchScratchpad = m_desktop.scratchpads.launchDestination(m_desktop.scratchpads.nameFor(source));
+        watch->launchScratchpad = m_desktop.scratchpads.pads().launchDestination(m_desktop.scratchpads.nameFor(source));
         launchWorkspace = source->workspace();
         // A scratchpad window's launch returns to the workspace under the pad, as its own windows do.
         if (source->placement().pinned() || launchWorkspace == nullptr || launchWorkspace->scratchpad()) {
@@ -291,7 +292,7 @@ namespace umbriel {
         watch->layerShellLaunch = true;
         launchWorkspace = m_desktop.workspaces.groupOn(source->output())->active();
         watch->launchScratchpad =
-            m_desktop.scratchpads.launchDestination(m_desktop.scratchpads.activeOn(source->output()));
+            m_desktop.scratchpads.pads().launchDestination(m_desktop.scratchpads.pads().activeOn(source->output()));
       }
     }
     // A pad that starts its own application names itself, whether or not it captures launches.

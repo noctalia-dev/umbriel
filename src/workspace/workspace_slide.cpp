@@ -155,7 +155,8 @@ namespace umbriel {
       return false;
     }
     // A workspace swipe on a scratchpad's output takes the scratchpad away, as a workspace switch does.
-    if (ScratchpadManager& scratchpads = m_context.desktop.scratchpads; !scratchpads.stickyOn(m_group.output())) {
+    if (ScratchpadManager& scratchpads = m_context.desktop.scratchpads;
+        !scratchpads.pads().stickyOn(m_group.output())) {
       scratchpads.dismissOn(m_group.output());
     }
     const auto neighbour = [&](int step) -> Workspace* {

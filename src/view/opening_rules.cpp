@@ -135,7 +135,7 @@ namespace umbriel {
 
   void OpeningRules::admitToScratchpad(Pass& pass) {
     const ResolvedWindowRule& rule = pass.rule;
-    if (rule.defaultScratchpad && m_scratchpads.hasScratchpad(*rule.defaultScratchpad)) {
+    if (rule.defaultScratchpad && m_scratchpads.pads().find(*rule.defaultScratchpad) != nullptr) {
       const ScratchpadManager::AutomaticAdmission admission = padAdmission(m_view, pass.restoreTiled);
       pass.inScratchpad =
           m_scratchpads.assignAutomatic(&m_view, *rule.defaultScratchpad, admission.restoreOutput, admission);
@@ -155,7 +155,7 @@ namespace umbriel {
       const ScratchpadManager::AutomaticAdmission admission = padAdmission(m_view, pass.restoreTiled);
       pass.inLaunchScratchpad =
           m_scratchpads.assignAutomatic(&m_view, launch.scratchpad(), admission.restoreOutput, admission);
-      if (pass.inLaunchScratchpad && m_scratchpads.activeOn(admission.restoreOutput) == launch.scratchpad()) {
+      if (pass.inLaunchScratchpad && m_scratchpads.pads().activeOn(admission.restoreOutput) == launch.scratchpad()) {
         m_scratchpads.summon(launch.scratchpad(), admission.restoreOutput, &m_view);
       }
       pass.inScratchpad = pass.inLaunchScratchpad;
@@ -192,7 +192,7 @@ namespace umbriel {
     DesktopOutput* preferredOutput = m_outputs.preferred();
     const WorkspaceGroup* preferredGroup = preferredOutput != nullptr ? m_workspaces.groupOn(preferredOutput) : nullptr;
     const bool silent = used
-        && (pass.inLaunchScratchpad ? m_scratchpads.activeOn(preferredOutput) != m_scratchpads.nameFor(&m_view)
+        && (pass.inLaunchScratchpad ? m_scratchpads.pads().activeOn(preferredOutput) != m_scratchpads.nameFor(&m_view)
                                     : workspace != (preferredGroup != nullptr ? preferredGroup->active() : nullptr));
     launch.clear(!used, !used);
     return silent;
@@ -476,7 +476,7 @@ namespace umbriel {
     std::optional<std::string_view> scratchpadTarget;
     if ((!wasInScratchpad || scratchpadChanged)
         && rule.defaultScratchpad
-        && m_scratchpads.hasScratchpad(*rule.defaultScratchpad)) {
+        && m_scratchpads.pads().find(*rule.defaultScratchpad) != nullptr) {
       scratchpadTarget = *rule.defaultScratchpad;
     } else if (wasInScratchpad) {
       scratchpadTarget = m_scratchpads.nameFor(&m_view);

@@ -44,7 +44,7 @@ namespace umbriel {
       }
     }
     if (m_server.scratchpadManager() != nullptr) {
-      for (Workspace* workspace : m_server.scratchpadManager()->workspaces()) {
+      for (Workspace* workspace : m_server.scratchpadManager()->pads().workspaces()) {
         if (workspace->arrangePending()) {
           workspace->occupancy().refreshRules();
         }

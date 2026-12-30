@@ -233,8 +233,8 @@ namespace umbriel {
     }
     DesktopOutput* output = group != nullptr ? group->output() : preferred;
     if (const std::string_view scratchpad = scratchpadFor(rule);
-        !scratchpad.empty() && m_scratchpads.hasScratchpad(scratchpad)) {
-      output = m_scratchpads.presentationOutput(scratchpad, output);
+        !scratchpad.empty() && m_scratchpads.pads().find(scratchpad) != nullptr) {
+      output = m_scratchpads.pads().presentationOutput(scratchpad, output);
     }
     return output;
   }

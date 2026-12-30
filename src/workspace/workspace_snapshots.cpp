@@ -39,7 +39,7 @@ namespace umbriel {
     float fade = 1.0F;
     if (m_workspace.scratchpad()) {
       // A pad workspace stays active; its snapshots follow the owning pad's own visibility fade instead.
-      fade = m_scratchpads.fadeFor(&m_workspace);
+      fade = m_scratchpads.pads().fadeFor(&m_workspace);
       visible = fade > 0.001F;
     }
     for (const Tracked& tracked : m_tracked) {

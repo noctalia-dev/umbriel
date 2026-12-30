@@ -41,6 +41,8 @@ namespace umbriel {
     // Match an explicit name only, preferring native workspaces over temporary refugees. Multiple refugees with the
     // same name are ambiguous and return null. Anonymous numeric labels are positions.
     Workspace* workspaceNamed(std::string_view name) const;
+    // The workspace to use here that is not somebody's refuge: the active one, else the first.
+    Workspace* nativeWorkspace() const;
     // Whether `workspace` is one of this output's workspaces now, not merely reserved for a launch.
     bool lists(const Workspace& workspace) const;
     size_t workspaceCount() const { return m_workspaces.size(); }

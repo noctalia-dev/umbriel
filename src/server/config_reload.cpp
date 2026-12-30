@@ -267,7 +267,7 @@ namespace umbriel {
     }
     // Scratchpad workspaces are in no output's inventory, so applyWorkspaces() does not reach them.
     if (effects.workspaceLayout) {
-      m_desktop.scratchpads.refreshLayouts();
+      m_desktop.scratchpads.pads().refreshLayouts();
     }
   }
 

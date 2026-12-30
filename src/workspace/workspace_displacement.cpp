@@ -38,19 +38,6 @@ namespace umbriel {
           ? workspace.scrollingLayout()->captureStateForViewport(workspace.scrollViewportExtent())
           : workspace.layout().captureState();
     }
-
-    // The workspace to use on `group` that is not somebody's refuge: the active one, else the first.
-    Workspace* nativeWorkspace(const WorkspaceGroup& group) {
-      if (group.active() != nullptr && !group.active()->home().origin()) {
-        return group.active();
-      }
-      for (size_t index = 0; index < group.workspaceCount(); ++index) {
-        if (Workspace* workspace = group.workspaceAt(index); !workspace->home().origin()) {
-          return workspace;
-        }
-      }
-      return nullptr;
-    }
   } // namespace
 
   WorkspaceDisplacement::WorkspaceDisplacement(
@@ -354,7 +341,7 @@ namespace umbriel {
           "all enabled outputs reached the workspace limit; merging displaced workspace {} from {}",
           home->workspaceName, home->outputName
       );
-      return nativeWorkspace(*m_inventory.groupOn(preferred));
+      return m_inventory.groupOn(preferred)->nativeWorkspace();
     }
     return nullptr;
   }
@@ -537,7 +524,7 @@ namespace umbriel {
     }
     const bool selectorMatched = workspace != nullptr;
     if (workspace == nullptr) {
-      workspace = nativeWorkspace(*targetGroup);
+      workspace = targetGroup->nativeWorkspace();
     }
     if (workspace == nullptr) {
       return restored;
@@ -784,7 +771,7 @@ namespace umbriel {
         workspace = group->workspaceAt(std::min(selection->workspaceIndex, group->workspaceCount() - 1));
       }
       if (workspace != nullptr && workspace->home().origin()) {
-        workspace = nativeWorkspace(*group);
+        workspace = group->nativeWorkspace();
       }
       if (workspace == nullptr) {
         ++selection;

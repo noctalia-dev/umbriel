@@ -167,7 +167,7 @@ namespace umbriel {
     const ScratchpadManager& scratchpad = m_services.desktop.scratchpads;
     if (workspace != nullptr
         && scratchpad.contains(this)
-        && workspace != scratchpad.workspaceOf(scratchpad.nameFor(this))) {
+        && workspace != scratchpad.pads().workspaceOf(scratchpad.nameFor(this))) {
       return;
     }
     // Only ScratchpadManager puts a window into a scratchpad's workspace, after recording its membership.

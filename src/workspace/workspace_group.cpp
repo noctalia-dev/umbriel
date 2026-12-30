@@ -363,7 +363,7 @@ namespace umbriel {
   std::vector<Workspace*> WorkspaceGroup::scratchpadWorkspaces() const {
     std::vector<Workspace*> pads;
     std::ranges::copy_if(
-        m_context.desktop.scratchpads.workspaces(), std::back_inserter(pads),
+        m_context.desktop.scratchpads.pads().workspaces(), std::back_inserter(pads),
         [this](const Workspace* pad) { return pad->group() == this; }
     );
     return pads;
@@ -605,6 +605,15 @@ namespace umbriel {
     return ambiguous ? nullptr : displaced;
   }
 
+  Workspace* WorkspaceGroup::nativeWorkspace() const {
+    if (m_active != nullptr && !m_active->home().origin()) {
+      return m_active;
+    }
+    const auto native =
+        std::ranges::find_if(m_workspaces, [](const auto& workspace) { return !workspace->home().origin(); });
+    return native != m_workspaces.end() ? native->get() : nullptr;
+  }
+
   size_t WorkspaceGroup::positionOf(const Workspace& workspace) const {
     const auto entry = std::ranges::find(m_workspaces, &workspace, &std::unique_ptr<Workspace>::get);
     return static_cast<size_t>(entry - m_workspaces.begin());
@@ -696,7 +705,7 @@ namespace umbriel {
     }
     // A scratchpad covers the workspace it was shown over, so switching away from it closes it unless it is sticky.
     if (ScratchpadManager& scratchpads = m_context.desktop.scratchpads;
-        selected != m_active && !scratchpads.stickyOn(m_output)) {
+        selected != m_active && !scratchpads.pads().stickyOn(m_output)) {
       scratchpads.dismissOn(m_output);
     }
     activate(selected);

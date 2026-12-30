@@ -195,8 +195,8 @@ namespace umbriel {
         .surface = pointed.surface,
         .node = wlr_scene_node_at(&m_roots.scene()->tree.node, lx, ly, &nodeX, &nodeY),
     };
-    const ScratchpadManager& pads = m_targets.desktop.scratchpads;
-    if (Workspace* workspace = pads.visibleWorkspaceOn(output)) {
+    const ScratchpadManager& scratchpads = m_targets.desktop.scratchpads;
+    if (Workspace* workspace = scratchpads.pads().visibleWorkspaceOn(output)) {
       if (workspace->tabs().tabAt(lx, ly)) {
         return std::nullopt;
       }
@@ -205,7 +205,7 @@ namespace umbriel {
       }
     }
     // A modal scratchpad takes every press on its output, even where its backdrop draws nothing.
-    if (pads.modalOn(output)) {
+    if (scratchpads.pads().modalOn(output)) {
       return std::nullopt;
     }
     const WorkspaceGroup* group = output != nullptr ? m_targets.desktop.workspaces.groupOn(output) : nullptr;

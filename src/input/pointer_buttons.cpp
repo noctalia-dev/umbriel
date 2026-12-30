@@ -436,8 +436,8 @@ namespace umbriel {
     if (target.surface == nullptr || wlr_xwayland_surface_try_from_wlr_surface(target.surface) == nullptr) {
       DesktopOutput* output = m_targets.outputs.at(m_cursor.wlr()->x, m_cursor.wlr()->y);
       // A press on a modal scratchpad's backdrop dismisses it.
-      if (ScratchpadManager& pads = m_targets.desktop.scratchpads; pads.modalOn(output)) {
-        pads.dismissOn(output);
+      if (ScratchpadManager& scratchpads = m_targets.desktop.scratchpads; scratchpads.pads().modalOn(output)) {
+        scratchpads.dismissOn(output);
       }
       m_targets.focus.refocusExplicit(output);
     }

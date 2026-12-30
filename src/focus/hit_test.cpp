@@ -31,7 +31,7 @@ namespace umbriel {
   bool HitTest::behindModalScratchpad(const View* view, const SceneHit& hit) const {
     return !view->placement().pinned()
         && !m_scratchpads.contains(view)
-        && m_scratchpads.modalOn(m_outputs.at(hit.lx, hit.ly));
+        && m_scratchpads.pads().modalOn(m_outputs.at(hit.lx, hit.ly));
   }
 
   std::optional<SsdFrameHit> HitTest::ssdFrameAt(const SceneHit& hit) const {

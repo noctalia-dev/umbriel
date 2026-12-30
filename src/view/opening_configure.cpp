@@ -34,10 +34,10 @@ namespace umbriel {
   OpeningConfigure::Destination OpeningConfigure::resolveDestination(const ResolvedWindowRule& rule) const {
     const OpeningPlacement& opening = m_view.opening();
     const std::string_view scratchpad = opening.scratchpadFor(rule);
-    Destination destination{.scratchpad = !scratchpad.empty() && m_scratchpads.hasScratchpad(scratchpad)};
+    Destination destination{.scratchpad = !scratchpad.empty() && m_scratchpads.pads().find(scratchpad) != nullptr};
     // A pad that has never had an output has no workspace yet, so its window opens floating until the pad arranges
     // it.
-    Workspace* padWorkspace = destination.scratchpad ? m_scratchpads.workspaceOf(scratchpad) : nullptr;
+    Workspace* padWorkspace = destination.scratchpad ? m_scratchpads.pads().workspaceOf(scratchpad) : nullptr;
     destination.tiled = !m_pointer.dragCarries(m_view.role().toplevel())
         && !m_view.role().passiveUtility()
         && (!destination.scratchpad || padWorkspace != nullptr)
@@ -61,7 +61,7 @@ namespace umbriel {
     }
     destination.output = group != nullptr ? group->output() : preferred;
     if (destination.scratchpad) {
-      destination.output = m_scratchpads.presentationOutput(scratchpad, destination.output);
+      destination.output = m_scratchpads.pads().presentationOutput(scratchpad, destination.output);
     }
 
     const LayoutMode mode =

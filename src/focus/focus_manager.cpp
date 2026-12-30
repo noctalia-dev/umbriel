@@ -125,7 +125,7 @@ namespace umbriel {
             focusReasonName(reason), appId, outputName, current, workspace->name()
         );
         // Switching away takes a scratchpad shown over the workspace with it, as a workspace switch does.
-        if (!m_desktop.scratchpads.stickyOn(group->output())) {
+        if (!m_desktop.scratchpads.pads().stickyOn(group->output())) {
           m_desktop.scratchpads.dismissOn(group->output());
         }
         group->activate(workspace);
@@ -317,7 +317,7 @@ namespace umbriel {
     if (focused == nullptr || focused->output() != output || focused->acceptsKeyboard()) {
       return;
     }
-    if (m_desktop.scratchpads.modalOn(output) && m_desktop.scratchpads.focusOn(output)) {
+    if (m_desktop.scratchpads.pads().modalOn(output) && m_desktop.scratchpads.focusOn(output)) {
       return;
     }
     const WorkspaceGroup* group = m_desktop.workspaces.groupOn(output);
@@ -469,7 +469,7 @@ namespace umbriel {
     closing.backToPad = view.placement().pinned()
         && holdsKeyboard
         && !m_desktop.scratchpads.contains(&view)
-        && m_desktop.scratchpads.modalOn(closing.output);
+        && m_desktop.scratchpads.pads().modalOn(closing.output);
     const wlr_fbox presented = view.motion().presentedBox();
     closing.toRevealedTile = workspace != nullptr
         && workspace->focusedView() == &view
@@ -569,11 +569,11 @@ namespace umbriel {
     DesktopOutput* output = preferred != nullptr ? preferred : m_outputs.preferred();
     // A modal scratchpad owns its output's input, so explicit focus lands in it rather than behind it.
     if (m_desktop.layers.exclusiveKeyboard() == nullptr
-        && m_desktop.scratchpads.modalOn(output)
+        && m_desktop.scratchpads.pads().modalOn(output)
         && m_desktop.scratchpads.focusOn(output)) {
       return;
     }
-    m_desktop.scratchpads.deactivateOn(output);
+    m_desktop.scratchpads.pads().deactivateOn(output);
     if (LayerSurface* layer = m_desktop.layers.exclusiveKeyboard()) {
       layer->focus();
       return;
@@ -683,7 +683,7 @@ namespace umbriel {
 
   bool FocusManager::scratchpadHoldsFocus() const {
     return scratchpadWindow() != nullptr
-        || (seatWindow() == nullptr && !m_desktop.scratchpads.activeOn(m_outputs.preferred()).empty());
+        || (seatWindow() == nullptr && !m_desktop.scratchpads.pads().activeOn(m_outputs.preferred()).empty());
   }
 
   View* FocusManager::window() const {

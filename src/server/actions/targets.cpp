@@ -105,9 +105,10 @@ namespace umbriel {
     if (const View* view = m_focus.scratchpadWindow()) {
       return view->workspace();
     }
-    if (const std::string_view name = m_desktop.scratchpads.activeOn(DesktopOutput::from(m_outputs.preferredWlr()));
+    if (const std::string_view name =
+            m_desktop.scratchpads.pads().activeOn(DesktopOutput::from(m_outputs.preferredWlr()));
         !name.empty() && m_focus.seatWindow() == nullptr) {
-      return m_desktop.scratchpads.workspaceOf(name);
+      return m_desktop.scratchpads.pads().workspaceOf(name);
     }
     return m_desktop.workspaces.active();
   }
@@ -308,7 +309,7 @@ namespace umbriel {
       return std::unexpected(std::string("scratchpad name required"));
     }
     const std::string_view name = arg->name.empty() ? kImplicitScratchpad : std::string_view(arg->name);
-    if (!m_desktop.scratchpads.hasScratchpad(name)) {
+    if (m_desktop.scratchpads.pads().find(name) == nullptr) {
       return std::unexpected("unknown scratchpad: " + std::string(name));
     }
     return name;
