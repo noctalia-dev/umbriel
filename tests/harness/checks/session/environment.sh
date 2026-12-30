@@ -291,6 +291,11 @@ stop_private() {
 
 assert_autostart_environment() {
   local runtime=$1
+  # The fixture's shell writes the values one line at a time.
+  for _ in {1..100}; do
+    [[ $(wc -l < "$runtime/autostart-environment") -eq 6 ]] && break
+    sleep 0.02
+  done
   mapfile -t values < "$runtime/autostart-environment"
   [[ ${values[0]} == "alpha beta" ]]
   [[ ${values[1]} == "literal;\$HOME's" ]]
