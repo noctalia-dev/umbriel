@@ -1846,6 +1846,56 @@ namespace umbriel {
     };
   }
 
+  nlohmann::json IpcCommands::pinchForTest(Server& server, IpcArgs args) {
+    std::istringstream input{joinArgs(args)};
+    std::string phase;
+    uint32_t time = 0;
+    double scale = 1.0;
+    int cancelled = 0;
+    uint32_t fingers = 3;
+    input >> phase >> time;
+    if (phase == "begin" && !input.eof()) {
+      input >> fingers;
+    } else if (phase == "update") {
+      input >> scale;
+    } else if (phase == "end") {
+      input >> cancelled;
+    }
+    std::string extra;
+    if (input.fail()
+        || (input >> extra)
+        || !std::isfinite(scale)
+        || scale <= 0.0
+        || (phase != "begin" && phase != "update" && phase != "end")
+        || (cancelled != 0 && cancelled != 1)
+        || fingers < 3
+        || fingers > 5) {
+      return nlohmann::json{
+          {"err", "expected begin <ms> [fingers], update <ms> <scale>, or end <ms> <cancelled:0|1>"}
+      };
+    }
+    wlr_cursor* cursor = server.cursor()->wlr();
+    if (phase == "begin") {
+      wlr_pointer_pinch_begin_event event{.pointer = nullptr, .time_msec = time, .fingers = fingers};
+      wl_signal_emit_mutable(&cursor->events.pinch_begin, &event);
+    } else if (phase == "update") {
+      wlr_pointer_pinch_update_event event{
+          .pointer = nullptr,
+          .time_msec = time,
+          .fingers = fingers,
+          .dx = 0.0,
+          .dy = 0.0,
+          .scale = scale,
+          .rotation = 0.0,
+      };
+      wl_signal_emit_mutable(&cursor->events.pinch_update, &event);
+    } else {
+      wlr_pointer_pinch_end_event event{.pointer = nullptr, .time_msec = time, .cancelled = cancelled != 0};
+      wl_signal_emit_mutable(&cursor->events.pinch_end, &event);
+    }
+    return nlohmann::json{{"ok", nullptr}};
+  }
+
   nlohmann::json IpcCommands::animationCaptureFail(Server& server, IpcArgs args) {
     if (!onOrOff(args)) {
       return nlohmann::json{{"err", "expected on or off"}};
@@ -1944,7 +1994,7 @@ namespace umbriel {
     constexpr std::array kRevokeChoices{std::string_view{kRevokeAllWord}};
     constexpr std::array kUnsetChoices{std::string_view{kUnsetAllWord}};
     constexpr std::array kOnOffChoices{std::string_view{"on"}, std::string_view{"off"}};
-    constexpr std::array kSwipePhaseChoices{
+    constexpr std::array kGesturePhaseChoices{
         std::string_view{"begin"}, std::string_view{"update"}, std::string_view{"end"}
     };
   } // namespace
@@ -2010,7 +2060,10 @@ namespace umbriel {
        IpcCommandGroup::Harness, false, &IpcCommands::clockResume, nullptr},
       {"swipe-test", "<begin|update|end> <ms> [fingers|dx dy|cancelled]", "inject touchpad swipe events (harness only)",
        IpcCommandGroup::Harness, true, &IpcCommands::swipeForTest, nullptr, 2,
-       IpcArgCompletion(IpcArgCompletion::Kind::Choice, kSwipePhaseChoices, "swipe phase")},
+       IpcArgCompletion(IpcArgCompletion::Kind::Choice, kGesturePhaseChoices, "swipe phase")},
+      {"pinch-test", "<begin|update|end> <ms> [fingers|scale|cancelled]", "inject touchpad pinch events (harness only)",
+       IpcCommandGroup::Harness, true, &IpcCommands::pinchForTest, nullptr, 2,
+       IpcArgCompletion(IpcArgCompletion::Kind::Choice, kGesturePhaseChoices, "pinch phase")},
       {"animation-capture-fail", "<on|off>", "inject animation capture failure (harness only)",
        IpcCommandGroup::Harness, true, &IpcCommands::animationCaptureFail, nullptr, 2,
        IpcArgCompletion(IpcArgCompletion::Kind::Choice, kOnOffChoices, "state")},

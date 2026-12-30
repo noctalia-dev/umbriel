@@ -345,14 +345,6 @@ namespace umbriel {
       m_state = State::Idle;
       break;
     }
-    if (m_pinchAction != PinchAction::None) {
-      const PinchAction action = m_pinchAction;
-      m_pinchAction = PinchAction::None;
-      m_pinchOutput = nullptr;
-      if (action != PinchAction::Zoom) {
-        finishPinchOverview(true, 0);
-      }
-    }
   }
 
   // ===== Swipe handlers =====
@@ -636,24 +628,6 @@ namespace umbriel {
     overview->gestureEnd(commitOpen, velocity);
   }
 
-  void Gestures::finishPinchOverview(bool cancelled, uint32_t timeMsec) {
-    Overview* overview = m_server->overview();
-    if (overview == nullptr) {
-      return;
-    }
-    const double base = m_pinchOverviewWasOpen ? 1.0 : 0.0;
-    bool commitOpen = m_pinchOverviewWasOpen;
-    double velocity = 0.0;
-    if (!cancelled) {
-      m_pinchOverviewTracker.push(0.0, timeMsec);
-      const GesturePhysics::StepRelease release =
-          GesturePhysics::release(m_pinchOverviewTracker, kOverviewDistancePx, base, 0.0, 1.0);
-      commitOpen = release.target == 1;
-      velocity = release.velocity;
-    }
-    overview->gestureEnd(commitOpen, velocity);
-  }
-
   // ===== Scroll finish (Step 5) =====
 
   void Gestures::finishScroll(bool cancelled, uint32_t timeMsec) {
@@ -826,18 +800,30 @@ namespace umbriel {
       return;
     }
     m_pinchAction = action;
-    m_pinchOverviewWasOpen = overview->active();
-    m_pinchOverviewSpread = action == PinchAction::OverviewSpread;
-    m_pinchOverviewTravel = 0.0;
-    m_pinchOverviewTracker.reset();
+    if (pointerScrollActive()) {
+      return;
+    }
+    if (m_state != State::Idle) {
+      cancelActive();
+    }
+    if (overview->cardDragging()) {
+      return;
+    }
     overview->cancelNavigation();
+    m_state = State::Overview;
+    m_overviewWasOpen = overview->active();
+    m_overviewSpread = action == PinchAction::OverviewSpread;
+    m_overviewTracker.reset();
+    m_pinchOverviewTravel = 0.0;
   }
 
   void Gestures::handlePinchUpdate(void* data) {
     auto* event = static_cast<wlr_pointer_pinch_update_event*>(data);
     m_server->notifyInputActivity();
     if (m_pinchAction != PinchAction::None) {
-      if (!m_server->sessionLocked() && !m_server->screenshots().selecting() && event->scale > 0.0) {
+      if (m_server->sessionLocked() || m_server->screenshots().selecting()) {
+        silentCancel();
+      } else if (event->scale > 0.0) {
         if (m_pinchAction == PinchAction::Zoom) {
           if (m_pinchOutput != nullptr) {
             const wlr_cursor* cursor = m_server->cursor()->wlr();
@@ -845,16 +831,11 @@ namespace umbriel {
                 m_pinchBase * std::pow(event->scale, m_pinchZoomExponent), cursor->x, cursor->y
             );
           }
-        } else if (Overview* overview = m_server->overview()) {
-          // Pinching the fingers together opens the overview; spreading closes it.
+        } else if (m_state == State::Overview) {
+          // The event scale is absolute from the pinch start; updateOverview consumes travel increments.
           const double travel = (1.0 - event->scale) / kPinchOverviewSpan * kOverviewDistancePx;
-          m_pinchOverviewTracker.push(travel - m_pinchOverviewTravel, event->time_msec);
+          updateOverview(travel - m_pinchOverviewTravel, event->time_msec);
           m_pinchOverviewTravel = travel;
-          const double base = m_pinchOverviewWasOpen ? 1.0 : 0.0;
-          const double p = GesturePhysics::rubberBand(
-              base + m_pinchOverviewTracker.pos() / kOverviewDistancePx, 0.0, 1.0, GesturePhysics::kOverscrollLimit
-          );
-          overview->gestureUpdate(p, m_pinchOverviewSpread);
         }
       }
       return;
@@ -875,9 +856,9 @@ namespace umbriel {
       const PinchAction action = m_pinchAction;
       m_pinchAction = PinchAction::None;
       m_pinchOutput = nullptr;
-      if (action != PinchAction::Zoom) {
+      if (action != PinchAction::Zoom && m_state == State::Overview) {
         const bool cancelled = event->cancelled || m_server->sessionLocked() || m_server->screenshots().selecting();
-        finishPinchOverview(cancelled, event->time_msec);
+        finishOverview(cancelled, event->time_msec);
       }
       return;
     }
