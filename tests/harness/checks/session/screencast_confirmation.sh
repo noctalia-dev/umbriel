@@ -70,6 +70,12 @@ subprocess.run([pointer, "1280", "720", "click", button], check=True, timeout=5)
 action(*set_output)
 expect_no_event(client, "the target change after dismissal")
 
+# This warning does not stand in for the quit prompt: session-quit is refused and leaves the warning up.
+quit_request = subprocess.run([umbriel, "msg", "session-quit"], capture_output=True, text=True, timeout=5)
+if quit_request.returncode == 0 or "another confirmation is active" not in quit_request.stderr:
+    raise SystemExit(f"session-quit was not refused under the screencast warning: {quit_request!r}")
+expect_no_event(client, "session-quit under the screencast warning")
+
 # Repeating a protected action while its warning is visible confirms it. Once
 # confirmed, further target-changing actions publish immediately.
 action(*set_output)

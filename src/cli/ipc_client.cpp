@@ -150,12 +150,12 @@ namespace umbriel {
         }
         buf.append(chunk, static_cast<size_t>(received));
         const size_t newline = buf.find('\n');
+        if (std::min(newline, buf.size()) > kMaxReplySize) {
+          return std::nullopt;
+        }
         if (newline != std::string::npos) {
           buf.resize(newline);
           return buf;
-        }
-        if (buf.size() > kMaxReplySize) {
-          return std::nullopt;
         }
       }
     }

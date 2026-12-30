@@ -21,6 +21,37 @@ wait_for_windows() {
   echo "expected $want window(s), got $("$UMBRIEL" windows --json | jq 'length'): $("$UMBRIEL" windows --json)"
   return 1
 }
+# The CLI caps a reply line at 1 MiB wherever the newline falls in its reads.
+python3 - "$UMBRIEL_RUNTIME_DIR/reply-cap.sock" "$UMBRIEL" <<'PY'
+import os
+import socket
+import subprocess
+import sys
+
+path, umbriel = sys.argv[1:]
+CAP = 1 << 20
+server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+server.settimeout(5)
+server.bind(path)
+server.listen()
+for size, accepted in ((CAP, True), (CAP + 1, False)):
+    client = subprocess.Popen(
+        [umbriel, "windows", "--json"],
+        env={**os.environ, "UMBRIEL_SOCKET": path},
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    peer, _ = server.accept()
+    with peer:
+        peer.recv(4096)
+        try:
+            peer.sendall(b'{"ok":[' + b" " * (size - 9) + b"]}\n")
+        except BrokenPipeError:
+            pass
+        status = client.wait(timeout=5)
+    if (status == 0) != accepted:
+        raise SystemExit(f"a {size}-byte reply exited {status}, expected {'success' if accepted else 'failure'}")
+PY
 
 python3 - "$UMBRIEL_SOCKET" "$UMBRIEL" <<'PY'
 import json
