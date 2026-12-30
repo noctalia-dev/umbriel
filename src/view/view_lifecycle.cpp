@@ -1,5 +1,6 @@
 #include "config/config.h"
 #include "config/resolve.h"
+#include "config/window_animation_style.h"
 #include "core/listener.h"
 #include "core/log.h"
 #include "core/output_identity.h"

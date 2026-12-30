@@ -1,6 +1,6 @@
 #include "core/animation_clock.h"
 
-#include "core/animation.h"
+#include "core/animatable.h"
 #include "core/tracy.h"
 
 #include <algorithm>

@@ -1,5 +1,6 @@
 #include "check.h"
-#include "core/animation.h"
+#include "core/animated_value.h"
+#include "core/spring.h"
 #include "overview/preview_geometry.h"
 
 #include <algorithm>
@@ -131,7 +132,10 @@ UMBRIEL_TEST(previewSpringTailWaitsForTheResizingFarEdge) {
   const auto to = umbriel::alignPreviewBox(projection, {1907, -1067, 300, 90});
   const double steps = std::ceil(umbriel::previewEdgeTravel(from, to, kScale));
   umbriel::AnimatedValue motion{0.0};
-  motion.retargetSpring(1.0, 3.0, 1800.0);
+  motion.retarget(
+      1.0, 0,
+      umbriel::AnimationCurve{.easing = umbriel::Easing::Spring, .spring = {.damping = 3.0, .stiffness = 1800.0}}
+  );
   const double start = 1000.0;
   motion.seedStartMsec(start);
   bool finished = false;

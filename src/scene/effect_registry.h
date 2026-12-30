@@ -1,7 +1,8 @@
 #pragma once
 
 #include "config/effects.h"
-#include "core/animation.h"
+#include "core/animated_color.h"
+#include "core/animated_value.h"
 #include "scene/effect_audio.h"
 #include "scene/effect_ledger.h"
 #include "scene/live_effect_uniforms.h"

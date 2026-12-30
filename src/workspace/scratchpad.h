@@ -1,6 +1,7 @@
 #pragma once
 
-#include "core/animation.h"
+#include "core/animatable.h"
+#include "core/animated_value.h"
 
 #include <array>
 #include <chrono>

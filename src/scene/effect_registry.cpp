@@ -2,6 +2,7 @@
 
 #include "config/change.h"
 #include "config/config.h"
+#include "core/easing.h"
 #include "core/log.h"
 #include "output/output.h"
 #include "scene/glass_shape.h"

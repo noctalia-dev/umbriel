@@ -9,6 +9,7 @@ extern "C" {
 
 #include "config/config.h"
 #include "core/color.h"
+#include "core/easing.h"
 #include "core/event_time.h"
 #include "core/gesture_physics.h"
 #include "core/log.h"

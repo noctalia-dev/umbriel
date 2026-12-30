@@ -6,6 +6,7 @@ extern "C" {
 }
 
 #include "config/resolve.h"
+#include "config/window_animation_style.h"
 #include "core/dirty.h"
 #include "core/log.h"
 #include "input/seat.h"

@@ -1,7 +1,8 @@
 #pragma once
 
 #include "config/config.h"
-#include "core/animation.h"
+#include "core/animatable.h"
+#include "core/animated_value.h"
 #include "scene/glass_shape.h"
 #include "scene/node.h"
 #include "scene/surface_blur.h"

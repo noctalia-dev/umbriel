@@ -1,6 +1,10 @@
 #pragma once
 #include "config/config.h"
-#include "core/animation.h"
+#include "core/animatable.h"
+#include "core/animated_value.h"
+#include "core/animation_transition.h"
+#include "core/close_snapshot_id.h"
+#include "core/monotonic_easing.h"
 #include "layout/layout.h"
 #include "layout/layout_motion.h"
 #include "workspace/displaced_workspace.h"

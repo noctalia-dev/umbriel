@@ -1,7 +1,6 @@
 #pragma once
 #include "config/change.h"
 #include "config/value_parse.h"
-#include "core/animation.h"
 #include "core/animation_clock.h"
 #include "core/dirty.h"
 #include "output/session_handoff.h"

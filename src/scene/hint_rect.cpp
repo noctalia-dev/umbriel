@@ -3,6 +3,7 @@
 #include "config/config.h"
 #include "core/animation_clock.h"
 #include "core/color.h"
+#include "core/easing.h"
 #include "scene/desktop_output.h"
 
 // clang-format off

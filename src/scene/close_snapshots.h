@@ -1,7 +1,11 @@
 #pragma once
 
 #include "config/effects.h"
-#include "core/animation.h"
+#include "config/window_animation_style.h"
+#include "core/animatable.h"
+#include "core/animated_value.h"
+#include "core/close_snapshot_id.h"
+#include "core/easing.h"
 #include "scene/border_rect.h"
 #include "scene/chrome_frame.h"
 #include "scene/surface_shadow.h"

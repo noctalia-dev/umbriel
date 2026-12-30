@@ -9,6 +9,8 @@
 #include "config/config_registry.h"
 #include "config/effects.h"
 #include "config/section.h"
+#include "core/easing.h"
+#include "core/spring.h"
 
 #include <filesystem>
 #include <format>

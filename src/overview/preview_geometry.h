@@ -1,6 +1,7 @@
 #pragma once
 
-#include "core/animation.h"
+#include "core/animated_value.h"
+#include "core/spring.h"
 
 #include <algorithm>
 #include <array>

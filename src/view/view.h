@@ -1,7 +1,10 @@
 #pragma once
 #include "config/config.h"
 #include "config/window_region.h"
-#include "core/animation.h"
+#include "core/animatable.h"
+#include "core/animated_color.h"
+#include "core/animated_value.h"
+#include "core/close_snapshot_id.h"
 #include "layout/layout.h"
 #include "scene/chrome_attachment.h"
 #include "scene/node.h"

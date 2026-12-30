@@ -5,9 +5,11 @@
 #include "config/layout.h"
 #include "config/title_bar.h"
 #include "config/value_parse.h"
+#include "config/window_animation_style.h"
 #include "config/window_position.h"
 #include "config/window_region.h"
-#include "core/animation.h"
+#include "core/easing.h"
+#include "core/spring.h"
 
 #include <algorithm>
 #include <array>

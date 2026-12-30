@@ -1,7 +1,9 @@
 #pragma once
 
 #include "config/config.h"
-#include "core/animation.h"
+#include "core/animatable.h"
+#include "core/animated_value.h"
+#include "core/close_snapshot_id.h"
 #include "overview/app_icons.h"
 #include "overview/drag_navigation.h"
 #include "overview/navigation.h"

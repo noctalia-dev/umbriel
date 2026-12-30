@@ -1,6 +1,7 @@
 #include "output/output_zoom.h"
 
 #include "config/config.h"
+#include "core/easing.h"
 #include "output/output.h"
 
 extern "C" {

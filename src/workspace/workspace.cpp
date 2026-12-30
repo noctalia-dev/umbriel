@@ -3,6 +3,7 @@
 #include "config/config.h"
 #include "config/resolve.h"
 #include "config/store.h"
+#include "core/easing.h"
 #include "core/log.h"
 #include "input/cursor.h"
 #include "input/seat.h"

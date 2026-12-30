@@ -1,4 +1,6 @@
 #include "config/config.h"
+#include "config/window_animation_style.h"
+#include "core/animation_transition.h"
 #include "core/log.h"
 #include "input/cursor.h"
 #include "input/seat.h"

@@ -960,8 +960,14 @@ umbriel_pure_dep = declare_dependency(
 # The compositor itself. main.cpp is deliberately not here: everything lives in a library so a test can link any of it without re-listing or recompiling sources,
 # and the executable is just an entry point.
 core_sources = files(
-  'src/core/animation.cpp',
+  'src/core/animated_color.cpp',
+  'src/core/animated_value.cpp',
+  'src/core/animation_transition.cpp',
   'src/core/application_scope.cpp',
+  'src/core/curve_parse.cpp',
+  'src/core/easing.cpp',
+  'src/core/monotonic_easing.cpp',
+  'src/core/spring.cpp',
   'src/scene/effect_registry.cpp',
   'src/core/fdlimit.cpp',
   'src/core/log.cpp',

@@ -219,7 +219,7 @@ format-docs: _docs_formatter
 format-docs-check: _docs_formatter
     git ls-files -z '*.md' '*.mdx' | xargs -0 -r node tools/remark/format.mjs --check
 
-# clang-tidy over src and tests, or only the given files: `just lint`, `just lint src/core/animation.cpp`. Headers are
+# clang-tidy over src and tests, or only the given files: `just lint`, `just lint src/core/easing.cpp`. Headers are
 # checked through the sources that include them. Another build directory is `mode=`, as in `just mode=asan lint`.
 # The compile database carries -Werror for the compiler; -Wno-error keeps clang-only warnings out of clang-tidy's errors.
 [no-exit-message]
