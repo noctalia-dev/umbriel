@@ -1,11 +1,9 @@
 #pragma once
 
-#include "config/effects.h"
 #include "config/workspaces.h"
 #include "core/animatable.h"
-#include "core/animated_value.h"
-#include "core/animation_transition.h"
 #include "workspace/workspace_handle.h"
+#include "workspace/workspace_slide.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -14,9 +12,6 @@
 #include <string>
 #include <string_view>
 #include <vector>
-
-struct fx_effect_shader;
-struct wlr_scene_node;
 
 namespace umbriel {
 
@@ -96,24 +91,11 @@ namespace umbriel {
     // showing, and that workspace still owes it a configure at the right size.
     void flushArrange();
 
-    bool slideActive() const { return m_slide.base != nullptr; }
-    // Where the slide sits between its steps right now. A gesture that starts mid-settle picks the slide up here
-    // instead of snapping it to an end first.
-    double slideProgress() const { return m_slide.base != nullptr ? m_slide.progress : 0.0; }
-    bool slideBegin(bool includePrev, bool includeNext, bool skipEmpty = false);
-    Workspace* slidePrevious() const { return m_slide.previous; }
-    Workspace* slideNext() const { return m_slide.next; }
-    void slideApply(double progress);
-    // Settle onto `delta` steps from the base. `velocity` is what the gesture still had when it was released, in steps
-    // per second, and starts the settle from that speed instead of from rest; callers that are not a gesture pass 0.
-    void slideSettle(int delta, double velocity = 0);
-    void slideFinish();
-    // Refresh the native pair bindings and shader inputs before output composition.
-    void refreshReveal();
-    wlr_scene_node* revealRoot(bool incoming) const;
-    bool revealActive() const { return m_slide.reveal != nullptr; }
-    void abandonReveal();
-    void cancelReveal();
+    WorkspaceSlide& slide() { return m_slide; }
+    const WorkspaceSlide& slide() const { return m_slide; }
+    // Makes `workspace` the active one, and the one it replaces the previous. activate() is the whole switch; its slide
+    // commits to the workspace it lands on through this.
+    void replaceActive(Workspace& workspace);
     // Advances the workspace slide; returns true while it is still running.
     AnimationPhase animationPhase() const override { return AnimationPhase::Workspaces; }
     bool tickAnimations(double nowMsec) override;
@@ -123,8 +105,19 @@ namespace umbriel {
   private:
     std::unique_ptr<Workspace>
     createConfiguredWorkspace(ResolvedWorkspace workspace, size_t index, WorkspaceDeclaration declaration = {});
-    size_t canonicalInsertIndex(const Workspace& incoming) const;
-    Workspace* appendDynamicWorkspace();
+    // Out of the inventory; destroyed unless the caller keeps it.
+    std::unique_ptr<Workspace> take(size_t index);
+    // Tells the overview that workspaces came, went or changed places.
+    void inventoryChanged();
+    // Shows a workspace that just joined. An empty fallback it replaces is not remembered as the previous one.
+    void showArrival(Workspace& workspace);
+    // Shows the first workspace when none is active.
+    void ensureActive();
+    std::unique_ptr<Workspace> createFromOrigin(const DisplacedWorkspace& origin, size_t index);
+    Workspace* insert(size_t index, std::unique_ptr<Workspace> workspace);
+    // The live position, unlike the workspace's cached index; the workspace count when it is not listed.
+    size_t positionOf(const Workspace& workspace) const;
+    Workspace* insertAnonymous(size_t index);
     // The workspace an output takes when it has none of its own: the lowest free global number on a "global" output,
     // else an anonymous one.
     Workspace* appendFallbackWorkspace();
@@ -132,28 +125,12 @@ namespace umbriel {
     bool replacesFallback() const;
     // On a global output, give an anonymous workspace the lowest free global number before it joins the inventory.
     void claimGlobalName(Workspace& workspace);
-    Workspace* prependDynamicWorkspace();
     void refreshWorkspaceMetadata();
     bool pruneDisplacedWorkspaces();
     bool pruneEphemeralWorkspaces(Workspace* protect = nullptr);
     size_t storedWorkspaceCount() const { return m_workspaces.size() + m_reservedWorkspaces.size(); }
     // The scratchpad workspaces presented on this output. They are in no inventory, so the passes over it add these.
     std::vector<Workspace*> scratchpadWorkspaces() const;
-
-    void beginReveal();
-    // The workspace a reveal at `progress` shows coming in; the previous one when progress is held at the base.
-    Workspace* revealIncoming(double progress) const;
-
-    struct Slide {
-      Workspace* base = nullptr;
-      Workspace* previous = nullptr;
-      Workspace* next = nullptr;
-      double extent = 0;
-      double progress = 0;
-      fx_effect_shader* reveal = nullptr;
-      std::optional<EffectPreset> revealPreset;
-      AnimationTransition transition{};
-    };
 
     const WorkspaceContext& m_context;
     DesktopOutput* m_output = nullptr;
@@ -171,8 +148,7 @@ namespace umbriel {
     WorkspaceAxis m_workspaceAxis = WorkspaceAxis::Vertical;
     std::vector<std::unique_ptr<Workspace>> m_workspaces;
     std::vector<std::unique_ptr<Workspace>> m_reservedWorkspaces;
-    AnimatedValue m_slideAnim;
-    Slide m_slide;
+    WorkspaceSlide m_slide{*this, m_context};
   };
 
 } // namespace umbriel

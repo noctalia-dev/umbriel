@@ -509,7 +509,7 @@ namespace umbriel {
     m_desktop.overview.forceClose();
     for (const auto& output : m_outputs) {
       if (WorkspaceGroup* group = m_desktop.workspaces.groupOn(output.get())) {
-        group->slideFinish();
+        group->slide().finish();
       }
     }
 

@@ -20,7 +20,7 @@ namespace umbriel {
   void HiddenDesktop::settle(const SwipePick& swipe) const {
     for (const DesktopOutput* output : m_scene.outputs.all()) {
       if (WorkspaceGroup* group = m_desktop.workspaces.groupOn(output)) {
-        group->slideFinish();
+        group->slide().finish();
         // Settle the visual scroll onto the layout scroll so cards at progress 0 sit exactly where the real windows
         // are.
         if (Workspace* workspace = group->active()) {
@@ -115,9 +115,9 @@ namespace umbriel {
       }
     }
     for (const Slide& slide : slides) {
-      if (slide.group->slideBegin(slide.offset < 0, slide.offset > 0)) {
-        slide.group->slideApply(slide.offset);
-        slide.group->slideSettle(0, slide.velocity);
+      if (slide.group->slide().begin(slide.offset < 0, slide.offset > 0)) {
+        slide.group->slide().apply(slide.offset);
+        slide.group->slide().settle(0, slide.velocity);
       }
     }
   }

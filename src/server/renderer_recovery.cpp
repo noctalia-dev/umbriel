@@ -104,7 +104,7 @@ namespace umbriel {
 
     for (const DesktopOutput* output : m_scene.outputs.all()) {
       if (WorkspaceGroup* group = m_desktop.workspaces.groupOn(output)) {
-        group->cancelReveal();
+        group->slide().cancelReveal();
       }
     }
     m_hooks.cancelScreenshots();

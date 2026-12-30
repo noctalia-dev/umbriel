@@ -160,7 +160,7 @@ namespace umbriel {
     m_input.gestures.cancelForLayoutChange();
     for (const auto& output : m_outputs.all()) {
       if (WorkspaceGroup* group = m_desktop.workspaces.groupOn(output.get())) {
-        group->slideFinish();
+        group->slide().finish();
       }
     }
   }

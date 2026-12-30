@@ -152,7 +152,7 @@ namespace umbriel {
       return {};
     }
     WorkspaceGroup* group = m_switchGroup;
-    Workspace* base = group != nullptr && group->slideActive() ? group->active() : nullptr;
+    Workspace* base = group != nullptr && group->slide().active() ? group->active() : nullptr;
     // Read the release before clearing the state: the filmstrip picks the swipe up from where the fingers left it, and
     // the projection is what decides which row that is.
     const GesturePhysics::StepRelease settle =
@@ -165,10 +165,10 @@ namespace umbriel {
     }
     int delta = settle.target;
     Workspace* target = base;
-    if (delta < 0 && group->slidePrevious() != nullptr) {
-      target = group->slidePrevious();
-    } else if (delta > 0 && group->slideNext() != nullptr) {
-      target = group->slideNext();
+    if (delta < 0 && group->slide().previous() != nullptr) {
+      target = group->slide().previous();
+    } else if (delta > 0 && group->slide().next() != nullptr) {
+      target = group->slide().next();
     } else {
       delta = 0;
     }
@@ -260,7 +260,7 @@ namespace umbriel {
     const double position = GesturePhysics::rubberBand(
         m_switchStart + m_switchTracker.pos() / kSwipeWorkspacePx, lo, hi, GesturePhysics::kOverscrollLimit
     );
-    m_switchGroup->slideApply(position);
+    m_switchGroup->slide().apply(position);
   }
 
   GesturePhysics::StepRelease Gestures::switchSettle(uint32_t timeMsec) {
@@ -441,15 +441,15 @@ namespace umbriel {
       } else {
         // Travel along the workspace axis switches workspaces.
         WorkspaceGroup* group = m_targets.desktop.workspaces.groupOn(out);
-        if (!group->slideBegin(true, true, config().workspaces.skipEmpty)) {
+        if (!group->slide().begin(true, true, config().workspaces.skipEmpty)) {
           m_state = State::Idle;
           return;
         }
-        m_hasPrev = group->slidePrevious() != nullptr;
-        m_hasNext = group->slideNext() != nullptr;
+        m_hasPrev = group->slide().previous() != nullptr;
+        m_hasNext = group->slide().next() != nullptr;
         m_switchGroup = group;
         m_switchTracker.reset();
-        m_switchStart = group->slideProgress();
+        m_switchStart = group->slide().progress();
         m_state = State::Switch;
         // The travel that decided the axis is this gesture's first reading, so the slide moves with the fingers from
         // the frame the lock happens instead of after it.
@@ -470,8 +470,8 @@ namespace umbriel {
       DesktopOutput* out = m_targets.outputs.preferred();
       if (out == nullptr
           || m_targets.desktop.workspaces.groupOn(out) != m_switchGroup
-          || !m_switchGroup->slideActive()) {
-        m_switchGroup->slideFinish();
+          || !m_switchGroup->slide().active()) {
+        m_switchGroup->slide().finish();
         m_switchGroup = nullptr;
         m_output = nullptr;
         m_state = State::Idle;
@@ -704,7 +704,7 @@ namespace umbriel {
   // ===== Switch finish =====
 
   void Gestures::finishSwitch(bool cancelled, uint32_t timeMsec) {
-    if (m_switchGroup == nullptr || !m_switchGroup->slideActive()) {
+    if (m_switchGroup == nullptr || !m_switchGroup->slide().active()) {
       m_switchGroup = nullptr;
       m_output = nullptr;
       m_state = State::Idle;
@@ -717,7 +717,7 @@ namespace umbriel {
       delta = settle.target;
       velocity = settle.velocity;
     }
-    m_switchGroup->slideSettle(delta, velocity);
+    m_switchGroup->slide().settle(delta, velocity);
     if (delta != 0) {
       m_cursor.constraints().clear();
       m_targets.focus.refocus(m_output);

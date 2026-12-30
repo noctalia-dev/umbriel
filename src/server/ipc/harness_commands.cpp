@@ -93,8 +93,8 @@ namespace umbriel {
     }
     const WorkspaceGroup* group = inventory.groupOn(outputs.preferred());
     return ipcOk({
-        {"progress", group != nullptr ? group->slideProgress() : 0.0},
-        {"reveal", group != nullptr && group->revealActive()},
+        {"progress", group != nullptr ? group->slide().progress() : 0.0},
+        {"reveal", group != nullptr && group->slide().revealing()},
     });
   }
 

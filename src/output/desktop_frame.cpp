@@ -105,7 +105,7 @@ namespace umbriel {
 
   void DesktopFrame::refresh(DesktopOutput& output, bool effectsStamped) {
     if (WorkspaceGroup* group = m_content.workspaces(output)) {
-      group->refreshReveal();
+      group->slide().refreshReveal();
     }
     stackFullscreen(output);
     refreshDimming(output, effectsStamped);
@@ -176,16 +176,16 @@ namespace umbriel {
   }
 
   void DesktopFrame::stageReveal(const DesktopOutput& output, wlr_scene_output_state_options& options) const {
-    if (const WorkspaceGroup* group = m_content.workspaces(output); group != nullptr && group->revealActive()) {
+    if (const WorkspaceGroup* group = m_content.workspaces(output); group != nullptr && group->slide().revealing()) {
       options.require_animation_success = true;
-      options.workspace_from = group->revealRoot(false);
-      options.workspace_to = group->revealRoot(true);
+      options.workspace_from = group->slide().revealRoot(false);
+      options.workspace_to = group->slide().revealRoot(true);
     }
   }
 
   void DesktopFrame::abandonReveal(const DesktopOutput& output) const {
     if (WorkspaceGroup* group = m_content.workspaces(output)) {
-      group->abandonReveal();
+      group->slide().abandonReveal();
     }
   }
 
