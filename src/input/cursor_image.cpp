@@ -1,4 +1,5 @@
 #include "config/config.h"
+#include "input/client_cursor.h"
 #include "input/cursor.h"
 #include "input/seat.h"
 #include "input/xcursor_matcher.h"
@@ -12,93 +13,94 @@
 
 namespace umbriel {
 
-  void Cursor::setCursorSurface(wlr_surface* surface, int32_t hotspotX, int32_t hotspotY, wl_client* owner) {
-    const bool sameSurface = m_clientCursorKnown && surface != nullptr && surface == m_clientCursorSurface;
-    const bool sameHotspot = sameSurface && hotspotX == m_clientCursorHotspotX && hotspotY == m_clientCursorHotspotY;
-    const bool keepPromotion = sameHotspot && m_clientCursorFromXwayland && !m_clientCursorShape.empty();
+  ClientCursor::ClientCursor(Cursor& cursor, Server& server) : m_cursor(cursor), m_server(server) {
+    m_ownerDestroy.notify = onOwnerDestroy;
+    m_surfaceDestroy.notify = onSurfaceDestroy;
+    m_clientCommit.notify = onClientCommit;
+    m_commit.notify = onCommit;
+  }
+
+  ClientCursor::~ClientCursor() { forget(); }
+
+  void ClientCursor::setSurface(wlr_surface* surface, int32_t hotspotX, int32_t hotspotY, wl_client* owner) {
+    const bool sameSurface = m_known && surface != nullptr && surface == m_surface;
+    const bool sameHotspot = sameSurface && hotspotX == m_hotspotX && hotspotY == m_hotspotY;
+    const bool keepPromotion = sameHotspot && m_fromXwayland && !m_shape.empty();
     if (!sameSurface) {
-      forgetClientCursor();
-      m_clientCursorKnown = true;
-      m_clientCursorOwner = owner;
+      forget();
+      m_known = true;
+      m_owner = owner;
       if (owner != nullptr) {
-        wl_client_add_destroy_listener(owner, &m_clientCursorOwnerDestroy);
+        wl_client_add_destroy_listener(owner, &m_ownerDestroy);
       }
-      m_clientCursorSurface = surface;
+      m_surface = surface;
       if (surface != nullptr) {
-        Xwayland* xwayland = m_server->xwayland();
-        m_clientCursorFromXwayland = xwayland != nullptr && xwayland->ownsSurface(surface);
-        wl_signal_add(&surface->events.destroy, &m_clientCursorDestroy);
-        if (m_clientCursorFromXwayland) {
-          wl_signal_add(&surface->events.client_commit, &m_clientCursorClientCommit);
-          wl_signal_add(&surface->events.commit, &m_clientCursorCommit);
+        Xwayland* xwayland = m_server.xwayland();
+        m_fromXwayland = xwayland != nullptr && xwayland->ownsSurface(surface);
+        wl_signal_add(&surface->events.destroy, &m_surfaceDestroy);
+        if (m_fromXwayland) {
+          wl_signal_add(&surface->events.client_commit, &m_clientCommit);
+          wl_signal_add(&surface->events.commit, &m_commit);
           if (surface->buffer != nullptr) {
-            captureXwaylandCursorImage(&surface->buffer->base);
+            captureImage(&surface->buffer->base);
           }
         }
       }
     }
-    m_clientCursorHotspotX = hotspotX;
-    m_clientCursorHotspotY = hotspotY;
+    m_hotspotX = hotspotX;
+    m_hotspotY = hotspotY;
     // Xwayland may commit a static cursor before assigning it to the pointer.
     // Inspect that already-current buffer now; later animation and cursor
-    // changes arrive through m_clientCursorCommit.
-    if ((!sameSurface || !sameHotspot) && m_clientCursorFromXwayland && !m_clientCursorPixels.empty()) {
-      handleClientCursorCommit();
-      if (m_compositorOwnsCursor || !m_clientCursorShape.empty()) {
+    // changes arrive through m_commit.
+    if ((!sameSurface || !sameHotspot) && m_fromXwayland && !m_pixels.empty()) {
+      handleCommit();
+      if (m_cursor.compositorOwnsCursor() || !m_shape.empty()) {
         return;
       }
     } else if (!sameHotspot) {
-      m_clientCursorShape.clear();
+      m_shape.clear();
     }
-    if (m_compositorOwnsCursor) {
+    if (m_cursor.compositorOwnsCursor()) {
       // Replayed when the override ends.
       return;
     }
     if (keepPromotion) {
-      setXcursor(m_clientCursorShape.c_str());
+      m_cursor.setXcursor(m_shape.c_str());
       return;
     }
-    if (!m_cursorHidden) {
-      wlr_cursor_set_surface(m_cursor, surface, hotspotX, hotspotY);
-    }
-    m_activeXcursorManager = nullptr;
-    m_activeXcursorName.clear();
+    m_cursor.showSurface(surface, hotspotX, hotspotY);
   }
 
-  void Cursor::setCursorShape(const char* name, wl_client* owner) {
-    forgetClientCursor();
-    m_clientCursorKnown = true;
-    m_clientCursorOwner = owner;
+  void ClientCursor::setShape(const char* name, wl_client* owner) {
+    forget();
+    m_known = true;
+    m_owner = owner;
     if (owner != nullptr) {
-      wl_client_add_destroy_listener(owner, &m_clientCursorOwnerDestroy);
+      wl_client_add_destroy_listener(owner, &m_ownerDestroy);
     }
-    m_clientCursorShape = name;
-    if (m_compositorOwnsCursor) {
+    m_shape = name;
+    if (m_cursor.compositorOwnsCursor()) {
       return;
     }
-    setXcursor(name);
+    m_cursor.setXcursor(name);
   }
 
-  void Cursor::applyClientCursor() {
-    if (!m_clientCursorKnown) {
-      setXcursor("default");
+  void ClientCursor::apply() {
+    if (!m_known) {
+      m_cursor.setXcursor("default");
       return;
     }
-    if (!m_clientCursorShape.empty()) {
-      setXcursor(m_clientCursorShape.c_str());
+    if (!m_shape.empty()) {
+      m_cursor.setXcursor(m_shape.c_str());
       return;
     }
-    if (!m_cursorHidden) {
-      wlr_cursor_set_surface(m_cursor, m_clientCursorSurface, m_clientCursorHotspotX, m_clientCursorHotspotY);
-    }
-    m_activeXcursorManager = nullptr;
-    m_activeXcursorName.clear();
+    m_cursor.showSurface(m_surface, m_hotspotX, m_hotspotY);
   }
 
-  void Cursor::captureXwaylandCursorImage(wlr_buffer* buffer) {
-    m_clientCursorPixels.clear();
-    m_clientCursorImageWidth = 0;
-    m_clientCursorImageHeight = 0;
+  void ClientCursor::captureImage(wlr_buffer* buffer) {
+    m_pixels.clear();
+    m_imageWidth = 0;
+    m_imageHeight = 0;
     if (buffer == nullptr || buffer->width <= 0 || buffer->height <= 0) {
       return;
     }
@@ -116,162 +118,167 @@ namespace umbriel {
     const size_t rowBytes = static_cast<size_t>(width) * kBytesPerPixel;
     const bool sizeOverflows = rowBytes == 0 || height > std::numeric_limits<size_t>::max() / rowBytes;
     if (format == DRM_FORMAT_ARGB8888 && pixels != nullptr && stride >= rowBytes && !sizeOverflows) {
-      m_clientCursorPixels.resize(rowBytes * height);
+      m_pixels.resize(rowBytes * height);
       const auto* source = static_cast<const uint8_t*>(pixels);
       for (uint32_t y = 0; y < height; ++y) {
         std::memcpy(
-            m_clientCursorPixels.data() + static_cast<size_t>(y) * rowBytes, source + static_cast<size_t>(y) * stride,
-            rowBytes
+            m_pixels.data() + static_cast<size_t>(y) * rowBytes, source + static_cast<size_t>(y) * stride, rowBytes
         );
       }
-      m_clientCursorImageWidth = width;
-      m_clientCursorImageHeight = height;
+      m_imageWidth = width;
+      m_imageHeight = height;
     }
     wlr_buffer_end_data_ptr_access(buffer);
   }
 
-  std::optional<std::string> Cursor::matchXwaylandCursor() const {
-    if (!m_clientCursorFromXwayland
-        || m_clientCursorSurface == nullptr
-        || m_clientCursorSurface->current.scale != 1
-        || m_clientCursorSurface->current.transform != WL_OUTPUT_TRANSFORM_NORMAL
-        || m_clientCursorSurface->current.viewport.has_src
-        || m_clientCursorSurface->current.viewport.has_dst
-        || m_clientCursorPixels.empty()
-        || m_clientCursorSurface->current.width != static_cast<int>(m_clientCursorImageWidth)
-        || m_clientCursorSurface->current.height != static_cast<int>(m_clientCursorImageHeight)
-        || m_clientCursorHotspotX < 0
-        || m_clientCursorHotspotY < 0) {
+  std::optional<std::string> ClientCursor::match() const {
+    if (!m_fromXwayland
+        || m_surface == nullptr
+        || m_surface->current.scale != 1
+        || m_surface->current.transform != WL_OUTPUT_TRANSFORM_NORMAL
+        || m_surface->current.viewport.has_src
+        || m_surface->current.viewport.has_dst
+        || m_pixels.empty()
+        || m_surface->current.width != static_cast<int>(m_imageWidth)
+        || m_surface->current.height != static_cast<int>(m_imageHeight)
+        || m_hotspotX < 0
+        || m_hotspotY < 0) {
       return std::nullopt;
     }
 
     return matchXcursorManagerImage(
-        m_xcursorManager,
+        m_cursor.xcursorManager(),
         {
-            .width = m_clientCursorImageWidth,
-            .height = m_clientCursorImageHeight,
-            .hotspotX = static_cast<uint32_t>(m_clientCursorHotspotX),
-            .hotspotY = static_cast<uint32_t>(m_clientCursorHotspotY),
-            .pixels = m_clientCursorPixels.data(),
-            .stride = static_cast<size_t>(m_clientCursorImageWidth) * sizeof(uint32_t),
+            .width = m_imageWidth,
+            .height = m_imageHeight,
+            .hotspotX = static_cast<uint32_t>(m_hotspotX),
+            .hotspotY = static_cast<uint32_t>(m_hotspotY),
+            .pixels = m_pixels.data(),
+            .stride = static_cast<size_t>(m_imageWidth) * sizeof(uint32_t),
         },
-        m_clientCursorShape
+        m_shape
     );
   }
 
-  void Cursor::finishClientCursorFrame() const {
-    if (m_clientCursorSurface == nullptr) {
+  void ClientCursor::finishFrame() const {
+    if (m_surface == nullptr) {
       return;
     }
     timespec now{};
     clock_gettime(CLOCK_MONOTONIC, &now);
-    wlr_surface_send_frame_done(m_clientCursorSurface, &now);
+    wlr_surface_send_frame_done(m_surface, &now);
   }
 
-  void Cursor::handleClientCursorCommit() {
-    const bool wasPromoted = !m_clientCursorShape.empty();
-    if (const std::optional<std::string> match = matchXwaylandCursor()) {
-      m_clientCursorShape = *match;
-      if (!m_compositorOwnsCursor) {
-        setXcursor(m_clientCursorShape.c_str());
+  void ClientCursor::handleCommit() {
+    const bool wasPromoted = !m_shape.empty();
+    if (const std::optional<std::string> found = match()) {
+      m_shape = *found;
+      if (!m_cursor.compositorOwnsCursor()) {
+        m_cursor.setXcursor(m_shape.c_str());
       }
       // Xwayland waits for this callback before committing an animated cursor's
       // next frame. wlroots no longer owns the source surface after promotion.
-      finishClientCursorFrame();
+      finishFrame();
       return;
     }
 
-    m_clientCursorShape.clear();
-    if (!m_compositorOwnsCursor) {
-      if (wasPromoted && !m_cursorHidden) {
-        wlr_cursor_set_surface(m_cursor, m_clientCursorSurface, m_clientCursorHotspotX, m_clientCursorHotspotY);
-      }
-      m_activeXcursorManager = nullptr;
-      m_activeXcursorName.clear();
+    m_shape.clear();
+    if (wasPromoted && !m_cursor.compositorOwnsCursor()) {
+      m_cursor.showSurface(m_surface, m_hotspotX, m_hotspotY);
     }
     // wlroots paces a visible raw surface. When Umbriel has detached it for a
     // compositor override or cursor hiding, complete Xwayland's callback here.
-    if (m_compositorOwnsCursor || m_cursorHidden) {
-      finishClientCursorFrame();
+    if (m_cursor.compositorOwnsCursor() || !m_cursor.visible()) {
+      finishFrame();
     }
   }
 
-  void Cursor::forgetClientCursor() {
-    if (m_clientCursorOwnerDestroy.link.next != nullptr) {
-      wl_list_remove(&m_clientCursorOwnerDestroy.link);
-      m_clientCursorOwnerDestroy.link.next = nullptr;
+  void ClientCursor::forget() {
+    for (wl_listener* listener : {&m_ownerDestroy, &m_surfaceDestroy, &m_clientCommit, &m_commit}) {
+      if (listener->link.next != nullptr) {
+        wl_list_remove(&listener->link);
+        listener->link = {};
+      }
     }
-    if (m_clientCursorDestroy.link.next != nullptr) {
-      wl_list_remove(&m_clientCursorDestroy.link);
-      m_clientCursorDestroy.link.next = nullptr;
-    }
-    if (m_clientCursorClientCommit.link.next != nullptr) {
-      wl_list_remove(&m_clientCursorClientCommit.link);
-      m_clientCursorClientCommit.link.next = nullptr;
-    }
-    if (m_clientCursorCommit.link.next != nullptr) {
-      wl_list_remove(&m_clientCursorCommit.link);
-      m_clientCursorCommit.link.next = nullptr;
-    }
-    m_clientCursorKnown = false;
-    m_clientCursorOwner = nullptr;
-    m_clientCursorSurface = nullptr;
-    m_clientCursorHotspotX = 0;
-    m_clientCursorHotspotY = 0;
-    m_clientCursorShape.clear();
-    m_clientCursorFromXwayland = false;
-    m_clientCursorPixels.clear();
-    m_clientCursorImageWidth = 0;
-    m_clientCursorImageHeight = 0;
+    m_known = false;
+    m_owner = nullptr;
+    m_surface = nullptr;
+    m_hotspotX = 0;
+    m_hotspotY = 0;
+    m_shape.clear();
+    m_fromXwayland = false;
+    m_pixels.clear();
+    m_imageWidth = 0;
+    m_imageHeight = 0;
   }
 
-  void Cursor::onClientCursorOwnerDestroy(wl_listener* listener, void* /*data*/) {
-    Cursor* self;
-    self = wl_container_of(listener, self, m_clientCursorOwnerDestroy);
-    self->forgetClientCursor();
-    if (!self->m_compositorOwnsCursor) {
-      self->setXcursor("default");
+  void ClientCursor::onOwnerDestroy(wl_listener* listener, void* /*data*/) {
+    ClientCursor* self;
+    self = wl_container_of(listener, self, m_ownerDestroy);
+    self->forget();
+    if (!self->m_cursor.compositorOwnsCursor()) {
+      self->m_cursor.setXcursor("default");
     }
   }
 
-  void Cursor::onClientCursorDestroy(wl_listener* listener, void* /*data*/) {
-    Cursor* self;
-    self = wl_container_of(listener, self, m_clientCursorDestroy);
-    const bool promoted = self->m_clientCursorSurface != nullptr && !self->m_clientCursorShape.empty();
-    self->forgetClientCursor();
-    if (promoted && !self->m_compositorOwnsCursor) {
-      self->setXcursor("default");
+  void ClientCursor::onSurfaceDestroy(wl_listener* listener, void* /*data*/) {
+    ClientCursor* self;
+    self = wl_container_of(listener, self, m_surfaceDestroy);
+    const bool promoted = self->m_surface != nullptr && !self->m_shape.empty();
+    self->forget();
+    if (promoted && !self->m_cursor.compositorOwnsCursor()) {
+      self->m_cursor.setXcursor("default");
     }
   }
 
-  void Cursor::onClientCursorClientCommit(wl_listener* listener, void* /*data*/) {
-    Cursor* self;
-    self = wl_container_of(listener, self, m_clientCursorClientCommit);
-    wlr_surface_state& pending = self->m_clientCursorSurface->pending;
+  void ClientCursor::onClientCommit(wl_listener* listener, void* /*data*/) {
+    ClientCursor* self;
+    self = wl_container_of(listener, self, m_clientCommit);
+    wlr_surface_state& pending = self->m_surface->pending;
     // Copy now: by the later commit signal wlroots may have reused an uploaded texture and released the source buffer.
     if ((pending.committed & WLR_SURFACE_STATE_BUFFER) != 0) {
-      self->captureXwaylandCursorImage(pending.buffer);
+      self->captureImage(pending.buffer);
     }
   }
 
-  void Cursor::onClientCursorCommit(wl_listener* listener, void* /*data*/) {
-    Cursor* self;
-    self = wl_container_of(listener, self, m_clientCursorCommit);
-    self->m_clientCursorHotspotX -= self->m_clientCursorSurface->current.dx;
-    self->m_clientCursorHotspotY -= self->m_clientCursorSurface->current.dy;
-    self->handleClientCursorCommit();
+  void ClientCursor::onCommit(wl_listener* listener, void* /*data*/) {
+    ClientCursor* self;
+    self = wl_container_of(listener, self, m_commit);
+    self->m_hotspotX -= self->m_surface->current.dx;
+    self->m_hotspotY -= self->m_surface->current.dy;
+    self->handleCommit();
   }
 
-  void Cursor::notePointerFocusChange(wlr_surface* newSurface) {
-    if (newSurface != nullptr
-        && m_clientCursorOwner != nullptr
-        && wl_resource_get_client(newSurface->resource) == m_clientCursorOwner) {
+  void ClientCursor::pointerFocusChanged(wlr_surface* newSurface) {
+    if (newSurface != nullptr && m_owner != nullptr && wl_resource_get_client(newSurface->resource) == m_owner) {
       return;
     }
-    forgetClientCursor();
-    if (newSurface == nullptr && !m_compositorOwnsCursor) {
-      setXcursor("default");
+    forget();
+    if (newSurface == nullptr && !m_cursor.compositorOwnsCursor()) {
+      m_cursor.setXcursor("default");
     }
+  }
+
+#ifdef UMBRIEL_HARNESS
+  std::string_view ClientCursor::sourceForTest() const {
+    if (!m_known) {
+      return "none";
+    }
+    if (!m_shape.empty()) {
+      return "xcursor";
+    }
+    return m_surface != nullptr ? "surface" : "hidden";
+  }
+#endif
+
+  void ClientCursor::rematch() { m_shape = match().value_or(std::string{}); }
+
+  void Cursor::showSurface(wlr_surface* surface, int32_t hotspotX, int32_t hotspotY) {
+    if (!m_cursorHidden) {
+      wlr_cursor_set_surface(m_cursor, surface, hotspotX, hotspotY);
+    }
+    m_activeXcursorManager = nullptr;
+    m_activeXcursorName.clear();
   }
 
   void Cursor::setXcursor(const char* name) {
@@ -288,16 +295,6 @@ namespace umbriel {
   }
 
 #ifdef UMBRIEL_HARNESS
-  std::string_view Cursor::clientCursorSourceForTest() const {
-    if (!m_clientCursorKnown) {
-      return "none";
-    }
-    if (!m_clientCursorShape.empty()) {
-      return "xcursor";
-    }
-    return m_clientCursorSurface != nullptr ? "surface" : "hidden";
-  }
-
   std::optional<Cursor::RenderedCursorStateForTest> Cursor::renderedCursorStateForTest() const {
     wlr_output* output = wlr_output_layout_output_at(m_server->outputs().layout(), m_cursor->x, m_cursor->y);
     if (output == nullptr) {
@@ -337,7 +334,7 @@ namespace umbriel {
   void Cursor::restoreClientCursor() {
     m_compositorOwnsCursor = false;
     m_compositorCursorName.clear();
-    applyClientCursor();
+    m_clientCursor.apply();
     refreshPointerFocus();
   }
 

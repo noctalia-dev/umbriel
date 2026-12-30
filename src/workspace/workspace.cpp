@@ -282,7 +282,7 @@ namespace umbriel {
   Workspace::~Workspace() {
     m_server->workspaceInventory().forget(this);
     if (Cursor* cursor = m_server->cursor()) {
-      cursor->forgetDataDragEdgeScrollWorkspace(this);
+      cursor->dragEdgeScroll().forget(this);
     }
     m_launchAnchor->workspace = nullptr;
     // Windows leaving with the workspace are no longer anyone's tabs.

@@ -33,8 +33,6 @@ namespace umbriel {
 
   namespace {
     constexpr double kHotCornerExtent = 8.0;
-    constexpr int kDataDragEdgeScrollTickMs = 16;
-    constexpr uint32_t kDataDragEdgeScrollMaxElapsedMs = 50;
 
     // Application scroll multiplier for one axis event. Touchpads use `[input.touchpad] scroll_factor` times the
     // `touchpad_scroll_factor` rule of the window under the pointer; other libinput pointers use
@@ -137,7 +135,9 @@ namespace umbriel {
   using cursor_detail::overviewPassthroughLayer;
   using cursor_detail::tabBarHitAt;
 
-  Cursor::Cursor(Server& server) : m_server(&server) {
+  Cursor::Cursor(Server& server)
+      : m_server(&server), m_clientCursor(*this, server),
+        m_dragEdgeScroll(wl_display_get_event_loop(server.display()), [this] { return edgeScrollTargets(); }) {
     m_cursor = wlr_cursor_create();
     wlr_cursor_attach_output_layout(m_cursor, m_server->outputs().layout());
     const Config::Input::Cursor& configured = config().input.cursor;
@@ -177,14 +177,6 @@ namespace umbriel {
     m_tabletToolButton.notify = onTabletToolButton;
     wl_signal_add(&m_cursor->events.tablet_tool_button, &m_tabletToolButton);
 
-    m_clientCursorOwnerDestroy.notify = onClientCursorOwnerDestroy;
-    m_clientCursorOwnerDestroy.link.next = nullptr;
-    m_clientCursorDestroy.notify = onClientCursorDestroy;
-    m_clientCursorDestroy.link.next = nullptr;
-    m_clientCursorClientCommit.notify = onClientCursorClientCommit;
-    m_clientCursorClientCommit.link.next = nullptr;
-    m_clientCursorCommit.notify = onClientCursorCommit;
-    m_clientCursorCommit.link.next = nullptr;
     // Without the watch, no hit test can be known to be current: every lookup walks the scene.
     m_sceneUpdate.notify = onSceneUpdate;
     if (!wlr_scene_node_add_update_listener(&m_server->scene()->tree.node, &m_sceneUpdate)) {
@@ -200,9 +192,6 @@ namespace umbriel {
   Cursor::~Cursor() {
     if (m_dropZoneDwellTimer != nullptr) {
       wl_event_source_remove(m_dropZoneDwellTimer);
-    }
-    if (m_dataDragEdgeScrollTimer != nullptr) {
-      wl_event_source_remove(m_dataDragEdgeScrollTimer);
     }
     if (m_hotCornerTimer != nullptr) {
       wl_event_source_remove(m_hotCornerTimer);
@@ -221,18 +210,6 @@ namespace umbriel {
       wl_list_remove(&watch->destroy.link);
     }
     m_constraintWatches.clear();
-    if (m_clientCursorOwnerDestroy.link.next != nullptr) {
-      wl_list_remove(&m_clientCursorOwnerDestroy.link);
-    }
-    if (m_clientCursorDestroy.link.next != nullptr) {
-      wl_list_remove(&m_clientCursorDestroy.link);
-    }
-    if (m_clientCursorClientCommit.link.next != nullptr) {
-      wl_list_remove(&m_clientCursorClientCommit.link);
-    }
-    if (m_clientCursorCommit.link.next != nullptr) {
-      wl_list_remove(&m_clientCursorCommit.link);
-    }
     if (m_sceneUpdate.link.next != nullptr) {
       wl_list_remove(&m_sceneUpdate.link);
     }
@@ -265,10 +242,10 @@ namespace umbriel {
 
   void Cursor::handleDataDragStarted() {
     m_server->focus().notePointerHover(nullptr);
-    updateDataDragEdgeScroll();
+    m_dragEdgeScroll.update();
   }
   void Cursor::handleDataDragEnded() {
-    cancelDataDragEdgeScroll();
+    m_dragEdgeScroll.cancel();
     m_server->screenshots().resumeSelection();
   }
 
@@ -293,26 +270,22 @@ namespace umbriel {
     m_xcursorTheme = configured.theme;
     m_xcursorSize = configured.size;
 
-    const bool hasXwaylandClientCursor = m_clientCursorFromXwayland && m_clientCursorSurface != nullptr;
-    if (hasXwaylandClientCursor) {
-      if (const std::optional<std::string> match = matchXwaylandCursor()) {
-        m_clientCursorShape = *match;
-      } else {
-        m_clientCursorShape.clear();
-      }
+    const bool xwaylandCursor = m_clientCursor.xwaylandSurface();
+    if (xwaylandCursor) {
+      m_clientCursor.rematch();
     }
 
     if (m_compositorOwnsCursor) {
       setXcursor(m_compositorCursorName.c_str());
-    } else if (hasXwaylandClientCursor) {
-      applyClientCursor();
+    } else if (xwaylandCursor) {
+      m_clientCursor.apply();
     } else if (m_activeXcursorManager == oldManager) {
       setXcursor(m_activeXcursorName.c_str());
     } else if (m_server->seat()->wlr()->pointer_state.focused_surface == nullptr) {
       setXcursor("default");
     }
-    if (hasXwaylandClientCursor && !m_clientCursorShape.empty()) {
-      finishClientCursorFrame();
+    if (xwaylandCursor && !m_clientCursor.shape().empty()) {
+      m_clientCursor.finishFrame();
     }
     // Xwayland's default cursor is a buffer of the manager's image, so it moves over before the old manager dies.
     if (Xwayland* xwayland = m_server->xwayland()) {
@@ -611,8 +584,8 @@ namespace umbriel {
     return grab != nullptr && grab->view != nullptr && !grab->pending && grab->target == DragTarget::Tiled;
   }
 
-  Cursor::EdgeScrollTargets Cursor::edgeScrollTargets() const {
-    EdgeScrollTargets targets;
+  DragEdgeScroll::Targets Cursor::edgeScrollTargets() const {
+    DragEdgeScroll::Targets targets;
     const Config::Input::DragEdgeScroll& edge = config().input.dragEdgeScroll;
     Overview* overview = m_server->overview();
     const bool overviewActive = overview != nullptr && overview->active();
@@ -685,6 +658,7 @@ namespace umbriel {
     }
 
     if (cardDrag) {
+      targets.overview = overview;
       const bool verticalAxis = group->workspaceAxis() == WorkspaceAxis::Vertical;
       double speed = 0;
       if (edgeSpeed(verticalAxis, &speed) && overview->filmstripEdgeScrolling(*output, speed)) {
@@ -693,131 +667,6 @@ namespace umbriel {
       }
     }
     return targets;
-  }
-
-  void Cursor::updateDataDragEdgeScroll() {
-    const Config::Input::DragEdgeScroll& edge = config().input.dragEdgeScroll;
-    const EdgeScrollTargets targets = edgeScrollTargets();
-    if (targets.workspace == nullptr && targets.filmstrip == nullptr) {
-      cancelDataDragEdgeScroll();
-      return;
-    }
-    const uint32_t now = monotonicMsec();
-    if (targets.workspace != m_dataDragEdgeScrollWorkspace
-        || std::signbit(targets.workspaceSpeed) != std::signbit(m_dataDragEdgeScrollSpeed)) {
-      settleDataDragEdgeScrollStrip();
-      m_stripClock = {.since = now};
-    }
-    if (targets.filmstrip != m_dataDragEdgeScrollFilmstrip
-        || std::signbit(targets.filmstripSpeed) != std::signbit(m_dataDragEdgeScrollFilmstripSpeed)) {
-      m_rowClock = {.since = now};
-    }
-    m_dataDragEdgeScrollWorkspace = targets.workspace;
-    m_dataDragEdgeScrollFilmstrip = targets.filmstrip;
-    m_dataDragEdgeScrollSpeed = targets.workspaceSpeed;
-    m_dataDragEdgeScrollFilmstripSpeed = targets.filmstripSpeed;
-    if (m_edgeTimerArmed) {
-      return;
-    }
-    if (m_dataDragEdgeScrollTimer == nullptr) {
-      m_dataDragEdgeScrollTimer =
-          wl_event_loop_add_timer(wl_display_get_event_loop(m_server->display()), onDataDragEdgeScrollTimer, this);
-      if (m_dataDragEdgeScrollTimer == nullptr) {
-        return;
-      }
-    }
-    m_edgeTimerArmed = true;
-    wl_event_source_timer_update(
-        m_dataDragEdgeScrollTimer, edge.delayMs > 0 ? edge.delayMs : kDataDragEdgeScrollTickMs
-    );
-  }
-
-  void Cursor::cancelDataDragEdgeScroll() {
-    if (m_dataDragEdgeScrollTimer != nullptr) {
-      wl_event_source_timer_update(m_dataDragEdgeScrollTimer, 0);
-    }
-    settleDataDragEdgeScrollStrip();
-    m_dataDragEdgeScrollFilmstrip = nullptr;
-    m_dataDragEdgeScrollSpeed = 0;
-    m_dataDragEdgeScrollFilmstripSpeed = 0;
-    m_edgeTimerArmed = false;
-  }
-
-  void Cursor::settleDataDragEdgeScrollStrip() {
-    if (Workspace* workspace = m_dataDragEdgeScrollWorkspace) {
-      m_dataDragEdgeScrollWorkspace = nullptr;
-      if (ScrollingLayout* scrolling = workspace->scrollingLayout();
-          scrolling != nullptr && scrolling->settleScroll()) {
-        workspace->markArrange(false);
-      }
-    }
-  }
-
-  void Cursor::forgetDataDragEdgeScrollWorkspace(const Workspace* workspace) {
-    if (m_dataDragEdgeScrollWorkspace == workspace) {
-      m_dataDragEdgeScrollWorkspace = nullptr;
-    }
-  }
-
-  int Cursor::onDataDragEdgeScrollTimer(void* data) {
-    return static_cast<Cursor*>(data)->handleDataDragEdgeScrollTimer();
-  }
-
-  uint32_t Cursor::EdgeClock::advance(uint32_t now, uint32_t delay) {
-    const uint32_t age = now - since;
-    if (!moving && age < delay) {
-      return 0;
-    }
-    const uint32_t elapsed = moving ? age : age - delay;
-    moving = true;
-    since = now;
-    return std::min(elapsed, kDataDragEdgeScrollMaxElapsedMs);
-  }
-
-  int Cursor::handleDataDragEdgeScrollTimer() {
-    updateDataDragEdgeScroll();
-    if (!m_edgeTimerArmed) {
-      return 0;
-    }
-    const uint32_t now = monotonicMsec();
-    const auto delay = static_cast<uint32_t>(config().input.dragEdgeScroll.delayMs);
-    if (m_dataDragEdgeScrollWorkspace != nullptr) {
-      const uint32_t elapsed = m_stripClock.advance(now, delay);
-      if (elapsed > 0) {
-        ScrollingLayout* scrolling = m_dataDragEdgeScrollWorkspace->scrollingLayout();
-        const auto maximum = scrolling != nullptr
-            ? static_cast<double>(scrolling->maxScroll(m_dataDragEdgeScrollWorkspace->scrollViewportExtent()))
-            : 0.0;
-        const double oldScroll = scrolling != nullptr ? scrolling->scroll() : 0.0;
-        const double nextScroll = scrolling != nullptr
-            ? std::clamp(oldScroll + m_dataDragEdgeScrollSpeed * static_cast<double>(elapsed) / 1000.0, 0.0, maximum)
-            : oldScroll;
-        if (nextScroll == oldScroll) {
-          // Nothing left to move: sink the strip and let the filmstrip (if any) carry the machine, else stop.
-          settleDataDragEdgeScrollStrip();
-          m_dataDragEdgeScrollSpeed = 0;
-        } else {
-          if (Overview* overview = m_server->overview(); overview != nullptr && overview->cardDragging()) {
-            overview->panDragStrip(*m_dataDragEdgeScrollWorkspace, nextScroll, true);
-          } else {
-            scrolling->setInteractiveScroll(nextScroll);
-            m_dataDragEdgeScrollWorkspace->markArrange(false);
-          }
-        }
-      }
-    }
-    if (m_dataDragEdgeScrollFilmstrip != nullptr) {
-      const uint32_t elapsed = m_rowClock.advance(now, delay);
-      if (elapsed > 0) {
-        m_server->overview()->advanceFilmstripEdgeScroll(
-            *m_dataDragEdgeScrollFilmstrip, m_dataDragEdgeScrollFilmstripSpeed, elapsed
-        );
-      }
-    }
-    if (m_edgeTimerArmed) {
-      wl_event_source_timer_update(m_dataDragEdgeScrollTimer, kDataDragEdgeScrollTickMs);
-    }
-    return 0;
   }
 
   void Cursor::warpToPreservingFocus(double lx, double ly) { warpTo(lx, ly, false); }
@@ -901,7 +750,7 @@ namespace umbriel {
   void Cursor::resetMode() {
     clearDropZonePreview();
     hideMoveHint();
-    cancelDataDragEdgeScroll();
+    m_dragEdgeScroll.cancel();
     View* view = grabbedView();
     if (std::holds_alternative<ScrollDragGrab>(m_grab)) {
       m_server->gestures()->endPointerScroll(true, 0);
@@ -1534,7 +1383,7 @@ namespace umbriel {
       if (overview->dragging()) {
         clearPointerFocus();
         if (overview->cardDragging()) {
-          updateDataDragEdgeScroll();
+          m_dragEdgeScroll.update();
         }
         return;
       }
@@ -1575,7 +1424,7 @@ namespace umbriel {
         processMove();
         updateDropTarget();
         updateDropZonePreview();
-        updateDataDragEdgeScroll();
+        m_dragEdgeScroll.update();
         // A toplevel drag moves a real window while wlroots keeps delivering
         // data-device enter and motion to the surfaces underneath it.
         if (!m_toplevelDrag) {
@@ -1609,7 +1458,7 @@ namespace umbriel {
     }
 
     wlr_seat* seat = m_server->seat()->wlr();
-    updateDataDragEdgeScroll();
+    m_dragEdgeScroll.update();
     if (seat->drag == nullptr
         && seat->pointer_state.button_count > 0
         && seat->pointer_state.focused_surface != nullptr) {
@@ -1974,7 +1823,7 @@ namespace umbriel {
       return;
     }
     if (seat->drag != nullptr) {
-      updateDataDragEdgeScroll();
+      m_dragEdgeScroll.update();
       if (seat->drag->dropped) {
         return;
       }
@@ -1998,7 +1847,7 @@ namespace umbriel {
     }
     if (tiledMoveDragActive()) {
       // The compositor owns drop targeting during a window move; client pointer focus stays suspended.
-      updateDataDragEdgeScroll();
+      m_dragEdgeScroll.update();
       updateDropTarget();
       return;
     }

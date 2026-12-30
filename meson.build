@@ -1049,6 +1049,7 @@ core_sources = files(
   'src/input/cursor_button.cpp',
   'src/input/cursor_grab.cpp',
   'src/input/cursor_image.cpp',
+  'src/input/drag_edge_scroll.cpp',
   'src/input/cursor_tablet.cpp',
   'src/input/cursor_touch.cpp',
   'src/view/view.cpp',

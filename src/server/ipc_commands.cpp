@@ -1552,9 +1552,9 @@ namespace umbriel {
     return nlohmann::json{{
         "ok",
         {
-            {"source", cursor->clientCursorSourceForTest()},
-            {"name", cursor->clientCursorNameForTest()},
-            {"xwayland", cursor->clientCursorFromXwaylandForTest()},
+            {"source", cursor->clientCursor().sourceForTest()},
+            {"name", cursor->clientCursor().shape()},
+            {"xwayland", cursor->clientCursor().xwaylandSurface()},
             {"image", std::move(image)},
         },
     }};

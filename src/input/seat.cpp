@@ -210,7 +210,7 @@ namespace umbriel {
     // Recorded even while the compositor owns the cursor, so ending that
     // override replays the client's cursor instead of making it resend one.
     if (ownsPointerCursor(event->seat_client)) {
-      m_server->cursor()->setCursorSurface(
+      m_server->cursor()->clientCursor().setSurface(
           event->surface, event->hotspot_x, event->hotspot_y, event->seat_client->client
       );
     }
@@ -241,7 +241,7 @@ namespace umbriel {
       return;
     }
     if (pointer) {
-      m_server->cursor()->setCursorShape(name, event->seat_client->client);
+      m_server->cursor()->clientCursor().setShape(name, event->seat_client->client);
     } else if (!m_server->cursor()->compositorOwnsCursor()) {
       m_server->cursor()->setXcursor(name);
     }
@@ -257,7 +257,7 @@ namespace umbriel {
       }
     }
     notifyPointerModifiers();
-    m_server->cursor()->notePointerFocusChange(event->new_surface);
+    m_server->cursor()->clientCursor().pointerFocusChanged(event->new_surface);
   }
 
   void Seat::notifyPointerModifiers(bool clear) {

@@ -3874,7 +3874,7 @@ namespace umbriel {
     if (current != owner) {
       current = owner;
       if (!m_finishingDrag) {
-        m_server->cursor()->updateDataDragEdgeScroll();
+        m_server->cursor()->dragEdgeScroll().update();
       }
     }
   }
@@ -4461,7 +4461,7 @@ namespace umbriel {
     if (cardDragging() && !m_finishingDrag) {
       updateDrag(m_dragPointerX, m_dragPointerY);
       // A preview can slide under a stationary pointer even within the same workspace's drop band.
-      m_server->cursor()->updateDataDragEdgeScroll();
+      m_server->cursor()->dragEdgeScroll().update();
     }
   }
 

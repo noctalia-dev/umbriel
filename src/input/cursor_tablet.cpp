@@ -77,7 +77,9 @@ namespace umbriel {
         || wl_resource_get_client(watch->v2->focused_surface->resource) != event->seat_client->client) {
       return;
     }
-    watch->cursor->setCursorSurface(event->surface, event->hotspot_x, event->hotspot_y, event->seat_client->client);
+    watch->cursor->clientCursor().setSurface(
+        event->surface, event->hotspot_x, event->hotspot_y, event->seat_client->client
+    );
   }
 
   Cursor::TabletToolState* Cursor::toolState(wlr_tablet_tool* tool) {

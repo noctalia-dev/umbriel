@@ -1,4 +1,6 @@
 #pragma once
+#include "input/client_cursor.h"
+#include "input/drag_edge_scroll.h"
 #include "input/hot_edge.h"
 #include "scene/ssd_frame_geometry.h"
 #include "scene/surface_hit.h"
@@ -227,9 +229,11 @@ namespace umbriel {
     View* toplevelDragView() const { return m_toplevelDrag ? grabbedView() : nullptr; }
     void handleDataDragStarted();
     void handleDataDragEnded();
-    void updateDataDragEdgeScroll();
-    void forgetDataDragEdgeScrollWorkspace(const Workspace* workspace);
-    void setCursorSurface(wlr_surface* surface, int32_t hotspotX, int32_t hotspotY, wl_client* owner);
+    DragEdgeScroll& dragEdgeScroll() { return m_dragEdgeScroll; }
+    ClientCursor& clientCursor() { return m_clientCursor; }
+    const ClientCursor& clientCursor() const { return m_clientCursor; }
+    // Shows a surface as the cursor unless the cursor is hidden; null shows none.
+    void showSurface(wlr_surface* surface, int32_t hotspotX, int32_t hotspotY);
     void setXcursor(const char* name);
     void noteActivity();
     void hideCursor();
@@ -293,9 +297,6 @@ namespace umbriel {
       uint32_t renderHeight = 0;
     };
 
-    std::string_view clientCursorSourceForTest() const;
-    std::string clientCursorNameForTest() const { return m_clientCursorShape; }
-    bool clientCursorFromXwaylandForTest() const { return m_clientCursorFromXwayland; }
     std::optional<RenderedCursorStateForTest> renderedCursorStateForTest() const;
 #endif
 
@@ -309,13 +310,6 @@ namespace umbriel {
     // takes the seat away entirely, and a tablet handing a stroke back to
     // tablet-v2 must not leave the surface receiving doubled input.
     void clearPointerFocusOverridingGrab();
-    // Record the cursor shape the focused client asked for, so a compositor
-    // override can hand it back without making the client resend it.
-    void setCursorShape(const char* name, wl_client* owner);
-    // Pointer focus moved: keep cursor state while focus remains within its
-    // owning Wayland client. Otherwise forget it, and let an empty focus fall
-    // back to the default cursor.
-    void notePointerFocusChange(wlr_surface* newSurface);
 
   private:
     bool pointerBusy() const;
@@ -488,16 +482,6 @@ namespace umbriel {
     bool pointerContentsStale(const wlr_surface* surface, double sx, double sy) const;
     // Re-resolve pointer focus against the surface under the cursor.
     void refreshPointerFocus();
-    void applyClientCursor();
-    void handleClientCursorCommit();
-    void captureXwaylandCursorImage(wlr_buffer* buffer);
-    std::optional<std::string> matchXwaylandCursor() const;
-    void finishClientCursorFrame() const;
-    void forgetClientCursor();
-    static void onClientCursorOwnerDestroy(wl_listener* listener, void* data);
-    static void onClientCursorDestroy(wl_listener* listener, void* data);
-    static void onClientCursorClientCommit(wl_listener* listener, void* data);
-    static void onClientCursorCommit(wl_listener* listener, void* data);
     static void onSceneUpdate(wl_listener* listener, void* data);
     static void onSceneInput(wl_listener* listener, void* data);
     void updateHideTimer();
@@ -512,19 +496,7 @@ namespace umbriel {
     bool fullscreenBlocksHotZone(const Output* output) const;
     void updateHotEdge(double dx, double dy, double oldX, double oldY);
     bool tiledMoveDragActive() const;
-    // Card drags can scroll the hovered strip and workspace rows independently.
-    // File drags and tiled moves scroll only the active strip.
-    struct EdgeScrollTargets {
-      Workspace* workspace = nullptr;
-      double workspaceSpeed = 0;
-      Output* filmstrip = nullptr;
-      double filmstripSpeed = 0;
-    };
-    EdgeScrollTargets edgeScrollTargets() const;
-    void cancelDataDragEdgeScroll();
-    void settleDataDragEdgeScrollStrip();
-    static int onDataDragEdgeScrollTimer(void* data);
-    int handleDataDragEdgeScrollTimer();
+    DragEdgeScroll::Targets edgeScrollTargets() const;
     struct PointerPosition {
       double x;
       double y;
@@ -642,37 +614,11 @@ namespace umbriel {
     bool m_cursorHidden = false;
     bool m_placedOnOutput = false;
     std::string m_compositorCursorName;
-    // What the focused client last asked the cursor to be, replayed when a
-    // compositor override ends. Wayland scopes a cursor to the pointer focus,
-    // so this is forgotten when focus moves to another client.
-    bool m_clientCursorKnown = false;
-    wl_client* m_clientCursorOwner = nullptr;
-    // Set for a client cursor surface, empty for a cursor-shape name. A known
-    // client cursor with neither is the client hiding the cursor.
-    wlr_surface* m_clientCursorSurface = nullptr;
-    int32_t m_clientCursorHotspotX = 0;
-    int32_t m_clientCursorHotspotY = 0;
-    std::string m_clientCursorShape;
-    bool m_clientCursorFromXwayland = false;
-    std::vector<uint8_t> m_clientCursorPixels;
-    uint32_t m_clientCursorImageWidth = 0;
-    uint32_t m_clientCursorImageHeight = 0;
+    ClientCursor m_clientCursor;
+    DragEdgeScroll m_dragEdgeScroll;
     wl_event_source* m_hideTimer = nullptr;
     wl_event_source* m_hotCornerTimer = nullptr;
     wl_event_source* m_dropZoneDwellTimer = nullptr;
-    wl_event_source* m_dataDragEdgeScrollTimer = nullptr;
-    struct EdgeClock {
-      uint32_t since = 0;
-      bool moving = false;
-      uint32_t advance(uint32_t now, uint32_t delay);
-    };
-    EdgeClock m_stripClock;
-    EdgeClock m_rowClock;
-    Workspace* m_dataDragEdgeScrollWorkspace = nullptr;
-    Output* m_dataDragEdgeScrollFilmstrip = nullptr;
-    double m_dataDragEdgeScrollSpeed = 0;
-    double m_dataDragEdgeScrollFilmstripSpeed = 0;
-    bool m_edgeTimerArmed = false;
     bool m_hotCornerPending = false;
     bool m_hotCornerTriggered = false;
     size_t m_hotCornerIndex = 4;
@@ -694,10 +640,6 @@ namespace umbriel {
     wl_listener m_tabletToolProximity{};
     wl_listener m_tabletToolTip{};
     wl_listener m_tabletToolButton{};
-    wl_listener m_clientCursorOwnerDestroy{};
-    wl_listener m_clientCursorDestroy{};
-    wl_listener m_clientCursorClientCommit{};
-    wl_listener m_clientCursorCommit{};
     // Counts visual updates and input-only changes anywhere in the scene. A hit test result stays valid while this does
     // not move.
     uint64_t m_sceneUpdates = 0;

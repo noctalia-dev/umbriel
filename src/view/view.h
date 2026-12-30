@@ -637,7 +637,7 @@ namespace umbriel {
     void refreshConfigChrome();
     SurfaceBlurOptions blurOptions() const;
     SurfaceBlurOptions popupBlurOptions() const { return m_decoration.popupBlurOptions(); }
-    // A frozen copy of this view's content and border, held over it until Server::releaseCloseSnapshot. The live view
+    // A frozen copy of this view's content and border, held over it until CloseSnapshots::release. The live view
     // stays under it at the same box and keeps drawing its own shadow, so the copy takes none.
     [[nodiscard]] CloseSnapshotId captureHeldSnapshot();
     // Refresh presentation through whichever owner currently holds the view.
