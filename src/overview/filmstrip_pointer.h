@@ -41,6 +41,8 @@ namespace umbriel {
     void forget(const View* view);
     // The window lost its card, or got another one: a press on the old card must not act on the new one.
     void cardGone(const View* view);
+    // The window left the overview: a pan that began on its card goes on, but its release no longer closes the window.
+    void forgetPanned(const View* view);
     // Ends a pan that began on the window's card.
     void endPanOn(const View* view);
     void leave(const OutputPresentation& output);

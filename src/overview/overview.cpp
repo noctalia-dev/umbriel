@@ -631,7 +631,7 @@ namespace umbriel {
     }
     if (m_stage.on(view->workspace()) == nullptr) {
       m_pointer.cardGone(view);
-      m_pointer.endPanOn(view);
+      m_pointer.forgetPanned(view);
       if (m_drag.carries(view)) {
         m_drag.abandon(/*closing=*/false);
       }

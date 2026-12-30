@@ -39,6 +39,10 @@ namespace umbriel {
     if (m_press.tab == view) {
       m_press.tab = nullptr;
     }
+    forgetPanned(view);
+  }
+
+  void FilmstripPointer::forgetPanned(const View* view) {
     if (m_pan.card == view) {
       m_pan.card = nullptr;
     }
