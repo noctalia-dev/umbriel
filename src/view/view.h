@@ -204,7 +204,7 @@ namespace umbriel {
     bool dragPresentationOwnsVisibility() const;
     // Enable/disable the view's frame, and its shadow when a tile has lent it to the workspace.
     void setNodeEnabled(bool enabled);
-    // Ends a pointer resize around the center before the window leaves its plain floating box.
+    // Ends a pointer resize around the center before something else takes over the window's box.
     void cancelCenterResize();
     // True while the shared scene draws the window: its frame and every ancestor are enabled.
     bool presented() const;

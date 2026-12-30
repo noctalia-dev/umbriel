@@ -733,6 +733,8 @@ namespace umbriel {
     if (!target) {
       return;
     }
+    // The action's anchor would replace the one a center drag still resizes around.
+    m_view.cancelCenterResize();
     const SizeHints hints = m_view.role().sizeHints();
     // A pending size and the position animation target form one logical box.
     // Anchor that box rather than the in-flight scene node, so repeated actions
