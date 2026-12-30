@@ -7,7 +7,6 @@
 #include "layer/layer_surface.h"
 #include "scene/desktop_output.h"
 #include "server/server.h"
-#include "server/server_internal.h"
 #include "view/view.h"
 #include "wlr.h"
 #include "workspace/scratchpad.h"
@@ -52,7 +51,7 @@ namespace umbriel {
         return view;
       }
       wlr_surface* root = wlr_surface_get_root_surface(surface);
-      return server_detail::viewForToplevel(server, wlr_xdg_toplevel_try_from_wlr_surface(root));
+      return server.registry().withToplevel(wlr_xdg_toplevel_try_from_wlr_surface(root));
     }
 
     bool sameWaylandClient(const wlr_surface* first, const wlr_surface* second) {

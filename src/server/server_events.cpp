@@ -16,7 +16,6 @@
 #include "server/pointer_devices.h"
 #include "server/screenshot.h"
 #include "server/server.h"
-#include "server/server_internal.h"
 #include "server/switches.h"
 #include "server/tablet_devices.h"
 #include "server/touch_devices.h"
@@ -108,18 +107,6 @@ namespace umbriel {
     }
 
   } // namespace
-
-  View* server_detail::viewForToplevel(Server& server, wlr_xdg_toplevel* toplevel) {
-    if (toplevel == nullptr) {
-      return nullptr;
-    }
-    for (const auto& entry : server.registry().all()) {
-      if (entry->toplevel() == toplevel) {
-        return entry.get();
-      }
-    }
-    return nullptr;
-  }
 
   int Server::onStartupRulesTimer(void* data) {
     auto* self = static_cast<Server*>(data);
@@ -259,7 +246,7 @@ namespace umbriel {
 
     auto* server = static_cast<Server*>(data);
     wlr_xdg_toplevel* toplevel = wlr_xdg_toplevel_from_resource(message->resource);
-    if (View* view = server_detail::viewForToplevel(*server, toplevel)) {
+    if (View* view = server->registry().withToplevel(toplevel)) {
       // wlroots has not handled the request yet, so the raw nullable object is
       // still available even when its toplevel has not mapped.
       view->recordOpeningParentRequest(message->arguments[0].o != nullptr);
@@ -331,7 +318,7 @@ namespace umbriel {
     Server* self;
     self = wl_container_of(listener, self, m_setXdgToplevelIcon);
     const auto* event = static_cast<wlr_xdg_toplevel_icon_manager_v1_set_icon_event*>(data);
-    if (View* view = server_detail::viewForToplevel(*self, event->toplevel)) {
+    if (View* view = self->m_registry.withToplevel(event->toplevel)) {
       view->setXdgToplevelIcon(event->icon);
     }
   }
@@ -340,7 +327,7 @@ namespace umbriel {
     Server* self;
     self = wl_container_of(listener, self, m_setXdgToplevelTag);
     const auto* event = static_cast<wlr_xdg_toplevel_tag_manager_v1_set_tag_event*>(data);
-    if (View* view = server_detail::viewForToplevel(*self, event->toplevel)) {
+    if (View* view = self->m_registry.withToplevel(event->toplevel)) {
       view->setXdgTag(event->tag != nullptr ? event->tag : "");
     }
   }
