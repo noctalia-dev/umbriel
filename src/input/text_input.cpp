@@ -1,27 +1,16 @@
 #include "input/text_input.h"
 
-#include "input/input_capture.h"
-#include "input/seat.h"
+#include "core/listener.h"
+#include "input/keyboards.h"
 #include "layer/layer_surface.h"
+#include "scene/desktop_outputs.h"
 #include "scene/presentation_coords.h"
-#include "server/keyboards.h"
-#include "server/server.h"
+#include "scene/scene_roots.h"
 #include "wlr.h"
 
 #include <cmath>
 
 namespace umbriel {
-
-  namespace {
-    void removeListener(wl_listener& listener) {
-      if (listener.link.next == nullptr) {
-        return;
-      }
-      wl_list_remove(&listener.link);
-      listener.link.next = nullptr;
-      listener.link.prev = nullptr;
-    }
-  } // namespace
 
   InputMethodRelay::TextInput::~TextInput() {
     removeListener(enable);
@@ -39,16 +28,19 @@ namespace umbriel {
     }
   }
 
-  InputMethodRelay::InputMethodRelay(Server& server) : m_server(&server) {
-    m_textInputManager = wlr_text_input_manager_v3_create(server.display());
-    m_inputMethodManager = wlr_input_method_manager_v2_create(server.display());
+  InputMethodRelay::InputMethodRelay(
+      wlr_seat* seat, const DesktopOutputs& outputs, SceneRoots& roots, Keyboards& keyboards
+  )
+      : m_seat(seat), m_outputs(outputs), m_roots(roots), m_keyboards(keyboards) {
+    m_textInputManager = wlr_text_input_manager_v3_create(seat->display);
+    m_inputMethodManager = wlr_input_method_manager_v2_create(seat->display);
 
     m_newTextInput.notify = onNewTextInput;
     wl_signal_add(&m_textInputManager->events.new_text_input, &m_newTextInput);
     m_newInputMethod.notify = onNewInputMethod;
     wl_signal_add(&m_inputMethodManager->events.new_input_method, &m_newInputMethod);
     m_keyboardFocusChange.notify = onKeyboardFocusChange;
-    wl_signal_add(&server.seat()->wlr()->keyboard_state.events.focus_change, &m_keyboardFocusChange);
+    wl_signal_add(&seat->keyboard_state.events.focus_change, &m_keyboardFocusChange);
   }
 
   InputMethodRelay::~InputMethodRelay() {
@@ -188,7 +180,7 @@ namespace umbriel {
   }
 
   void InputMethodRelay::handleNewTextInput(wlr_text_input_v3* input) {
-    if (input->seat != m_server->seat()->wlr()) {
+    if (input->seat != m_seat) {
       return;
     }
 
@@ -213,7 +205,7 @@ namespace umbriel {
   }
 
   void InputMethodRelay::handleNewInputMethod(wlr_input_method_v2* inputMethod) {
-    if (inputMethod->seat != m_server->seat()->wlr()) {
+    if (inputMethod->seat != m_seat) {
       return;
     }
     if (m_inputMethod != nullptr) {
@@ -222,7 +214,7 @@ namespace umbriel {
     }
 
     m_inputMethod = inputMethod;
-    m_server->keyboards().refreshLeds();
+    m_keyboards.refreshLeds();
     m_inputMethodCommit.notify = onInputMethodCommit;
     wl_signal_add(&inputMethod->events.commit, &m_inputMethodCommit);
     m_inputMethodGrabKeyboard.notify = onInputMethodGrabKeyboard;
@@ -258,9 +250,8 @@ namespace umbriel {
   }
 
   void InputMethodRelay::handleInputMethodGrabKeyboard(wlr_input_method_keyboard_grab_v2* grab) {
-    wlr_keyboard* keyboard = wlr_seat_get_keyboard(m_server->seat()->wlr());
-    const bool capturing = m_server->inputCapture() != nullptr && (m_server->inputCapture()->capabilities() & 1U) != 0;
-    if (!capturing && keyboard != nullptr && grabForKeyboard(keyboard) == grab) {
+    wlr_keyboard* keyboard = wlr_seat_get_keyboard(m_seat);
+    if (!m_keyboards.captured() && keyboard != nullptr && grabForKeyboard(keyboard) == grab) {
       wlr_input_method_keyboard_grab_v2_set_keyboard(grab, keyboard);
     }
     removeListener(m_grabDestroy);
@@ -271,14 +262,11 @@ namespace umbriel {
   void InputMethodRelay::handleGrabDestroy() {
     wlr_input_method_keyboard_grab_v2* grab = m_inputMethod != nullptr ? m_inputMethod->keyboard_grab : nullptr;
     removeListener(m_grabDestroy);
-    if (grab != nullptr
-        && grab->keyboard != nullptr
-        && (m_server->inputCapture() == nullptr || (m_server->inputCapture()->capabilities() & 1U) == 0)) {
-      wlr_seat* seat = m_server->seat()->wlr();
-      wlr_seat_set_keyboard(seat, grab->keyboard);
-      wlr_seat_keyboard_notify_modifiers(seat, &grab->keyboard->modifiers);
+    if (grab != nullptr && grab->keyboard != nullptr && !m_keyboards.captured()) {
+      wlr_seat_set_keyboard(m_seat, grab->keyboard);
+      wlr_seat_keyboard_notify_modifiers(m_seat, &grab->keyboard->modifiers);
     }
-    m_server->keyboards().refreshLeds();
+    m_keyboards.refreshLeds();
   }
 
   void InputMethodRelay::handleInputMethodDestroy() {
@@ -288,7 +276,7 @@ namespace umbriel {
     removeListener(m_inputMethodNewPopup);
     removeListener(m_grabDestroy);
     m_inputMethod = nullptr;
-    m_server->keyboards().refreshLeds();
+    m_keyboards.refreshLeds();
     updateTextInputFocus();
     updateActiveTextInput();
   }
@@ -296,7 +284,7 @@ namespace umbriel {
     auto entry = std::make_unique<Popup>();
     entry->relay = this;
     entry->popup = popup;
-    entry->tree = wlr_scene_tree_create(m_server->sceneRoots().tree(SceneRoot::InputMethodPopups));
+    entry->tree = wlr_scene_tree_create(m_roots.tree(SceneRoot::InputMethodPopups));
     wlr_scene_subsurface_tree_create(entry->tree, popup->surface);
     entry->destroy.notify = onPopupDestroy;
     wl_signal_add(&popup->events.destroy, &entry->destroy);
@@ -422,15 +410,15 @@ namespace umbriel {
       return;
     }
 
-    wlr_output* output = wlr_output_layout_output_at(m_server->outputLayout(), cursorRect.x, cursorRect.y);
+    wlr_output* output = wlr_output_layout_output_at(m_outputs.layout(), cursorRect.x, cursorRect.y);
     if (output == nullptr) {
-      output = m_server->preferredOutput();
+      output = m_outputs.preferredWlr();
     }
     if (output == nullptr) {
       return;
     }
     wlr_box outputBox{};
-    wlr_output_layout_get_box(m_server->outputLayout(), output, &outputBox);
+    wlr_output_layout_get_box(m_outputs.layout(), output, &outputBox);
 
     wlr_xdg_positioner_rules rules{};
     rules.anchor_rect = cursorRect;

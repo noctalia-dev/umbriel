@@ -152,6 +152,14 @@ await_state layers 'length == 1 and (.[0].focused | not)' "the panel kept the ke
 kill "$panel_pid"
 await_state layers 'length == 0' "the destroyed panel stayed in the layer list"
 
+# A family that recomputes to the state it last sent wakes no subscriber.
+for family in windows workspaces layers; do
+  if repeated=$(grep "\"event\":\"$family\"" "$EVENTS" | uniq -d | head -n 1) && [[ -n $repeated ]]; then
+    echo "an unchanged $family snapshot was pushed again: $repeated"
+    exit 1
+  fi
+done
+
 # A subscriber can join while a change waits for its pacing interval. Whether that change is then undone or kept, every
 # subscriber must end on the current state. The hold keeps the change waiting until the subscriber has joined.
 is_active() {

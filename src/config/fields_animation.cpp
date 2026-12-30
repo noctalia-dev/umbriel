@@ -1,9 +1,9 @@
 // [animation]: shared timing, named curves, and one table per animated event.
 
 #include "config/fields.h"
+#include "core/curve_parse.h"
 
 #include <algorithm>
-#include <cmath>
 #include <format>
 #include <iterator>
 #include <map>
@@ -32,7 +32,7 @@ namespace umbriel {
       }
     }
 
-    return CurveRegistry::parse(str);
+    return parseCurveText(str);
   }
 
   std::optional<AnimationCurve> parseCurve(
@@ -62,21 +62,11 @@ namespace umbriel {
       const auto y1 = (*values)[1].value<double>();
       const auto x2 = (*values)[2].value<double>();
       const auto y2 = (*values)[3].value<double>();
-      if (!x1
-          || !y1
-          || !x2
-          || !y2
-          || !std::isfinite(*x1)
-          || !std::isfinite(*y1)
-          || !std::isfinite(*x2)
-          || !std::isfinite(*y2)
-          || *x1 < 0.0
-          || *x1 > 1.0
-          || *x2 < 0.0
-          || *x2 > 1.0) {
+      if (!x1 || !y1 || !x2 || !y2) {
         return std::nullopt;
       }
-      return BezierCurve{.x1 = *x1, .y1 = *y1, .x2 = *x2, .y2 = *y2};
+      const BezierCurve bezier{.x1 = *x1, .y1 = *y1, .x2 = *x2, .y2 = *y2};
+      return validBezier(bezier) ? std::optional{bezier} : std::nullopt;
     }
 
     std::optional<SpringConfig> parseSpring(const toml::node& node) {
@@ -91,21 +81,15 @@ namespace umbriel {
       }
       const auto damping = dampingNode->value<double>();
       const auto stiffness = stiffnessNode->value<double>();
-      if (!damping
-          || !stiffness
-          || !std::isfinite(*damping)
-          || !std::isfinite(*stiffness)
-          || *damping < 0.01
-          || *damping > 5.0
-          || *stiffness < 1.0
-          || *stiffness > 10000.0) {
+      if (!damping || !stiffness) {
         return std::nullopt;
       }
-      return SpringConfig{.damping = *damping, .stiffness = *stiffness};
+      const SpringConfig spring{.damping = *damping, .stiffness = *stiffness};
+      return validSpring(spring) ? std::optional{spring} : std::nullopt;
     }
 
     // Every timeline under [animation], each fed by the shared duration and curve.
-    template <typename F> void forEachTimeline(Config::Animation& animation, F&& apply) {
+    template <typename F> void forEachTimeline(AnimationConfig& animation, F&& apply) {
       apply(animation.windowsIn.durationMs, animation.windowsIn.curve);
       apply(animation.windowsOut.durationMs, animation.windowsOut.curve);
       apply(animation.windowsMove.durationMs, animation.windowsMove.curve);
@@ -126,7 +110,7 @@ namespace umbriel {
       return registry::custom<T>(
           key, registry::KeyDescription("string").withFormat("curve"),
           [member](const toml::node& node, const std::string& path, T& target, registry::ReadContext& context) {
-            const Config::Animation& animation = context.loaded.animation;
+            const AnimationConfig& animation = context.loaded.animation;
             registry::assign(target.*member, parseCurve(node, path, animation.beziers, animation.springs));
           }
       );
@@ -168,11 +152,11 @@ namespace umbriel {
       return timelineFields(std::move(fields));
     }
 
-    const registry::Fields<Config::Animation>& animationFields() {
+    const registry::Fields<AnimationConfig>& animationFields() {
       using registry::boolean;
       using registry::real;
       using registry::table;
-      using A = Config::Animation;
+      using A = AnimationConfig;
       static const registry::Fields<A::WindowsIn> windowsIn = eventFields<A::WindowsIn>({
           real("scale", 0.1, 1.0, &A::WindowsIn::scale),
           registry::choice(

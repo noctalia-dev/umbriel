@@ -41,9 +41,8 @@ namespace umbriel {
     return layoutGroupNamed(target, sourceName);
   }
 
-  XkbNames resolveXkbNames(
-      const Config::Input::Keyboard& keyboard, const Config::Input::Device* device, const XkbNames& system
-  ) {
+  XkbNames
+  resolveXkbNames(const InputConfig::Keyboard& keyboard, const InputConfig::Device* device, const XkbNames& system) {
     XkbNames names{
         .layout = device != nullptr && device->layout ? *device->layout : keyboard.layout,
         .variant = device != nullptr && device->variant ? *device->variant : keyboard.variant,
@@ -53,11 +52,11 @@ namespace umbriel {
     return names.empty() ? system : names;
   }
 
-  bool usesSystemXkbNames(const Config::Input& input) {
+  bool usesSystemXkbNames(const InputConfig& input) {
     if (resolveXkbNames(input.keyboard, nullptr, {}).empty()) {
       return true;
     }
-    return std::ranges::any_of(input.devices, [&input](const Config::Input::Device& device) {
+    return std::ranges::any_of(input.devices, [&input](const InputConfig::Device& device) {
       return resolveXkbNames(input.keyboard, &device, {}).empty();
     });
   }

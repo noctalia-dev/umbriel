@@ -1,5 +1,5 @@
 #include "check.h"
-#include "input/gesture_physics.h"
+#include "core/gesture_physics.h"
 #include "overview/drag_navigation.h"
 #include "overview/navigation.h"
 

@@ -77,7 +77,8 @@ coproc DRIVER {
     mod none mark modifier-released hold \
     tap "$KEY_ENTER" > "$DRIVER_LOG" 2>&1
 }
-readonly DRIVER_PID
+# Bash clears the PID of a coprocess once it exits.
+readonly DRIVER_PROCESS=$DRIVER_PID
 readonly DRIVER_INPUT=${DRIVER[1]}
 wait_for_log_count "$DRIVER_LOG" '^keyboard-ready$' 1
 
@@ -113,7 +114,7 @@ wait_for_log_count "$INPUT_METHOD_LOG" '^deactivated$' 2
 printf '\n' >&"$DRIVER_INPUT"
 wait_for_log_count "$DRIVER_LOG" '^modifier-released$' 1
 printf '\n' >&"$DRIVER_INPUT"
-wait "$DRIVER_PID"
+wait "$DRIVER_PROCESS"
 
 if ! grep -q "keyboard-key code=$KEY_ENTER state=pressed" "$PLAIN_LOG"; then
   echo "plain Enter did not reach the non-text-input window: $(tr '\n' '|' < "$PLAIN_LOG")"

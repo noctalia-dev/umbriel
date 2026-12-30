@@ -13,7 +13,6 @@ extern "C" {
 
 namespace umbriel {
 
-  class Server;
   class View;
   class Workspace;
 
@@ -78,12 +77,11 @@ namespace umbriel {
       const ColumnHeights& heights
   );
 
-  // Inserts `view` at `drop` and focuses it. `columnWidth` restores a detached scrolling column when the drop opens a
-  // new column; stack drops retain the destination column's width. The caller has already detached `view`.
-  void applyDrop(
-      Server& server, View& view, Workspace& target, const DropTarget& drop, const DropColumnWidth* columnWidth,
-      bool animate
-  );
+  // Inserts `view` at `drop`. `columnWidth` restores a detached scrolling column when the drop opens a new column;
+  // stack drops retain the destination column's width. The caller has already detached `view`, and focuses it when the
+  // drop took. False when `target` cannot take the window.
+  [[nodiscard]] bool
+  applyDrop(View& view, Workspace& target, const DropTarget& drop, const DropColumnWidth* columnWidth, bool animate);
 
   // Puts the detached tabs of `view`'s former group back around it on `workspace`, where `view` already sits. `tabs`
   // is the whole group in row order, `view` among them. Tabs the layout cannot group arrive as ordinary windows.

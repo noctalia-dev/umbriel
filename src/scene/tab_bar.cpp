@@ -295,7 +295,7 @@ namespace umbriel {
   }
 
   const std::array<float, 4>& TabBar::fillColor(size_t index) const {
-    const Config::Colors::TabBar& colors = m_style.colors;
+    const ColorsConfig::TabBar& colors = m_style.colors;
     if (index == m_model.active) {
       return m_focused ? colors.active : colors.activeUnfocused;
     }
@@ -303,7 +303,7 @@ namespace umbriel {
   }
 
   const std::array<float, 4>& TabBar::textColor(size_t index) const {
-    const Config::Colors::TabBar& colors = m_style.colors;
+    const ColorsConfig::TabBar& colors = m_style.colors;
     if (index == m_model.active) {
       return m_focused ? colors.activeText : colors.activeUnfocusedText;
     }
@@ -313,7 +313,7 @@ namespace umbriel {
   void TabBar::drawSlot(Slot& slot, size_t index, const wlr_box& rect) {
     drawFill(slot, rect, fillColor(index), m_alpha);
     const std::string_view title = m_style.titles ? m_model.tabs[index].title : std::string_view{};
-    drawText(slot, title, textColor(index), rect, m_style.padding, m_style.titleAlign, m_alpha);
+    drawText(slot, title, textColor(index), rect, m_style.padding, m_style.titleAlign);
   }
 
   void TabBar::drawButton(Slot& button, bool shown, const wlr_box& rect, std::string_view glyph) {
@@ -323,7 +323,7 @@ namespace umbriel {
     }
     drawFill(button, rect, m_style.colors.background, m_alpha);
     const std::string_view text = m_style.titles ? glyph : std::string_view{};
-    drawText(button, text, m_style.colors.text, rect, 0, TitleAlign::Center, m_alpha);
+    drawText(button, text, m_style.colors.text, rect, 0, TitleAlign::Center);
   }
 
   wlr_box TabBar::underBorder(wlr_box box) const {
@@ -364,7 +364,7 @@ namespace umbriel {
 
   void TabBar::drawText(
       Slot& slot, std::string_view text, const std::array<float, 4>& color, const wlr_box& rect, int padding,
-      TitleAlign align, float alpha
+      TitleAlign align
   ) {
     const TabLabel* label = m_labels->label({
         .text = text,
@@ -392,7 +392,7 @@ namespace umbriel {
       slot.labelBuffer = wlr_buffer_lock(label->buffer);
     }
     wlr_scene_buffer_set_dest_size(slot.label, std::max(1, zoomed(label->width)), std::max(1, zoomed(label->height)));
-    wlr_scene_buffer_set_opacity(slot.label, alpha);
+    wlr_scene_buffer_set_opacity(slot.label, m_alpha);
     int x = rect.x + padding;
     switch (align) {
     case TitleAlign::Left:

@@ -25,7 +25,7 @@ Read the project [ethos](https://noctalia.dev/ethos) for the values behind these
 - **Feature parity with another compositor as the motivation.** "Project X has this" describes Project X, not a problem you have.
 - **Per-application special cases** that a window rule or layer rule can already express.
 - **Anything already reachable** through configuration, window and layer rules, keybinds, submaps, or `umbriel msg`.
-- **Threading the event loop.** `Server::spawn` depends on it staying single-threaded.
+- **Threading the event loop.** `ApplicationLauncher::spawn` depends on it staying single-threaded.
 
 "Out of scope" is not a verdict on the idea. It means the work does not belong in this project, at this stage, with this maintenance budget.
 

@@ -1,6 +1,7 @@
 #pragma once
 
-#include "core/animation.h"
+#include "core/animated_value.h"
+#include "core/easing.h"
 
 extern "C" {
 #include <wlr/util/box.h>
@@ -16,6 +17,15 @@ struct wlr_scene_tree;
 struct wlr_surface;
 
 namespace umbriel {
+
+  inline wlr_fbox fractionalBox(const wlr_box& box) {
+    return {
+        static_cast<double>(box.x),
+        static_cast<double>(box.y),
+        static_cast<double>(box.width),
+        static_cast<double>(box.height),
+    };
+  }
 
   // Pixel endpoints belong to a position transition, not to this frame's resize state.
   struct PositionPixelAlignment {
@@ -65,16 +75,21 @@ namespace umbriel {
       double presentedFrom;
       double presentedTo;
       bool animating = false;
+
+      static PositionOrigins at(double origin) { return {origin, origin, origin, origin}; }
+    };
+    // The output grid the size lands on. Origins locate it relative to the near edges: moving positions supply both
+    // endpoints and their running state. Optional physical far edges preserve fullscreen coverage.
+    struct PixelGrid {
+      double pixelsPerUnit = 1.0;
+      std::optional<double> targetWidthPixels = std::nullopt;
+      std::optional<double> targetHeightPixels = std::nullopt;
+      PositionOrigins x = PositionOrigins::at(0.0);
+      PositionOrigins y = PositionOrigins::at(0.0);
     };
     // Advance both axes. Returns true when the presented size moved this tick,
     // which is the caller's cue to re-derive everything drawn from it.
-    // Origins locate the output grid relative to the near edges. Moving positions supply both
-    // endpoints and their running state. Optional physical far edges preserve fullscreen coverage.
-    bool tick(
-        double nowMsec, double pixelsPerUnit = 1.0, double originX = 0.0, double originY = 0.0,
-        std::optional<double> targetWidthPixels = std::nullopt, std::optional<double> targetHeightPixels = std::nullopt,
-        std::optional<PositionOrigins> positionX = std::nullopt, std::optional<PositionOrigins> positionY = std::nullopt
-    );
+    bool tick(double nowMsec, const PixelGrid& grid);
 
     // Fullscreen
     void createBackdrop(wlr_scene_tree* parent);
@@ -91,14 +106,19 @@ namespace umbriel {
     // oversized buffer, which crops it equally on both sides; centered in a tile when smaller than it.
     int offsetX() const { return m_offsetX; }
     int offsetY() const { return m_offsetY; }
+    // The box a buffer is placed in. Outside fullscreen, a nonzero `drawn` size is drawn content smaller than the tile
+    // to center in it, or to place against `endEdges`, cropped from its start when larger.
+    struct Placement {
+      int tileWidth = 0;
+      int tileHeight = 0;
+      int drawnWidth = 0;
+      int drawnHeight = 0;
+      uint32_t endEdges = 0;
+    };
     // Follows the client's *committed* fullscreen state, never the scheduled intent: a client mid mode-change (wine)
-    // would otherwise render as a stale buffer wearing fullscreen chrome. Outside fullscreen, a nonzero `drawn` size
-    // is drawn content smaller than the tile to center in it, or to place against `endEdges`, cropped from its start
-    // when larger.
-    void updateFullscreen(
-        bool fullscreen, int tileWidth, int tileHeight, wlr_scene_node* surfaceNode, const wlr_box& geometry,
-        int drawnWidth = 0, int drawnHeight = 0, uint32_t endEdges = 0
-    );
+    // would otherwise render as a stale buffer wearing fullscreen chrome.
+    void
+    updateFullscreen(bool fullscreen, const Placement& placement, wlr_scene_node* surfaceNode, const wlr_box& geometry);
 
     // Present the buffer at the animated size. `content` and `surfaceClip` use surface coordinates. A scene clip
     // alone cannot express this, because it crops 1:1 and caps the destination at the committed surface size.

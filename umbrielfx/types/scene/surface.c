@@ -1,6 +1,9 @@
+#include "umbrielfx/types/scene/surface.h"
+
 #include "types/scene/render.h"
 #include "types/scene/update.h"
 #include "types/wlr_scene.h"
+#include "umbrielfx/types/scene/buffer.h"
 #include "umbrielfx/types/scene_capture.h"
 #include "umbrielfx/types/wlr_scene.h"
 

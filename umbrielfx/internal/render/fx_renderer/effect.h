@@ -152,14 +152,12 @@ struct fx_effect_composite {
   bool cache_complete;
 };
 
-// Whether the history entry of `output`, `renderer` and `role` holds a result
-// committed for `key`. With a pass, the result must also match its format and
-// color handling. `light` is the cache the composite would emit into; it must
-// still hold that result's emission.
+// Whether the composite's history entry for its output, role and `renderer`
+// holds a result committed for its `cache` key. With a pass, the result must
+// also match its format and color handling. A `light` cache must still hold that
+// result's emission. The composite's drawing inputs are not read.
 bool fx_effect_cache_matches(
-    struct fx_animation_history* history, struct wlr_output* output, struct fx_renderer* renderer, unsigned role,
-    const struct fx_effect_cache_key* key, const struct fx_effect_light_cache* light,
-    const struct fx_gles_render_pass* pass
+    const struct fx_effect_composite* composite, struct fx_renderer* renderer, const struct fx_gles_render_pass* pass
 );
 // Draws the cached result for `composite->cache` over the drawn box, clipped
 // to `composite->output_clip`. False, drawing nothing, when no result matches

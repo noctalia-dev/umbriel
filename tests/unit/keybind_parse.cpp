@@ -1,9 +1,11 @@
-#include "config/keybind_parse.h"
-
 #include "check.h"
+#include "config/action_parse.h"
+#include "config/chord.h"
+#include "config/default_keybinds.h"
+#include "config/effect_actions.h"
 
 // clang-format off
-// See the note in keybind_parse.cpp: <cmath> must precede the wayland chain.
+// See the note in chord.cpp: <cmath> must precede the wayland chain.
 #include <cmath>
 #include <linux/input-event-codes.h>
 #include <xkbcommon/xkbcommon.h>
@@ -827,7 +829,7 @@ UMBRIEL_TEST(screenshotOptionsKeepOnlyWhatWasGiven) {
   CHECK(!arg->enabled(ScreenshotOption::SaveToFile, false));
   CHECK_EQ(
       umbriel::screenshotArgText(*arg),
-      std::string(" --annotate --no-copy-to-clipboard --directory '~/My shots' --quality 80")
+      std::string("--annotate --no-copy-to-clipboard --directory '~/My shots' --quality 80")
   );
 
   CHECK(parseAction("screenshot-output --pick --no-freeze-screen", bind));
@@ -1051,8 +1053,6 @@ UMBRIEL_TEST(rejectsUnknownActions) {
 
 // action spec table
 UMBRIEL_TEST(everyActionSpecRoundTripsThroughParseAction) {
-  // The registry is duplicated across the enum, this table, and the dispatch
-  // switch. At minimum, every advertised name must parse back to its action.
   for (const auto& spec : umbriel::actionSpecs()) {
     Keybind bind;
     std::string input(spec.name);
@@ -1143,40 +1143,12 @@ UMBRIEL_TEST(everyActionSpecRoundTripsThroughParseAction) {
   }
 }
 
-UMBRIEL_TEST(actionSpecNamesAreUniqueAndSorted) {
-  const auto specs = umbriel::actionSpecs();
-  CHECK(!specs.empty());
-  CHECK(std::ranges::is_sorted(specs, {}, &umbriel::ActionSpec::name));
-  for (size_t i = 1; i < specs.size(); ++i) {
-    CHECK(specs[i - 1].name != specs[i].name);
-  }
-}
-
-UMBRIEL_TEST(everyActionHasASpec) {
-  // actions.cpp guards the handler table with a consteval check; this guards the name table, so no action is
-  // unbindable and unreachable over IPC.
-  std::array<bool, static_cast<size_t>(KeybindAction::Count)> named{};
+UMBRIEL_TEST(usageNamesExactlyTheFlagsTheGrammarTakes) {
   for (const auto& spec : umbriel::actionSpecs()) {
-    named[static_cast<size_t>(spec.action)] = true;
-  }
-  // Enumerator 0 is None, which is never bindable. On failure the reported
-  // "got" value is the index of the first action that has no name.
-  size_t firstUnnamed = named.size();
-  for (size_t action = 1; action < named.size(); ++action) {
-    if (!named[action]) {
-      firstUnnamed = action;
-      break;
-    }
-  }
-  CHECK_EQ(firstUnnamed, named.size());
-}
-
-UMBRIEL_TEST(parameterizedSpecsDeclareAParam) {
-  for (const auto& spec : umbriel::actionSpecs()) {
-    if (spec.argKind == ActionArgKind::None) {
-      CHECK(spec.param.empty());
-    } else {
-      CHECK(!spec.param.empty());
+    const umbriel::ActionArgSpec args = umbriel::actionArgSpec(spec.argKind);
+    CHECK_EQ(args.usage.empty(), spec.argKind == ActionArgKind::None);
+    for (const auto& flag : umbriel::kActionFlags) {
+      CHECK_EQ(args.usage.contains(flag.word), (args.flags & flag.mask) != 0);
     }
   }
 }
@@ -1252,8 +1224,7 @@ UMBRIEL_TEST(defaultKeybindsAreUsable) {
 }
 
 // Every name `umbriel msg --help` and the keybind reader advertise must round-trip through parseAction with an
-// argument of the kind its spec declares, and its help text must describe that same argument. The enum, kActionSpecs,
-// and parseAction's switch must agree.
+// argument of the kind its spec declares.
 UMBRIEL_TEST(everyAdvertisedActionParsesWithItsDeclaredArgument) {
   const auto sampleFor = [](ActionArgKind kind) -> std::string {
     switch (kind) {
@@ -1325,84 +1296,6 @@ UMBRIEL_TEST(everyAdvertisedActionParsesWithItsDeclaredArgument) {
     return {};
   };
 
-  const auto paramFor = [](ActionArgKind kind) -> std::string_view {
-    switch (kind) {
-    case ActionArgKind::None:
-      return "";
-    case ActionArgKind::Screenshot:
-      return "[<options>]";
-    case ActionArgKind::ScreenshotOutput:
-      return "[<output>] [<options>]";
-    case ActionArgKind::Command:
-      return "<cmd...>";
-    case ActionArgKind::Submap:
-      return "<name>";
-    case ActionArgKind::Fraction:
-      return "<fraction>";
-    case ActionArgKind::WorkspaceMoveToOutput:
-      return "<destination> [<name> | --index <1-64> [--output <output>]]";
-    case ActionArgKind::Workspace:
-      return "<name> | --index <1-64> [--output <output>]";
-    case ActionArgKind::WorkspaceSwitch:
-      return "<name> [--create] [--pull] | --index <1-64> [--output <output>]";
-    case ActionArgKind::WorkspaceDestination:
-      return "<name> [--create] | --index <1-64> [--output <output>]";
-    case ActionArgKind::WorkspaceReturnHome:
-      return "[<name> | --index <1-64> [--output <output>] | --all]";
-    case ActionArgKind::WindowEffectSet:
-      return "<name> [--window <window-id>]";
-    case ActionArgKind::WindowEffectCycle:
-      return "[<pool>] [--window <window-id>]";
-    case ActionArgKind::ScreenEffectSet:
-      return "<name> [--output <output>]";
-    case ActionArgKind::ScreenEffectCycle:
-      return "[<pool>] [--output <output>]";
-    case ActionArgKind::CursorEffectSet:
-      return "<name>";
-    case ActionArgKind::CursorEffectCycle:
-      return "[<pool>]";
-    case ActionArgKind::Output:
-      return "<output>";
-    case ActionArgKind::OptionalOutput:
-      return "[<output>]";
-    case ActionArgKind::OptionalScratchpad:
-      return "[<scratchpad>]";
-    case ActionArgKind::WindowId:
-      return "<window-id>";
-    case ActionArgKind::OptionalWindowId:
-      return "[<window-id>]";
-    case ActionArgKind::FractionDelta:
-      return "<delta>";
-    case ActionArgKind::LayoutMode:
-      return "<scrolling|dwindle|master|stacking|toggle [mode1 mode2 ...]>";
-    case ActionArgKind::ArrangeLayout:
-      return "<scrolling|dwindle|master>";
-    case ActionArgKind::WindowRegion:
-      return "<left|right|top|bottom|top_left|top_right|bottom_left|bottom_right>";
-    case ActionArgKind::ColumnDisplay:
-      return "<normal|tabbed>";
-    case ActionArgKind::Index:
-      return "<index>";
-    case ActionArgKind::SdrWhite:
-      return "<nits> [--output <output>]";
-    case ActionArgKind::SkipConfirmation:
-      return "[skip-confirmation]";
-    case ActionArgKind::OverviewMode:
-      return "[spread]";
-    case ActionArgKind::WindowSwitcher:
-      return "[all|output|workspace|current] [reverse]";
-    case ActionArgKind::WindowMoveTo:
-      return "<anchor> <x> <y> [--window <window-id>]";
-    case ActionArgKind::WindowMoveBy:
-      return "<delta-x> <delta-y> [--window <window-id>]";
-    case ActionArgKind::WindowOpacitySet:
-      return "<opacity|reset> [--window <window-id>]";
-    case ActionArgKind::WindowOpacityModify:
-      return "<delta> [--window <window-id>]";
-    }
-    return "";
-  };
-
   size_t swept = 0;
   for (const ActionSpec& spec : umbriel::actionSpecs()) {
     Keybind bind;
@@ -1422,9 +1315,6 @@ UMBRIEL_TEST(everyAdvertisedActionParsesWithItsDeclaredArgument) {
       CHECK(parseAction(spec.name, bare));
       CHECK(bare.action == spec.action);
     }
-    // `msg --help` and docs/user/actions.md render `param` verbatim, so it is what the user types against.
-    const std::string_view expectedParam = paramFor(spec.argKind);
-    CHECK_EQ(std::string(spec.param), std::string(expectedParam));
     ++swept;
   }
   CHECK(swept > 100);

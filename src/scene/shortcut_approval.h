@@ -1,6 +1,6 @@
 #pragma once
 
-#include "input/global_shortcuts.h"
+#include "config/global_shortcuts.h"
 #include "scene/text_buffer.h"
 
 #include <cstddef>

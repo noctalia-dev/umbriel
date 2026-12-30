@@ -2,6 +2,7 @@
 
 #include "config/config.h"
 #include "core/color.h"
+#include "scene/capture_output.h"
 #include "scene/text_buffer.h"
 #include "wlr.h"
 
@@ -24,17 +25,16 @@ namespace umbriel {
 
     return overlay.createRects(m_reticle, colors.textPrimary, 1.0F, 0);
   }
-  void ColorPickerOverlay::magnify(
-      CaptureOverlay& overlay, wlr_buffer* image, const wlr_box& output, double scale, int x, int y, int cell,
-      std::optional<uint32_t> rgb
-  ) {
+  void ColorPickerOverlay::magnify(CaptureOverlay& overlay, const CaptureOutput& output, const Sample& sample) {
+    const auto& [box, scale, image] = output;
+    const auto& [x, y, cell, rgb] = sample;
     // Clip only the controls, not the frozen images on the other outputs.
-    wlr_scene_tree_set_clip(overlay.controls(), &output);
+    wlr_scene_tree_set_clip(overlay.controls(), &box);
     const int count = 2 * (75 / cell) + 1;
     const int size = count * cell;
     const int radius = size / 2;
-    const int px = output.x + static_cast<int>((x + 0.5) * output.width / image->width);
-    const int py = output.y + static_cast<int>((y + 0.5) * output.height / image->height);
+    const int px = box.x + static_cast<int>((x + 0.5) * box.width / image->width);
+    const int py = box.y + static_cast<int>((y + 0.5) * box.height / image->height);
     constexpr int border = 5;
     const int density = static_cast<int>(std::ceil(scale));
     if (rgb != m_rgb || !m_readout->buffer || m_density != density) {
@@ -115,17 +115,17 @@ namespace umbriel {
     CaptureOverlay::place(m_reticle[3], cx + cell, cy, 2, cell);
     const int width = m_readout->dst_width;
     const int height = m_readout->dst_height;
-    const int left = std::clamp(px - width / 2, output.x, output.x + std::max(0, output.width - width));
+    const int left = std::clamp(px - width / 2, box.x, box.x + std::max(0, box.width - width));
     const int below = py + outer + 4;
     const int above = py - outer - 4 - height;
-    const int last = output.y + std::max(0, output.height - height);
-    const bool flip = below > last && (above >= output.y || py >= output.y + output.height / 2);
-    const int top = std::clamp(flip ? above : below, output.y, last);
+    const int last = box.y + std::max(0, box.height - height);
+    const bool flip = below > last && (above >= box.y || py >= box.y + box.height / 2);
+    const int top = std::clamp(flip ? above : below, box.y, last);
     wlr_scene_node_set_position(&m_readout->node, left, top);
     const int x0 = std::min(px - outer, left);
     const int y0 = std::min(py - outer, top);
     overlay.hint(
-        output, scale, "Click to pick color     Scroll  Zoom     Arrows  Move     Esc  Cancel",
+        box, scale, "Click to pick color     Scroll  Zoom     Arrows  Move     Esc  Cancel",
         {x0, y0, std::max(px + outer, left + width) - x0, std::max(py + outer, top + height) - y0},
         CaptureOverlay::HintPlacement::Picker
     );

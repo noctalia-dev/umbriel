@@ -47,7 +47,7 @@ if tail -n +"$((mark + 1))" "$UMBRIEL_LOG" | grep -q "recreating renderer and al
   exit 1
 fi
 
-# Lock both outputs, then force a failed DPMS wake. The first tier should bring the output back with the lock intact.
+# Lock both outputs, then force a failed DPMS wake. The slow retry should bring the output back with the lock intact.
 lock_log="$UMBRIEL_RUNTIME_DIR/lock.log"
 lock_fifo="$UMBRIEL_RUNTIME_DIR/lock-control"
 mkfifo "$lock_fifo"
@@ -59,10 +59,10 @@ await_lines "$lock_log" 'locked$' 1
 
 mark=$(log_mark)
 "$UMBRIEL" msg dpms-off HEADLESS-2 > /dev/null
-"$UMBRIEL" output-frame-fail HEADLESS-2 1 > /dev/null
+"$UMBRIEL" output-commit-fail HEADLESS-2 1 > /dev/null
 "$UMBRIEL" msg dpms-on HEADLESS-2 > /dev/null 2>&1 || true
-wait_for_log_since "$mark" "output 'HEADLESS-2': failed to restore power; scheduling output recovery"
-wait_for_log_since "$mark" "output 'HEADLESS-2': cycling the stalled output"
+wait_for_log_since "$mark" "output 'HEADLESS-2': failed to restore output"
+wait_for_log_since "$mark" "output 'HEADLESS-2': retrying failed output restore"
 wait_for_log_since "$mark" "output 'HEADLESS-2': applied mode="
 outputs_enabled
 
@@ -70,10 +70,15 @@ outputs_enabled
 # recover physically disabled outputs instead of being treated as an already-satisfied power request.
 mark=$(log_mark)
 "$UMBRIEL" output-frame-fail HEADLESS-2 64 > /dev/null
-"$UMBRIEL" output-restore-fail HEADLESS-1 1 > /dev/null
-"$UMBRIEL" output-restore-fail HEADLESS-2 1 > /dev/null
+wait_for_log_since "$mark" "output 'HEADLESS-2': cycling the stalled output"
+wait_for_log_since "$mark" "output 'HEADLESS-2': applied mode="
+
+mark=$(log_mark)
+"$UMBRIEL" output-commit-fail HEADLESS-1 1 > /dev/null
+"$UMBRIEL" output-commit-fail HEADLESS-2 1 > /dev/null
+"$UMBRIEL" output-frame-fail HEADLESS-2 64 > /dev/null
 wait_for_log_since "$mark" "cycling was not sufficient; recreating renderer and allocator"
-wait_for_log_since "$mark" "failed to restore output after recovery" 2
+wait_for_log_since "$mark" "failed to restore output" 2
 mark=$(log_mark)
 "$UMBRIEL" msg dpms-on > /dev/null
 wait_for_log_since "$mark" "output 'HEADLESS-1': applied mode="
@@ -87,12 +92,12 @@ mark=$(log_mark)
 wait_for_log_since "$mark" "output 'HEADLESS-1': cycling the stalled output"
 wait_for_log_since "$mark" "output 'HEADLESS-1': applied mode="
 
-"$UMBRIEL" output-restore-fail HEADLESS-1 1 > /dev/null
-"$UMBRIEL" output-restore-fail HEADLESS-2 2 > /dev/null
+"$UMBRIEL" output-commit-fail HEADLESS-1 1 > /dev/null
+"$UMBRIEL" output-commit-fail HEADLESS-2 2 > /dev/null
 mark=$(log_mark)
 "$UMBRIEL" output-frame-fail HEADLESS-1 64 > /dev/null
 wait_for_log_since "$mark" "cycling was not sufficient; recreating renderer and allocator"
-wait_for_log_since "$mark" "failed to restore output after recovery" 2
+wait_for_log_since "$mark" "failed to restore output" 2
 wait_for_log_since "$mark" "retrying failed output restore" 3
 wait_for_log_since "$mark" "output 'HEADLESS-1': applied mode="
 wait_for_log_since "$mark" "output 'HEADLESS-2': applied mode="

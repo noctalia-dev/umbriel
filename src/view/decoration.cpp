@@ -42,7 +42,11 @@ namespace umbriel {
     applyBorderGeometry(
         m_border,
         makeFrameRing(
-            contentWidth, contentHeight, frame, m_cornerRadius, m_borderWidth, m_outerBorderWidth, m_borderPadding
+            contentWidth, contentHeight, frame,
+            {.outerRadius = m_cornerRadius,
+             .innerWidth = static_cast<float>(m_borderWidth),
+             .outerWidth = static_cast<float>(m_outerBorderWidth),
+             .padding = m_borderPadding}
         ),
         m_borderWidth, m_outerBorderWidth
     );
@@ -71,8 +75,11 @@ namespace umbriel {
     // Straight colours at the opacity the ring is drawn with right now, so the fade starts from what is on screen
     // and stays in step with the content buffers, which keep their current opacity as their base.
     snapshotBorder(
-        snapshot, *m_border, m_borderTree->node.x + m_border->node.x, m_borderTree->node.y + m_border->node.y,
-        &m_borderTree->node,
+        snapshot,
+        {.border = *m_border,
+         .effect = m_borderTree->node,
+         .x = m_borderTree->node.x + m_border->node.x,
+         .y = m_borderTree->node.y + m_border->node.y},
         {
             .innerColor = innerColor,
             .outerColor = outerColor,
@@ -133,12 +140,11 @@ namespace umbriel {
 
   // Blur
   void ViewDecoration::updateBlur(
-      wlr_scene_tree* tree, wlr_surface* surface, const wlr_box& nodeBox, const wlr_box& geometry,
-      fx_corner_radii corners, const wlr_box* clip, float surfaceOpacity, float blurAlpha,
-      const SurfaceBlurOptions& options, const ClientBlurRegion& clientBlur
+      wlr_scene_tree* tree, wlr_surface* surface, const SurfaceBlur::Target& target, float blurAlpha,
+      const SurfaceBlurOptions& options
   ) {
     m_blur.setAlpha(blurAlpha);
-    m_blur.update(tree, surface, nodeBox, geometry, corners, clip, options, surfaceOpacity, nullptr, clientBlur);
+    m_blur.update(tree, surface, target, options);
   }
 
   void ViewDecoration::hideBlur() { m_blur.hide(); }

@@ -180,7 +180,9 @@ UMBRIEL_TEST(restoredBindingsUseCurrentConfigurationAndPromoteAfterAnOwnerCloses
   CHECK_EQ(state.shortcuts[2].conflict, GlobalShortcutConflict::Reserved);
   CHECK(registry.closeSession(owner));
   CHECK_EQ(registry.list(restored)->size(), size_t{1});
-  CHECK_EQ(registry.list(restored)->front().trigger, std::optional{trigger("F19")});
+  // A copy: CHECK_EQ keeps references, and the list is a temporary.
+  const auto listed = registry.list(restored).value();
+  CHECK_EQ(listed.front().trigger, std::optional{trigger("F19")});
   CHECK_EQ(registry.takeChanges().changed, std::vector{restored});
 }
 

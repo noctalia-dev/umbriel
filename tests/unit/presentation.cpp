@@ -54,7 +54,7 @@ namespace {
       const double now = kStartMsec + elapsedMsec;
       const auto originsX = advancePosition(x, kOriginX, now);
       const auto originsY = advancePosition(y, kOriginY, now);
-      return size.tick(now, kScale, originsX.from, originsY.from, std::nullopt, std::nullopt, originsX, originsY);
+      return size.tick(now, {.pixelsPerUnit = kScale, .x = originsX, .y = originsY});
     }
 
     std::array<long, 4> edges() {
@@ -106,7 +106,7 @@ UMBRIEL_TEST(fullscreenCenteringSurvivesSceneReconfiguration) {
   // Non-zero geometry origin, as a client with CSD shadows commits: the node
   // position is the centering offset minus that origin, not the offset alone.
   const wlr_box geometry{40, 30, 1920, 1080};
-  presentation.updateFullscreen(true, 2560, 1440, &surfaceTree->node, geometry);
+  presentation.updateFullscreen(true, {.tileWidth = 2560, .tileHeight = 1440}, &surfaceTree->node, geometry);
   CHECK_EQ(presentation.offsetX(), 320);
   CHECK_EQ(presentation.offsetY(), 180);
   CHECK_EQ(surfaceTree->node.x, 280);
@@ -115,13 +115,13 @@ UMBRIEL_TEST(fullscreenCenteringSurvivesSceneReconfiguration) {
   // What the scene helper does on a commit. Re-running the fullscreen update is
   // what puts the centering back.
   wlr_scene_node_set_position(&surfaceTree->node, -geometry.x, -geometry.y);
-  presentation.updateFullscreen(true, 2560, 1440, &surfaceTree->node, geometry);
+  presentation.updateFullscreen(true, {.tileWidth = 2560, .tileHeight = 1440}, &surfaceTree->node, geometry);
   CHECK_EQ(surfaceTree->node.x, 280);
   CHECK_EQ(surfaceTree->node.y, 150);
 
   // Leaving fullscreen drops the centering, otherwise the tiled view renders
   // offset by half a size difference that no longer applies.
-  presentation.updateFullscreen(false, 2560, 1440, &surfaceTree->node, geometry);
+  presentation.updateFullscreen(false, {.tileWidth = 2560, .tileHeight = 1440}, &surfaceTree->node, geometry);
   CHECK_EQ(presentation.offsetX(), 0);
   CHECK_EQ(presentation.offsetY(), 0);
   CHECK_EQ(surfaceTree->node.x, -40);
@@ -136,11 +136,20 @@ UMBRIEL_TEST(fullscreenResizeReachesTheExactOutputEdgeBeforeCompletion) {
     umbriel::ViewPresentation presentation;
     presentation.setSize(logicalWidth - 100, 967);
     presentation.animateTo(logicalWidth, 1067, 100, {.easing = umbriel::Easing::Linear});
-    CHECK(presentation.tick(1000, scale, 0, 0, 2560, 1600));
-    CHECK(presentation.tick(1099.9, scale, -0.2, -0.3, 2560, 1600));
+    const auto grid = [](double originX, double originY) {
+      return umbriel::ViewPresentation::PixelGrid{
+          .pixelsPerUnit = scale,
+          .targetWidthPixels = 2560,
+          .targetHeightPixels = 1600,
+          .x = umbriel::ViewPresentation::PositionOrigins::at(originX),
+          .y = umbriel::ViewPresentation::PositionOrigins::at(originY),
+      };
+    };
+    CHECK(presentation.tick(1000, grid(0, 0)));
+    CHECK(presentation.tick(1099.9, grid(-0.2, -0.3)));
     CHECK_EQ(std::lround((presentation.fractionalWidth() + 0.2) * scale), 2560);
     CHECK_EQ(std::lround((presentation.fractionalHeight() + 0.3) * scale), 1600);
-    CHECK(presentation.tick(1100, scale, 0, 0, 2560, 1600));
+    CHECK(presentation.tick(1100, grid(0, 0)));
     CHECK(!presentation.animating());
     CHECK_EQ(presentation.fractionalWidth(), logicalWidth);
     CHECK_EQ(presentation.fractionalHeight(), 1067);

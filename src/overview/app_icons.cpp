@@ -4,7 +4,6 @@
 #include "core/fdlimit.h"
 #include "core/log.h"
 #include "core/process.h"
-#include "overview/overview.h"
 #include "scene/cairo_buffer.h"
 #include "view/view.h"
 
@@ -19,6 +18,7 @@ extern "C" {
 #include <string_view>
 #include <sys/mman.h>
 #include <unistd.h>
+#include <utility>
 #include <wayland-server-core.h>
 
 namespace umbriel {
@@ -53,11 +53,11 @@ namespace umbriel {
     }
 
     cairo_surface_t* nativeIcon(View& view, int size) {
-      const auto info = view.iconBufferInfo();
+      const auto info = view.icon().bufferInfo();
       if (!info || info->width > 1024 || info->height > 1024) {
         return nullptr;
       }
-      const auto icon = view.exportIconShm();
+      const auto icon = view.icon().exportShm();
       if (!icon) {
         return nullptr;
       }
@@ -90,7 +90,7 @@ namespace umbriel {
     }
   } // namespace
 
-  AppIcons::AppIcons(Overview& overview, wl_event_loop* loop) : m_overview(overview), m_loop(loop) {}
+  AppIcons::AppIcons(wl_event_loop* loop, std::function<void()> loaded) : m_loop(loop), m_loaded(std::move(loaded)) {}
 
   AppIcons::~AppIcons() {
     if (m_pending) {
@@ -106,10 +106,10 @@ namespace umbriel {
 
   wlr_buffer* AppIcons::get(View& view, int size, bool colorize) {
     size = std::clamp(size, 1, 256);
-    const char* id = view.appId();
+    const char* id = view.role().appId();
     const auto app = themeKey(id ? id : "");
-    const auto name = themeKey(view.iconName());
-    const auto serial = view.iconSerial();
+    const auto name = themeKey(view.icon().name());
+    const auto serial = view.icon().serial();
     const auto tint = colorize ? config().colors.textPrimary : std::array<float, 4>{};
     const auto now = Clock::now();
     auto match = std::ranges::find_if(m_entries, [&](const Entry& entry) {
@@ -209,7 +209,7 @@ namespace umbriel {
       self.m_received += static_cast<size_t>(count);
     }
     self.finish(self.m_received == total);
-    self.m_overview.refreshAppIcons();
+    self.m_loaded();
     return 0;
   }
 

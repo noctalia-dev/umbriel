@@ -35,10 +35,13 @@ namespace umbriel {
   // Removes the window and overlay slots from `node`; null is a no-op.
   void clearWindowEffectSlots(wlr_scene_node* node);
 
+  class EffectRegistry;
+
   // Persistent effects of one view. Ledger instances are keyed by the scene node carrying the slot, so the live
   // window and its overview card track visibility and output separately.
   class ViewEffects {
   public:
+    explicit ViewEffects(EffectRegistry& registry) : m_registry(registry) {}
     void syncNames(const Effects& effects);
     void resetSlots();
     auto& slot(this auto& self, EffectKind kind) {
@@ -88,6 +91,7 @@ namespace umbriel {
     void untrack(const void* owner); // remove from the ledger and forget it; null is a no-op
     void
     applyWindowSlots(const ApplyInput& input, const EffectPreset* border, float borderSeconds, bool borderAdvancing);
+    EffectRegistry& m_registry;
     EffectSlot m_borderSlot;
     EffectSlot m_windowSlot;
     EffectSlot m_backdropSlot;
