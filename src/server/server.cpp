@@ -5,12 +5,7 @@
 #include "config/config_watcher.h"
 #include "config/resolve_outputs.h"
 #include "config/resolve_rules.h"
-#include "core/application_scope.h"
-#include "core/color.h"
-#include "core/fdlimit.h"
 #include "core/log.h"
-#include "core/process.h"
-#include "core/tracy.h"
 #include "input/cursor.h"
 #include "input/global_shortcuts_controller.h"
 #include "input/input_capture.h"
@@ -24,7 +19,6 @@
 #include "output/allocator.h"
 #include "output/color_manager.h"
 #include "output/desktop_frame.h"
-#include "output/frame_schedule.h"
 #include "output/output.h"
 #include "overview/overview.h"
 #include "scene/background_effect.h"
@@ -36,21 +30,18 @@
 #include "server/actions/navigation.h"
 #include "server/actions/targets.h"
 #include "server/backend_manager.h"
+#include "server/buffer_protocols.h"
 #include "server/capture_scale_protocol.h"
 #include "server/clipboard_image.h"
-#include "server/dmabuf_implicit_barrier.h"
 #include "server/drm_lease.h"
 #include "server/ipc.h"
 #include "server/output_region_capture_protocol.h"
 #include "server/permissions.h"
 #include "server/renderer_recovery.h"
 #include "server/screenshot.h"
-#include "server/syncobj_acquire_barrier.h"
-#include "server/syncobj_bufferless_commit.h"
-#include "server/syncobj_superseded_release.h"
-#include "server/syncobj_unmap_release.h"
 #include "view/popup.h"
 #include "view/view.h"
+#include "view/window_protocols.h"
 #include "view/xwayland_role.h"
 #include "wlr.h"
 #include "workspace/scratchpad.h"
@@ -65,21 +56,16 @@ extern "C" {
 }
 
 #include <algorithm>
-#include <array>
-#include <cerrno>
 #include <chrono>
-#include <cmath>
 #include <csignal>
 #include <cstdlib>
 #include <cstring>
-#include <fcntl.h>
 #include <format>
 #include <optional>
 #include <ranges>
 #include <stdexcept>
 #include <string>
 #include <string_view>
-#include <unistd.h>
 #include <vector>
 #include <xkbcommon/xkbcommon-keysyms.h>
 
@@ -206,10 +192,6 @@ namespace umbriel {
     if (m_display == nullptr) {
       throw std::runtime_error("failed to create wl_display");
     }
-    m_protocolLogger = wl_display_add_protocol_logger(m_display, onProtocolMessage, this);
-    if (m_protocolLogger == nullptr) {
-      throw std::runtime_error("failed to register Wayland protocol logger");
-    }
     wl_display_set_default_max_buffer_size(m_display, kWaylandClientBufferSize);
 
     m_backendManager = BackendManager::create(m_display, config().drm);
@@ -250,44 +232,13 @@ namespace umbriel {
     );
     m_rendererRecovery->watch(wl_display_get_event_loop(m_display));
 
-    if (!wlr_renderer_init_wl_shm(renderer, m_display)) {
-      throw std::runtime_error("failed to initialize wl_shm");
-    }
-
-    const int drmFd = wlr_renderer_get_drm_fd(renderer);
-    wlr_linux_dmabuf_v1* linuxDmabuf = nullptr;
-    if (wlr_renderer_get_texture_formats(renderer, WLR_BUFFER_CAP_DMABUF) != nullptr && drmFd >= 0) {
-      if (wlr_drm_create(m_display, renderer) == nullptr) {
-        kLog.warn("failed to create legacy wl_drm global");
-      }
-      linuxDmabuf = wlr_linux_dmabuf_v1_create_with_renderer(m_display, 4, renderer);
-      if (linuxDmabuf == nullptr) {
-        throw std::runtime_error("failed to create linux-dmabuf global");
-      }
-    }
-
-    const bool explicitSync = drmFd >= 0 && renderer->features.timeline && m_backend->features.timeline;
-    if (explicitSync) {
-      if (wlr_linux_drm_syncobj_manager_v1_create(m_display, 1, drmFd) == nullptr) {
-        throw std::runtime_error("failed to create linux-drm-syncobj manager");
-      }
-      kLog.info("explicit synchronization enabled");
-    }
+    m_bufferProtocols = std::make_unique<BufferProtocols>(m_display, m_backend, renderer);
 
     m_effectSelections.resolveCursor();
     m_effects.prepare(renderer);
     m_compositor = wlr_compositor_create(m_display, 6, renderer);
     m_renderDevice.attachCompositor(m_compositor);
-    if (explicitSync) {
-      // First, so later surface hooks see the commit without its sync points.
-      m_syncobjBufferlessCommit = std::make_unique<SyncobjBufferlessCommit>(m_compositor);
-    }
-    m_dmabufImplicitBarrier = std::make_unique<DmabufImplicitBarrier>(m_compositor);
-    if (explicitSync) {
-      m_syncobjAcquireBarrier = std::make_unique<SyncobjAcquireBarrier>(m_compositor);
-      m_syncobjUnmapRelease = std::make_unique<SyncobjUnmapRelease>(m_compositor);
-      m_syncobjSupersededRelease = std::make_unique<SyncobjSupersededRelease>(m_compositor);
-    }
+    m_bufferProtocols->watch(m_compositor);
     wlr_subcompositor_create(m_display);
     wlr_data_device_manager_create(m_display);
     if (wlr_primary_selection_v1_device_manager_create(m_display) == nullptr) {
@@ -329,8 +280,8 @@ namespace umbriel {
       throw std::runtime_error(std::string("umbrielfx scene helpers are not linked correctly: ") + mismatch);
     }
     m_scene = wlr_scene_create();
-    if (linuxDmabuf != nullptr) {
-      wlr_scene_set_linux_dmabuf_v1(m_scene, linuxDmabuf);
+    if (wlr_linux_dmabuf_v1* dmabuf = m_bufferProtocols->linuxDmabuf()) {
+      wlr_scene_set_linux_dmabuf_v1(m_scene, dmabuf);
     }
     if (!m_surfaceColors.registerScene(m_scene)) {
       throw std::runtime_error("failed to register the scene's surface color resolver");
@@ -467,55 +418,13 @@ namespace umbriel {
     m_setGamma.notify = onSetGamma;
     wl_signal_add(&m_gammaManager->events.set_gamma, &m_setGamma);
 
-    // Version 6 adds the suspended state hidden tabs are given. The window-manager capabilities version 5 sends default
-    // to every capability, which is what a client assumed before, so no client sees a change in what it may ask for.
-    m_xdgShell = wlr_xdg_shell_create(m_display, 6);
-    m_newXdgToplevel.notify = onNewXdgToplevel;
-    wl_signal_add(&m_xdgShell->events.new_toplevel, &m_newXdgToplevel);
-    m_newXdgPopup.notify = onNewXdgPopup;
-    wl_signal_add(&m_xdgShell->events.new_popup, &m_newXdgPopup);
-
-    wlr_xdg_foreign_registry* foreignRegistry = wlr_xdg_foreign_registry_create(m_display);
-    if (foreignRegistry == nullptr) {
-      throw std::runtime_error("failed to create xdg-foreign registry");
-    }
-    if (wlr_xdg_foreign_v2_create(m_display, foreignRegistry) == nullptr) {
-      throw std::runtime_error("failed to create xdg-foreign global");
-    }
-    wlr_xdg_wm_dialog_v1* dialogManager = wlr_xdg_wm_dialog_v1_create(m_display, 1);
-    if (dialogManager == nullptr) {
-      throw std::runtime_error("failed to create xdg-dialog global");
-    }
-    m_newXdgDialog.notify = onNewXdgDialog;
-    wl_signal_add(&dialogManager->events.new_dialog, &m_newXdgDialog);
-
-    m_xdgToplevelTagManager = wlr_xdg_toplevel_tag_manager_v1_create(m_display, 1);
-    if (m_xdgToplevelTagManager == nullptr) {
-      throw std::runtime_error("failed to create XDG toplevel tag manager");
-    }
-    m_setXdgToplevelTag.notify = onSetXdgToplevelTag;
-    wl_signal_add(&m_xdgToplevelTagManager->events.set_tag, &m_setXdgToplevelTag);
-
-    m_xdgToplevelIconManager = wlr_xdg_toplevel_icon_manager_v1_create(m_display, 1);
-    if (m_xdgToplevelIconManager == nullptr) {
-      throw std::runtime_error("failed to create XDG toplevel icon manager");
-    }
-    std::array<int, 8> preferredIconSizes = {16, 24, 32, 48, 64, 96, 128, 256};
-    wlr_xdg_toplevel_icon_manager_v1_set_sizes(
-        m_xdgToplevelIconManager, preferredIconSizes.data(), preferredIconSizes.size()
-    );
-    m_setXdgToplevelIcon.notify = onSetXdgToplevelIcon;
-    wl_signal_add(&m_xdgToplevelIconManager->events.set_icon, &m_setXdgToplevelIcon);
-
-    m_xdgDecorationManager = wlr_xdg_decoration_manager_v1_create(m_display);
-    m_newXdgDecoration.notify = onNewXdgDecoration;
-    wl_signal_add(&m_xdgDecorationManager->events.new_toplevel_decoration, &m_newXdgDecoration);
-
-    m_serverDecorationManager = wlr_server_decoration_manager_create(m_display);
-    m_newLegacyDecoration.notify = onNewLegacyDecoration;
-    wl_signal_add(&m_serverDecorationManager->events.new_decoration, &m_newLegacyDecoration);
-    wlr_server_decoration_manager_set_default_mode(
-        m_serverDecorationManager, WLR_SERVER_DECORATION_MANAGER_MODE_SERVER
+    m_windowProtocols = std::make_unique<WindowProtocols>(
+        m_display, m_registry, popupServices(),
+        WindowProtocols::Hooks{
+            .toplevelCreated = [this](wlr_xdg_toplevel* toplevel) -> View& {
+              return adoptView(std::make_unique<View>(*m_viewServices, toplevel));
+            },
+        }
     );
 
     m_layers->connect(m_display);
@@ -619,132 +528,6 @@ namespace umbriel {
     kLog.info("mod key: {} ({} session)", m_nested ? "Alt" : "Super", m_nested ? "nested" : "native");
   }
 
-  OverviewHooks Server::overviewHooks() {
-    return {
-        .pointer =
-            {
-                .cursorChanged = [this] { m_cursor->refreshInteractiveCursor(); },
-                .dropWheelTravel = [this] { m_cursor->wheel().reset(); },
-                .endGrab = [this] { m_cursor->grab().reset(); },
-                .releaseWindows =
-                    [this] {
-                      m_cursor->focus().clear();
-                      m_cursor->constraints().clear();
-                    },
-                .warpTo = [this](View& view) { m_cursor->warpToView(view); },
-                .cardDragMoved = [this] { m_cursor->dragEdgeScroll().update(); },
-                .cardDragEnded = [this] { m_cursor->handleDataDragEnded(); },
-                .hold = m_pointerHold,
-            },
-        .stripScroll =
-            {
-                .begin = [this](double lx, double ly) { return m_gestures->beginPointerScroll(lx, ly); },
-                .update = [this](
-                              double dx, double dy, uint32_t timeMsec
-                          ) { m_gestures->updatePointerScroll(dx, dy, timeMsec); },
-                .end = [this](bool cancelled, uint32_t timeMsec) { m_gestures->endPointerScroll(cancelled, timeMsec); },
-            },
-        .takeSwipe = [this] { return m_gestures->pickSwitchForOverview(); },
-        .drawnWindowsChanged = [this] { m_clientFrames->scheduleSuspensionSync(); },
-        .windowsHidden = [this] { m_clientFrames->arm(); },
-        .runAction =
-            [this](KeybindAction action) {
-              Keybind bind;
-              bind.action = action;
-              return m_actions.run(bind);
-            },
-    };
-  }
-
-  void Server::createViewServices(const Desktop& desktop) {
-    m_captureProtection.emplace(m_registry, m_desktopOutputs, *m_clientFrames, [this] {
-      if (m_xwayland != nullptr) {
-        m_xwayland->refreshCaptureProtection();
-      }
-    });
-    m_viewServices.emplace(
-        ViewServices{
-            .scene =
-                {
-                    .outputs = m_desktopOutputs,
-                    .roots = *m_sceneRoots,
-                    .clock = m_animations,
-                    .effects = m_effects,
-                    .closeSnapshots = m_closeSnapshots,
-                },
-            .session = sessionContext(),
-            .desktop = desktop,
-            .focus = *m_focus,
-            .hold = m_pointerHold,
-            .hitTest = *m_hitTest,
-            .frames = *m_clientFrames,
-            .idle = *m_idleInhibitors,
-            .captures = *m_captureSessions,
-            .captureProtection = *m_captureProtection,
-            .displacement = *m_displacement,
-            .activation = *m_activation,
-            .icons = *m_toplevelIconProtocol,
-            .colors = m_surfaceColors,
-            .backgroundEffects = *m_backgroundEffect,
-            .protocols =
-                {
-                    .loop = wl_display_get_event_loop(m_display),
-                    .contentTypes = m_contentTypeManager,
-                    .foreignToplevels = m_foreignToplevelManager,
-                    .extForeignToplevels = m_extForeignToplevelList,
-                    .securityContext =
-                        [this](const wl_client* client) { return m_clientPolicy->securityContext(client); },
-                },
-            .pointer = {
-                .sceneChanged = [this] { m_cursor->hover().refocusAfterSceneChange(); },
-                .hoverInvalidated = [this] { m_cursor->hover().invalidate(); },
-                .warpTo = [this](View& view) { m_cursor->warpToView(view); },
-                .moveRequested = [this](
-                                     View& view, wlr_seat_client* client, uint32_t serial
-                                 ) { m_cursor->grab().beginClientMove(&view, client, serial); },
-                .resizeRequested = [this](
-                                       View& view, wlr_seat_client* client, uint32_t serial, uint32_t edges
-                                   ) { m_cursor->grab().beginClientResize(&view, client, serial, edges); },
-                .windowUnmapped = [this](const View& view) { m_cursor->forgetView(&view); },
-                .cancelGrab = [this] { m_cursor->grab().reset(); },
-                .dragCarries =
-                    [this](const wlr_xdg_toplevel* toplevel) { return m_seat->toplevelDrags().attached(toplevel); },
-                .carriedWindowMapped =
-                    [this](View& view, bool tileOnDrop) { m_seat->toplevelDrags().mapped(&view, tileOnDrop); },
-                .carriedWindowUnmapped = [this](View& view) { m_seat->toplevelDrags().unmapped(&view); },
-            },
-            .hooks = {
-                .roleDestroyed = [this](View& view) { removeView(&view); },
-                .shortcutsInhibitChanged = [this] { m_shortcutsInhibitors->refresh(); },
-                .resolveEffect = [this](
-                                     EffectSlot& slot, EffectKind kind, bool active
-                                 ) { m_effectSelections.resolve(slot, kind, active); },
-                .effectsReleased = [this] { m_effects.prepare(m_renderDevice.renderer()); },
-            },
-        }
-    );
-  }
-
-  PopupServices Server::popupServices() {
-    return {.effects = m_effects, .backgroundEffects = *m_backgroundEffect, .shellMaterial = *m_shellMaterial};
-  }
-
-  // `effects.screen_cast` follows the sessions on an output source; only that output rebinds.
-  void Server::refreshScreenCast(wlr_output* captured) {
-    DesktopOutput* output = DesktopOutput::from(captured);
-    if (output == nullptr) {
-      return;
-    }
-    const std::string before(output->effects().screenSlot().effectiveName());
-    m_effectSelections.resolveOutput(*output);
-    if (output->effects().screenSlot().effectiveName() != before) {
-      kLog.debug(
-          "{} screen effect '{}' -> '{}'", captured->name, before, output->effects().screenSlot().effectiveName()
-      );
-      output->effects().apply();
-    }
-  }
-
   void Server::createScreenshots() {
     const auto scope = [this] { return screenshotScope(m_sessionState, m_lock->session(), m_session); };
     m_screenshotSelection.emplace(
@@ -803,19 +586,9 @@ namespace umbriel {
     m_runtime.stopWatchingExit();
     m_rendererRecovery.reset();
     m_clientFrames->stop();
-    if (m_protocolLogger != nullptr) {
-      wl_protocol_logger_destroy(m_protocolLogger);
-      m_protocolLogger = nullptr;
-    }
     wl_list_remove(&m_newOutput.link);
     wl_list_remove(&m_newInput.link);
-    wl_list_remove(&m_newXdgToplevel.link);
-    wl_list_remove(&m_setXdgToplevelIcon.link);
-    wl_list_remove(&m_setXdgToplevelTag.link);
-    wl_list_remove(&m_newXdgDialog.link);
-    wl_list_remove(&m_newXdgPopup.link);
-    wl_list_remove(&m_newXdgDecoration.link);
-    wl_list_remove(&m_newLegacyDecoration.link);
+    m_windowProtocols->disconnect();
     m_layers->disconnect();
     m_lock->disconnect();
     m_shortcutsInhibitors->disconnect();
@@ -877,13 +650,9 @@ namespace umbriel {
     m_idleInhibitors.reset();
     m_drmLeaseManager.reset();
     m_colorManager.reset();
-    m_dmabufImplicitBarrier.reset();
     m_backgroundEffect.reset();
     m_shellMaterial.reset();
-    m_syncobjAcquireBarrier.reset();
-    m_syncobjUnmapRelease.reset();
-    m_syncobjSupersededRelease.reset();
-    m_syncobjBufferlessCommit.reset();
+    m_bufferProtocols.reset();
     // Ipc and portal teardown above can still report screen cast and approval changes.
     m_permissions.reset();
     // Chrome components destroy scene nodes in their destructors, so they must go before the scene tree does; otherwise
@@ -1025,57 +794,7 @@ namespace umbriel {
     // applications can connect. It starts lazily: the X display socket exists
     // now, and Xwayland itself spawns when the first X client connects.
     if (config().general.xwayland) {
-      const int inputSocket = m_eisInput->start(
-          loop,
-          {
-              .authenticate =
-                  [this](pid_t peer) { return m_xwayland != nullptr && m_xwayland->authenticateInputPeer(peer); },
-              .authorize =
-                  [this](uint64_t id, std::string_view name) { m_permissions->requestInputEmulation(id, name); },
-              .authorizationCancelled = [this](uint64_t id) { m_permissions->cancelInputEmulation(id); },
-              .promptVisible = [this] { return m_overlays->confirmationVisible(); },
-              .outputs = [this] -> const XwaylandOutputs& { return m_xwayland->outputs(); },
-          }
-      );
-      m_xwayland = std::make_unique<Xwayland>(
-          m_display, m_compositor, sceneContext(), sessionContext(), *m_layers,
-          Xwayland::Hooks{
-              .manage =
-                  [this](XwaylandWindow& window) {
-                    View& view = adoptView(std::make_unique<View>(*m_viewServices, window));
-                    // A reclassified window keeps its mapped surface; the replacement view catches up once it is
-                    // registered.
-                    if (window.xsurface()->surface->mapped && !view.mapped()) {
-                      view.handleMap();
-                    }
-                  },
-              .captureBlocked = [this](const wlr_xwayland_surface* surface) -> std::optional<bool> {
-                const auto view = std::ranges::find_if(m_registry.all(), [surface](const auto& entry) {
-                  const XwaylandRole* role = entry->role().xwayland();
-                  return role != nullptr && role->xsurface() == surface;
-                });
-                return view != m_registry.all().end() ? std::optional((*view)->capture().blocked()) : std::nullopt;
-              },
-              .keyboardReleased =
-                  [this](wlr_surface* surface) {
-                    m_focus->restoreActivatedViewKeyboardFocus();
-                    if (m_seatFocus.surface() == surface) {
-                      m_focus->clearKeyboardFocus();
-                    }
-                  },
-          }
-      );
-      m_xwayland->applyCursor(m_cursor->image().theme());
-      if (m_xwayland->available() && m_xwayland->setInputSocket(inputSocket)) {
-        setenv("DISPLAY", m_xwayland->displayName(), 1);
-      } else {
-        // A creation failure already logged itself in the Xwayland constructor; only this branch is otherwise silent.
-        if (m_xwayland->available()) {
-          kLog.error("Xwayland could not expose its EIS input socket; X11 applications will not work");
-        }
-        m_xwayland.reset();
-        m_eisInput->stop();
-      }
+      startXwayland();
     }
 
     // Wait before applying configured values locally, so the importer keeps
@@ -1175,136 +894,6 @@ namespace umbriel {
       diagnostics.push_back(std::move(diagnostic));
     }
     m_overlays->banner().show(diagnostics);
-  }
-
-  void Server::outputStateChanged(DesktopOutput& output) {
-    if (m_sessionState.hidden()) {
-      m_lock->updateBlank();
-    }
-    if (SessionLock* lock = m_lock->session()) {
-      lock->handleOutputStateChanged(output);
-    }
-  }
-
-  std::unique_ptr<Output> Server::createOutput(wlr_output* output) {
-    return std::make_unique<Output>(
-        sceneContext(), sessionContext(), *m_desktopFrame,
-        OutputBackend{
-            .device = m_renderDevice,
-            .session = m_session,
-            .handoff = m_runtime.handoff(),
-            .connectorHdr = m_outputs->connectorHdrState(),
-            .colorManager = *m_colorManager,
-            .surfaceColors = m_surfaceColors,
-            .gamma = m_gammaManager,
-            .tearing = m_tearingControlManager,
-        },
-        OutputHooks{
-            .stateChanged = [this](DesktopOutput& changed) { outputStateChanged(changed); },
-            .advertisedChanged = [this] { m_outputs->publish(); },
-            .committed =
-                [this](DesktopOutput& committed, uint32_t commitSeq) {
-                  if (SessionLock* lock = m_lock->session()) {
-                    lock->handleOutputCommit(committed, commitSeq);
-                  }
-                },
-            .presented =
-                [this](DesktopOutput& shown, uint32_t commitSeq, bool presented) {
-                  if (SessionLock* lock = m_lock->session()) {
-                    lock->handleOutputPresent(shown, commitSeq, presented);
-                  }
-                },
-            .sceneChanging =
-                [this](DesktopOutput& drawn) {
-                  // Scene motion under a stationary cursor must reach the client before its next press.
-                  m_cursor->refreshPointerContents(&drawn);
-                  // Scrolling or covering a window, unlocking, and powering on can each leave a window that no output
-                  // draws.
-                  m_clientFrames->arm();
-                },
-            .frameHandled =
-                [this](const Output& handled) {
-                  if (m_ipc != nullptr) {
-                    m_ipc->frameWaits().outputDrew(handled);
-                  }
-                },
-            .destroyed = [this](Output& gone) { m_outputs->remove(gone); },
-            .cursorRecorded = [this](const wlr_output* recorded) { return m_captureSessions->readsCursor(recorded); },
-            .visibleOverlay = [this] { return m_overlays->visibleName(); },
-            .lockBlank = [this] { return m_lock->blank(); },
-            .handingOver = [this] { return m_runtime.handoff().connected() && m_runtime.exitRequested(); },
-        },
-        output
-    );
-  }
-
-  OutputTopology::Hooks Server::outputTopologyHooks() {
-    return {
-        .create = [this](wlr_output* output) { return createOutput(output); },
-        .started =
-            [this](Output& output) {
-              m_effectSelections.resolveOutput(output);
-              output.effects().apply();
-              m_workspaceInventory->addGroup(output);
-            },
-        .endInteractions =
-            [this] {
-              m_cursor->grab().cancelLayoutInteraction();
-              m_gestures->cancelForLayoutChange();
-            },
-        .leaving =
-            [this](Output& output) {
-              m_screenshotSelection->cancel();
-              if (m_ipc != nullptr) {
-                m_ipc->liveInputs().forget(output);
-              }
-              m_overview->onOutputRemoved(&output);
-              m_gestures->cancelForOutput(&output);
-              if (!m_cursor->grab().isPassthrough()) {
-                m_cursor->grab().reset();
-              }
-              m_cursor->grab().forgetOutput(output);
-            },
-        .evacuated =
-            [this](Output& output) {
-              if (SessionLock* lock = m_lock->session()) {
-                lock->forgetOutput(output.wlr());
-              }
-            },
-        .membershipChanged =
-            [this] {
-              m_chrome->markDirty(Dirty::Backdrop | Dirty::Banner | Dirty::Cheatsheet | Dirty::QuitConfirm);
-              if (m_sessionState.hidden()) {
-                m_lock->updateBlank();
-                m_sceneRoots->raiseLock();
-              }
-              if (SessionLock* lock = m_lock->session()) {
-                lock->outputsChanged();
-              }
-              m_colorManager->updatePreferredDescriptions();
-            },
-        .layoutChanged =
-            [this] {
-              m_screenshotSelection->cancel();
-              m_chrome->markDirty(Dirty::Backdrop);
-              m_cursor->handleOutputLayoutChange();
-              if (m_xwayland != nullptr) {
-                m_xwayland->handleOutputLayoutChange();
-              }
-              m_eisInput->updateOutputs();
-              m_inputCapture->updateOutputs();
-            },
-        .published =
-            [this] {
-              m_inputCapture->updateOutputs();
-              m_idleInhibitors->refresh();
-            },
-        .preview =
-            {
-                .apply = [this] { return m_configReload->previewOutputs(); },
-                .accept = [this](const ConfigReloadResult& result) { m_configReload->acceptPreview(result); },
-            },
-    };
   }
 
   int Server::onTerminateSignal(int signal, void* data) {

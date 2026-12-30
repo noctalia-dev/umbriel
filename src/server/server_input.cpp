@@ -23,6 +23,7 @@
 #include "server/server.h"
 #include "view/activation.h"
 #include "view/view.h"
+#include "view/window_protocols.h"
 #include "wlr.h"
 #include "xwayland/xwayland.h"
 
@@ -112,7 +113,7 @@ namespace umbriel {
     return {
         .modalVisible = [this] { return m_overlays->modalVisible(); },
         .approvalPending = [this] { return m_permissions->approvalPending(); },
-        .popupGrabbed = [this] { return hasPopupGrab(); },
+        .popupGrabbed = [this] { return m_windowProtocols->popupGrabs(m_seat->wlr()); },
         .buttons =
             {
                 .dismissOverlays = [this](

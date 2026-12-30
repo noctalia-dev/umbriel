@@ -81,80 +81,35 @@
 
 struct wlr_allocator;
 struct wlr_backend;
-struct wlr_box;
 struct wlr_compositor;
 struct wlr_content_type_manager_v1;
-struct wlr_image_description_v1_data;
-struct wlr_ext_foreign_toplevel_handle_v1;
 struct wlr_ext_foreign_toplevel_list_v1;
 struct wlr_foreign_toplevel_manager_v1;
 struct wlr_input_device;
-struct wlr_keyboard;
-struct wlr_keyboard_shortcuts_inhibit_manager_v1;
-struct wlr_keyboard_shortcuts_inhibitor_v1;
 struct wlr_output;
-struct wlr_output_layout;
-struct wlr_pointer_constraints_v1;
-struct wlr_pointer_gestures_v1;
-struct wlr_relative_pointer_manager_v1;
 struct wlr_renderer;
 struct wlr_scene;
-struct wlr_scene_buffer;
-struct wlr_scene_blur;
-struct wlr_scene_output_layout;
-struct wlr_scene_rect;
-struct wlr_scene_tree;
 struct wlr_session;
-struct wlr_surface;
-struct wlr_tablet;
-struct wlr_tablet_manager_v2;
-struct wlr_tablet_pad;
-struct wlr_tablet_v2_tablet;
-struct wlr_tablet_v2_tablet_pad;
 struct wlr_tearing_control_manager_v1;
-struct wlr_xdg_activation_v1;
-struct wlr_xdg_activation_token_v1;
-struct wlr_xdg_decoration_manager_v1;
-struct wlr_xdg_shell;
-struct wlr_xdg_toplevel_icon_manager_v1;
-struct wlr_xdg_toplevel_tag_manager_v1;
-struct wlr_server_decoration_manager;
 struct wlr_gamma_control_manager_v1;
-struct wlr_output_manager_v1;
-struct wlr_output_configuration_v1;
-struct wlr_scene_tree;
-struct wlr_virtual_keyboard_manager_v1;
-struct wlr_virtual_pointer_manager_v1;
-struct wlr_virtual_pointer_v1;
 
 namespace umbriel {
-
-  struct Keybind;
 
   class ActionTargets;
   class Navigation;
   class BackendManager;
+  class BufferProtocols;
   class DrmLeaseManager;
   class FocusManager;
   class Xwayland;
   class ConfigWatcher;
   class ColorManager;
   class DesktopFrame;
-  class DmabufImplicitBarrier;
   class BackgroundEffectManager;
   class ShellMaterial;
-  class SyncobjAcquireBarrier;
-  class SyncobjBufferlessCommit;
-  class SyncobjSupersededRelease;
-  class SyncobjUnmapRelease;
   class Output;
   class Overview;
   class View;
-  class Workspace;
-  class WorkspaceGroup;
-  struct DisplacedWorkspace;
-  struct OutputIdentity;
-  struct WorkspaceLaunchAnchor;
   class ScratchpadManager;
   struct PopupServices;
   class Screenshots;
@@ -163,6 +118,7 @@ namespace umbriel {
   class OutputRegionCaptureProtocol;
   class PointerWarpProtocol;
   class RendererRecovery;
+  class WindowProtocols;
 
   class Server {
   public:
@@ -217,7 +173,6 @@ namespace umbriel {
     Keyboards& keyboards() { return *m_keyboards; }
     Seat* seat() { return m_seat.alive() ? &*m_seat : nullptr; }
     const Seat* seat() const { return m_seat.alive() ? &*m_seat : nullptr; }
-    bool hasPopupGrab() const;
     Cursor* cursor() { return m_cursor.alive() ? &*m_cursor : nullptr; }
     const Cursor* cursor() const { return m_cursor.alive() ? &*m_cursor : nullptr; }
     EffectRegistry& effects() { return m_effects; }
@@ -284,6 +239,7 @@ namespace umbriel {
     SessionContext sessionContext();
     SceneContext sceneContext();
     bool startBackend();
+    void startXwayland();
     void createScreenshots();
     OverviewHooks overviewHooks();
     void createInput(const Desktop& desktop);
@@ -300,17 +256,8 @@ namespace umbriel {
     void refreshScreenCast(wlr_output* captured);
     static void onSessionActive(wl_listener* listener, void* data);
 
-    static void
-    onProtocolMessage(void* data, wl_protocol_logger_type direction, const wl_protocol_logger_message* message);
     static void onNewOutput(wl_listener* listener, void* data);
     static void onNewInput(wl_listener* listener, void* data);
-    static void onNewXdgToplevel(wl_listener* listener, void* data);
-    static void onSetXdgToplevelIcon(wl_listener* listener, void* data);
-    static void onSetXdgToplevelTag(wl_listener* listener, void* data);
-    static void onNewXdgDialog(wl_listener* listener, void* data);
-    static void onNewXdgPopup(wl_listener* listener, void* data);
-    static void onNewXdgDecoration(wl_listener* listener, void* data);
-    static void onNewLegacyDecoration(wl_listener* listener, void* data);
     static void onSetGamma(wl_listener* listener, void* data);
     static int onStartupRulesTimer(void* data);
     static int onTerminateSignal(int signal, void* data);
@@ -329,7 +276,6 @@ namespace umbriel {
     Late<ScreenshotSelection> m_screenshotSelection;
     std::unique_ptr<Screenshots> m_screenshots;
     wl_display* m_display = nullptr;
-    wl_protocol_logger* m_protocolLogger = nullptr;
     std::unique_ptr<BackendManager> m_backendManager;
     std::unique_ptr<DrmLeaseManager> m_drmLeaseManager;
     wlr_backend* m_backend = nullptr;
@@ -346,20 +292,12 @@ namespace umbriel {
     std::unique_ptr<OutputRegionCaptureProtocol> m_outputRegionCaptureProtocol;
     std::unique_ptr<PointerWarpProtocol> m_pointerWarpProtocol;
     Late<ToplevelIconProtocol> m_toplevelIconProtocol;
-    std::unique_ptr<DmabufImplicitBarrier> m_dmabufImplicitBarrier;
     std::unique_ptr<BackgroundEffectManager> m_backgroundEffect;
     std::unique_ptr<ShellMaterial> m_shellMaterial;
-    std::unique_ptr<SyncobjBufferlessCommit> m_syncobjBufferlessCommit;
-    std::unique_ptr<SyncobjAcquireBarrier> m_syncobjAcquireBarrier;
-    std::unique_ptr<SyncobjUnmapRelease> m_syncobjUnmapRelease;
-    std::unique_ptr<SyncobjSupersededRelease> m_syncobjSupersededRelease;
+    std::unique_ptr<BufferProtocols> m_bufferProtocols;
     EffectRegistry m_effects;
     EffectSelections m_effectSelections;
-    wlr_xdg_shell* m_xdgShell = nullptr;
-    wlr_xdg_toplevel_icon_manager_v1* m_xdgToplevelIconManager = nullptr;
-    wlr_xdg_toplevel_tag_manager_v1* m_xdgToplevelTagManager = nullptr;
-    wlr_xdg_decoration_manager_v1* m_xdgDecorationManager = nullptr;
-    wlr_server_decoration_manager* m_serverDecorationManager = nullptr;
+    std::unique_ptr<WindowProtocols> m_windowProtocols;
     wlr_foreign_toplevel_manager_v1* m_foreignToplevelManager = nullptr;
     wlr_ext_foreign_toplevel_list_v1* m_extForeignToplevelList = nullptr;
     wlr_tearing_control_manager_v1* m_tearingControlManager = nullptr;
@@ -423,13 +361,6 @@ namespace umbriel {
 
     wl_listener m_newOutput{};
     wl_listener m_newInput{};
-    wl_listener m_newXdgToplevel{};
-    wl_listener m_setXdgToplevelIcon{};
-    wl_listener m_setXdgToplevelTag{};
-    wl_listener m_newXdgDialog{};
-    wl_listener m_newXdgPopup{};
-    wl_listener m_newXdgDecoration{};
-    wl_listener m_newLegacyDecoration{};
     wl_listener m_setGamma{};
     // Keyboard focus drives the IPC layer listing.
     wl_listener m_keyboardFocusChange{};

@@ -1,103 +1,18 @@
-#include "core/log.h"
 #include "input/cursor.h"
-#include "input/seat.h"
 #include "layer/layer_surface.h"
-#include "lock/session_lock.h"
-#include "output/output.h"
 #include "overview/overview.h"
-#include "server/drm_lease.h"
 #include "server/ipc.h"
 #include "server/output_region_capture_protocol.h"
-#include "server/screenshot.h"
 #include "server/server.h"
-#include "view/popup.h"
 #include "view/view.h"
 #include "wlr.h"
 #include "workspace/scratchpad.h"
 #include "workspace/workspace.h"
 #include "workspace/workspace_displacement.h"
-#include "workspace/workspace_group.h"
 
-#include <algorithm>
 #include <memory>
-#include <optional>
-#include <string>
-#include <string_view>
-#include <utility>
-#include <vector>
 
 namespace umbriel {
-
-  namespace {
-    constexpr Logger kLog("server");
-
-    struct XdgDecorationWatch {
-      wlr_xdg_toplevel_decoration_v1* decoration = nullptr;
-      wl_listener requestMode{};
-      wl_listener destroy{};
-    };
-
-    void applyXdgDecoration(wlr_xdg_toplevel_decoration_v1* decoration) {
-      if (decoration->toplevel == nullptr) {
-        return;
-      }
-      if (View* view = View::fromSurface(decoration->toplevel->base->surface)) {
-        view->chrome().setXdgDecoration(decoration);
-      }
-    }
-
-    void onDecorationRequestMode(wl_listener* listener, void* /*data*/) {
-      XdgDecorationWatch* watch;
-      watch = wl_container_of(listener, watch, requestMode);
-      applyXdgDecoration(watch->decoration);
-    }
-
-    void onDecorationDestroy(wl_listener* listener, void* /*data*/) {
-      XdgDecorationWatch* watch;
-      watch = wl_container_of(listener, watch, destroy);
-      if (watch->decoration != nullptr) {
-        if (watch->decoration->toplevel != nullptr && watch->decoration->toplevel->base != nullptr) {
-          if (View* view = View::fromSurface(watch->decoration->toplevel->base->surface)) {
-            view->chrome().setXdgDecoration(nullptr);
-          }
-        }
-        watch->decoration->data = nullptr;
-      }
-      wl_list_remove(&watch->requestMode.link);
-      wl_list_remove(&watch->destroy.link);
-      delete watch;
-    }
-
-    struct LegacyDecorationWatch {
-      wlr_server_decoration* decoration = nullptr;
-      wl_listener mode{};
-      wl_listener destroy{};
-    };
-
-    void applyLegacyDecorationMode(wlr_server_decoration* decoration) {
-      if (View* view = View::fromSurface(decoration->surface)) {
-        view->chrome().setLegacyPreference(decoration->mode == WLR_SERVER_DECORATION_MANAGER_MODE_SERVER);
-      }
-    }
-
-    void onLegacyDecorationMode(wl_listener* listener, void*) {
-      LegacyDecorationWatch* watch;
-      watch = wl_container_of(listener, watch, mode);
-      applyLegacyDecorationMode(watch->decoration);
-    }
-
-    void onLegacyDecorationDestroy(wl_listener* listener, void*) {
-      LegacyDecorationWatch* watch;
-      watch = wl_container_of(listener, watch, destroy);
-      if (View* view = View::fromSurface(watch->decoration->surface)) {
-        view->chrome().setLegacyPreference(std::nullopt);
-      }
-      wl_list_remove(&watch->mode.link);
-      wl_list_remove(&watch->destroy.link);
-      delete watch;
-    }
-
-  } // namespace
 
   int Server::onStartupRulesTimer(void* data) {
     auto* self = static_cast<Server*>(data);
@@ -110,198 +25,16 @@ namespace umbriel {
     return 0;
   }
 
-  void
-  Server::onProtocolMessage(void* data, wl_protocol_logger_type direction, const wl_protocol_logger_message* message) {
-    if (direction != WL_PROTOCOL_LOGGER_REQUEST
-        || message == nullptr
-        || message->resource == nullptr
-        || message->message == nullptr
-        || message->arguments_count != 1
-        || message->arguments == nullptr) {
-      return;
-    }
-    const char* resourceClass = wl_resource_get_class(message->resource);
-    if (resourceClass == nullptr
-        || std::string_view(resourceClass) != "xdg_toplevel"
-        || std::string_view(message->message->name) != "set_parent") {
-      return;
-    }
-
-    auto* server = static_cast<Server*>(data);
-    wlr_xdg_toplevel* toplevel = wlr_xdg_toplevel_from_resource(message->resource);
-    if (View* view = server->registry().withToplevel(toplevel)) {
-      // wlroots has not handled the request yet, so the raw nullable object is
-      // still available even when its toplevel has not mapped.
-      view->opening().recordParentRequest(message->arguments[0].o != nullptr);
-    }
-  }
-
-  void Server::onNewOutput(wl_listener* listener, void* data) {
-    Server* self;
-    self = wl_container_of(listener, self, m_newOutput);
-    auto* output = static_cast<wlr_output*>(data);
-    if (output->non_desktop) {
-      if (self->m_drmLeaseManager == nullptr || !self->m_drmLeaseManager->offerOutput(output)) {
-        kLog.warn("non-desktop output {} is unavailable for DRM leasing", output->name);
-      }
-      return;
-    }
-    self->m_outputs->add(output);
-  }
-
   void Server::onNewInput(wl_listener* listener, void* data) {
     Server* self;
     self = wl_container_of(listener, self, m_newInput);
     self->addInputDevice(static_cast<wlr_input_device*>(data));
   }
 
-  void Server::onNewXdgToplevel(wl_listener* listener, void* data) {
-    Server* self;
-    self = wl_container_of(listener, self, m_newXdgToplevel);
-    View& view = self->adoptView(std::make_unique<View>(self->viewServices(), static_cast<wlr_xdg_toplevel*>(data)));
-    wlr_server_decoration* decoration = nullptr;
-    wl_list_for_each(decoration, &self->m_serverDecorationManager->decorations, link) {
-      if (decoration->surface == view.role().surface()) {
-        view.chrome().setLegacyPreference(decoration->mode == WLR_SERVER_DECORATION_MANAGER_MODE_SERVER);
-        break;
-      }
-    }
-  }
-
-  View& Server::adoptView(std::unique_ptr<View> view) {
-    View& adopted = m_registry.add(std::move(view));
-    m_activation->assignLaunchOriginFromEnvironment(adopted);
-    return adopted;
-  }
-
-  void Server::onSetXdgToplevelIcon(wl_listener* listener, void* data) {
-    Server* self;
-    self = wl_container_of(listener, self, m_setXdgToplevelIcon);
-    const auto* event = static_cast<wlr_xdg_toplevel_icon_manager_v1_set_icon_event*>(data);
-    if (View* view = self->m_registry.withToplevel(event->toplevel)) {
-      view->icon().stage(event->icon);
-    }
-  }
-
-  void Server::onSetXdgToplevelTag(wl_listener* listener, void* data) {
-    Server* self;
-    self = wl_container_of(listener, self, m_setXdgToplevelTag);
-    const auto* event = static_cast<wlr_xdg_toplevel_tag_manager_v1_set_tag_event*>(data);
-    if (View* view = self->m_registry.withToplevel(event->toplevel)) {
-      view->setXdgTag(event->tag != nullptr ? event->tag : "");
-    }
-  }
-
-  void Server::onNewXdgDialog(wl_listener* /*listener*/, void* data) {
-    auto* dialog = static_cast<wlr_xdg_dialog_v1*>(data);
-    if (View* view = View::fromSurface(dialog->xdg_toplevel->base->surface)) {
-      view->attachment().setDialog(dialog);
-    }
-  }
-
-  bool Server::hasPopupGrab() const {
-    const auto* seat = m_seat->wlr();
-    wlr_xdg_popup_grab* grab = nullptr;
-    wl_list_for_each(grab, &m_xdgShell->popup_grabs, link) {
-      if (grab->seat == seat
-          && seat->pointer_state.grab == &grab->pointer_grab
-          && seat->keyboard_state.grab == &grab->keyboard_grab) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  void Server::onNewXdgPopup(wl_listener* listener, void* data) {
-    Server* self;
-    self = wl_container_of(listener, self, m_newXdgPopup);
-    auto* popup = static_cast<wlr_xdg_popup*>(data);
-    // Layer-shell popups (and any popup without a parent yet) are handled
-    // elsewhere; parent can be null when xdg_shell emits new_popup.
-    if (popup->parent == nullptr || wlr_xdg_surface_try_from_wlr_surface(popup->parent) == nullptr) {
-      return;
-    }
-    View* owner = View::fromSurface(popup->parent);
-    new Popup(popup, nullptr, owner != nullptr ? owner->capture().tree() : nullptr, self->popupServices());
-  }
-
-  void Server::onNewXdgDecoration(wl_listener* listener, void* data) {
-    Server* self;
-    self = wl_container_of(listener, self, m_newXdgDecoration);
-    auto* decoration = static_cast<wlr_xdg_toplevel_decoration_v1*>(data);
-    auto* watch = new XdgDecorationWatch{.decoration = decoration};
-    decoration->data = watch;
-    watch->requestMode.notify = onDecorationRequestMode;
-    wl_signal_add(&decoration->events.request_mode, &watch->requestMode);
-    watch->destroy.notify = onDecorationDestroy;
-    wl_signal_add(&decoration->events.destroy, &watch->destroy);
-    applyXdgDecoration(decoration);
-    (void)self;
-  }
-
-  void Server::onNewLegacyDecoration(wl_listener*, void* data) {
-    auto* decoration = static_cast<wlr_server_decoration*>(data);
-    auto* watch = new LegacyDecorationWatch{.decoration = decoration};
-    watch->mode.notify = onLegacyDecorationMode;
-    wl_signal_add(&decoration->events.mode, &watch->mode);
-    watch->destroy.notify = onLegacyDecorationDestroy;
-    wl_signal_add(&decoration->events.destroy, &watch->destroy);
-    applyLegacyDecorationMode(decoration);
-  }
-
-  void Server::onSetGamma(wl_listener* listener, void* data) {
-    Server* self;
-    self = wl_container_of(listener, self, m_setGamma);
-    auto* event = static_cast<wlr_gamma_control_manager_v1_set_gamma_event*>(data);
-    if (Output* out = Output::from(DesktopOutput::from(event->output))) {
-      out->color().gammaChanged(event->control);
-    }
-  }
-
   void Server::onKeyboardFocusChange(wl_listener* listener, void* /*data*/) {
     Server* self;
     self = wl_container_of(listener, self, m_keyboardFocusChange);
     self->stateEvents().changed(StateEvent::Layers);
-  }
-
-  void Server::removeView(View* view) {
-    if (view == nullptr) {
-      return;
-    }
-    for (const auto& output : m_outputs->all()) {
-      output->color().forget(view);
-    }
-    const bool hadKeyboardFocus = m_seat->wlr()->keyboard_state.focused_surface == view->role().surface();
-    if (m_scratchpadManager.alive()) {
-      m_scratchpadManager->remove(view);
-    }
-    View* replacement = nullptr;
-    WorkspaceGroup* group = nullptr;
-    if (Workspace* workspace = view->workspace()) {
-      group = workspace->group();
-      // Pruning can renumber workspaces and refresh capture protection across the entire view registry.
-      replacement = workspace->removeView(view, false);
-      view->detachWorkspace();
-    }
-    const bool restoreAfterRemoval = view->displacedHome().has_value();
-    m_cursor->forgetView(view);
-    m_focus->forgetView(view);
-    m_registry.remove(view);
-    if (group != nullptr) {
-      group->reconcileDynamic();
-    }
-    if (restoreAfterRemoval) {
-      m_displacement->scheduleRestore();
-    }
-    if (hadKeyboardFocus) {
-      m_seatFocus.clear();
-      // A scratchpad's replacement can be a window its single-window mode is not showing.
-      if (replacement != nullptr && replacement->onActiveWorkspace()) {
-        m_focus->focusView(replacement);
-      } else {
-        m_focus->refocus(group != nullptr ? group->output() : nullptr);
-      }
-    }
   }
 
 } // namespace umbriel
