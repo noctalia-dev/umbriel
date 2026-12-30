@@ -1,6 +1,6 @@
 #include "server/output_region_capture_protocol.h"
 
-#include "server/scene_roots.h"
+#include "scene/scene_roots.h"
 #include "server/server.h"
 #include "wlr.h"
 
@@ -85,7 +85,7 @@ namespace umbriel {
       }
       const wlr_box box = clippedLogical(source);
       const wlr_output_layout_output* placement =
-          wlr_output_layout_get(source->server->outputs().layout(), source->output);
+          wlr_output_layout_get(source->server->desktopOutputs().layout(), source->output);
       const bool visible = source->output->enabled && placement != nullptr && !wlr_box_empty(&box);
       wlr_scene_node_set_enabled(&source->frame->node, visible);
       if (!visible) {
@@ -448,7 +448,7 @@ namespace umbriel {
           source->outputDestroy.notify = onOutputDestroy;
           wl_signal_add(&output->events.destroy, &source->outputDestroy);
           source->layoutChange.notify = onLayoutChange;
-          wl_signal_add(&server->outputs().layout()->events.change, &source->layoutChange);
+          wl_signal_add(&server->desktopOutputs().layout()->events.change, &source->layoutChange);
           updateConstraints(source);
         }
       }

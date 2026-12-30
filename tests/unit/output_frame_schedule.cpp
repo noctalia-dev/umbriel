@@ -1,4 +1,5 @@
 #include "check.h"
+#include "core/vblank.h"
 #include "output/frame_schedule.h"
 
 using umbriel::frameRetryDelayMs;

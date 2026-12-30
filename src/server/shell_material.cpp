@@ -2,7 +2,7 @@
 
 #include "config/config.h"
 #include "layer/layer_surface.h"
-#include "output/output.h"
+#include "scene/desktop_output.h"
 #include "server/shell_mask.h"
 #include "umbriel-shell-material-v1-server-protocol.h"
 #include "wlr.h"
@@ -357,7 +357,7 @@ namespace umbriel::shellMaterial {
         ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND
     };
 
-    Surface* frameOwner(Output& output) {
+    Surface* frameOwner(DesktopOutput& output) {
       Surface* owner = nullptr;
       float thickness = 0;
       for (auto layer : layers) {
@@ -515,7 +515,7 @@ namespace umbriel::shellMaterial {
         }
       }
 
-      void damage(Output& output) {
+      void damage(DesktopOutput& output) {
         const float scale = output.wlr()->scale;
         int count;
         const auto* boxes = pixman_region32_rectangles(&pixels, &count);
@@ -571,7 +571,7 @@ namespace umbriel::shellMaterial {
     }
 
     void show(
-        Output& output, wlr_scene_tree* tree, Surface& item, Material m, int width, int height,
+        DesktopOutput& output, wlr_scene_tree* tree, Surface& item, Material m, int width, int height,
         const Outline* outline = nullptr, Region* partition = nullptr
     ) {
       const auto& blur = config().appearance.blur;
@@ -716,7 +716,7 @@ namespace umbriel::shellMaterial {
       }
     }
 
-    void showIndependent(Output& output, Entry& entry, int width, int height) {
+    void showIndependent(DesktopOutput& output, Entry& entry, int width, int height) {
       auto m = entry.material;
       if (entry.source->state().role == Role::Panel) {
         if (m.depth <= 0) {
@@ -770,7 +770,7 @@ namespace umbriel::shellMaterial {
       return current;
     }
 
-    void showGroup(Output& output, std::span<Entry> entries, Entry* group, int width, int height) {
+    void showGroup(DesktopOutput& output, std::span<Entry> entries, Entry* group, int width, int height) {
       std::vector<Entry*> parts;
       std::vector<wlr_scene_node*> members;
       std::vector<Body> bodies, obstacles;
@@ -971,7 +971,7 @@ namespace umbriel::shellMaterial {
     }
   }
 
-  void reserve(Output& output, const wlr_box& area, wlr_box& usable) {
+  void reserve(DesktopOutput& output, const wlr_box& area, wlr_box& usable) {
     if (auto* frame = frameOwner(output)) {
       const int inset =
           std::min(static_cast<int>(std::ceil(frame->state().material.frame)), std::min(area.width, area.height) / 2);
@@ -984,7 +984,7 @@ namespace umbriel::shellMaterial {
     }
   }
 
-  void update(Output& output) {
+  void update(DesktopOutput& output) {
     int width, height;
     wlr_output_transformed_resolution(output.wlr(), &width, &height);
     if (width <= 0 || height <= 0) {

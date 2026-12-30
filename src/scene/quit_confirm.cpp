@@ -2,8 +2,8 @@
 
 #include "config/config.h"
 #include "core/color.h"
-#include "output/output.h"
 #include "scene/border_rect.h"
+#include "scene/desktop_output.h"
 #include "scene/text_buffer.h"
 #include "server/server.h"
 #include "wlr.h"
@@ -58,8 +58,8 @@ namespace umbriel {
   }
 
   bool QuitConfirm::updateShortcutLayout() {
-    wlr_output* output = m_server.outputs().preferredWlr();
-    const Output* owner = m_server.outputs().fromWlr(output);
+    wlr_output* output = m_server.desktopOutputs().preferredWlr();
+    const DesktopOutput* owner = DesktopOutput::from(output);
     if (output == nullptr || owner == nullptr || !output->enabled) {
       m_shortcutLayout.reset();
       m_shortcutPage = 0;
@@ -135,14 +135,14 @@ namespace umbriel {
     }
 
     // Determine output scale and dimensions.
-    wlr_output* output = m_server.outputs().preferredWlr();
+    wlr_output* output = m_server.desktopOutputs().preferredWlr();
     double scale = 1.0;
     int outputLogicalWidth = 0;
     wlr_box outputBox{};
     bool haveOutput = false;
     if (output != nullptr) {
       scale = std::max(1.0, std::ceil(static_cast<double>(output->scale)));
-      wlr_output_layout_get_box(m_server.outputs().layout(), output, &outputBox);
+      wlr_output_layout_get_box(m_server.desktopOutputs().layout(), output, &outputBox);
       outputLogicalWidth = outputBox.width;
       haveOutput = true;
     }

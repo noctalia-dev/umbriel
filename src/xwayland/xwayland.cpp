@@ -78,7 +78,8 @@ namespace umbriel {
       kLog.error("failed to create the Xwayland server");
       return;
     }
-    m_outputs = std::make_unique<XwaylandOutputs>(server.display(), server.outputs().layout(), m_nativeResolution);
+    m_outputs =
+        std::make_unique<XwaylandOutputs>(server.display(), server.desktopOutputs().layout(), m_nativeResolution);
     m_frameExtents = std::make_unique<XwaylandFrameExtentsTracker>();
     m_shapes = std::make_unique<XwaylandShapes>(server.display());
     m_primary = std::make_unique<XwaylandPrimary>(server.display());

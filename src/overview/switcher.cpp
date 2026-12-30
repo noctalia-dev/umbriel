@@ -3,11 +3,11 @@
 #include "core/color.h"
 #include "input/cursor.h"
 #include "input/seat.h"
-#include "output/output.h"
 #include "overview/app_icons.h"
 #include "overview/overview.h"
 #include "overview/preview_geometry.h"
 #include "overview/window_mirror.h"
+#include "scene/desktop_output.h"
 #include "scene/text_buffer.h"
 #include "scene/update_batch.h"
 #include "server/server.h"
@@ -120,7 +120,7 @@ namespace umbriel {
     }
     const bool opening = !isOpen();
     if (opening) {
-      auto* output = m_server->outputs().preferred();
+      auto* output = m_server->desktopOutputs().preferred();
       if (output == nullptr || !output->wlr()->enabled) {
         return;
       }
@@ -321,7 +321,7 @@ namespace umbriel {
     const int selected = static_cast<int>(s.selected);
     assert(selected >= 0 && selected < count);
     wlr_box output{};
-    wlr_output_layout_get_box(m_server->outputs().layout(), s.output->wlr(), &output);
+    wlr_output_layout_get_box(m_server->desktopOutputs().layout(), s.output->wlr(), &output);
     PreviewProjection projection{.outputBox = output, .outputScale = s.output->wlr()->scale};
     wlr_output_transformed_resolution(s.output->wlr(), &projection.outputPixelWidth, &projection.outputPixelHeight);
     const auto aligned = [&](const wlr_box& box) {
@@ -552,7 +552,7 @@ namespace umbriel {
     wlr_scene_node_set_position(&tile.surfaceTree->node, preview.x, preview.y);
     presentChild(tile, &tile.surfaceTree->node, preview);
     PreviewProjection projection{};
-    wlr_output_layout_get_box(m_server->outputs().layout(), m_state->output->wlr(), &projection.outputBox);
+    wlr_output_layout_get_box(m_server->desktopOutputs().layout(), m_state->output->wlr(), &projection.outputBox);
     projection.outputScale = m_state->output->wlr()->scale;
     wlr_output_transformed_resolution(
         m_state->output->wlr(), &projection.outputPixelWidth, &projection.outputPixelHeight
@@ -748,7 +748,7 @@ namespace umbriel {
     return isOpen() && (m_state->pendingLayout || m_state->motion.animating());
   }
 
-  bool WindowSwitcher::animatesOn(const Output* output) const { return isOpen() && output == m_state->output; }
+  bool WindowSwitcher::animatesOn(const DesktopOutput* output) const { return isOpen() && output == m_state->output; }
 
   bool WindowSwitcher::presentsLive(const View* view) const {
     return config().overview.switcher.style != SwitcherStyle::Icons

@@ -139,7 +139,7 @@ namespace umbriel {
       m_focusOutput.clear();
       if (View* focused = View::fromSurface(m_server.seat()->wlr()->keyboard_state.focused_surface)) {
         if (Workspace* workspace = focused->workspace(); workspace != nullptr && workspace->group() != nullptr) {
-          if (const Output* output = workspace->group()->output(); output != nullptr) {
+          if (const DesktopOutput* output = workspace->group()->output(); output != nullptr) {
             m_focusOutput = output->wlr()->name;
           }
         }
@@ -196,7 +196,7 @@ namespace umbriel {
     // The cursor need not sit on the output that had focus, so restore the
     // remembered one. refocus() then keeps that output's active workspace, which
     // is what makes unlocking on an empty workspace stay there.
-    Output* output = m_focusOutput.empty() ? nullptr : m_server.outputs().named(m_focusOutput);
+    DesktopOutput* output = m_focusOutput.empty() ? nullptr : m_server.desktopOutputs().named(m_focusOutput);
     m_focusOutput.clear();
     m_server.focus().refocus(output);
     setState(State::Unlocked);
@@ -229,7 +229,7 @@ namespace umbriel {
   // expose content that the lock exists to hide.
   void LockController::updateBlank() {
     wlr_box layoutBox{};
-    wlr_output_layout_get_box(m_server.outputs().layout(), nullptr, &layoutBox);
+    wlr_output_layout_get_box(m_server.desktopOutputs().layout(), nullptr, &layoutBox);
     if (layoutBox.width <= 0 || layoutBox.height <= 0) {
       return;
     }

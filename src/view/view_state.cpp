@@ -4,8 +4,8 @@
 #include "input/seat.h"
 #include "layer/layer_surface.h"
 #include "layout/scrolling.h"
-#include "output/output.h"
 #include "overview/overview.h"
+#include "scene/desktop_output.h"
 #include "scene/effect_registry.h"
 #include "scene/surface_blur.h"
 #include "server/server.h"
@@ -515,12 +515,12 @@ namespace umbriel {
     refreshStateRuleEffects();
   }
 
-  Output* View::requestedFullscreenOutput() const {
+  DesktopOutput* View::requestedFullscreenOutput() const {
     if (m_toplevel == nullptr || !m_toplevel->requested.fullscreen) {
       return nullptr;
     }
-    Output* output = m_server->outputs().fromWlr(m_toplevel->requested.fullscreen_output);
-    if (output == nullptr || wlr_output_layout_get(m_server->outputs().layout(), output->wlr()) == nullptr) {
+    DesktopOutput* output = DesktopOutput::from(m_toplevel->requested.fullscreen_output);
+    if (output == nullptr || wlr_output_layout_get(m_server->desktopOutputs().layout(), output->wlr()) == nullptr) {
       return nullptr;
     }
     return output;
@@ -559,8 +559,8 @@ namespace umbriel {
       return;
     }
     bool movedOutput = false;
-    if (Output* output = requestedFullscreenOutput(); output != nullptr && !m_inScratchpad) {
-      WorkspaceGroup* group = output->workspaceGroup();
+    if (DesktopOutput* output = requestedFullscreenOutput(); output != nullptr && !m_inScratchpad) {
+      WorkspaceGroup* group = m_server->workspaceInventory().groupOn(output);
       Workspace* destination = group != nullptr ? group->active() : nullptr;
       if (destination != nullptr && destination != m_workspace) {
         const bool activated = scheduledActivated();
@@ -740,7 +740,7 @@ namespace umbriel {
     if (!m_pinned) {
       return;
     }
-    Output* output = currentOutput();
+    DesktopOutput* output = currentOutput();
     m_server->sceneRoots().liftPinnedAboveFullscreen();
     setSceneParent(output != nullptr ? output->pinnedRoot() : m_server->sceneRoots().tree(SceneRoot::Pinned));
     setNodeEnabled(true);
@@ -1207,9 +1207,8 @@ namespace umbriel {
     }
     updateForeignState();
     if (m_workspace != nullptr && m_workspace->group() != nullptr) {
-      Output* output = m_workspace->group()->output();
-      output->updateVrr();
-      output->updateHdr();
+      DesktopOutput* output = m_workspace->group()->output();
+      output->presentationChanged();
     }
     if (unpinning) {
       if (Overview* overview = m_server->overview(); overview != nullptr && overview->active()) {

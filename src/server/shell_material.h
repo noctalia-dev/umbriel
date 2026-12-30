@@ -7,7 +7,7 @@ struct wlr_surface;
 
 namespace umbriel {
   class LayerSurface;
-  class Output;
+  class DesktopOutput;
 
   namespace shellMaterial {
     bool init(wl_display* display);
@@ -15,7 +15,7 @@ namespace umbriel {
     bool alphaBlur(wlr_surface* surface);
     void updatePopup(wlr_surface* surface, wlr_scene_tree* tree, const wlr_box& geometry);
     void committed(LayerSurface& layer);
-    void reserve(Output& output, const wlr_box& area, wlr_box& usable);
-    void update(Output& output);
+    void reserve(DesktopOutput& output, const wlr_box& area, wlr_box& usable);
+    void update(DesktopOutput& output);
   } // namespace shellMaterial
 } // namespace umbriel

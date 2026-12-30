@@ -181,17 +181,17 @@ vec4 animation(vec2 uv) {
       return;
     }
     m_audio = audio;
-    for (const auto& output : m_server->outputs().all()) {
-      output->scheduleAudioFrame();
+    for (const auto& output : m_server->desktopOutputs().all()) {
+      Output::from(output)->scheduleAudioFrame();
     }
   }
 
-  const LiveEffectUniforms* EffectRegistry::liveUniforms(const Output& output) const {
+  const LiveEffectUniforms* EffectRegistry::liveUniforms(const DesktopOutput& output) const {
     const auto it = m_liveUniforms.find(&output);
     return it != m_liveUniforms.end() ? &it->second : nullptr;
   }
 
-  void EffectRegistry::setLiveUniforms(Output& output, const std::optional<LiveEffectUniforms>& snapshot) {
+  void EffectRegistry::setLiveUniforms(DesktopOutput& output, const std::optional<LiveEffectUniforms>& snapshot) {
     if (snapshot) {
       if (const auto* current = liveUniforms(output); current != nullptr && *current == *snapshot) {
         return;
@@ -200,7 +200,7 @@ vec4 animation(vec2 uv) {
     } else if (m_liveUniforms.erase(&output) == 0) {
       return;
     }
-    output.scheduleLiveUniformsFrame();
+    Output::from(&output)->scheduleLiveUniformsFrame();
   }
 
   void EffectRegistry::setSuspended(bool suspended) {
@@ -208,7 +208,7 @@ vec4 animation(vec2 uv) {
     updateCursorActive();
   }
 
-  void EffectRegistry::removeOutput(const Output* output) {
+  void EffectRegistry::removeOutput(const DesktopOutput* output) {
     m_liveUniforms.erase(output);
     m_ledger.removeOutput(output);
     if (m_pointerWlrOutput == output->wlr()) {
@@ -443,14 +443,14 @@ vec4 animation(vec2 uv) {
     }
     syncLightLayer();
     applyOutputEffects();
-    for (const auto& output : m_server->outputs().all()) {
+    for (const auto& output : m_server->desktopOutputs().all()) {
       wlr_output_schedule_frame(output->wlr());
     }
   }
 
   void EffectRegistry::applyOutputEffects() {
-    for (const auto& output : m_server->outputs().all()) {
-      output->applyOutputEffects();
+    for (const auto& output : m_server->desktopOutputs().all()) {
+      Output::from(output)->applyOutputEffects();
     }
   }
 
@@ -458,7 +458,7 @@ vec4 animation(vec2 uv) {
     // History that starts here needs its instance re-bound so it asks for fade frames; while it lasts, those frames
     // re-bind it and drop the request once it expires.
     bool motionStarted = false;
-    for (const auto& output : m_server->outputs().all()) {
+    for (const auto& output : m_server->desktopOutputs().all()) {
       wlr_scene_output* sceneOutput = output->sceneOutput();
       const bool motionBefore = wlr_scene_output_cursor_motion_active(sceneOutput);
       wlr_scene_output_set_effect_time(sceneOutput, m_server->animations().nowMsec());
@@ -466,7 +466,7 @@ vec4 animation(vec2 uv) {
       motionStarted = motionStarted || (!motionBefore && wlr_scene_output_cursor_motion_active(sceneOutput));
     }
     // The cursor instance's visibility follows the output under the pointer.
-    const wlr_output* under = wlr_output_layout_output_at(m_server->outputs().layout(), lx, ly);
+    const wlr_output* under = wlr_output_layout_output_at(m_server->desktopOutputs().layout(), lx, ly);
     if (under != m_pointerWlrOutput || visible != m_pointerVisible || motionStarted) {
       m_pointerWlrOutput = under;
       m_pointerVisible = visible;
@@ -478,9 +478,9 @@ vec4 animation(vec2 uv) {
     const unsigned before = m_ledger.eligible(state.output);
     m_ledger.update(owner, state);
     if (before == 0 && m_ledger.eligible(state.output) > 0) {
-      for (const auto& output : m_server->outputs().all()) {
-        if (output.get() == state.output) {
-          output->scheduleEffectFrame();
+      for (const auto& output : m_server->desktopOutputs().all()) {
+        if (output == state.output) {
+          Output::from(output)->scheduleEffectFrame();
         }
       }
     }

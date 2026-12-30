@@ -10,8 +10,8 @@
 #include "input/shortcut_keysym.h"
 #include "input/text_input.h"
 #include "layer/layer_surface.h"
-#include "output/output.h"
 #include "overview/overview.h"
+#include "scene/desktop_output.h"
 #include "server/actions.h"
 #include "server/keyboards.h"
 #include "server/overlays.h"
@@ -125,8 +125,8 @@ namespace umbriel {
   // An action's reply and the inspection after it see alone rules for its final layout, before the arrange that a
   // sleeping output may not run for a while. Running once per action keeps intermediate layouts out of the rules.
   void Bindings::refreshPendingAloneRules() {
-    for (const auto& output : m_server.outputs().all()) {
-      WorkspaceGroup* group = output->workspaceGroup();
+    for (const DesktopOutput* output : m_server.desktopOutputs().all()) {
+      WorkspaceGroup* group = m_server.workspaceInventory().groupOn(output);
       if (group == nullptr) {
         continue;
       }

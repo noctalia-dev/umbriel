@@ -3,7 +3,7 @@
 #include "config/config.h"
 #include "core/log.h"
 #include "input/cursor.h"
-#include "output/output.h"
+#include "scene/desktop_output.h"
 #include "server/server.h"
 #include "wlr.h"
 
@@ -21,20 +21,20 @@ namespace umbriel {
 
     // A touchscreen is a physical panel, so with no map_to_output it follows the output the device reports, or else
     // the only enabled built-in panel. Two built-in panels are ambiguous and leave the device on the full layout.
-    Output* defaultTouchOutput(std::span<const std::unique_ptr<Output>> outputs, const char* reported) {
-      Output* builtin = nullptr;
+    DesktopOutput* defaultTouchOutput(std::span<DesktopOutput* const> outputs, const char* reported) {
+      DesktopOutput* builtin = nullptr;
       bool ambiguous = false;
-      for (const auto& output : outputs) {
+      for (DesktopOutput* output : outputs) {
         if (!output->wlr()->enabled) {
           continue;
         }
         const std::string_view name = output->wlr()->name;
         if (reported != nullptr && name == reported) {
-          return output.get();
+          return output;
         }
         if (name.starts_with("eDP-") || name.starts_with("LVDS-") || name.starts_with("DSI-")) {
           ambiguous = builtin != nullptr;
-          builtin = output.get();
+          builtin = output;
         }
       }
       return ambiguous ? nullptr : builtin;
@@ -101,8 +101,8 @@ namespace umbriel {
       if (reported == nullptr && wlr_input_device_is_libinput(touch->device)) {
         reported = libinput_device_get_output_name(wlr_libinput_get_device_handle(touch->device));
       }
-      Output* target = !cfg.mapToOutput.empty() ? m_server.outputs().named(cfg.mapToOutput)
-                                                : defaultTouchOutput(m_server.outputs().all(), reported);
+      DesktopOutput* target = !cfg.mapToOutput.empty() ? m_server.desktopOutputs().named(cfg.mapToOutput)
+                                                       : defaultTouchOutput(m_server.desktopOutputs().all(), reported);
       wlr_cursor_map_input_to_output(
           m_server.cursor()->wlr(), touch->device, target != nullptr ? target->wlr() : nullptr
       );

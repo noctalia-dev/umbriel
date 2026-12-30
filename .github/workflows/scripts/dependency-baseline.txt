@@ -22,7 +22,6 @@ input -> xwayland
 layer -> config
 layer -> core
 layer -> input
-layer -> output
 layer -> overview
 layer -> scene
 layer -> server
@@ -30,7 +29,6 @@ layer -> view
 layout -> config
 lock -> core
 lock -> input
-lock -> output
 lock -> scene
 lock -> server
 output -> config
@@ -48,7 +46,6 @@ overview -> core
 overview -> input
 overview -> layer
 overview -> layout
-overview -> output
 overview -> scene
 overview -> server
 overview -> view
@@ -75,7 +72,6 @@ view -> core
 view -> input
 view -> layer
 view -> layout
-view -> output
 view -> overview
 view -> scene
 view -> server
@@ -85,7 +81,6 @@ workspace -> config
 workspace -> core
 workspace -> input
 workspace -> layout
-workspace -> output
 workspace -> overview
 workspace -> scene
 workspace -> server
@@ -123,7 +118,6 @@ src/overview/switcher.cpp
 src/scene/cheatsheet.cpp
 src/scene/config_banner.cpp
 src/scene/effect_registry.cpp
-src/scene/hint_rect.cpp
 src/scene/quit_confirm.cpp
 src/view/popup.cpp
 src/view/view.cpp

@@ -1442,7 +1442,7 @@ namespace umbriel {
     }
 
     ColorDescription descriptionForOutput(wlr_output* output) const {
-      const Output* managedOutput = server.outputs().fromWlr(output);
+      const Output* managedOutput = Output::from(DesktopOutput::from(output));
       const float sdrWhite = managedOutput != nullptr ? managedOutput->sdrWhite() : kDefaultSdrWhite;
       const bool automaticHdr = managedOutput != nullptr && managedOutput->automaticHdrAvailable();
       // The description must name the encoding the frame is actually written
@@ -1476,7 +1476,7 @@ namespace umbriel {
     ColorDescription preferredDescription(wlr_surface* surface) const {
       wlr_output* preferred = nullptr;
       if (View* view = View::fromSurface(wlr_surface_get_root_surface(surface)); view != nullptr) {
-        if (Output* output = view->currentOutput()) {
+        if (DesktopOutput* output = view->currentOutput()) {
           preferred = output->wlr();
         }
       }
@@ -1494,7 +1494,7 @@ namespace umbriel {
         }
       }
       if (selected == nullptr) {
-        selected = preferred != nullptr ? preferred : server.outputs().preferredWlr();
+        selected = preferred != nullptr ? preferred : server.desktopOutputs().preferredWlr();
       }
       ColorDescription description = selected != nullptr ? descriptionForOutput(selected) : workingDescription();
       // Composing directly in a display LUT's encoded space is unnecessary:
@@ -1546,8 +1546,8 @@ namespace umbriel {
       if (view == nullptr || !view->mapped()) {
         return;
       }
-      if (Output* output = view->currentOutput()) {
-        output->updateHdr();
+      if (DesktopOutput* output = view->currentOutput()) {
+        output->colorChanged();
       }
     }
 

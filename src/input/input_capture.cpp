@@ -3,7 +3,7 @@
 #include "core/log.h"
 #include "input/cursor.h"
 #include "input/input_capture_geometry.h"
-#include "output/output.h"
+#include "scene/desktop_output.h"
 #include "server/keyboards.h"
 #include "server/server.h"
 #include "wlr.h"
@@ -901,7 +901,7 @@ namespace umbriel {
 
   void InputCapture::updateOutputs() {
     std::vector<InputCaptureZone> zones;
-    for (const auto& output : m_impl->server.outputs().all()) {
+    for (const auto& output : m_impl->server.desktopOutputs().all()) {
       if (!output->desktopEnabled() || !output->wlr()->enabled) {
         continue;
       }

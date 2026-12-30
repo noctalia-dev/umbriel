@@ -1,7 +1,7 @@
 #include "config/config.h"
 #include "input/seat.h"
-#include "output/output.h"
 #include "overview/overview.h"
+#include "scene/desktop_output.h"
 #include "scene/presentation_coords.h"
 #include "server/server.h"
 #include "view/view.h"
@@ -202,9 +202,8 @@ namespace umbriel {
     if (View* root = placementRoot(); !attachedUtility() && root->minimized()) {
       root->setMinimized(false);
     }
-    if (Output* output = currentOutput()) {
-      output->updateVrr();
-      output->updateHdr();
+    if (DesktopOutput* output = currentOutput()) {
+      output->presentationChanged();
     }
     if (Overview* overview = m_server->overview()) {
       overview->onViewAttachmentsChanged(parent);
@@ -296,7 +295,7 @@ namespace umbriel {
     }
     // Clamp against the resting position so attachments move with the frame throughout a scroll.
     wlr_box area{};
-    if (const Output* output = currentOutput(); output != nullptr) {
+    if (const DesktopOutput* output = currentOutput(); output != nullptr) {
       area = scheduledFullscreen() ? fullscreenArea() : output->usableArea();
       if (xwayland()) {
         // A side tool can still intersect the output after its owning column has scrolled completely away.

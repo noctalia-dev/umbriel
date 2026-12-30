@@ -65,8 +65,9 @@ namespace umbriel {
   OutputTopology::~OutputTopology() = default;
 
   void OutputTopology::createLayout() {
-    m_layout = wlr_output_layout_create(m_server.display());
-    wlr_xdg_output_manager_v1_create(m_server.display(), m_layout);
+    wlr_output_layout* layout = wlr_output_layout_create(m_server.display());
+    wlr_xdg_output_manager_v1_create(m_server.display(), layout);
+    m_server.desktopOutputs().setLayout(layout);
   }
 
   void OutputTopology::connectManager() {
@@ -81,7 +82,7 @@ namespace umbriel {
 
   void OutputTopology::watchLayout() {
     m_layoutChange.notify = onLayoutChange;
-    wl_signal_add(&m_layout->events.change, &m_layoutChange);
+    wl_signal_add(&m_server.desktopOutputs().layout()->events.change, &m_layoutChange);
   }
 
   void OutputTopology::disconnect() {
@@ -101,10 +102,6 @@ namespace umbriel {
       return output.get() != &leaving && output->desktopEnabled() && output->wlr()->enabled;
     });
     return it != m_outputs.end() ? it->get() : nullptr;
-  }
-
-  Output* OutputTopology::at(double lx, double ly) const {
-    return fromWlr(wlr_output_layout_output_at(m_layout, lx, ly));
   }
 
   bool OutputTopology::applyConfig() {
@@ -160,7 +157,7 @@ namespace umbriel {
     if (mode.has_value()) {
       // add_output only sets the size. This also supplies the requested refresh, which paces frames, and wins over
       // the mode an output section applied while the output came up.
-      if (Output* created = fromWlr(output)) {
+      if (Output* created = Output::from(DesktopOutput::from(output))) {
         created->applyMode(mode->width, mode->height, mode->refreshMHz);
       }
     }
@@ -192,49 +189,7 @@ namespace umbriel {
     }
   }
 
-  void OutputTopology::refreshPolicies() {
-    for (const auto& output : m_outputs) {
-      output->updateVrr();
-      output->updateHdr();
-    }
-  }
-
-  wlr_output* OutputTopology::preferredWlr() const {
-    wlr_output* output =
-        wlr_output_layout_output_at(m_layout, m_server.cursor()->wlr()->x, m_server.cursor()->wlr()->y);
-    if (output != nullptr && output->enabled) {
-      return output;
-    }
-    // Protocol-disabled outputs leave the layout, while DPMS-off outputs stay
-    // mapped. Neither is a live focus, placement, or restoration target.
-    for (const auto& entry : m_outputs) {
-      if (entry->wlr()->enabled) {
-        return entry->wlr();
-      }
-    }
-    return nullptr;
-  }
-
-  Output* OutputTopology::preferred() const { return fromWlr(preferredWlr()); }
-
-  Output* OutputTopology::named(std::string_view name) const { return findEnabledOutput(m_outputs, name); }
-
-  Output* OutputTopology::fromWlr(wlr_output* output) const {
-    if (output == nullptr) {
-      return nullptr;
-    }
-    if (output->data != nullptr) {
-      return static_cast<Output*>(output->data);
-    }
-    for (const auto& entry : m_outputs) {
-      if (entry->wlr() == output) {
-        return entry.get();
-      }
-    }
-    return nullptr;
-  }
-
-  Output* OutputTopology::focused() const {
+  DesktopOutput* OutputTopology::focused() const {
     wlr_surface* surface = m_server.seat()->wlr()->keyboard_state.focused_surface;
     if (surface == nullptr) {
       return nullptr;
@@ -249,23 +204,6 @@ namespace umbriel {
     return nullptr;
   }
 
-  wlr_box OutputTopology::usableAreaAt(double lx, double ly) const {
-    wlr_output* output = wlr_output_layout_output_at(m_layout, lx, ly);
-    if (output == nullptr) {
-      output = preferredWlr();
-    }
-    if (Output* out = fromWlr(output)) {
-      wlr_box usable = out->usableArea();
-      if (usable.width > 0 && usable.height > 0) {
-        return usable;
-      }
-    }
-
-    wlr_box fullArea{};
-    wlr_output_layout_get_box(m_layout, output, &fullArea);
-    return fullArea;
-  }
-
   void OutputTopology::remove(Output* output) {
     m_server.screenshots().cancelSelection();
     if (m_server.ipc() != nullptr) {
@@ -278,7 +216,7 @@ namespace umbriel {
       m_server.cursor()->grab().reset();
     }
     m_server.effects().removeOutput(output);
-    m_server.hideInsertHint(output);
+    m_server.insertHint().forgetOutput(*output);
     // wlroots 0.20 does not track output lifetime for layer surfaces, so their wlr_output pointer would dangle once the
     // output is freed. Destroy them now while the wlr_output is still valid.
     {
@@ -381,7 +319,7 @@ namespace umbriel {
       // Physical DPMS is not logical disablement. Protocol-disabled heads are
       // absent from the desktop; DPMS-off heads remain mapped there.
       head->state.enabled = output->desktopEnabled();
-      if (wlr_output_layout_output* lo = wlr_output_layout_get(m_layout, output->wlr())) {
+      if (wlr_output_layout_output* lo = wlr_output_layout_get(m_server.desktopOutputs().layout(), output->wlr())) {
         head->state.x = lo->x;
         head->state.y = lo->y;
       }
@@ -486,13 +424,13 @@ namespace umbriel {
     std::vector<RequestedHead> requested;
     wlr_output_configuration_head_v1* head = nullptr;
     wl_list_for_each(head, &config->heads, link) {
-      if (Output* output = fromWlr(head->state.output)) {
+      if (Output* output = Output::from(DesktopOutput::from(head->state.output))) {
         requested.push_back({.head = head, .output = output, .wasDesktopEnabled = output->desktopEnabled()});
       }
     }
 
     OutputTransaction transaction(
-        m_server.backend(), m_layout, config,
+        m_server.backend(), m_server.desktopOutputs().layout(), config,
         {.loginSession = m_server.loginSession(), .maskFrames = m_server.lock().active()}
     );
     // Commits can synchronously emit layout changes for mode, scale, and transform updates. Suppress those partial
@@ -513,8 +451,8 @@ namespace umbriel {
       m_server.cursor()->grab().cancelLayoutInteraction();
       m_server.gestures()->cancelForLayoutChange();
       m_server.overview()->forceClose();
-      for (const auto& output : m_outputs) {
-        if (WorkspaceGroup* group = output->workspaceGroup()) {
+      for (const DesktopOutput* output : m_server.desktopOutputs().all()) {
+        if (WorkspaceGroup* group = m_server.workspaceInventory().groupOn(output)) {
           group->slideFinish();
         }
       }

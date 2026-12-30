@@ -4,7 +4,8 @@
 #include "config/store.h"
 #include "core/log.h"
 #include "layout/scrolling.h"
-#include "output/output.h"
+#include "scene/desktop_output.h"
+#include "scene/desktop_outputs.h"
 #include "view/registry.h"
 #include "view/view.h"
 #include "wlr.h"
@@ -52,8 +53,8 @@ namespace umbriel {
   } // namespace
 
   WorkspaceDisplacement::WorkspaceDisplacement(
-      wl_event_loop* loop, const std::vector<std::unique_ptr<Output>>& outputs, ViewRegistry& views,
-      WorkspaceInventory& inventory, ScratchpadManager& scratchpads, Hooks hooks
+      wl_event_loop* loop, const DesktopOutputs& outputs, ViewRegistry& views, WorkspaceInventory& inventory,
+      ScratchpadManager& scratchpads, Hooks hooks
   )
       : m_loop(loop), m_outputs(outputs), m_views(views), m_inventory(inventory), m_scratchpads(scratchpads),
         m_hooks(std::move(hooks)) {}
@@ -64,11 +65,11 @@ namespace umbriel {
     }
   }
 
-  void WorkspaceDisplacement::evacuate(Output& source, Output* destination) {
+  void WorkspaceDisplacement::evacuate(DesktopOutput& source, DesktopOutput* destination) {
     if (&source == destination) {
       return;
     }
-    WorkspaceGroup* group = source.workspaceGroup();
+    WorkspaceGroup* group = m_inventory.groupOn(&source);
     if (group != nullptr) {
       rememberSelection(source, *group);
       group->invalidateLaunchReservations();
@@ -84,7 +85,7 @@ namespace umbriel {
     }
   }
 
-  void WorkspaceDisplacement::rememberSelection(const Output& source, const WorkspaceGroup& group) {
+  void WorkspaceDisplacement::rememberSelection(const DesktopOutput& source, const WorkspaceGroup& group) {
     const char* name = source.wlr()->name;
     const Workspace* active = group.active();
     if (active == nullptr || active->displacedWorkspace() || name == nullptr) {
@@ -104,7 +105,7 @@ namespace umbriel {
   }
 
   std::shared_ptr<const DisplacedWorkspace>
-  WorkspaceDisplacement::rememberHomes(Workspace& workspace, const Output& output, bool tiledOnly) {
+  WorkspaceDisplacement::rememberHomes(Workspace& workspace, const DesktopOutput& output, bool tiledOnly) {
     std::shared_ptr<const DisplacedWorkspace> origin = workspace.displacedWorkspace();
     if (!origin) {
       const OutputIdentity identity = output.identity();
@@ -156,9 +157,10 @@ namespace umbriel {
     return origin;
   }
 
-  void WorkspaceDisplacement::evacuateAnonymous(Output& source, WorkspaceGroup& group, Output* destination) {
-    Workspace* targetWorkspace = destination != nullptr && destination->workspaceGroup() != nullptr
-        ? destination->workspaceGroup()->active()
+  void
+  WorkspaceDisplacement::evacuateAnonymous(DesktopOutput& source, WorkspaceGroup& group, DesktopOutput* destination) {
+    Workspace* targetWorkspace = destination != nullptr && m_inventory.groupOn(destination) != nullptr
+        ? m_inventory.groupOn(destination)->active()
         : nullptr;
     std::vector<View*> leaving;
     for (const auto& view : m_views.placementRoots()) {
@@ -251,7 +253,8 @@ namespace umbriel {
     }
   }
 
-  void WorkspaceDisplacement::evacuateNamed(const Output& source, WorkspaceGroup& group, Output* destination) {
+  void
+  WorkspaceDisplacement::evacuateNamed(const DesktopOutput& source, WorkspaceGroup& group, DesktopOutput* destination) {
     // Evacuate named workspaces as whole objects after anonymous indices are captured so their immutable IDs,
     // layouts, tabs, and views survive hotplug without shifting anonymous workspace indices.
     // Names, not pointers: each transfer reconciles the source, which can prune an emptied ephemeral workspace.
@@ -276,9 +279,9 @@ namespace umbriel {
         ws->setDisplacedFrom(source.identity());
       }
       if (destination != nullptr
-          && destination->workspaceGroup() != nullptr
-          && destination->workspaceGroup()->hasCapacity()) {
-        group.transferTo(*ws, *destination->workspaceGroup(), nullptr, false, false);
+          && m_inventory.groupOn(destination) != nullptr
+          && m_inventory.groupOn(destination)->hasCapacity()) {
+        group.transferTo(*ws, *m_inventory.groupOn(destination), nullptr, false, false);
       } else if (auto detached = group.detachWorkspace(*ws)) {
         m_inventory.park(std::move(detached));
       }
@@ -319,24 +322,24 @@ namespace umbriel {
   }
 
   Workspace* WorkspaceDisplacement::refugeFor(
-      const std::shared_ptr<const DisplacedWorkspace>& home, Output* preferred, const Output* excluded
+      const std::shared_ptr<const DisplacedWorkspace>& home, DesktopOutput* preferred, const DesktopOutput* excluded
   ) {
-    const auto onOutput = [&](Output* output) -> Workspace* {
+    const auto onOutput = [&](DesktopOutput* output) -> Workspace* {
       if (output == nullptr
           || output == excluded
           || !output->desktopEnabled()
           || !output->wlr()->enabled
-          || output->workspaceGroup() == nullptr) {
+          || m_inventory.groupOn(output) == nullptr) {
         return nullptr;
       }
-      return output->workspaceGroup()->displacedDestination(home);
+      return m_inventory.groupOn(output)->displacedDestination(home);
     };
     if (Workspace* workspace = onOutput(preferred)) {
       return workspace;
     }
-    for (const auto& output : m_outputs) {
-      if (output.get() != preferred) {
-        if (Workspace* workspace = onOutput(output.get())) {
+    for (DesktopOutput* output : m_outputs.all()) {
+      if (output != preferred) {
+        if (Workspace* workspace = onOutput(output)) {
           return workspace;
         }
       }
@@ -344,12 +347,12 @@ namespace umbriel {
     if (preferred != nullptr
         && preferred != excluded
         && preferred->wlr()->enabled
-        && preferred->workspaceGroup() != nullptr) {
+        && m_inventory.groupOn(preferred) != nullptr) {
       kLog.warn(
           "all enabled outputs reached the workspace limit; merging displaced workspace {} from {}",
           home->workspaceName, home->outputName
       );
-      return nativeWorkspace(*preferred->workspaceGroup());
+      return nativeWorkspace(*m_inventory.groupOn(preferred));
     }
     return nullptr;
   }
@@ -372,12 +375,12 @@ namespace umbriel {
 
   void WorkspaceDisplacement::restore() {
     m_inventory.reconcileDeclared();
-    Output* fallback = m_hooks.preferredOutput();
+    DesktopOutput* fallback = m_hooks.preferredOutput();
     if (fallback == nullptr) {
       return;
     }
-    for (const auto& output : m_outputs) {
-      if (WorkspaceGroup* group = output->workspaceGroup()) {
+    for (DesktopOutput* output : m_outputs.all()) {
+      if (WorkspaceGroup* group = m_inventory.groupOn(output)) {
         for (size_t index = 0; index < group->workspaceCount(); ++index) {
           refreshHomes(*group->workspaceAt(index));
         }
@@ -437,8 +440,8 @@ namespace umbriel {
     }
     const auto homeIsAvailable = [this](const View* view) {
       const View::DisplacedHome& home = *view->displacedHome();
-      Output* output = findEnabledOutput(m_outputs, home.outputName);
-      return output != nullptr && output->workspaceGroup() != nullptr;
+      DesktopOutput* output = m_outputs.named(home.outputName);
+      return output != nullptr && m_inventory.groupOn(output) != nullptr;
     };
     // Available homes go first, before refugees can occupy their layouts.
     // Within an output, resolving and populating numbered workspaces in order
@@ -464,19 +467,19 @@ namespace umbriel {
   }
 
   size_t WorkspaceDisplacement::restoreHome(
-      std::span<View* const> views, Output& fallback, std::vector<RestoredViewport>& viewports
+      std::span<View* const> views, DesktopOutput& fallback, std::vector<RestoredViewport>& viewports
   ) {
     const View::DisplacedHome groupHome = *views.front()->displacedHome();
     size_t restored = 0;
-    Output* target = findEnabledOutput(m_outputs, groupHome.outputName);
-    WorkspaceGroup* targetGroup = target != nullptr ? target->workspaceGroup() : nullptr;
+    DesktopOutput* target = m_outputs.named(groupHome.outputName);
+    WorkspaceGroup* targetGroup = target != nullptr ? m_inventory.groupOn(target) : nullptr;
     const bool homeAvailable = targetGroup != nullptr;
     Workspace* workspace = nullptr;
     std::shared_ptr<WorkspaceLaunchAnchor> refugeHold;
     if (!homeAvailable) {
       for (View* view : views) {
         if (view->pinned() && view->workspace() == nullptr) {
-          view->setWorkspace(fallback.workspaceGroup()->active());
+          view->setWorkspace(m_inventory.groupOn(&fallback)->active());
           view->restoreFloatingPosition(false);
           ++restored;
         }
@@ -487,7 +490,7 @@ namespace umbriel {
         return restored;
       }
       workspace = groupHome.workspaceOrigin ? refugeFor(groupHome.workspaceOrigin, &fallback)
-                                            : fallback.workspaceGroup()->active();
+                                            : m_inventory.groupOn(&fallback)->active();
       if (workspace == nullptr || !workspace->displacedWorkspace()) {
         if (workspace != nullptr) {
           for (View* view : views) {
@@ -730,11 +733,11 @@ namespace umbriel {
     return restored;
   }
 
-  size_t WorkspaceDisplacement::attachOrphans(const Output& fallback) {
+  size_t WorkspaceDisplacement::attachOrphans(const DesktopOutput& fallback) {
     // A fixed-size client can finish mapping while every output is absent. It never had a workspace, so it has no
     // displaced home to restore. Scratchpad entries are intentionally workspace-less; attach every other mapped orphan
     // once an output can own it.
-    const WorkspaceGroup* group = fallback.workspaceGroup();
+    const WorkspaceGroup* group = m_inventory.groupOn(&fallback);
     if (group == nullptr || group->active() == nullptr) {
       return 0;
     }
@@ -753,8 +756,8 @@ namespace umbriel {
   bool WorkspaceDisplacement::restoreSelections() {
     bool restored = false;
     for (auto selection = m_selections.begin(); selection != m_selections.end();) {
-      Output* output = findEnabledOutput(m_outputs, selection->outputName);
-      WorkspaceGroup* group = output != nullptr ? output->workspaceGroup() : nullptr;
+      DesktopOutput* output = m_outputs.named(selection->outputName);
+      WorkspaceGroup* group = output != nullptr ? m_inventory.groupOn(output) : nullptr;
       if (group == nullptr) {
         ++selection;
         continue;

@@ -9,9 +9,9 @@ extern "C" {
 #include "core/dirty.h"
 #include "core/log.h"
 #include "input/seat.h"
-#include "output/output.h"
 #include "overview/overview.h"
-#include "server/background_effect.h"
+#include "scene/background_effect.h"
+#include "scene/desktop_output.h"
 #include "server/keyboards.h"
 #include "server/server.h"
 #include "server/shell_material.h"
@@ -64,7 +64,7 @@ namespace umbriel {
       : SceneNode(SceneNodeKind::LayerSurface), m_server(&server), m_layerSurface(layerSurface),
         m_blur(&server.effects()) {
     if (m_layerSurface->output == nullptr) {
-      m_layerSurface->output = m_server->outputs().preferredWlr();
+      m_layerSurface->output = m_server->desktopOutputs().preferredWlr();
     }
     if (m_layerSurface->output == nullptr) {
       kLog.error("no output for layer surface, destroying");
@@ -73,7 +73,7 @@ namespace umbriel {
       return;
     }
 
-    Output* out = output();
+    DesktopOutput* out = output();
     if (out == nullptr) {
       kLog.error("layer surface output has no Output wrapper, destroying");
       wlr_layer_surface_v1_destroy(m_layerSurface);
@@ -168,14 +168,14 @@ namespace umbriel {
     }
     applyFadeAlpha();
     if (m_layerSurface != nullptr && m_layerSurface->current.layer == ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND) {
-      if (Output* out = output()) {
+      if (DesktopOutput* out = output()) {
         out->markBlurBackgroundDirty();
       }
     }
     return true;
   }
 
-  bool LayerSurface::animatesOn(const Output* out) const { return output() == out; }
+  bool LayerSurface::animatesOn(const DesktopOutput* out) const { return output() == out; }
 
   void LayerSurface::applyFadeAlpha() {
     if (m_scene == nullptr) {
@@ -200,7 +200,7 @@ namespace umbriel {
   }
 
   void LayerSurface::beginCloseAnimation(wlr_scene_tree* tree) {
-    Output* out = output();
+    DesktopOutput* out = output();
     const auto& animation = config().animation;
     const auto& layers = animation.layers;
     if (out == nullptr || m_scene == nullptr || !animation.enabled || !layers.enabled) {
@@ -272,20 +272,20 @@ namespace umbriel {
     wlr_output_schedule_frame(out->wlr());
   }
 
-  Output* LayerSurface::output() const {
+  DesktopOutput* LayerSurface::output() const {
     if (m_layerSurface == nullptr || m_layerSurface->output == nullptr) {
       return nullptr;
     }
-    return static_cast<Output*>(m_layerSurface->output->data);
+    return static_cast<DesktopOutput*>(m_layerSurface->output->data);
   }
 
   void LayerSurface::notifyOutputScale() {
-    Output* out = output();
+    DesktopOutput* out = output();
     if (out == nullptr || m_layerSurface == nullptr) {
       return;
     }
-    wlr_layer_surface_v1_for_each_surface(m_layerSurface, &Output::notifySurfaceScaleIter, out);
-    wlr_layer_surface_v1_for_each_popup_surface(m_layerSurface, &Output::notifySurfaceScaleIter, out);
+    wlr_layer_surface_v1_for_each_surface(m_layerSurface, &DesktopOutput::notifySurfaceScaleIter, out);
+    wlr_layer_surface_v1_for_each_popup_surface(m_layerSurface, &DesktopOutput::notifySurfaceScaleIter, out);
   }
 
   bool LayerSurface::exclusiveKeyboard() const {
@@ -298,7 +298,8 @@ namespace umbriel {
       return false;
     }
     if (m_layerSurface->current.layer == ZWLR_LAYER_SHELL_V1_LAYER_TOP) {
-      if (Output* out = output(); out != nullptr && out->fullscreenAboveTopLayer() && !out->topLayerAboveScratchpad()) {
+      if (DesktopOutput* out = output();
+          out != nullptr && out->fullscreenAboveTopLayer() && !out->topLayerAboveScratchpad()) {
         return false;
       }
     }
@@ -333,7 +334,7 @@ namespace umbriel {
   }
 
   void LayerSurface::reparentToLayer(uint32_t layer) {
-    Output* out = output();
+    DesktopOutput* out = output();
     if (out == nullptr || m_scene == nullptr) {
       return;
     }
@@ -386,7 +387,7 @@ namespace umbriel {
 
     // Give the layer seat keyboard focus so clients (e.g. Noctalia) receive Escape.
     m_server->keyboards().notifyEnter(surface);
-    m_server->outputs().refreshPolicies();
+    m_server->desktopOutputs().presentationChanged();
   }
 
   void LayerSurface::focusForPopupGrab() {
@@ -401,7 +402,7 @@ namespace umbriel {
     m_server->focus().deactivateViews(nullptr);
     // focus() would end the popup's keyboard grab, and wlroots answers that by dismissing the popup. Enter past it.
     m_server->keyboards().notifyEnter(m_layerSurface->surface, Keyboards::Grab::Bypass);
-    m_server->outputs().refreshPolicies();
+    m_server->desktopOutputs().presentationChanged();
   }
 
   SurfaceBlurOptions LayerSurface::blurOptions() const {
@@ -424,7 +425,7 @@ namespace umbriel {
   }
 
   void LayerSurface::unconstrainPopup(wlr_xdg_popup* popup) {
-    Output* out = output();
+    DesktopOutput* out = output();
     if (out == nullptr || m_scene == nullptr) {
       return;
     }
@@ -448,7 +449,7 @@ namespace umbriel {
     if (m_scene == nullptr) {
       return;
     }
-    Output* out = output();
+    DesktopOutput* out = output();
     const wlr_box box = out != nullptr ? out->layoutBox() : wlr_box{};
     const float alpha = m_mapped ? static_cast<float>(m_rule.dimBehind.value_or(0.0) * m_fade.current()) : 0.0F;
     if (!wlr_scene_node_set_dim_behind(&m_scene->tree->node, &box, std::clamp(alpha, 0.0F, 1.0F))) {
@@ -460,7 +461,7 @@ namespace umbriel {
     // Allocation failure makes scene captures fail closed, without hiding the local surface.
     (void)umbrielfx_scene_node_set_capture_excluded(&m_scene->tree->node, captureBlocked());
     if (m_mapped && shellMaterial::active(m_layerSurface->surface)) {
-      if (Output* out = output()) {
+      if (DesktopOutput* out = output()) {
         out->markDirty(Dirty::ShellMaterial);
       }
     }
@@ -514,7 +515,7 @@ namespace umbriel {
     }
     auto& registry = m_server->effects();
     auto* blur = m_blur.node();
-    Output* out = output();
+    DesktopOutput* out = output();
     auto* shader = m_rule.backdropEffect ? registry.preset(*m_rule.backdropEffect, EffectKind::Backdrop) : nullptr;
     if (!m_mapped || out == nullptr || blur == nullptr || !blur->node.enabled || shader == nullptr) {
       stopBackdropClock();
@@ -608,7 +609,7 @@ namespace umbriel {
     syncPopupTree();
     m_server->scheduleIpcLayersEvent();
     m_server->updateIdleInhibit();
-    if (Output* out = output()) {
+    if (DesktopOutput* out = output()) {
       out->markDirty(Dirty::LayerArrange);
       if (m_layerSurface->current.layer == ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND) {
         out->markBlurBackgroundDirty();
@@ -629,7 +630,7 @@ namespace umbriel {
       m_fade.snap(0.0);
       applyFadeAlpha();
       m_fade.retarget(1.0, layers.durationMs, layers.curve);
-      if (Output* out = output()) {
+      if (DesktopOutput* out = output()) {
         wlr_output_schedule_frame(out->wlr());
       }
     } else {
@@ -654,7 +655,7 @@ namespace umbriel {
     m_server->updateIdleInhibit();
     updateBlur();
     m_fade.snap(1.0);
-    if (Output* out = output()) {
+    if (DesktopOutput* out = output()) {
       out->markDirty(Dirty::LayerArrange);
       if (m_layerSurface->current.layer == ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND) {
         out->markBlurBackgroundDirty();
@@ -680,7 +681,7 @@ namespace umbriel {
     shellMaterial::committed(*this);
     updateBlur();
     if (m_layerSurface->initial_commit) {
-      if (Output* out = output()) {
+      if (DesktopOutput* out = output()) {
         // Arrange now: a client that requests 0x0 learns its size from this first configure, and would otherwise
         // allocate a zero-sized buffer. Output-resolution changes already mark LayerArrange if the output is not ready.
         out->arrangeLayers();
@@ -715,7 +716,7 @@ namespace umbriel {
         | WLR_LAYER_SURFACE_V1_STATE_MARGIN
         | WLR_LAYER_SURFACE_V1_STATE_LAYER;
     if ((m_layerSurface->current.committed & kGeometryChanges) != 0) {
-      if (Output* out = output()) {
+      if (DesktopOutput* out = output()) {
         out->markDirty(Dirty::LayerArrange);
       }
     } else if ((m_layerSurface->current.committed & WLR_LAYER_SURFACE_V1_STATE_KEYBOARD_INTERACTIVITY) != 0) {

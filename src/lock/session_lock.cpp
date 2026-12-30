@@ -3,7 +3,7 @@
 #include "core/log.h"
 #include "input/seat.h"
 #include "lock/locked_hint.h"
-#include "output/output.h"
+#include "scene/desktop_output.h"
 #include "server/keyboards.h"
 #include "server/server.h"
 #include "wlr.h"
@@ -75,7 +75,7 @@ namespace umbriel {
     }
 
     m_server->keyboards().notifyEnter(surface);
-    m_server->outputs().refreshPolicies();
+    m_server->desktopOutputs().presentationChanged();
   }
 
   void LockSurface::configure() {
@@ -96,7 +96,7 @@ namespace umbriel {
 
     if (m_sceneTree != nullptr) {
       wlr_box layoutBox{};
-      wlr_output_layout_get_box(m_server->outputs().layout(), output, &layoutBox);
+      wlr_output_layout_get_box(m_server->desktopOutputs().layout(), output, &layoutBox);
       wlr_scene_node_set_position(&m_sceneTree->node, layoutBox.x, layoutBox.y);
     }
   }
@@ -233,7 +233,7 @@ namespace umbriel {
     }
   }
 
-  void SessionLock::handleOutputCommit(Output& output, uint32_t commitSeq) {
+  void SessionLock::handleOutputCommit(DesktopOutput& output, uint32_t commitSeq) {
     if (m_phase != Phase::Presenting || !outputActive(output)) {
       return;
     }
@@ -247,7 +247,7 @@ namespace umbriel {
     presentation->hasCommit = true;
   }
 
-  void SessionLock::handleOutputPresent(Output& output, uint32_t commitSeq, bool presented) {
+  void SessionLock::handleOutputPresent(DesktopOutput& output, uint32_t commitSeq, bool presented) {
     if (m_phase != Phase::Presenting) {
       return;
     }
@@ -267,7 +267,7 @@ namespace umbriel {
     maybeSendLocked();
   }
 
-  void SessionLock::handleOutputStateChanged(Output& output) {
+  void SessionLock::handleOutputStateChanged(DesktopOutput& output) {
     if (m_phase == Phase::WaitingForSurfaces) {
       if (surfacesReady()) {
         beginPresenting(false);
@@ -310,7 +310,7 @@ namespace umbriel {
     syncOutputPresentations();
     for (OutputPresentation& presentation : m_outputPresentations) {
       if (!presentation.presented && !presentation.hasCommit) {
-        if (Output* output = m_server->outputs().fromWlr(presentation.output)) {
+        if (DesktopOutput* output = DesktopOutput::from(presentation.output)) {
           output->scheduleFullFrame();
         }
       }
@@ -413,7 +413,7 @@ namespace umbriel {
     m_outputPresentations.clear();
     syncOutputPresentations();
     for (OutputPresentation& presentation : m_outputPresentations) {
-      if (Output* output = m_server->outputs().fromWlr(presentation.output)) {
+      if (DesktopOutput* output = DesktopOutput::from(presentation.output)) {
         output->scheduleFullFrame();
       }
     }
@@ -423,10 +423,10 @@ namespace umbriel {
 
   void SessionLock::syncOutputPresentations() {
     std::erase_if(m_outputPresentations, [this](const OutputPresentation& presentation) {
-      Output* output = m_server->outputs().fromWlr(presentation.output);
+      DesktopOutput* output = DesktopOutput::from(presentation.output);
       return output == nullptr || !outputActive(*output);
     });
-    for (const std::unique_ptr<Output>& output : m_server->outputs().all()) {
+    for (const DesktopOutput* output : m_server->desktopOutputs().all()) {
       if (!outputActive(*output) || presentationFor(output->wlr()) != nullptr) {
         continue;
       }
@@ -460,18 +460,18 @@ namespace umbriel {
       return;
     }
     const auto surface = std::ranges::find_if(m_surfaces, [this](const std::unique_ptr<LockSurface>& entry) {
-      Output* output = m_server->outputs().fromWlr(entry->output());
+      DesktopOutput* output = DesktopOutput::from(entry->output());
       return entry->mapped() && output != nullptr && outputActive(*output);
     });
     if (surface != m_surfaces.end()) {
       (*surface)->focus();
     } else {
       m_server->keyboards().notifyClearFocus();
-      m_server->outputs().refreshPolicies();
+      m_server->desktopOutputs().presentationChanged();
     }
   }
 
-  bool SessionLock::outputActive(const Output& output) const {
+  bool SessionLock::outputActive(const DesktopOutput& output) const {
     const wlr_output* wlrOutput = output.wlr();
     // The login compositor has no session to hide, so a display that cannot show frames must not block sign-in.
     // A user's lock keeps waiting: that display may still show the desktop.
@@ -487,7 +487,7 @@ namespace umbriel {
   }
 
   bool SessionLock::surfacesReady() const {
-    return std::ranges::all_of(m_server->outputs().all(), [this](const std::unique_ptr<Output>& output) {
+    return std::ranges::all_of(m_server->desktopOutputs().all(), [this](const DesktopOutput* output) {
       if (!outputActive(*output)) {
         return true;
       }

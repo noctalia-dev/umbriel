@@ -32,7 +32,7 @@ struct wlr_xcursor_manager;
 namespace umbriel {
 
   class LayerSurface;
-  class Output;
+  class DesktopOutput;
   class Server;
   class View;
   class Workspace;
@@ -133,7 +133,7 @@ namespace umbriel {
     void refreshInteractiveCursor();
     // Re-resolve what lies under a stationary cursor on `output` once its content has settled, so the client under it
     // sees the pointer where it is drawn.
-    void refreshPointerContents(const Output* output);
+    void refreshPointerContents(const DesktopOutput* output);
     // Hide immediately after a non-modifier key press when configured.
     void noteTyping();
     // A logical focus change can leave the pointer over a different window without crossing a scene boundary. Let the
@@ -305,7 +305,7 @@ namespace umbriel {
     const Keybind* hotCornerAction(size_t* index = nullptr) const;
     static int onHotCornerTimer(void* data);
     bool inputBlocksHotZones() const;
-    bool fullscreenBlocksHotZone(const Output* output) const;
+    bool fullscreenBlocksHotZone(const DesktopOutput* output) const;
     void updateHotEdge(double dx, double dy, double oldX, double oldY);
     DragEdgeScroll::Targets edgeScrollTargets() const;
     TabletToolState* toolState(wlr_tablet_tool* tool);

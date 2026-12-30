@@ -16,7 +16,7 @@ struct wlr_surface;
 namespace umbriel {
 
   class LockedHint;
-  class Output;
+  class DesktopOutput;
   class Server;
 
   class LockSurface : public SceneNode {
@@ -73,9 +73,9 @@ namespace umbriel {
 
     void start();
     void removeSurface(LockSurface* surface);
-    void handleOutputCommit(Output& output, uint32_t commitSeq);
-    void handleOutputPresent(Output& output, uint32_t commitSeq, bool presented);
-    void handleOutputStateChanged(Output& output);
+    void handleOutputCommit(DesktopOutput& output, uint32_t commitSeq);
+    void handleOutputPresent(DesktopOutput& output, uint32_t commitSeq, bool presented);
+    void handleOutputStateChanged(DesktopOutput& output);
     void outputsChanged();
     void forgetOutput(wlr_output* output);
 
@@ -108,7 +108,7 @@ namespace umbriel {
     void syncOutputPresentations();
     void maybeSendLocked();
     void focusMappedSurface();
-    bool outputActive(const Output& output) const;
+    bool outputActive(const DesktopOutput& output) const;
     bool surfacesReady() const;
     OutputPresentation* presentationFor(wlr_output* output);
 

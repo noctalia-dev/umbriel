@@ -15,7 +15,8 @@
 
 namespace umbriel {
 
-  class Output;
+  class DesktopOutput;
+  class DesktopOutputs;
   class Workspace;
   class WorkspaceGroup;
 
@@ -45,9 +46,9 @@ namespace umbriel {
   public:
     struct Hooks {
       // The output holding keyboard focus, if any.
-      std::function<Output*()> focusedOutput;
+      std::function<DesktopOutput*()> focusedOutput;
       // The output under the pointer, else the first enabled one.
-      std::function<Output*()> preferredOutput;
+      std::function<DesktopOutput*()> preferredOutput;
       std::function<std::unique_ptr<Workspace>(std::string id, ResolvedWorkspace, WorkspaceDeclaration)> createParked;
       std::function<void()> changed;
     };
@@ -56,20 +57,26 @@ namespace umbriel {
     struct CreatePlan {
       std::string name;
       WorkspaceDeclaration declaration;
-      Output* targetOutput = nullptr;
+      DesktopOutput* targetOutput = nullptr;
     };
 
-    WorkspaceInventory(const std::vector<std::unique_ptr<Output>>& outputs, Hooks hooks);
+    WorkspaceInventory(const DesktopOutputs& outputs, Hooks hooks);
     ~WorkspaceInventory();
 
     WorkspaceInventory(const WorkspaceInventory&) = delete;
     WorkspaceInventory& operator=(const WorkspaceInventory&) = delete;
 
+    // The group holding an output's workspaces, from the moment the output is ready for windows until it goes away.
+    // Null outside that and for a null output.
+    WorkspaceGroup* groupOn(const DesktopOutput* output) const;
+    void addGroup(std::unique_ptr<WorkspaceGroup> group);
+    void removeGroup(const DesktopOutput& output);
+
     // Immutable session-wide workspace identifier ("ws-1", "ws-2", ...).
     std::string nextId();
     // The output whose layout defaults a workspace inherits: its home output (live, or by configured name while
     // absent), else the output holding it. A homed workspace keeps one layout wherever it moves or is evacuated.
-    OutputIdentity layoutIdentity(const std::string& homeOutput, const Output* current) const;
+    OutputIdentity layoutIdentity(const std::string& homeOutput, const DesktopOutput* current) const;
 
     // Pure lookup of a live named workspace, attached or parked. Never mutates or creates.
     Workspace* findByName(std::string_view name) const;
@@ -78,7 +85,7 @@ namespace umbriel {
     int lowestFreeNumber() const;
 
     [[nodiscard]] std::expected<CreatePlan, std::string>
-    planCreation(std::string_view name, bool allowUndeclared, Output* fallback) const;
+    planCreation(std::string_view name, bool allowUndeclared, DesktopOutput* fallback) const;
     [[nodiscard]] std::expected<Workspace*, std::string> materialize(const CreatePlan& plan);
 
     void reconcileDeclared();
@@ -106,14 +113,15 @@ namespace umbriel {
 
   private:
     // `preferred` when it is enabled and has room, else the first enabled output with room.
-    Output* outputWithRoom(Output* preferred) const;
+    DesktopOutput* outputWithRoom(DesktopOutput* preferred) const;
     // Moves a parked workspace into `group`. Returns nullptr and leaves it parked and unchanged when the group cannot
     // take it. `home` ends its displacement.
     Workspace* attachParked(Workspace& workspace, WorkspaceGroup& group, bool home);
 
-    const std::vector<std::unique_ptr<Output>>& m_outputs;
+    const DesktopOutputs& m_outputs;
     Hooks m_hooks;
     uint64_t m_nextId = 1;
+    std::vector<std::unique_ptr<WorkspaceGroup>> m_groups;
     WorkspaceHistory m_history;
     std::vector<std::unique_ptr<Workspace>> m_parked;
   };

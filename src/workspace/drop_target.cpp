@@ -5,7 +5,7 @@
 #include "layout/layout.h"
 #include "layout/master.h"
 #include "layout/scrolling.h"
-#include "output/output.h"
+#include "scene/desktop_output.h"
 #include "server/server.h"
 #include "view/view.h"
 #include "workspace/scratchpad.h"

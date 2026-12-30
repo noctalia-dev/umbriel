@@ -22,7 +22,7 @@ struct wlr_scene_tree;
 namespace umbriel {
 
   class AppIcons;
-  class Output;
+  class DesktopOutput;
   class Server;
   class View;
   class WindowMirror;
@@ -62,7 +62,7 @@ namespace umbriel {
     AnimationPhase animationPhase() const override { return AnimationPhase::Overlays; }
     bool tickAnimations(double nowMsec) override;
     bool hasActiveAnimations() const override;
-    bool animatesOn(const Output* output) const override;
+    bool animatesOn(const DesktopOutput* output) const override;
 
   private:
     // Only the currently displayed slots own mirrors. Their addresses stay stable for the mirror callbacks.
@@ -93,7 +93,7 @@ namespace umbriel {
       ~State();
       // Set once the list turned out not to be empty and the switcher took over input.
       bool shown = false;
-      Output* output = nullptr;
+      DesktopOutput* output = nullptr;
       View* original = nullptr;
       View* hover = nullptr;
       View* pressed = nullptr;

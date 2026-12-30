@@ -188,8 +188,8 @@ namespace umbriel {
     wl_list_remove(&m_rendererLost.link);
     wl_signal_add(&newRenderer->events.lost, &m_rendererLost);
 
-    for (const auto& output : m_outputs.all()) {
-      if (auto* group = output->workspaceGroup()) {
+    for (const DesktopOutput* output : m_desktopOutputs.all()) {
+      if (auto* group = m_workspaceInventory.groupOn(output)) {
         group->cancelReveal();
       }
     }
@@ -503,7 +503,7 @@ namespace umbriel {
     Server* self;
     self = wl_container_of(listener, self, m_setGamma);
     auto* event = static_cast<wlr_gamma_control_manager_v1_set_gamma_event*>(data);
-    if (Output* out = self->outputs().fromWlr(event->output)) {
+    if (Output* out = Output::from(DesktopOutput::from(event->output))) {
       out->onGammaChanged(event->control);
     }
   }
@@ -584,7 +584,7 @@ namespace umbriel {
         inhibited = view->mapped() && wlr_scene_node_coords(&view->sceneTree()->node, &x, &y);
       } else if (wlr_layer_surface_v1* wlrLayer = wlr_layer_surface_v1_try_from_wlr_surface(root)) {
         auto* layer = static_cast<LayerSurface*>(wlrLayer->data);
-        Output* output = layer != nullptr ? layer->output() : nullptr;
+        DesktopOutput* output = layer != nullptr ? layer->output() : nullptr;
         int x = 0;
         int y = 0;
         inhibited = layer != nullptr
@@ -614,7 +614,7 @@ namespace umbriel {
 
   void Server::updateBackdrop() {
     wlr_box layoutBox{};
-    wlr_output_layout_get_box(m_outputs.layout(), nullptr, &layoutBox);
+    wlr_output_layout_get_box(m_desktopOutputs.layout(), nullptr, &layoutBox);
     if (layoutBox.width <= 0 || layoutBox.height <= 0) {
       return;
     }
@@ -717,7 +717,7 @@ namespace umbriel {
     std::erase_if(m_layerSurfaces, [layerSurface](const std::unique_ptr<LayerSurface>& entry) {
       return entry.get() == layerSurface;
     });
-    if (Output* arranged = m_outputs.fromWlr(output)) {
+    if (DesktopOutput* arranged = DesktopOutput::from(output)) {
       arranged->markDirty(Dirty::LayerArrange);
     }
     scheduleIpcLayersEvent();

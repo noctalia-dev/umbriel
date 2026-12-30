@@ -6,6 +6,7 @@ struct wlr_box;
 
 namespace umbriel {
 
+  class DesktopOutput;
   class Output;
 
   // Screen magnifier for one output. The frame is enlarged about the pointer, so the content under the pointer stays
@@ -25,7 +26,7 @@ namespace umbriel {
     AnimationPhase animationPhase() const override { return AnimationPhase::Overlays; }
     bool tickAnimations(double nowMsec) override;
     bool hasActiveAnimations() const override { return m_factor.animating(); }
-    bool animatesOn(const Output* output) const override { return output == m_output; }
+    bool animatesOn(const DesktopOutput* output) const override;
 
   private:
     void retarget(double factor, double lx, double ly);

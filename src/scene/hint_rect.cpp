@@ -1,9 +1,9 @@
 #include "scene/hint_rect.h"
 
 #include "config/config.h"
+#include "core/animation_clock.h"
 #include "core/color.h"
-#include "output/output.h"
-#include "server/server.h"
+#include "scene/desktop_output.h"
 
 // clang-format off
 #include <algorithm>
@@ -22,12 +22,12 @@ namespace umbriel {
     }
   } // namespace
 
-  HintRect::HintRect(Server& server, wlr_scene_tree* parent) : m_server(&server), m_parent(parent) {
-    m_server->animations().add(this);
+  HintRect::HintRect(AnimationClock& clock, wlr_scene_tree* parent) : m_clock(clock), m_parent(parent) {
+    m_clock.add(this);
   }
 
   HintRect::~HintRect() {
-    m_server->animations().remove(this);
+    m_clock.remove(this);
     hideImmediate();
     if (m_tree != nullptr) {
       wlr_scene_node_destroy(&m_tree->node);
@@ -49,7 +49,7 @@ namespace umbriel {
     wlr_scene_node_set_enabled(&m_tree->node, false);
   }
 
-  void HintRect::show(Output* output, const wlr_box& box, int cornerRadius) {
+  void HintRect::show(DesktopOutput* output, const wlr_box& box, int cornerRadius) {
     if (box.width <= 0 || box.height <= 0) {
       hideImmediate();
       return;
@@ -92,6 +92,12 @@ namespace umbriel {
     }
     m_visible = false;
     m_output = nullptr;
+  }
+
+  void HintRect::forgetOutput(const DesktopOutput& output) {
+    if (m_output == &output) {
+      hideImmediate();
+    }
   }
 
   bool HintRect::tickAnimations(double nowMsec) {

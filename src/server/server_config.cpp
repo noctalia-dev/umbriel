@@ -7,7 +7,7 @@
 #include "layer/layer_surface.h"
 #include "output/output.h"
 #include "overview/overview.h"
-#include "server/background_effect.h"
+#include "scene/background_effect.h"
 #include "server/ipc.h"
 #include "server/keyboards.h"
 #include "server/pointer_devices.h"
@@ -56,8 +56,8 @@ namespace umbriel {
     if (effects.workspaceLayout || effects.workspaceInventory || effects.outputState) {
       m_cursor->grab().cancelLayoutInteraction();
       m_gestures->cancelForLayoutChange();
-      for (const auto& output : m_outputs.all()) {
-        if (WorkspaceGroup* group = output->workspaceGroup()) {
+      for (const DesktopOutput* output : m_desktopOutputs.all()) {
+        if (WorkspaceGroup* group = m_workspaceInventory.groupOn(output)) {
           group->slideFinish();
         }
       }
@@ -123,16 +123,16 @@ namespace umbriel {
       }
     }
     if (effects.workspaceInventory) {
-      for (const auto& output : m_outputs.all()) {
-        if (WorkspaceGroup* group = output->workspaceGroup()) {
+      for (const DesktopOutput* output : m_desktopOutputs.all()) {
+        if (WorkspaceGroup* group = m_workspaceInventory.groupOn(output)) {
           group->reconcileInventory();
         }
       }
       m_workspaceInventory.reconcileDeclared();
     }
     if (effects.workspaceLayout) {
-      for (const auto& output : m_outputs.all()) {
-        if (WorkspaceGroup* group = output->workspaceGroup()) {
+      for (const DesktopOutput* output : m_desktopOutputs.all()) {
+        if (WorkspaceGroup* group = m_workspaceInventory.groupOn(output)) {
           group->refreshLayouts();
         }
       }

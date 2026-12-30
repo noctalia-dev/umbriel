@@ -1,7 +1,7 @@
 #include "config/config.h"
 #include "input/cursor.h"
-#include "output/output.h"
 #include "overview/overview.h"
+#include "scene/desktop_output.h"
 #include "server/actions.h"
 #include "server/server.h"
 #include "view/view.h"
@@ -105,8 +105,8 @@ namespace umbriel {
     // Gathered cards leave one pixel grid and land on another. Interpolate in layout coordinates.
     const PreviewProjection owner = previewProjection(metrics);
     PreviewProjection landing = owner;
-    if (Output* destination = cardOutput(card); card.spread.included && destination != card.owner->output) {
-      wlr_output_layout_get_box(m_server->outputs().layout(), destination->wlr(), &landing.outputBox);
+    if (DesktopOutput* destination = cardOutput(card); card.spread.included && destination != card.owner->output) {
+      wlr_output_layout_get_box(m_server->desktopOutputs().layout(), destination->wlr(), &landing.outputBox);
       landing.outputScale = destination->wlr()->scale;
       wlr_output_transformed_resolution(destination->wlr(), &landing.outputPixelWidth, &landing.outputPixelHeight);
     }
@@ -191,7 +191,7 @@ namespace umbriel {
   }
 
   SpreadStrip Overview::spreadStripLayout(const OutputState& state, const PreviewMetrics& metrics) const {
-    const WorkspaceGroup* group = state.output->workspaceGroup();
+    const WorkspaceGroup* group = groupOn(state.output);
     if (state.strip == nullptr || group == nullptr || metrics.outputBox.height <= 0) {
       return {{}, spreadBox(metrics.usableBox)};
     }
@@ -223,8 +223,8 @@ namespace umbriel {
 
   SpreadBox Overview::spreadCardOrigin(const Card& card) const {
     wlr_box output{};
-    wlr_output_layout_get_box(m_server->outputs().layout(), card.owner->output->wlr(), &output);
-    const WorkspaceGroup* group = card.owner->output->workspaceGroup();
+    wlr_output_layout_get_box(m_server->desktopOutputs().layout(), card.owner->output->wlr(), &output);
+    const WorkspaceGroup* group = groupOn(card.owner->output);
     const double active = group != nullptr && group->active() != nullptr
         ? static_cast<double>(group->active()->index())
         : static_cast<double>(card.owner->activeWorkspaceIndex);

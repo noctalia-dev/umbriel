@@ -47,7 +47,7 @@ namespace umbriel {
   enum class KeybindAction;
   struct ChromeFrame;
   class LayerSurface;
-  class Output;
+  class DesktopOutput;
   class Server;
   class View;
   class WindowMirror;
@@ -109,7 +109,7 @@ namespace umbriel {
     bool tickAnimations(double nowMsec) override;
     bool hasActiveAnimations() const override;
     // The overview zooms every output at once.
-    bool animatesOn(const Output* /*output*/) const override { return true; }
+    bool animatesOn(const DesktopOutput* /*output*/) const override { return true; }
 
     void onViewMapped(View* view);
     void onViewUnmapped(View* view, bool animateClose = true);
@@ -128,10 +128,10 @@ namespace umbriel {
     // advance before overlays, so the overview consumes the latest presented
     // size once per frame regardless of how many views resized together.
     void onViewPresentationChanged(View* view);
-    void onOutputRemoved(Output* output);
+    void onOutputRemoved(DesktopOutput* output);
     // A background- or bottom-layer surface on `output` mapped, unmapped, or changed layer: the mirrored stack has
     // to catch up while the real bottom layer is hidden.
-    void onDesktopLayerChanged(Output* output);
+    void onDesktopLayerChanged(DesktopOutput* output);
 
     // Input entry points; called from Cursor/Keyboard while active.
     bool handleButton(uint32_t button, bool pressed, double lx, double ly, uint32_t timeMsec);
@@ -156,7 +156,7 @@ namespace umbriel {
     // Step the active workspace `delta` rows down the filmstrip on `output` (null: wherever the pointer is). Returns
     // false at either end. The wheel and pointer drag use discrete steps;
     // touchpad navigation moves the rows continuously and selects on release.
-    bool selectRelativeWorkspace(int delta, Output* output);
+    bool selectRelativeWorkspace(int delta, DesktopOutput* output);
     // The workspace row a pointer drag at this point pans. The row extends along its scrolling axis across the
     // whole output, because its cards may overhang the centered workspace preview.
     Workspace* pointerScrollWorkspace(double lx, double ly);
@@ -176,11 +176,11 @@ namespace umbriel {
     }
     // Pointer scroll owns motion ahead of a card drag and suspends that card's edge scrolling.
     bool pointerScrollPressed() const { return m_pointerScrollButton != 0; }
-    Workspace* dragScrollWorkspace(Output& output) const;
+    Workspace* dragScrollWorkspace(DesktopOutput& output) const;
     void panDragStrip(Workspace& workspace, double position, bool interactiveScroll);
     // Convert layout pixels to preview rows at the current zoom.
-    bool filmstripEdgeScrolling(Output& output, double speedPxPerSec);
-    void advanceFilmstripEdgeScroll(Output& output, double speedPxPerSec, uint32_t elapsedMsec);
+    bool filmstripEdgeScrolling(DesktopOutput& output, double speedPxPerSec);
+    void advanceFilmstripEdgeScroll(DesktopOutput& output, double speedPxPerSec, uint32_t elapsedMsec);
 
   private:
     static void onNavigationDeviceDestroyed(wl_listener* listener, void* data);
@@ -201,9 +201,9 @@ namespace umbriel {
     void trackDragAxis(wlr_pointer* pointer, bool vertical);
     void claimDragAxis(bool vertical, DragScrollOwner owner);
     void finishDragNavigation(bool drop);
-    Output* dragOutput() const;
+    DesktopOutput* dragOutput() const;
     void panDragNotch(bool vertical, int sign);
-    void panDragRows(Output& output, double rows);
+    void panDragRows(DesktopOutput& output, double rows);
     void retargetDragScroll();
     void resolveDragTarget(double lx, double ly);
     void refreshDragTarget();
@@ -212,7 +212,7 @@ namespace umbriel {
     // prune a row while the drop state still holds it (navigationWorkspace()'s pattern).
     bool workspaceRowAlive(const Workspace* workspace) const;
     OverviewNavigation m_navigation;
-    Output* m_navigationOutput = nullptr;
+    DesktopOutput* m_navigationOutput = nullptr;
     Workspace* m_navigationWorkspace = nullptr;
     wlr_pointer* m_navigationPointer = nullptr;
     wl_listener m_navigationDeviceDestroy{};
@@ -380,7 +380,7 @@ namespace umbriel {
     };
 
     struct OutputState {
-      Output* output = nullptr;
+      DesktopOutput* output = nullptr;
       wlr_scene_tree* tree = nullptr;
       wlr_scene_blur* backgroundBlur = nullptr;
       wlr_scene_rect* backgroundTint = nullptr;
@@ -408,7 +408,7 @@ namespace umbriel {
     // step along the output's workspace axis; the other axis stays centered.
     struct PreviewMetrics {
       wlr_box outputBox{};
-      // Output box minus the layer-shell exclusive zones. Panels of the top and
+      // DesktopOutput box minus the layer-shell exclusive zones. Panels of the top and
       // overlay layers draw over the overview, so on-output is not the same as
       // on-screen for anything the overview wants readable.
       wlr_box usableBox{};
@@ -434,6 +434,7 @@ namespace umbriel {
     // Upper bound on how far any visible card pixel moves per unit of zoom animation value, for ending a spring once
     // its remaining motion can no longer change a pixel.
     double zoomPixelsPerUnit() const;
+    WorkspaceGroup* groupOn(const DesktopOutput* output) const;
     static bool previewMetrics(const OutputState& state, const Server& server, double zoom, PreviewMetrics& out);
     static PreviewProjection previewProjection(const PreviewMetrics& metrics);
     // The workspace preview's box in layout coordinates.
@@ -461,12 +462,12 @@ namespace umbriel {
     void layoutCardChrome(Card& card, const wlr_box& world, int borderInset, double zoom, float alpha) const;
     void dropCard(View* view);
     void rebuildCard(View* view);
-    OutputState* stateFor(const Output* output);
+    OutputState* stateFor(const DesktopOutput* output);
     OutputState* stateForWorkspace(const Workspace* workspace);
     Card* findCard(const View* view);
     WorkspaceBackground createWorkspaceBackground(OutputState& state) const;
     // Mapped background- and bottom-layer surfaces of `output`, in render order.
-    void collectDesktopSurfaces(const Output& output, std::vector<DesktopEntry>& out) const;
+    void collectDesktopSurfaces(const DesktopOutput& output, std::vector<DesktopEntry>& out) const;
     // Re-resolves the output's mirrored stack, rebuilding every row's mirrors when its surfaces changed.
     void refreshDesktop(OutputState& state);
     void clearDesktop(OutputState& state) const;
@@ -483,7 +484,7 @@ namespace umbriel {
     void layoutOutput(OutputState& state);
     void layoutCard(Card& card, const PreviewMetrics& metrics, double workspaceScroll, const View* liveTarget);
     // The output a card is drawn on: the invoking output for a gathered spread, otherwise its owner.
-    Output* cardOutput(const Card& card) const;
+    DesktopOutput* cardOutput(const Card& card) const;
     wlr_scene_tree* cardParent(OutputState& state) const;
     CardPose workspaceCardPose(
         const Card& card, const PreviewMetrics& metrics, double workspaceScroll, const wlr_box& world
@@ -591,9 +592,9 @@ namespace umbriel {
     void syncWorkspaceRows(OutputState& state, WorkspaceGroup& group);
     void showDropHint(
         const wlr_box& worldBox, const PreviewMetrics& metrics, double workspaceScroll, size_t workspaceIndex,
-        Output* output
+        DesktopOutput* output
     );
-    void showWorkspaceInsertHint(Output* output, const wlr_box& box);
+    void showWorkspaceInsertHint(DesktopOutput* output, const wlr_box& box);
     void hideDropHint();
 
     Server* m_server = nullptr;
@@ -608,7 +609,7 @@ namespace umbriel {
     bool m_spreadLayoutDirty = true;
     bool m_spreadClosePressed = false;
     bool m_spreadBackgroundPressed = false;
-    Output* m_spreadOutput = nullptr;
+    DesktopOutput* m_spreadOutput = nullptr;
     View* m_spreadSelected = nullptr;
     wlr_scene_tree* m_spreadTree = nullptr;
     std::vector<Card*> m_spreadOrder;
@@ -643,8 +644,8 @@ namespace umbriel {
     std::string m_shortcutInput;
     std::vector<ShortcutAssignment> m_shortcutAssignments;
     size_t m_shortcutLabelCapacity = 0;
-    // Output under the pointer, which is the output the live target resolves against.
-    Output* m_pointerOutput = nullptr;
+    // DesktopOutput under the pointer, which is the output the live target resolves against.
+    DesktopOutput* m_pointerOutput = nullptr;
 
     Card* m_pressCard = nullptr;
     // The window whose close button the left button went down on; it closes if released over the same button.
@@ -656,7 +657,7 @@ namespace umbriel {
     double m_pressX = 0;
     double m_pressY = 0;
     Card* m_middlePressCard = nullptr;
-    Output* m_middleOutput = nullptr;
+    DesktopOutput* m_middleOutput = nullptr;
     double m_middlePressX = 0;
     double m_middlePressY = 0;
     // Travel along the pressed output's workspace axis since the last step.

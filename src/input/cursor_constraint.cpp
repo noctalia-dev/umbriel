@@ -5,8 +5,8 @@
 #include "input/pointer_constraints.h"
 #include "input/seat.h"
 #include "layer/layer_surface.h"
-#include "output/output.h"
 #include "overview/overview.h"
+#include "scene/desktop_output.h"
 #include "scene/presentation_coords.h"
 #include "server/server.h"
 #include "view/view.h"
@@ -229,7 +229,7 @@ namespace umbriel {
     const auto reachable = [&](double targetSx, double targetSy) {
       const double lx = oldX + ((targetSx - seat->pointer_state.sx) / scale);
       const double ly = oldY + ((targetSy - seat->pointer_state.sy) / scale);
-      if (!wlr_output_layout_contains_point(m_server->outputs().layout(), nullptr, lx, ly)) {
+      if (!wlr_output_layout_contains_point(m_server->desktopOutputs().layout(), nullptr, lx, ly)) {
         return false;
       }
       if (m_server->focus().viewAt(lx, ly).surface != constraint->surface) {
@@ -339,7 +339,7 @@ namespace umbriel {
     if (view == nullptr || !view->confinePointer() || !ruleEligible(*view)) {
       return std::nullopt;
     }
-    Output* output = view->currentOutput();
+    DesktopOutput* output = view->currentOutput();
     if (output == nullptr) {
       return std::nullopt;
     }
@@ -558,7 +558,7 @@ namespace umbriel {
     };
     const double lx = snap(m_cursor->x + ((sx - fromSx) / scale));
     const double ly = snap(m_cursor->y + ((sy - fromSy) / scale));
-    if (!wlr_output_layout_contains_point(m_server->outputs().layout(), nullptr, lx, ly)) {
+    if (!wlr_output_layout_contains_point(m_server->desktopOutputs().layout(), nullptr, lx, ly)) {
       return;
     }
     if (const auto bounds = m_constraints.ruleBounds(); bounds && !wlr_box_contains_point(&*bounds, lx, ly)) {

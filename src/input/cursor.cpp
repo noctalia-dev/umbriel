@@ -80,8 +80,8 @@ namespace umbriel {
       if (covered) {
         return std::nullopt;
       }
-      Output* output = server.outputs().at(lx, ly);
-      WorkspaceGroup* group = output != nullptr ? output->workspaceGroup() : nullptr;
+      DesktopOutput* output = server.desktopOutputs().at(lx, ly);
+      WorkspaceGroup* group = server.workspaceInventory().groupOn(output);
       Workspace* workspace = group != nullptr ? group->active() : nullptr;
       return workspace != nullptr ? workspace->tabs().tabAt(lx, ly) : std::nullopt;
     }
@@ -139,7 +139,7 @@ namespace umbriel {
       : m_server(&server), m_constraints(server, *this), m_grab(server, *this), m_clientCursor(*this, server),
         m_dragEdgeScroll(wl_display_get_event_loop(server.display()), [this] { return edgeScrollTargets(); }) {
     m_cursor = wlr_cursor_create();
-    wlr_cursor_attach_output_layout(m_cursor, m_server->outputs().layout());
+    wlr_cursor_attach_output_layout(m_cursor, m_server->desktopOutputs().layout());
     const Config::Input::Cursor& configured = config().input.cursor;
     m_xcursorTheme = configured.theme;
     m_xcursorSize = configured.size;
@@ -367,13 +367,13 @@ namespace umbriel {
 
   void Cursor::handleOutputLayoutChange() {
     m_constraints.forgetDevices();
-    if (!m_placedOnOutput && !wl_list_empty(&m_server->outputs().layout()->outputs)) {
+    if (!m_placedOnOutput && !wl_list_empty(&m_server->desktopOutputs().layout()->outputs)) {
       // Start on the first output's center rather than the layout origin corner.
       m_placedOnOutput = true;
       const wlr_output_layout_output* first = nullptr;
-      first = wl_container_of(m_server->outputs().layout()->outputs.next, first, link);
+      first = wl_container_of(m_server->desktopOutputs().layout()->outputs.next, first, link);
       wlr_box box{};
-      wlr_output_layout_get_box(m_server->outputs().layout(), first->output, &box);
+      wlr_output_layout_get_box(m_server->desktopOutputs().layout(), first->output, &box);
       wlr_cursor_warp(m_cursor, nullptr, box.x + box.width / 2.0, box.y + box.height / 2.0);
     }
     m_server->effects().forgetPointerOutput();
@@ -403,12 +403,12 @@ namespace umbriel {
       return nullptr;
     }
 
-    wlr_output* output = wlr_output_layout_output_at(m_server->outputs().layout(), m_cursor->x, m_cursor->y);
+    wlr_output* output = wlr_output_layout_output_at(m_server->desktopOutputs().layout(), m_cursor->x, m_cursor->y);
     wlr_box box{};
     if (output == nullptr) {
       return nullptr;
     }
-    wlr_output_layout_get_box(m_server->outputs().layout(), output, &box);
+    wlr_output_layout_get_box(m_server->desktopOutputs().layout(), output, &box);
 
     // A small logical area lets delayed corners remain reachable beside another output.
     const double horizontalExtent = std::min(kHotCornerExtent, box.width / 2.0);
@@ -434,7 +434,7 @@ namespace umbriel {
     if (!corner.enabled || !corner.action) {
       return nullptr;
     }
-    if (fullscreenBlocksHotZone(m_server->outputs().fromWlr(output))) {
+    if (fullscreenBlocksHotZone(DesktopOutput::from(output))) {
       return nullptr;
     }
     if (cornerIndex != nullptr) {
@@ -443,13 +443,13 @@ namespace umbriel {
     return &*corner.action;
   }
 
-  bool Cursor::fullscreenBlocksHotZone(const Output* umbrielOutput) const {
+  bool Cursor::fullscreenBlocksHotZone(const DesktopOutput* umbrielOutput) const {
     const wlr_seat* seat = m_server->seat()->wlr();
     View* focused = View::fromSurface(seat->keyboard_state.focused_surface);
     // Zone handling precedes pointer-output refocus. Use the destination's remembered focus when the seat is
     // elsewhere, including click-to-focus sessions where crossing outputs does not move keyboard focus at all.
     if (umbrielOutput != nullptr && (focused == nullptr || focused->currentOutput() != umbrielOutput)) {
-      const WorkspaceGroup* group = umbrielOutput->workspaceGroup();
+      const WorkspaceGroup* group = m_server->workspaceInventory().groupOn(umbrielOutput);
       const Workspace* workspace = group != nullptr ? group->active() : nullptr;
       focused = workspace != nullptr ? workspace->focusedView() : nullptr;
     }
@@ -469,13 +469,13 @@ namespace umbriel {
       return;
     }
     const Config::HotEdge& edge = config().hotEdges.edges[static_cast<size_t>(*side)];
-    wlr_output_layout* layout = m_server->outputs().layout();
+    wlr_output_layout* layout = m_server->desktopOutputs().layout();
     wlr_output* output = wlr_output_layout_output_at(layout, m_cursor->x, m_cursor->y);
     if (output == nullptr
         || output != wlr_output_layout_output_at(layout, oldX, oldY)
         || inputBlocksHotZones()
         || wlr_seat_pointer_has_grab(m_server->seat()->wlr())
-        || fullscreenBlocksHotZone(m_server->outputs().fromWlr(output))) {
+        || fullscreenBlocksHotZone(DesktopOutput::from(output))) {
       m_hotEdge.reset();
       return;
     }
@@ -487,7 +487,7 @@ namespace umbriel {
 
     std::vector<OutputBox> boxes;
     size_t referenceIndex = 0;
-    for (const auto& candidate : m_server->outputs().all()) {
+    for (const DesktopOutput* candidate : m_server->desktopOutputs().all()) {
       wlr_box box{};
       wlr_output_layout_get_box(layout, candidate->wlr(), &box);
       if (box.width <= 0 || box.height <= 0) {
@@ -588,9 +588,9 @@ namespace umbriel {
       return targets;
     }
 
-    wlr_output* wlrOutput = wlr_output_layout_output_at(m_server->outputs().layout(), m_cursor->x, m_cursor->y);
-    Output* output = m_server->outputs().fromWlr(wlrOutput);
-    WorkspaceGroup* group = output != nullptr ? output->workspaceGroup() : nullptr;
+    wlr_output* wlrOutput = wlr_output_layout_output_at(m_server->desktopOutputs().layout(), m_cursor->x, m_cursor->y);
+    DesktopOutput* output = DesktopOutput::from(wlrOutput);
+    WorkspaceGroup* group = output != nullptr ? m_server->workspaceInventory().groupOn(output) : nullptr;
     Workspace* active = group != nullptr ? group->active() : nullptr;
     if (output == nullptr || active == nullptr) {
       return targets;
@@ -600,7 +600,7 @@ namespace umbriel {
 
     wlr_box area{};
     if (cardDrag) {
-      wlr_output_layout_get_box(m_server->outputs().layout(), wlrOutput, &area);
+      wlr_output_layout_get_box(m_server->desktopOutputs().layout(), wlrOutput, &area);
     } else {
       area = active->usableArea();
     }
@@ -656,12 +656,12 @@ namespace umbriel {
   void Cursor::warpToPreservingFocus(double lx, double ly) { warpTo(lx, ly, false); }
 
   wlr_box Cursor::viewTargetBox(View& view) {
-    Output* output = view.currentOutput();
+    DesktopOutput* output = view.currentOutput();
     if (output == nullptr) {
       return {};
     }
     wlr_box outputBox{};
-    wlr_output_layout_get_box(m_server->outputs().layout(), output->wlr(), &outputBox);
+    wlr_output_layout_get_box(m_server->desktopOutputs().layout(), output->wlr(), &outputBox);
     if (outputBox.width <= 0 || outputBox.height <= 0) {
       return {};
     }
@@ -691,7 +691,7 @@ namespace umbriel {
     // The part of `target` on the view's output, where the cursor can land; the whole output when none of it is.
     wlr_box visibleWarpBox(wlr_output_layout* layout, View& view, const wlr_box& target) {
       wlr_box outputBox{};
-      if (const Output* output = view.currentOutput(); output != nullptr) {
+      if (const DesktopOutput* output = view.currentOutput(); output != nullptr) {
         wlr_output_layout_get_box(layout, output->wlr(), &outputBox);
       }
       wlr_box visible{};
@@ -707,7 +707,7 @@ namespace umbriel {
     if (wlr_box_empty(&target)) {
       return false;
     }
-    const wlr_box visible = visibleWarpBox(m_server->outputs().layout(), view, target);
+    const wlr_box visible = visibleWarpBox(m_server->desktopOutputs().layout(), view, target);
     warpToPreservingFocus(visible.x + visible.width / 2.0, visible.y + visible.height / 2.0);
     return true;
   }
@@ -1337,7 +1337,8 @@ namespace umbriel {
   void Cursor::updatePointerOutput(bool allowFocusChange) {
     // Crossing outputs updates keyboard / foreign-toplevel focus so clients that follow the
     // focused screen match preferredOutput() / workspace-switch behavior.
-    wlr_output* pointerOutput = wlr_output_layout_output_at(m_server->outputs().layout(), m_cursor->x, m_cursor->y);
+    wlr_output* pointerOutput =
+        wlr_output_layout_output_at(m_server->desktopOutputs().layout(), m_cursor->x, m_cursor->y);
     if (pointerOutput != m_pointerOutput) {
       m_pointerOutput = pointerOutput;
       // `focused` in the workspaces payload is the active workspace of the cursor's output, so crossing heads changes
@@ -1350,7 +1351,7 @@ namespace umbriel {
           && !wlr_seat_keyboard_has_grab(seat)
           && !m_server->lock().active()
           && m_server->focus().exclusiveKeyboardLayer() == nullptr) {
-        m_server->focus().refocusExplicit(m_server->outputs().fromWlr(pointerOutput));
+        m_server->focus().refocusExplicit(DesktopOutput::from(pointerOutput));
       }
     }
   }
@@ -1470,7 +1471,7 @@ namespace umbriel {
   }
 
   void Cursor::applySceneRefocus() {
-    const Output* output = m_server->outputs().at(m_cursor->x, m_cursor->y);
+    const DesktopOutput* output = m_server->desktopOutputs().at(m_cursor->x, m_cursor->y);
     if (!m_sceneRefocusPending || config().input.focus.followsMouse != FollowsMouse::Always || output == nullptr) {
       m_sceneRefocusPending = false;
       return;
@@ -1613,7 +1614,7 @@ namespace umbriel {
     }
   }
 
-  void Cursor::refreshPointerContents(const Output* output) {
+  void Cursor::refreshPointerContents(const DesktopOutput* output) {
     if (m_server->screenshots().selecting()) {
       return;
     }
@@ -1623,7 +1624,8 @@ namespace umbriel {
     if (output == nullptr
         || m_cursorHidden
         || std::ranges::any_of(m_tools, [](const auto& tool) { return tool->inProximity; })
-        || wlr_output_layout_output_at(m_server->outputs().layout(), m_cursor->x, m_cursor->y) != output->wlr()) {
+        || wlr_output_layout_output_at(m_server->desktopOutputs().layout(), m_cursor->x, m_cursor->y)
+            != output->wlr()) {
       return;
     }
     if (seat->drag != nullptr) {

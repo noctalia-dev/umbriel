@@ -16,7 +16,7 @@ struct wlr_xdg_popup;
 
 namespace umbriel {
 
-  class Output;
+  class DesktopOutput;
   class Server;
 
   class LayerSurface : public SceneNode, public Animatable {
@@ -51,12 +51,12 @@ namespace umbriel {
     void notifyOutputScale();
     void updateDimBehind();
     void syncBackdrop(bool refreshShape);
-    Output* output() const;
+    DesktopOutput* output() const;
 
     AnimationPhase animationPhase() const override { return AnimationPhase::Overlays; }
     bool tickAnimations(double nowMsec) override;
     bool hasActiveAnimations() const override { return m_fade.animating(); }
-    bool animatesOn(const Output* output) const override;
+    bool animatesOn(const DesktopOutput* output) const override;
     void applyConfig();
     void refreshStartupRuleEffects();
 

@@ -507,13 +507,13 @@ namespace umbriel {
     m_tree = wlr_scene_tree_create(m_parent);
 
     // Read the preferred output's geometry.
-    wlr_output* output = m_server.outputs().preferredWlr();
+    wlr_output* output = m_server.desktopOutputs().preferredWlr();
     double scale = 1.0;
     wlr_box outputBox{};
     bool haveOutput = false;
     if (output != nullptr) {
       scale = std::max(1.0, std::ceil(static_cast<double>(output->scale)));
-      wlr_output_layout_get_box(m_server.outputs().layout(), output, &outputBox);
+      wlr_output_layout_get_box(m_server.desktopOutputs().layout(), output, &outputBox);
       haveOutput = true;
     }
 

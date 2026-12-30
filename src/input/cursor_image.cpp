@@ -296,7 +296,7 @@ namespace umbriel {
 
 #ifdef UMBRIEL_HARNESS
   std::optional<Cursor::RenderedCursorStateForTest> Cursor::renderedCursorStateForTest() const {
-    wlr_output* output = wlr_output_layout_output_at(m_server->outputs().layout(), m_cursor->x, m_cursor->y);
+    wlr_output* output = wlr_output_layout_output_at(m_server->desktopOutputs().layout(), m_cursor->x, m_cursor->y);
     if (output == nullptr) {
       return std::nullopt;
     }

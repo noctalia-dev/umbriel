@@ -1,8 +1,8 @@
 #include "config/config.h"
 #include "layer/layer_surface.h"
-#include "output/output.h"
 #include "overview/overview.h"
 #include "overview/window_mirror.h"
+#include "scene/desktop_output.h"
 #include "server/color_manager.h"
 #include "server/server.h"
 #include "view/view.h"
@@ -17,7 +17,7 @@ namespace umbriel {
 
   // -: background mirrors
 
-  void Overview::collectDesktopSurfaces(const Output& output, std::vector<DesktopEntry>& out) const {
+  void Overview::collectDesktopSurfaces(const DesktopOutput& output, std::vector<DesktopEntry>& out) const {
     out.clear();
     if (!config().overview.workspaceWallpaper) {
       return;

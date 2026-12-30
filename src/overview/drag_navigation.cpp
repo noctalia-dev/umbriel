@@ -1,8 +1,8 @@
 #include "overview/drag_navigation.h"
 
 #include "layout/scrolling.h"
-#include "output/output.h"
 #include "overview/overview.h"
+#include "scene/desktop_output.h"
 #include "workspace/workspace.h"
 
 extern "C" {
@@ -12,9 +12,9 @@ extern "C" {
 
 namespace umbriel {
 
-  Workspace* Overview::dragScrollWorkspace(Output& output) const {
+  Workspace* Overview::dragScrollWorkspace(DesktopOutput& output) const {
     Workspace* row = m_drop.workspace;
-    const auto* group = output.workspaceGroup();
+    const auto* group = groupOn(&output);
     if (!cardDragging()
         || pointerScrollPressed()
         || !workspaceRowAlive(row)
@@ -29,7 +29,7 @@ namespace umbriel {
     return workspaceAtPoint(m_dragPointerX, m_dragPointerY, nullptr, nullptr, true, false) == row ? row : nullptr;
   }
 
-  void Overview::panDragRows(Output& output, double rows) {
+  void Overview::panDragRows(DesktopOutput& output, double rows) {
     if (auto* state = stateFor(&output)) {
       state->rowScroll.snap(rows);
       applyProgress();
@@ -92,9 +92,9 @@ namespace umbriel {
     if (m_navigationPointer == nullptr || m_navigationSource != NavigationSource::Scroll) {
       return;
     }
-    Output* output = dragOutput();
+    DesktopOutput* output = dragOutput();
     Workspace* row = output != nullptr ? dragScrollWorkspace(*output) : nullptr;
-    const bool horizontal = output != nullptr && output->workspaceGroup()->workspaceAxis() == WorkspaceAxis::Horizontal;
+    const bool horizontal = output != nullptr && groupOn(output)->workspaceAxis() == WorkspaceAxis::Horizontal;
     const auto axis = m_navigation.axis();
     const bool rows = axis != OverviewNavigation::Axis::Pending
         && (axis == OverviewNavigation::Axis::Horizontal) == m_navigationHorizontalWorkspaces;
@@ -124,12 +124,12 @@ namespace umbriel {
   }
 
   void Overview::panDragNotch(bool vertical, int sign) {
-    Output* output = dragOutput();
+    DesktopOutput* output = dragOutput();
     OutputState* state = stateFor(output);
     if (output == nullptr || state == nullptr) {
       return;
     }
-    auto* group = output->workspaceGroup();
+    auto* group = groupOn(output);
     if (vertical == (group->workspaceAxis() == WorkspaceAxis::Vertical)) {
       // Count rapid notches from the pending destination, even before the next frame
       // (tests/harness/checks/drag/overview_card_wheel.sh).

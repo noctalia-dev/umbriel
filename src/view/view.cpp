@@ -7,8 +7,8 @@
 #include "input/seat.h"
 #include "layer/layer_surface.h"
 #include "layout/scrolling.h"
-#include "output/output.h"
 #include "overview/overview.h"
+#include "scene/desktop_output.h"
 #include "scene/effect_registry.h"
 #include "scene/ssd_frame.h"
 #include "scene/surface_blur.h"
@@ -133,15 +133,15 @@ namespace umbriel {
               existing != nullptr && existing->attached()) {
             return existing->onPoweredOutput() ? existing->group() : fallback;
           }
-          Output* preferred = fallback != nullptr ? fallback->output() : server.outputs().preferred();
+          DesktopOutput* preferred = fallback != nullptr ? fallback->output() : server.desktopOutputs().preferred();
           if (rule.defaultOutput) {
-            if (Output* explicitOut = server.outputs().named(*rule.defaultOutput)) {
+            if (DesktopOutput* explicitOut = server.desktopOutputs().named(*rule.defaultOutput)) {
               preferred = explicitOut;
             }
           }
           if (const auto plan = server.workspaceInventory().planCreation(name->value, false, preferred)) {
             if (missing == RuleWorkspace::Predict) {
-              return plan->targetOutput->workspaceGroup();
+              return server.workspaceInventory().groupOn(plan->targetOutput);
             }
             if (const auto materialized = server.workspaceInventory().materialize(*plan);
                 materialized && (*materialized)->attached()) {
@@ -149,27 +149,27 @@ namespace umbriel {
             }
           }
           if (rule.defaultOutput) {
-            if (Output* output = server.outputs().named(*rule.defaultOutput); output != nullptr) {
-              return output->workspaceGroup();
+            if (DesktopOutput* output = server.desktopOutputs().named(*rule.defaultOutput); output != nullptr) {
+              return server.workspaceInventory().groupOn(output);
             }
           }
           return fallback;
         }
       }
-      Output* targetOutput = nullptr;
+      DesktopOutput* targetOutput = nullptr;
       if (rule.defaultOutput) {
-        targetOutput = server.outputs().named(*rule.defaultOutput);
+        targetOutput = server.desktopOutputs().named(*rule.defaultOutput);
       } else if (rule.defaultWorkspace) {
         const OutputRule* owner = nullptr;
         if (const auto* position = std::get_if<WorkspaceIndex>(&*rule.defaultWorkspace)) {
           owner = uniqueFixedWorkspaceOwner(config(), position->value - 1);
         }
         if (owner != nullptr) {
-          targetOutput = server.outputs().named(owner->name);
+          targetOutput = server.desktopOutputs().named(owner->name);
         }
       }
-      return targetOutput != nullptr && targetOutput->workspaceGroup() != nullptr ? targetOutput->workspaceGroup()
-                                                                                  : fallback;
+      WorkspaceGroup* targetGroup = server.workspaceInventory().groupOn(targetOutput);
+      return targetGroup != nullptr ? targetGroup : fallback;
     }
 
     Workspace* windowRuleWorkspace(WorkspaceGroup* group, const ResolvedWindowRule& rule) {
@@ -442,7 +442,7 @@ namespace umbriel {
     if (workspace == nullptr || workspace->layoutMode() != LayoutMode::Stacking) {
       clearRegionState();
     }
-    Output* previousOutput =
+    DesktopOutput* previousOutput =
         m_workspace != nullptr && m_workspace->group() != nullptr ? m_workspace->group()->output() : nullptr;
     if (m_workspace != nullptr) {
       Workspace* previous = m_workspace;
@@ -528,13 +528,11 @@ namespace umbriel {
       m_server->scheduleIpcWindowsEvent();
       syncMinimizeEligibility();
       if (previousOutput != nullptr) {
-        previousOutput->updateVrr();
-        previousOutput->updateHdr();
+        previousOutput->presentationChanged();
       }
       if (m_workspace != nullptr && m_workspace->group() != nullptr) {
-        Output* output = m_workspace->group()->output();
-        output->updateVrr();
-        output->updateHdr();
+        DesktopOutput* output = m_workspace->group()->output();
+        output->presentationChanged();
       }
     }
     if (Overview* overview = m_server->overview(); overview != nullptr && overview->active()) {
@@ -575,8 +573,8 @@ namespace umbriel {
   }
 
   bool View::attachToAvailableWorkspace(const ResolvedWindowRule& rule, LayoutAttachOrigin origin) {
-    Output* preferred = preferredOpeningOutput(rule);
-    WorkspaceGroup* preferredGroup = preferred != nullptr ? preferred->workspaceGroup() : nullptr;
+    DesktopOutput* preferred = preferredOpeningOutput(rule);
+    WorkspaceGroup* preferredGroup = preferred != nullptr ? m_server->workspaceInventory().groupOn(preferred) : nullptr;
     WorkspaceGroup* targetGroup = windowRuleWorkspaceGroup(*m_server, rule, preferredGroup);
     Workspace* target = windowRuleWorkspace(targetGroup, rule);
     if (target == nullptr) {
@@ -717,18 +715,18 @@ namespace umbriel {
     if (active) {
       enterForeignOutput();
     } else {
-      // Output membership tracks the physical monitor, not the active workspace: a window on another workspace is still
-      // on its output. Leaving the output here would make foreign-toplevel clients drop the window from their task
-      // lists. Workspace-less overlays leave here, then their owner can
-      // explicitly advertise a retained output assignment.
+      // DesktopOutput membership tracks the physical monitor, not the active workspace: a window on another workspace
+      // is still on its output. Leaving the output here would make foreign-toplevel clients drop the window from their
+      // task lists. Workspace-less overlays leave here, then their owner can explicitly advertise a retained output
+      // assignment.
       if (m_workspace == nullptr) {
         leaveForeignOutput();
       }
       setForeignActivated(false);
       setBorderFocused(false);
     }
-    if (Output* output = currentOutput()) {
-      output->updateHdr();
+    if (DesktopOutput* output = currentOutput()) {
+      output->colorChanged();
     }
   }
 
@@ -909,7 +907,7 @@ namespace umbriel {
       return false;
     }
     Workspace* restoreWorkspace = m_workspace;
-    Output* restoreOutput = restoreWorkspace != nullptr && restoreWorkspace->group() != nullptr
+    DesktopOutput* restoreOutput = restoreWorkspace != nullptr && restoreWorkspace->group() != nullptr
         ? restoreWorkspace->group()->output()
         : currentOutput();
     return scratchpad->assignFromParent(
@@ -939,7 +937,7 @@ namespace umbriel {
     View* parent = transientParent();
     if (parent != nullptr) {
       wlr_scene_tree* parentTree = parent->m_sceneTree->node.parent;
-      Output* output = currentOutput();
+      DesktopOutput* output = currentOutput();
       const bool inRaisedFloatingLayer = !m_tiled && !scheduledFullscreen() && m_workspace->floatingLayerRaised();
       const bool parentElevated = parentTree == m_server->sceneRoots().tree(SceneRoot::Drag)
           || (parentTree == m_workspace->fullscreenTree() && !inRaisedFloatingLayer)
@@ -1250,7 +1248,7 @@ namespace umbriel {
   }
 
   void View::scheduleFrame() {
-    if (Output* output = currentOutput()) {
+    if (DesktopOutput* output = currentOutput()) {
       wlr_output_schedule_frame(output->wlr());
     }
   }
@@ -1301,7 +1299,7 @@ namespace umbriel {
     return {layoutTargetX(), layoutTargetY(), width, height};
   }
 
-  Output* View::currentOutput() const {
+  DesktopOutput* View::currentOutput() const {
     if (m_attachedTo != nullptr) {
       return m_attachedTo->currentOutput();
     }
@@ -1309,30 +1307,31 @@ namespace umbriel {
       return m_workspace->group()->output();
     }
     if (m_server != nullptr && m_server->scratchpadManager() != nullptr) {
-      if (Output* output = m_server->scratchpadManager()->outputFor(this)) {
+      if (DesktopOutput* output = m_server->scratchpadManager()->outputFor(this)) {
         return output;
       }
     }
     // Other floating views with no workspace use their scene coordinates.
-    if (m_sceneTree != nullptr && m_server != nullptr && m_server->outputs().layout() != nullptr) {
+    if (m_sceneTree != nullptr && m_server != nullptr && m_server->desktopOutputs().layout() != nullptr) {
       wlr_output* wlrOut = wlr_output_layout_output_at(
-          m_server->outputs().layout(), layoutX() + (currentSize().width / 2), layoutY() + (currentSize().height / 2)
+          m_server->desktopOutputs().layout(), layoutX() + (currentSize().width / 2),
+          layoutY() + (currentSize().height / 2)
       );
       if (wlrOut != nullptr) {
-        return m_server->outputs().fromWlr(wlrOut);
+        return DesktopOutput::from(wlrOut);
       }
     }
-    return m_server->outputs().preferred();
+    return m_server->desktopOutputs().preferred();
   }
 
   void View::notifyOutputScale() {
-    Output* output = currentOutput();
+    DesktopOutput* output = currentOutput();
     if (output == nullptr || rootSurface() == nullptr) {
       return;
     }
     m_capture->syncScale();
-    forEachSurface(&Output::notifySurfaceScaleIter, output);
-    forEachPopupSurface(&Output::notifySurfaceScaleIter, output);
+    forEachSurface(&DesktopOutput::notifySurfaceScaleIter, output);
+    forEachPopupSurface(&DesktopOutput::notifySurfaceScaleIter, output);
     // Chrome that renders text follows the scale too.
     layoutChromeAttachment(m_chromeContentWidth, m_chromeContentHeight);
   }
@@ -1341,13 +1340,13 @@ namespace umbriel {
     if (popup == nullptr || m_sceneTree == nullptr || m_toplevel == nullptr) {
       return;
     }
-    Output* output = currentOutput();
+    DesktopOutput* output = currentOutput();
     if (output == nullptr) {
       return;
     }
 
     wlr_box outputBox{};
-    wlr_output_layout_get_box(m_server->outputs().layout(), output->wlr(), &outputBox);
+    wlr_output_layout_get_box(m_server->desktopOutputs().layout(), output->wlr(), &outputBox);
     if (outputBox.width <= 0 || outputBox.height <= 0) {
       return;
     }

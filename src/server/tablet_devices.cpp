@@ -4,7 +4,7 @@
 #include "core/log.h"
 #include "input/cursor.h"
 #include "input/seat.h"
-#include "output/output.h"
+#include "scene/desktop_output.h"
 #include "server/server.h"
 #include "view/view.h"
 #include "wlr.h"
@@ -184,12 +184,12 @@ namespace umbriel {
         }
       }
       if (wlr_box_empty(&region) && (cfg.mapToFocusedWindow || cfg.mapToFocusedOutput)) {
-        if (Output* out = m_server.outputs().focused()) {
+        if (DesktopOutput* out = m_server.outputs().focused()) {
           output = out->wlr();
         }
       }
       if (wlr_box_empty(&region) && output == nullptr && !cfg.mapToOutput.empty()) {
-        if (Output* out = m_server.outputs().named(cfg.mapToOutput)) {
+        if (DesktopOutput* out = m_server.desktopOutputs().named(cfg.mapToOutput)) {
           output = out->wlr();
         }
       }

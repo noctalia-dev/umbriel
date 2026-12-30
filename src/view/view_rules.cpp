@@ -7,8 +7,8 @@
 #include "input/seat.h"
 #include "layer/layer_surface.h"
 #include "layout/scrolling.h"
-#include "output/output.h"
 #include "overview/overview.h"
+#include "scene/desktop_output.h"
 #include "scene/effect_registry.h"
 #include "scene/surface_blur.h"
 #include "server/server.h"
@@ -62,8 +62,8 @@ namespace umbriel {
   // True when nothing else occupies the workspace, a float counting as much as a tile.
   bool View::isOnlyWindowOnWorkspace() const { return m_workspace != nullptr && m_workspace->isOnlyVisibleView(this); }
 
-  std::optional<OutputIdentity> View::ruleOutputIdentity(const Output* output) const {
-    const Output* target = output != nullptr ? output : currentOutput();
+  std::optional<OutputIdentity> View::ruleOutputIdentity(const DesktopOutput* output) const {
+    const DesktopOutput* target = output != nullptr ? output : currentOutput();
     if (target == nullptr) {
       return std::nullopt;
     }
@@ -74,7 +74,7 @@ namespace umbriel {
 
   // Reads the rules with the alone state forced either way, so the alone effect knows what it should change, and so
   // the opening configure can read the alone rules while the view is not in the layout yet.
-  ResolvedWindowRule View::resolveRulesWithAlone(bool alone, const Output* output) const {
+  ResolvedWindowRule View::resolveRulesWithAlone(bool alone, const DesktopOutput* output) const {
     WindowRuleState state = ruleState();
     state.alone = alone;
     const std::optional<OutputIdentity> identity = ruleOutputIdentity(output);
@@ -505,13 +505,14 @@ namespace umbriel {
     const bool enteringScratchpad = scratchpadTarget && scratchpadManager->nameFor(this) != *scratchpadTarget;
     bool assignedScratchpad = false;
     if (updateScratchpad) {
-      Output* savedOutput = wasInScratchpad ? scratchpadManager->restoreOutputFor(this) : nullptr;
+      DesktopOutput* savedOutput = wasInScratchpad ? scratchpadManager->restoreOutputFor(this) : nullptr;
       Workspace* targetWorkspace = !wasInScratchpad ? m_workspace : nullptr;
-      Output* targetOutput = targetWorkspace != nullptr && targetWorkspace->group() != nullptr
+      DesktopOutput* targetOutput = targetWorkspace != nullptr && targetWorkspace->group() != nullptr
           ? targetWorkspace->group()->output()
           : savedOutput;
       if (placementChanged) {
-        WorkspaceGroup* fallbackGroup = targetOutput != nullptr ? targetOutput->workspaceGroup() : nullptr;
+        WorkspaceGroup* fallbackGroup =
+            targetOutput != nullptr ? m_server->workspaceInventory().groupOn(targetOutput) : nullptr;
         WorkspaceGroup* targetGroup = windowRuleWorkspaceGroup(*m_server, rule, fallbackGroup);
         targetWorkspace = windowRuleWorkspace(targetGroup, rule);
         targetOutput = targetGroup != nullptr ? targetGroup->output() : targetOutput;
@@ -690,7 +691,7 @@ namespace umbriel {
     const std::optional<std::string_view> ruleTitle = ruleText(title());
     const std::optional<std::string_view> ruleInitialTitle = initialTitle();
     const uint64_t generation = configStore().generation();
-    Output* ruleOutput = currentOutput();
+    DesktopOutput* ruleOutput = currentOutput();
     const WindowRuleState state = ruleState();
 
     // An unset identity string is a distinct key from an empty one: only the latter matches a pattern accepting the
@@ -1015,7 +1016,7 @@ namespace umbriel {
     if (m_mapped) {
       // Static effects and frozen clocks may never trigger another animation tick.
       syncAnimationEffects();
-      m_server->outputs().refreshPolicies();
+      m_server->desktopOutputs().presentationChanged();
     }
   }
 } // namespace umbriel

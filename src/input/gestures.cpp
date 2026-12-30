@@ -6,8 +6,8 @@
 #include "input/cursor.h"
 #include "input/seat.h"
 #include "layout/scrolling.h"
-#include "output/output.h"
 #include "overview/overview.h"
+#include "scene/desktop_output.h"
 #include "server/server.h"
 #include "view/view.h"
 // clang-format off
@@ -111,7 +111,7 @@ namespace umbriel {
     wl_list_remove(&m_holdEnd.link);
   }
 
-  void Gestures::cancelForOutput(Output* output) {
+  void Gestures::cancelForOutput(DesktopOutput* output) {
     if (m_output == output
         && (m_state == State::Pending
             || m_state == State::Scroll
@@ -227,7 +227,7 @@ namespace umbriel {
     if (m_state != State::Scroll || m_scrollWorkspace == nullptr) {
       return;
     }
-    WorkspaceGroup* group = m_output != nullptr ? m_output->workspaceGroup() : nullptr;
+    WorkspaceGroup* group = m_output != nullptr ? m_server->workspaceInventory().groupOn(m_output) : nullptr;
     const bool overviewPointer = m_scrollSource == ScrollSource::OverviewPointer;
     if (group == nullptr || (!overviewPointer && group->active() != m_scrollWorkspace)) {
       finishScroll(true, timeMsec);
@@ -291,8 +291,8 @@ namespace umbriel {
       }
       return true;
     }
-    Output* output = m_server->outputs().preferred();
-    WorkspaceGroup* group = output != nullptr ? output->workspaceGroup() : nullptr;
+    DesktopOutput* output = m_server->desktopOutputs().preferred();
+    WorkspaceGroup* group = output != nullptr ? m_server->workspaceInventory().groupOn(output) : nullptr;
     return beginPointerScroll(group != nullptr ? group->active() : nullptr);
   }
 
@@ -421,21 +421,21 @@ namespace umbriel {
       case SwipeAction::Workspaces:
         break;
       }
-      wlr_output* wlrOut = m_server->outputs().preferredWlr();
-      Output* out = m_server->outputs().fromWlr(wlrOut);
-      if (out == nullptr || out->workspaceGroup() == nullptr) {
+      wlr_output* wlrOut = m_server->desktopOutputs().preferredWlr();
+      DesktopOutput* out = DesktopOutput::from(wlrOut);
+      if (out == nullptr || m_server->workspaceInventory().groupOn(out) == nullptr) {
         m_state = State::Idle;
         return;
       }
       m_output = out;
-      m_workspaceAxis = out->workspaceGroup()->workspaceAxis();
+      m_workspaceAxis = m_server->workspaceInventory().groupOn(out)->workspaceAxis();
       // Ties resolve to the vertical component, as they always have.
       const bool horizontalTravel = std::abs(m_accumX) > std::abs(m_accumY);
       const bool alongWorkspaceAxis = horizontalTravel == (m_workspaceAxis == WorkspaceAxis::Horizontal);
 
       if (!alongWorkspaceAxis) {
         // Perpendicular to the workspace axis is the strip axis: scroll it.
-        Workspace* ws = out->workspaceGroup()->active();
+        Workspace* ws = m_server->workspaceInventory().groupOn(out)->active();
         ScrollingLayout* scrolling = ws != nullptr ? ws->scrollingLayout() : nullptr;
         if (scrolling == nullptr || scrolling->columns().empty()) {
           m_state = State::Idle;
@@ -448,7 +448,7 @@ namespace umbriel {
         }
       } else {
         // Travel along the workspace axis switches workspaces.
-        WorkspaceGroup* group = out->workspaceGroup();
+        WorkspaceGroup* group = m_server->workspaceInventory().groupOn(out);
         if (!group->slideBegin(true, true, config().workspaces.skipEmpty)) {
           m_state = State::Idle;
           return;
@@ -475,8 +475,10 @@ namespace umbriel {
 
     case State::Switch: {
       // slideApply needs a live slide. Another workspace change (a switch, a reorder) can settle it under the fingers.
-      Output* out = m_server->outputs().preferred();
-      if (out == nullptr || out->workspaceGroup() != m_switchGroup || !m_switchGroup->slideActive()) {
+      DesktopOutput* out = m_server->desktopOutputs().preferred();
+      if (out == nullptr
+          || m_server->workspaceInventory().groupOn(out) != m_switchGroup
+          || !m_switchGroup->slideActive()) {
         m_switchGroup->slideFinish();
         m_switchGroup = nullptr;
         m_output = nullptr;
@@ -615,7 +617,7 @@ namespace umbriel {
 
   void Gestures::finishScroll(bool cancelled, uint32_t timeMsec) {
     Workspace* workspace = m_scrollWorkspace;
-    Output* output = m_output;
+    DesktopOutput* output = m_output;
     m_state = State::Idle;
     m_scrollSource = ScrollSource::None;
     m_scrollWorkspace = nullptr;
@@ -627,7 +629,7 @@ namespace umbriel {
     if (scrolling == nullptr) {
       return;
     }
-    WorkspaceGroup* group = output != nullptr ? output->workspaceGroup() : nullptr;
+    WorkspaceGroup* group = output != nullptr ? m_server->workspaceInventory().groupOn(output) : nullptr;
     if (group == nullptr || group->active() != workspace) {
       cancelled = true;
     }

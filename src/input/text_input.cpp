@@ -412,15 +412,15 @@ namespace umbriel {
       return;
     }
 
-    wlr_output* output = wlr_output_layout_output_at(m_server->outputs().layout(), cursorRect.x, cursorRect.y);
+    wlr_output* output = wlr_output_layout_output_at(m_server->desktopOutputs().layout(), cursorRect.x, cursorRect.y);
     if (output == nullptr) {
-      output = m_server->outputs().preferredWlr();
+      output = m_server->desktopOutputs().preferredWlr();
     }
     if (output == nullptr) {
       return;
     }
     wlr_box outputBox{};
-    wlr_output_layout_get_box(m_server->outputs().layout(), output, &outputBox);
+    wlr_output_layout_get_box(m_server->desktopOutputs().layout(), output, &outputBox);
 
     wlr_xdg_positioner_rules rules{};
     rules.anchor_rect = cursorRect;

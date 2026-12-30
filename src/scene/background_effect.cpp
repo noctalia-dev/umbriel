@@ -1,4 +1,4 @@
-#include "server/background_effect.h"
+#include "scene/background_effect.h"
 
 #include "ext-background-effect-v1-server-protocol.h"
 #include "wlr.h"

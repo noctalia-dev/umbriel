@@ -9,8 +9,8 @@
 #include "input/toplevel_drag.h"
 #include "layer/layer_surface.h"
 #include "layout/scrolling.h"
-#include "output/output.h"
 #include "overview/overview.h"
+#include "scene/desktop_output.h"
 #include "scene/effect_registry.h"
 #include "scene/ssd_frame.h"
 #include "scene/surface_blur.h"
@@ -210,16 +210,16 @@ namespace umbriel {
     self->roleDestroyed();
   }
 
-  Output* View::preferredOpeningOutput(const ResolvedWindowRule& rule) const {
+  DesktopOutput* View::preferredOpeningOutput(const ResolvedWindowRule& rule) const {
     if (!rule.defaultOutput && !rule.defaultWorkspace && !rule.defaultScratchpad) {
-      if (Output* requested = requestedFullscreenOutput()) {
+      if (DesktopOutput* requested = requestedFullscreenOutput()) {
         return requested;
       }
     }
-    return m_server->outputs().preferred();
+    return m_server->desktopOutputs().preferred();
   }
 
-  Output* View::predictedRuleOutput(const ResolvedWindowRule& rule) const {
+  DesktopOutput* View::predictedRuleOutput(const ResolvedWindowRule& rule) const {
     // Before map a requested parent stands in for the attachment.
     if (attached()) {
       return currentOutput();
@@ -229,7 +229,7 @@ namespace umbriel {
         return parent->currentOutput();
       }
     }
-    Output* preferred = preferredOpeningOutput(rule);
+    DesktopOutput* preferred = preferredOpeningOutput(rule);
     const bool launchRuleOverride = m_launchPlacementPending
         && (rule.defaultOutput.has_value() || rule.defaultWorkspace.has_value() || rule.defaultScratchpad.has_value());
     Workspace* target = nullptr;
@@ -244,10 +244,11 @@ namespace umbriel {
     if (target == nullptr) {
       // Only the placement that settles may create a named workspace.
       group = windowRuleWorkspaceGroup(
-          *m_server, rule, preferred != nullptr ? preferred->workspaceGroup() : nullptr, RuleWorkspace::Predict
+          *m_server, rule, preferred != nullptr ? m_server->workspaceInventory().groupOn(preferred) : nullptr,
+          RuleWorkspace::Predict
       );
     }
-    Output* output = group != nullptr ? group->output() : preferred;
+    DesktopOutput* output = group != nullptr ? group->output() : preferred;
     ScratchpadManager* scratchpadManager = m_server->scratchpadManager();
     const std::string_view scratchpad = rule.defaultScratchpad
         ? std::string_view(*rule.defaultScratchpad)
@@ -261,7 +262,7 @@ namespace umbriel {
   }
 
   ResolvedWindowRule View::resolveRulesForOpening(WindowRuleState state) const {
-    const auto resolveForOutput = [&](const Output* output) {
+    const auto resolveForOutput = [&](const DesktopOutput* output) {
       std::optional<OutputIdentity> identity;
       if (output != nullptr) {
         identity = output->identity();
@@ -284,17 +285,17 @@ namespace umbriel {
     // output `match.output` then tests. Follow the placement each resolution predicts until it settles. Configs whose
     // output rules move the window in a circle have no fixed point, so remember the first move and fall back to the
     // rules on its destination with that move's placement fields preserved.
-    Output* openingOutput = predictedRuleOutput(resolveForOutput(nullptr));
-    Output* current = openingOutput;
-    std::set<Output*> visited;
+    DesktopOutput* openingOutput = predictedRuleOutput(resolveForOutput(nullptr));
+    DesktopOutput* current = openingOutput;
+    std::set<DesktopOutput*> visited;
     ResolvedWindowRule openingRule;
-    Output* openingDestination = nullptr;
+    DesktopOutput* openingDestination = nullptr;
     while (true) {
       if (!visited.insert(current).second) {
         break;
       }
       ResolvedWindowRule candidate = resolveForOutput(current);
-      Output* next = predictedRuleOutput(candidate);
+      DesktopOutput* next = predictedRuleOutput(candidate);
       if (current == openingOutput) {
         openingRule = candidate;
         openingDestination = next;
@@ -436,7 +437,7 @@ namespace umbriel {
       if (ScratchpadManager* scratchpad = m_server->scratchpadManager();
           scratchpad != nullptr && scratchpad->hasScratchpad(*rule.defaultScratchpad)) {
         Workspace* restoreWorkspace = m_workspace;
-        Output* restoreOutput = restoreWorkspace != nullptr && restoreWorkspace->group() != nullptr
+        DesktopOutput* restoreOutput = restoreWorkspace != nullptr && restoreWorkspace->group() != nullptr
             ? restoreWorkspace->group()->output()
             : currentOutput();
         assignedScratchpad = scratchpad->assignAutomatic(
@@ -466,7 +467,7 @@ namespace umbriel {
         && !rule.defaultPinned.value_or(false)) {
       if (ScratchpadManager* scratchpad = m_server->scratchpadManager()) {
         Workspace* restoreWorkspace = m_workspace;
-        Output* restoreOutput = restoreWorkspace != nullptr && restoreWorkspace->group() != nullptr
+        DesktopOutput* restoreOutput = restoreWorkspace != nullptr && restoreWorkspace->group() != nullptr
             ? restoreWorkspace->group()->output()
             : currentOutput();
         assignedLaunchScratchpad = scratchpad->assignAutomatic(
@@ -537,9 +538,10 @@ namespace umbriel {
         && !launchRuleOverride
         && (assignedLaunchScratchpad
             || (!assignedScratchpad && m_workspace != nullptr && m_workspace->id() == m_launchWorkspaceId));
-    Output* preferredOutput = m_server->outputs().preferred();
-    Workspace* preferredWorkspace = preferredOutput != nullptr && preferredOutput->workspaceGroup() != nullptr
-        ? preferredOutput->workspaceGroup()->active()
+    DesktopOutput* preferredOutput = m_server->desktopOutputs().preferred();
+    Workspace* preferredWorkspace =
+        preferredOutput != nullptr && m_server->workspaceInventory().groupOn(preferredOutput) != nullptr
+        ? m_server->workspaceInventory().groupOn(preferredOutput)->active()
         : nullptr;
     const bool launchPlacementSilent = launchPlacementUsed
         && (assignedLaunchScratchpad ? m_server->scratchpadManager()->activeOn(preferredOutput)
@@ -672,8 +674,8 @@ namespace umbriel {
       overview->onViewMapped(this);
     }
     m_server->updateIdleInhibit();
-    if (Output* output = currentOutput()) {
-      output->updateHdr();
+    if (DesktopOutput* output = currentOutput()) {
+      output->colorChanged();
     }
     if (m_displacedHome) {
       // Snapshot peers retain their member ids while this view is unmapped.
@@ -772,7 +774,7 @@ namespace umbriel {
     // A pinned window stacks above a modal scratchpad and focusing it leaves the pad up. Closing it hands focus back
     // to the pad, not to the workspace behind it, which would dismiss the pad.
     ScratchpadManager* closingPad = m_server->scratchpadManager();
-    Output* closingOutput = currentOutput();
+    DesktopOutput* closingOutput = currentOutput();
     const bool focusBackToPad = m_pinned
         && closingPad != nullptr
         && !closingPad->contains(this)
@@ -922,9 +924,8 @@ namespace umbriel {
     }
     m_server->updateIdleInhibit();
     if (m_workspace != nullptr && m_workspace->group() != nullptr) {
-      Output* output = m_workspace->group()->output();
-      output->updateVrr();
-      output->updateHdr();
+      DesktopOutput* output = m_workspace->group()->output();
+      output->presentationChanged();
     }
     m_server->scheduleIpcWindowsEvent();
     m_server->scheduleIpcWorkspacesEvent();
@@ -1103,10 +1104,12 @@ namespace umbriel {
       Workspace* target = openingPadWorkspace != nullptr
           ? openingPadWorkspace
           : (launchRuleOverride ? nullptr : (m_workspace != nullptr ? m_workspace : launchWorkspace));
-      Output* preferred = preferredOpeningOutput(rule);
+      DesktopOutput* preferred = preferredOpeningOutput(rule);
       WorkspaceGroup* targetGroup = target != nullptr
           ? target->group()
-          : windowRuleWorkspaceGroup(*m_server, rule, preferred != nullptr ? preferred->workspaceGroup() : nullptr);
+          : windowRuleWorkspaceGroup(
+                *m_server, rule, preferred != nullptr ? m_server->workspaceInventory().groupOn(preferred) : nullptr
+            );
       if (target == nullptr) {
         target = windowRuleWorkspace(targetGroup, rule);
       }
@@ -1184,7 +1187,7 @@ namespace umbriel {
                       || wantMaximizeToEdges
                       || (config().general.honorRestoredMaximize && requestedMaximized()));
 
-      Output* targetOutput = targetGroup != nullptr ? targetGroup->output() : preferred;
+      DesktopOutput* targetOutput = targetGroup != nullptr ? targetGroup->output() : preferred;
       if (openingInScratchpad) {
         targetOutput = scratchpadManager->presentationOutput(openingScratchpad, targetOutput);
       }
@@ -1194,9 +1197,9 @@ namespace umbriel {
       // window larger than its content. A dialog that will attach opens on its parent's output instead
       // (output/opening_scale).
       const View* attachParent = wantsAttach() ? shellParent() : nullptr;
-      Output* scaleOutput = attachParent != nullptr ? attachParent->currentOutput() : targetOutput;
+      DesktopOutput* scaleOutput = attachParent != nullptr ? attachParent->currentOutput() : targetOutput;
       if (scaleOutput != nullptr) {
-        forEachSurface(&Output::notifySurfaceScaleIter, scaleOutput);
+        forEachSurface(&DesktopOutput::notifySurfaceScaleIter, scaleOutput);
       }
 
       // With prefer_no_csd, floating windows are told they are tiled too, so client decorations drop the rounded
@@ -1216,9 +1219,10 @@ namespace umbriel {
           setFullscreenState(true);
         }
         wlr_box fullArea{};
-        wlr_output* initialOutput = targetOutput != nullptr ? targetOutput->wlr() : m_server->outputs().preferredWlr();
+        wlr_output* initialOutput =
+            targetOutput != nullptr ? targetOutput->wlr() : m_server->desktopOutputs().preferredWlr();
         if (initialOutput != nullptr) {
-          wlr_output_layout_get_box(m_server->outputs().layout(), initialOutput, &fullArea);
+          wlr_output_layout_get_box(m_server->desktopOutputs().layout(), initialOutput, &fullArea);
         }
         if (fullArea.width > 0 && fullArea.height > 0) {
           configureSize(fullArea.width, fullArea.height);
@@ -1330,12 +1334,13 @@ namespace umbriel {
       updateShadow();
     }
     updateForeignState();
-    if (Output* output = currentOutput()) {
+    if (DesktopOutput* output = currentOutput()) {
       // An output counts a view as fullscreen until its client commits the exit, so that commit changes the VRR policy.
       if (m_committedFullscreen != currentFullscreen()) {
-        output->updateVrr();
+        output->presentationChanged();
+      } else {
+        output->colorChanged();
       }
-      output->updateHdr();
     }
     // The commit that leaves fullscreen uncovers top-layer surfaces, so an exclusive one takes the seat back.
     if (m_committedFullscreen && !currentFullscreen() && m_mapped) {

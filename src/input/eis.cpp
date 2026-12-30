@@ -357,17 +357,17 @@ namespace umbriel {
         }
         if (device->absolute) {
           wlr_box layout{};
-          wlr_output_layout_get_box(server.outputs().layout(), nullptr, &layout);
+          wlr_output_layout_get_box(server.desktopOutputs().layout(), nullptr, &layout);
           if (layout.width <= 0 || layout.height <= 0) {
             return;
           }
           wlr_output_layout_output* output;
-          wl_list_for_each(output, &server.outputs().layout()->outputs, link) {
+          wl_list_for_each(output, &server.desktopOutputs().layout()->outputs, link) {
             if (!output->output->enabled) {
               continue;
             }
             wlr_box box{};
-            wlr_output_layout_get_box(server.outputs().layout(), output->output, &box);
+            wlr_output_layout_get_box(server.desktopOutputs().layout(), output->output, &box);
             if (box.width <= 0 || box.height <= 0) {
               continue;
             }
@@ -517,7 +517,7 @@ namespace umbriel {
         }
         if (Xwayland* xwayland = server.xwayland()) {
           const wlr_cursor* cursor = server.cursor()->wlr();
-          wlr_output* output = wlr_output_layout_output_at(server.outputs().layout(), cursor->x, cursor->y);
+          wlr_output* output = wlr_output_layout_output_at(server.desktopOutputs().layout(), cursor->x, cursor->y);
           const auto mapped = xwayland->outputs().region(output, cursor->x, cursor->y);
           dx /= mapped.scale;
           dy /= mapped.scale;
@@ -537,7 +537,7 @@ namespace umbriel {
         const double x = eis_event_pointer_get_absolute_x(event);
         const double y = eis_event_pointer_get_absolute_y(event);
         wlr_box layout{};
-        wlr_output_layout_get_box(server.outputs().layout(), nullptr, &layout);
+        wlr_output_layout_get_box(server.desktopOutputs().layout(), nullptr, &layout);
         if (!std::isfinite(x) || !std::isfinite(y) || layout.width <= 0 || layout.height <= 0) {
           break;
         }

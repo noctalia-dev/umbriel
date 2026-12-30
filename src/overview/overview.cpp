@@ -19,10 +19,11 @@ extern "C" {
 #include "layer/layer_surface.h"
 #include "layout/layout.h"
 #include "layout/scrolling.h"
-#include "output/output.h"
 #include "overview/shortcut_labels.h"
 #include "overview/window_mirror.h"
+#include "scene/background_effect.h"
 #include "scene/border_rect.h"
+#include "scene/desktop_output.h"
 #include "scene/effect_registry.h"
 #include "scene/hint_rect.h"
 #include "scene/ssd_frame.h"
@@ -30,7 +31,6 @@ extern "C" {
 #include "scene/text_buffer.h"
 #include "scene/title_bar_icon.h"
 #include "scene/update_batch.h"
-#include "server/background_effect.h"
 #include "server/color_manager.h"
 #include "server/focus.h"
 #include "server/server.h"
@@ -244,7 +244,7 @@ namespace umbriel {
     double extent = 0.0;
     for (const auto& state : m_outputs) {
       wlr_box box{};
-      wlr_output_layout_get_box(m_server->outputs().layout(), state->output->wlr(), &box);
+      wlr_output_layout_get_box(m_server->desktopOutputs().layout(), state->output->wlr(), &box);
       extent = std::max(extent, std::max(box.width, box.height) * static_cast<double>(state->output->wlr()->scale));
     }
     const double zoomSpan = std::abs(m_targetProgress - m_progressFrom) * (1.0 - settledZoom());
@@ -255,13 +255,17 @@ namespace umbriel {
 
   // -: geometry
 
+  WorkspaceGroup* Overview::groupOn(const DesktopOutput* output) const {
+    return m_server->workspaceInventory().groupOn(output);
+  }
+
   bool Overview::previewMetrics(const OutputState& state, const Server& server, double zoom, PreviewMetrics& out) {
     wlr_box outputBox{};
-    wlr_output_layout_get_box(server.outputs().layout(), state.output->wlr(), &outputBox);
+    wlr_output_layout_get_box(server.desktopOutputs().layout(), state.output->wlr(), &outputBox);
     if (outputBox.width <= 0 || outputBox.height <= 0) {
       return false;
     }
-    const WorkspaceGroup* group = state.output->workspaceGroup();
+    const WorkspaceGroup* group = server.workspaceInventory().groupOn(state.output);
     out.outputBox = outputBox;
     out.usableBox = state.output->usableArea();
     if (out.usableBox.width <= 0 || out.usableBox.height <= 0) {
@@ -384,7 +388,7 @@ namespace umbriel {
     return pose;
   }
 
-  Output* Overview::cardOutput(const Card& card) const {
+  DesktopOutput* Overview::cardOutput(const Card& card) const {
     return m_spread && config().overview.spread.allOutputs && m_spreadOutput != nullptr ? m_spreadOutput
                                                                                         : card.owner->output;
   }
@@ -792,7 +796,7 @@ namespace umbriel {
 
   void Overview::layoutCardChrome(Card& card, const wlr_box& world, int borderInset, double zoom, float alpha) const {
     // Chrome snaps to the pixels of the output the card is drawn on, which a gathered spread card has left.
-    const Output* output = card.owner != nullptr ? cardOutput(card) : nullptr;
+    const DesktopOutput* output = card.owner != nullptr ? cardOutput(card) : nullptr;
     ViewChromeGeometry geometry{
         .contentX = 0,
         .contentY = 0,
@@ -994,7 +998,7 @@ namespace umbriel {
   }
 
   void Overview::layoutSpreadStrip(OutputState& state, const PreviewMetrics& metrics) {
-    WorkspaceGroup* group = state.output->workspaceGroup();
+    WorkspaceGroup* group = groupOn(state.output);
     if (state.strip == nullptr || state.stripMinis == nullptr || group == nullptr) {
       return;
     }
@@ -1188,7 +1192,7 @@ namespace umbriel {
       return;
     }
     wlr_box output{};
-    wlr_output_layout_get_box(m_server->outputs().layout(), owner.output->wlr(), &output);
+    wlr_output_layout_get_box(m_server->desktopOutputs().layout(), owner.output->wlr(), &output);
     if (output.width <= 0 || output.height <= 0) {
       hide();
       return;
@@ -1567,7 +1571,7 @@ namespace umbriel {
     // Cards stack by (row, isFloatingOrFullscreen, isFocusedTile, stackingRank)
     // in both the scene and the hit-testing order so focused tiled cards keep
     // their borders intact over adjacent tiles.
-    const WorkspaceGroup* group = state.output->workspaceGroup();
+    const WorkspaceGroup* group = groupOn(state.output);
     if (group == nullptr) {
       return;
     }
@@ -1648,7 +1652,7 @@ namespace umbriel {
       return;
     }
     wlr_box outputBox{};
-    wlr_output_layout_get_box(m_server->outputs().layout(), card.owner->output->wlr(), &outputBox);
+    wlr_output_layout_get_box(m_server->desktopOutputs().layout(), card.owner->output->wlr(), &outputBox);
     if (outputBox.width > 0 && outputBox.height > 0) {
       wlr_scene_tree_set_clip(snapshot, &outputBox);
     }
@@ -1856,7 +1860,7 @@ namespace umbriel {
     wlr_output_schedule_frame(state->output->wlr());
   }
 
-  Overview::OutputState* Overview::stateFor(const Output* output) {
+  Overview::OutputState* Overview::stateFor(const DesktopOutput* output) {
     const auto it = std::ranges::find_if(m_outputs, [output](const std::unique_ptr<OutputState>& state) {
       return state->output == output;
     });
@@ -1907,7 +1911,7 @@ namespace umbriel {
       return;
     }
 
-    const Output* output = cardOutput(card);
+    const DesktopOutput* output = cardOutput(card);
     const double scale = std::max(1.0, std::ceil(static_cast<double>(output->wlr()->scale)));
     const size_t matched = card.shortcutMatched == SIZE_MAX ? 0 : std::min(card.shortcutMatched, card.shortcut.size());
     const std::string_view shortcut(card.shortcut);
@@ -1997,7 +2001,7 @@ namespace umbriel {
 
     std::vector<OutputState*> orderedStates;
     orderedStates.reserve(m_outputs.size());
-    Output* preferred = m_server->outputs().preferred();
+    DesktopOutput* preferred = m_server->desktopOutputs().preferred();
     if (OutputState* state = stateFor(preferred)) {
       orderedStates.push_back(state);
     }
@@ -2014,7 +2018,7 @@ namespace umbriel {
       if (state == nullptr || !previewMetrics(*state, *m_server, z, metrics)) {
         continue;
       }
-      WorkspaceGroup* group = state->output->workspaceGroup();
+      WorkspaceGroup* group = groupOn(state->output);
       if (group == nullptr) {
         continue;
       }
@@ -2136,7 +2140,7 @@ namespace umbriel {
   }
 
   void Overview::populateCards(OutputState& state) {
-    WorkspaceGroup* group = state.output->workspaceGroup();
+    WorkspaceGroup* group = groupOn(state.output);
     if (group == nullptr) {
       return;
     }
@@ -2165,13 +2169,13 @@ namespace umbriel {
         return;
       }
     }
-    for (const auto& output : m_server->outputs().all()) {
-      WorkspaceGroup* group = output->workspaceGroup();
+    for (const auto& output : m_server->desktopOutputs().all()) {
+      WorkspaceGroup* group = groupOn(output);
       if (group == nullptr || group->workspaceCount() == 0 || !output->wlr()->enabled) {
         continue;
       }
       auto state = std::make_unique<OutputState>();
-      state->output = output.get();
+      state->output = output;
       state->tree = wlr_scene_tree_create(m_tree);
       if (state->tree == nullptr) {
         continue;
@@ -2225,8 +2229,8 @@ namespace umbriel {
     m_server->cursor()->grab().reset();
     // An in-flight three-finger switch settles on the filmstrip instead of the hidden desktop slide.
     const Gestures::SwitchPick switchPick = m_server->gestures()->pickSwitchForOverview();
-    for (const auto& output : m_server->outputs().all()) {
-      WorkspaceGroup* group = output->workspaceGroup();
+    for (const auto& output : m_server->desktopOutputs().all()) {
+      WorkspaceGroup* group = groupOn(output);
       if (group == nullptr) {
         continue;
       }
@@ -2268,7 +2272,7 @@ namespace umbriel {
     m_progress = 0.0;
     m_targetProgress = 0.0;
     m_pendingFocus = nullptr;
-    m_pointerOutput = m_server->outputs().preferred();
+    m_pointerOutput = m_server->desktopOutputs().preferred();
     if (m_spread) {
       m_spreadOutput = m_pointerOutput != nullptr ? m_pointerOutput : m_outputs.front()->output;
       if (Workspace* workspace = preferredWorkspace()) {
@@ -2280,8 +2284,8 @@ namespace umbriel {
     // Initialize every View's canonical presentation box before cards consume it. Hidden workspaces normally skip
     // scene presentation entirely, but while overview is active their hidden nodes carry the same position and size
     // state that would be shown if the workspace were active.
-    for (const auto& output : m_server->outputs().all()) {
-      if (WorkspaceGroup* group = output->workspaceGroup()) {
+    for (const auto& output : m_server->desktopOutputs().all()) {
+      if (WorkspaceGroup* group = groupOn(output)) {
         for (size_t index = 0; index < group->workspaceCount(); ++index) {
           if (Workspace* workspace = group->workspaceAt(index)) {
             workspace->arrange(false);
@@ -2431,7 +2435,7 @@ namespace umbriel {
     m_pendingFocus = focus;
     m_pendingCursorWarp = warpCursor && config().input.cursor.followsFocus && focus != nullptr;
     for (const auto& state : m_outputs) {
-      const WorkspaceGroup* group = state->output->workspaceGroup();
+      const WorkspaceGroup* group = groupOn(state->output);
       if (group != nullptr && group->active() != nullptr) {
         animateRow(*state, static_cast<double>(group->active()->index()));
       }
@@ -2605,7 +2609,7 @@ namespace umbriel {
     std::vector<std::tuple<WorkspaceGroup*, double, double>> carried;
     for (const auto& state : m_outputs) {
       const AnimatedValue& row = state->rowScroll;
-      WorkspaceGroup* group = state->output->workspaceGroup();
+      WorkspaceGroup* group = groupOn(state->output);
       if (group != nullptr && row.animating() && row.from() != row.target()) {
         carried.emplace_back(group, std::clamp(row.current() - row.target(), -1.0, 1.0), row.velocity());
       }
@@ -2613,8 +2617,8 @@ namespace umbriel {
     teardown();
     // Real trees are visible again: settle each active workspace so window
     // positions match where the cards landed.
-    for (const auto& output : m_server->outputs().all()) {
-      if (WorkspaceGroup* group = output->workspaceGroup()) {
+    for (const auto& output : m_server->desktopOutputs().all()) {
+      if (WorkspaceGroup* group = groupOn(output)) {
         if (Workspace* workspace = group->active()) {
           workspace->markArrange(false);
         }
@@ -3143,7 +3147,7 @@ namespace umbriel {
     m_cardPresentationDirty = true;
   }
 
-  void Overview::onDesktopLayerChanged(Output* output) {
+  void Overview::onDesktopLayerChanged(DesktopOutput* output) {
     if (!m_active) {
       return;
     }
@@ -3154,7 +3158,7 @@ namespace umbriel {
     }
   }
 
-  void Overview::onOutputRemoved(Output* output) {
+  void Overview::onOutputRemoved(DesktopOutput* output) {
     if (switching()) {
       m_switcher.cancel();
       return;
@@ -3303,7 +3307,7 @@ namespace umbriel {
       if (!previewMetrics(*state, *m_server, zoom(), metrics)) {
         continue;
       }
-      WorkspaceGroup* group = state->output->workspaceGroup();
+      WorkspaceGroup* group = groupOn(state->output);
       if (group == nullptr) {
         continue;
       }
@@ -3379,7 +3383,7 @@ namespace umbriel {
       if (!previewMetrics(*state, *m_server, zoom(), metrics)) {
         continue;
       }
-      WorkspaceGroup* group = state->output->workspaceGroup();
+      WorkspaceGroup* group = groupOn(state->output);
       if (group == nullptr || !group->dynamic() || group->workspaceCount() >= kMaxWorkspaces) {
         continue;
       }
@@ -3439,11 +3443,11 @@ namespace umbriel {
   }
 
   Workspace* Overview::preferredWorkspace() const {
-    Output* output = m_server->outputs().preferred();
-    if (output == nullptr || output->workspaceGroup() == nullptr) {
+    DesktopOutput* output = m_server->desktopOutputs().preferred();
+    if (output == nullptr || groupOn(output) == nullptr) {
       return nullptr;
     }
-    return output->workspaceGroup()->active();
+    return groupOn(output)->active();
   }
 
   void Overview::clearMiddlePress() {
@@ -3629,13 +3633,13 @@ namespace umbriel {
     }
     // The live target resolves through preferredOutput(), and the overview owns motion while it is up: repaint when
     // the pointer crosses outputs, whether by hand or through the warp a keybind performs to change output.
-    if (Output* output = m_server->outputs().at(lx, ly); output != m_pointerOutput) {
+    if (DesktopOutput* output = m_server->desktopOutputs().at(lx, ly); output != m_pointerOutput) {
       m_pointerOutput = output;
       activateLiveTarget();
       applyProgress();
     }
     if (pointerScrollPressed()) {
-      const WorkspaceGroup* group = m_middleOutput != nullptr ? m_middleOutput->workspaceGroup() : nullptr;
+      const WorkspaceGroup* group = m_middleOutput != nullptr ? groupOn(m_middleOutput) : nullptr;
       const bool horizontal = group != nullptr && group->workspaceAxis() == WorkspaceAxis::Horizontal;
       if (!m_middleDragging) {
         const double dx = lx - m_middlePressX;
@@ -3695,7 +3699,7 @@ namespace umbriel {
     updateDrag(lx, ly);
   }
 
-  bool Overview::selectRelativeWorkspace(int delta, Output* output) {
+  bool Overview::selectRelativeWorkspace(int delta, DesktopOutput* output) {
     if (switching()) {
       return false;
     }
@@ -3706,12 +3710,12 @@ namespace umbriel {
       return false;
     }
     if (output == nullptr) {
-      output = m_server->outputs().preferred();
+      output = m_server->desktopOutputs().preferred();
     }
-    if (output == nullptr || output->workspaceGroup() == nullptr) {
+    if (output == nullptr || groupOn(output) == nullptr) {
       return false;
     }
-    WorkspaceGroup* group = output->workspaceGroup();
+    WorkspaceGroup* group = groupOn(output);
     if (group->active() == nullptr) {
       return false;
     }
@@ -3745,8 +3749,8 @@ namespace umbriel {
     if (!interactive()) {
       return true;
     }
-    Output* output = m_server->outputs().at(lx, ly);
-    const WorkspaceGroup* group = output != nullptr ? output->workspaceGroup() : nullptr;
+    DesktopOutput* output = m_server->desktopOutputs().at(lx, ly);
+    const WorkspaceGroup* group = output != nullptr ? groupOn(output) : nullptr;
     const bool horizontalWorkspaces = group != nullptr && group->workspaceAxis() == WorkspaceAxis::Horizontal;
     const int sign = direction < 0 ? -1 : 1;
     // Wheel input commits discrete targets on its physical axis, unlike continuous touchpad navigation.
@@ -3792,7 +3796,7 @@ namespace umbriel {
   }
 
   Workspace* Overview::navigationWorkspace() const {
-    const WorkspaceGroup* group = m_navigationOutput != nullptr ? m_navigationOutput->workspaceGroup() : nullptr;
+    const WorkspaceGroup* group = m_navigationOutput != nullptr ? groupOn(m_navigationOutput) : nullptr;
     if (group != nullptr) {
       for (size_t index = 0; index < group->workspaceCount(); ++index) {
         if (group->workspaceAt(index) == m_navigationWorkspace) {
@@ -3808,7 +3812,7 @@ namespace umbriel {
       return false;
     }
     for (const auto& state : m_outputs) {
-      const WorkspaceGroup* group = state->output != nullptr ? state->output->workspaceGroup() : nullptr;
+      const WorkspaceGroup* group = state->output != nullptr ? groupOn(state->output) : nullptr;
       if (group == nullptr) {
         continue;
       }
@@ -3821,9 +3825,9 @@ namespace umbriel {
     return false;
   }
 
-  Output* Overview::dragOutput() const {
-    auto* output = m_server->outputs().at(m_dragPointerX, m_dragPointerY);
-    return output != nullptr && output->workspaceGroup() != nullptr ? output : nullptr;
+  DesktopOutput* Overview::dragOutput() const {
+    auto* output = m_server->desktopOutputs().at(m_dragPointerX, m_dragPointerY);
+    return output != nullptr && groupOn(output) != nullptr ? output : nullptr;
   }
 
   void Overview::claimDragAxis(bool vertical, DragScrollOwner owner) {
@@ -3885,17 +3889,16 @@ namespace umbriel {
     if (!interactive() || (dragging() && !dragScroll) || pointer == nullptr) {
       return;
     }
-    Output* output = m_server->outputs().at(lx, ly);
-    if (output == nullptr || output->workspaceGroup() == nullptr) {
+    DesktopOutput* output = m_server->desktopOutputs().at(lx, ly);
+    if (output == nullptr || groupOn(output) == nullptr) {
       return;
     }
     m_navigationOutput = output;
-    m_navigationHorizontalWorkspaces = output->workspaceGroup()->workspaceAxis() == WorkspaceAxis::Horizontal;
+    m_navigationHorizontalWorkspaces = groupOn(output)->workspaceAxis() == WorkspaceAxis::Horizontal;
     m_navigationWorkspace =
         dragScroll ? dragScrollWorkspace(*output) : workspaceAtPoint(lx, ly, nullptr, nullptr, true, false);
-    if (!dragScroll
-        && (m_navigationWorkspace == nullptr || m_navigationWorkspace->group() != output->workspaceGroup())) {
-      m_navigationWorkspace = output->workspaceGroup()->active();
+    if (!dragScroll && (m_navigationWorkspace == nullptr || m_navigationWorkspace->group() != groupOn(output))) {
+      m_navigationWorkspace = groupOn(output)->active();
     }
     m_navigationPointer = pointer;
     m_navigationDeviceDestroy.notify = onNavigationDeviceDestroyed;
@@ -3918,7 +3921,7 @@ namespace umbriel {
       claimDragAxis(axis == OverviewNavigation::Axis::Vertical, DragScrollOwner::Finger);
     }
     OutputState* state = stateFor(m_navigationOutput);
-    WorkspaceGroup* group = m_navigationOutput->workspaceGroup();
+    WorkspaceGroup* group = groupOn(m_navigationOutput);
     if (state == nullptr || group == nullptr || group->active() == nullptr) {
       cancelNavigation();
       return;
@@ -3978,7 +3981,7 @@ namespace umbriel {
       return;
     }
     Workspace* workspace = navigationWorkspace();
-    Output* output = m_navigationOutput;
+    DesktopOutput* output = m_navigationOutput;
     // Clear the gesture before selecting or focusing below: both re-enter through onWorkspaceActivated and
     // onFocusChanged, which cancel the navigation belonging to this output.
     m_navigationOutput = nullptr;
@@ -4016,7 +4019,7 @@ namespace umbriel {
     const double projected = m_navigationStart + m_navigation.projectedPosition() * m_navigationScale;
     if (alongWorkspaceAxis) {
       OutputState* state = stateFor(output);
-      WorkspaceGroup* group = output->workspaceGroup();
+      WorkspaceGroup* group = groupOn(output);
       if (state == nullptr || group == nullptr || group->active() == nullptr) {
         return;
       }
@@ -4426,12 +4429,12 @@ namespace umbriel {
     }
   }
 
-  bool Overview::filmstripEdgeScrolling(Output& output, double speedPxPerSec) {
+  bool Overview::filmstripEdgeScrolling(DesktopOutput& output, double speedPxPerSec) {
     if (speedPxPerSec == 0) {
       return false;
     }
     OutputState* state = stateFor(&output);
-    WorkspaceGroup* group = output.workspaceGroup();
+    WorkspaceGroup* group = groupOn(&output);
     if (state == nullptr || group == nullptr || group->workspaceCount() < 2) {
       return false;
     }
@@ -4440,9 +4443,9 @@ namespace umbriel {
     return speedPxPerSec < 0 ? current > 0 : current < last;
   }
 
-  void Overview::advanceFilmstripEdgeScroll(Output& output, double speedPxPerSec, uint32_t elapsedMsec) {
+  void Overview::advanceFilmstripEdgeScroll(DesktopOutput& output, double speedPxPerSec, uint32_t elapsedMsec) {
     OutputState* state = stateFor(&output);
-    WorkspaceGroup* group = output.workspaceGroup();
+    WorkspaceGroup* group = groupOn(&output);
     PreviewMetrics metrics{};
     if (state == nullptr
         || group == nullptr
@@ -4717,7 +4720,7 @@ namespace umbriel {
 
   void Overview::settleRowsOnActiveWorkspace() {
     for (const auto& state : m_outputs) {
-      const WorkspaceGroup* group = state->output->workspaceGroup();
+      const WorkspaceGroup* group = groupOn(state->output);
       if (group == nullptr || group->active() == nullptr) {
         continue;
       }
@@ -4753,7 +4756,7 @@ namespace umbriel {
 
   void Overview::showDropHint(
       const wlr_box& worldBox, const PreviewMetrics& metrics, double workspaceScroll, size_t workspaceIndex,
-      Output* output
+      DesktopOutput* output
   ) {
     if (worldBox.width <= 0 || worldBox.height <= 0) {
       hideDropHint();
@@ -4773,7 +4776,7 @@ namespace umbriel {
       return;
     }
     if (m_dropHint == nullptr) {
-      m_dropHint = std::make_unique<HintRect>(*m_server, m_tree);
+      m_dropHint = std::make_unique<HintRect>(m_server->animations(), m_tree);
     }
     m_dropHint->show(
         output, visibleBox, static_cast<int>(std::lround(config().appearance.cornerRadius * metrics.zoom))
@@ -4783,13 +4786,13 @@ namespace umbriel {
     }
   }
 
-  void Overview::showWorkspaceInsertHint(Output* output, const wlr_box& box) {
+  void Overview::showWorkspaceInsertHint(DesktopOutput* output, const wlr_box& box) {
     if (output == nullptr || box.width <= 0 || box.height <= 0) {
       hideDropHint();
       return;
     }
     if (m_dropHint == nullptr) {
-      m_dropHint = std::make_unique<HintRect>(*m_server, m_tree);
+      m_dropHint = std::make_unique<HintRect>(m_server->animations(), m_tree);
     }
     m_dropHint->show(output, box, box.height / 2);
     if (m_dragCard != nullptr && m_dragCard->tree != nullptr) {

@@ -3,8 +3,8 @@
 #include "core/log.h"
 #include "input/cursor.h"
 #include "layer/layer_surface.h"
-#include "output/output.h"
 #include "overview/overview.h"
+#include "scene/desktop_output.h"
 #include "server/server.h"
 #include "view/foreign_toplevel.h"
 #include "view/view.h"
@@ -236,16 +236,16 @@ namespace umbriel {
   }
 
   void View::enterForeignOutput() {
-    Output* output = nullptr;
+    DesktopOutput* output = nullptr;
     if (m_workspace != nullptr && m_workspace->group() != nullptr && m_workspace->group()->output() != nullptr) {
       output = m_workspace->group()->output();
     } else {
-      output = m_server->outputs().preferred();
+      output = m_server->desktopOutputs().preferred();
     }
     enterForeignOutput(output);
   }
 
-  void View::enterForeignOutput(Output* output) {
+  void View::enterForeignOutput(DesktopOutput* output) {
     if (m_foreign != nullptr) {
       m_foreign->setOutput(output != nullptr ? output->wlr() : nullptr);
     }
@@ -316,8 +316,8 @@ namespace umbriel {
     if (m_mapped) {
       reconcileAttachment();
       reconcileDialogAttachments();
-      if (Output* output = currentOutput()) {
-        output->updateHdr();
+      if (DesktopOutput* output = currentOutput()) {
+        output->colorChanged();
       }
     }
   }
@@ -373,7 +373,7 @@ namespace umbriel {
     if (m_server->xwayland() != nullptr) {
       m_server->xwayland()->refreshCaptureProtection();
     }
-    for (const auto& output : m_server->outputs().all()) {
+    for (const auto& output : m_server->desktopOutputs().all()) {
       output->scheduleFullFrame();
     }
     m_server->clientFrames().scheduleSuspensionSync();

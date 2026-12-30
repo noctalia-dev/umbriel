@@ -1,4 +1,4 @@
-#include "server/scene_roots.h"
+#include "scene/scene_roots.h"
 
 #include "wlr.h"
 

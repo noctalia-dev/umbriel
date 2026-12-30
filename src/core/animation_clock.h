@@ -1,18 +1,28 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <optional>
+#include <utility>
 #include <vector>
 
 namespace umbriel {
   class Animatable;
-  class Output;
-  class Server;
+  class DesktopOutput;
 
   // The instant every animation runs from, and the owners advanced to it. Outputs drive it from their own vblanks.
   class AnimationClock {
   public:
-    explicit AnimationClock(Server& server) : m_server(server) {}
+    struct Hooks {
+      // Runs after every owner has ticked, when finished ones may be destroyed.
+      std::function<void()> ticked;
+      // Asks every output for a frame.
+      std::function<void()> requestFrames;
+      // Lays out what an action left for the next frame, before a frozen clock steps.
+      std::function<void()> flushLayout;
+    };
+
+    explicit AnimationClock(Hooks hooks) : m_hooks(std::move(hooks)) {}
 
     AnimationClock(const AnimationClock&) = delete;
     AnimationClock& operator=(const AnimationClock&) = delete;
@@ -25,7 +35,7 @@ namespace umbriel {
     // Advances every owner once per msec and reports whether anything is still animating.
     bool tick(double nowMsec);
     bool active() const;
-    bool activeFor(const Output* output) const;
+    bool activeFor(const DesktopOutput* output) const;
 
     // Whole milliseconds, for timers and effect time. Follows the monotonic clock unless a test build froze it.
     uint64_t nowMsec() const;
@@ -42,7 +52,7 @@ namespace umbriel {
 #endif
 
   private:
-    Server& m_server;
+    Hooks m_hooks;
     std::vector<Animatable*> m_owners;
     std::vector<Animatable*> m_scratch;
     // The last tick's instant: an output's earlier one is skipped, and several outputs can tick per vblank.

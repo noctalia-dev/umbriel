@@ -23,7 +23,7 @@ struct wlr_scene_blur;
 
 namespace umbriel {
 
-  class Output;
+  class DesktopOutput;
   class Server;
   class View;
   class Workspace;
@@ -37,10 +37,10 @@ namespace umbriel {
     AnimationPhase animationPhase() const override { return AnimationPhase::Overlays; }
     bool tickAnimations(double nowMsec) override;
     bool hasActiveAnimations() const override;
-    bool animatesOn(const Output* output) const override;
+    bool animatesOn(const DesktopOutput* output) const override;
 
     bool contains(const View* view) const;
-    Output* outputFor(const View* view) const;
+    DesktopOutput* outputFor(const View* view) const;
     // The workspace arranging `view`'s pad, resolving an attached dialog through its placement root; null when `view`
     // is not in a scratchpad.
     Workspace* workspaceFor(const View* view) const;
@@ -49,47 +49,48 @@ namespace umbriel {
     // The workspace that arranges scratchpad `name`'s windows, or null while the pad has no output.
     Workspace* workspaceOf(std::string_view name) const;
     // The workspace of the pad shown on an output, regardless of keyboard focus.
-    Workspace* visibleWorkspaceOn(const Output* output) const;
+    Workspace* visibleWorkspaceOn(const DesktopOutput* output) const;
     // Every scratchpad workspace that exists. None is in an output's inventory, so passes over those add these.
     std::vector<Workspace*> workspaces() const;
     // Re-resolve each scratchpad workspace's layout from [layout] and its [[scratchpad]] `layout` keys.
     void refreshLayouts();
     struct AutomaticAdmission {
-      Output* restoreOutput = nullptr;
+      DesktopOutput* restoreOutput = nullptr;
       Workspace* restoreWorkspace = nullptr;
-      Output* focusOrigin = nullptr;
+      DesktopOutput* focusOrigin = nullptr;
       std::optional<bool> restoreTiled;
       bool updateRestoreLocation = false;
     };
-    Output* presentationOutput(std::string_view name, Output* fallback) const;
-    Output* restoreOutputFor(const View* view) const;
-    [[nodiscard]] bool moveToScratchpad(View* view, std::string_view name, Output* invokingOutput);
-    [[nodiscard]] bool
-    assignAutomatic(View* view, std::string_view name, Output* placementOutput, const AutomaticAdmission& options);
+    DesktopOutput* presentationOutput(std::string_view name, DesktopOutput* fallback) const;
+    DesktopOutput* restoreOutputFor(const View* view) const;
+    [[nodiscard]] bool moveToScratchpad(View* view, std::string_view name, DesktopOutput* invokingOutput);
+    [[nodiscard]] bool assignAutomatic(
+        View* view, std::string_view name, DesktopOutput* placementOutput, const AutomaticAdmission& options
+    );
     [[nodiscard]] bool assignFromParent(View* view, const View* parent, const AutomaticAdmission& options);
     // Launch context survives an empty pad. Explicit workspace focus relinquishes it on that output.
-    std::string_view activeOn(const Output* output) const;
+    std::string_view activeOn(const DesktopOutput* output) const;
     // The pad a launch made while `name` is shown joins: `name`, or empty when that pad does not capture launches.
     std::string_view launchDestination(std::string_view name) const;
-    void deactivateOn(const Output* output);
+    void deactivateOn(const DesktopOutput* output);
     // Whether the scratchpad shown on `output` is modal: it owns the output's input, so windows behind it get neither
     // pointer nor focus, and it draws the backdrop.
-    bool modalOn(const Output* output) const;
+    bool modalOn(const DesktopOutput* output) const;
     // Whether the scratchpad shown on `output` stays up when the output switches workspace.
-    bool stickyOn(const Output* output) const;
+    bool stickyOn(const DesktopOutput* output) const;
     // The animated visibility fade of the scratchpad arranging `workspace`, 0 when it is not a scratchpad workspace.
     // A closing member's snapshot follows it so a pad hidden mid-close takes the snapshot with it.
     [[nodiscard]] float fadeFor(const Workspace* workspace) const;
     // Hide the scratchpad shown on `output`, for a press on its backdrop. False when none is shown there.
-    bool dismissOn(Output* output);
+    bool dismissOn(DesktopOutput* output);
     // Give the keyboard to the scratchpad shown on `output`, making it the launch destination again. False when none is
     // shown there.
-    bool focusOn(Output* output);
-    bool refocusActive(Output* output);
+    bool focusOn(DesktopOutput* output);
+    bool refocusActive(DesktopOutput* output);
     // Show a scratchpad on the invoking output without changing keyboard focus. Naming `member` while the pad shows a
     // single window shows that member instead.
-    bool summon(std::string_view name, Output* invokingOutput, View* member = nullptr);
-    bool toggle(std::string_view name, Output* invokingOutput);
+    bool summon(std::string_view name, DesktopOutput* invokingOutput, View* member = nullptr);
+    bool toggle(std::string_view name, DesktopOutput* invokingOutput);
     // Hides every visible pad, remembering each so restoreHidden() can show it again as it was.
     void hideAll();
     // Shows again the pads the last hideAll() hid, with the window each showed alone and its focus claim.
@@ -102,24 +103,24 @@ namespace umbriel {
     bool focusNext(std::string_view name);
     // Show one window of the scratchpad at a time: the one after (`direction` > 0) or before the window on show,
     // wrapping at the ends. A hidden pad shows its most recently focused window.
-    bool showStep(std::string_view name, int direction, Output* invokingOutput);
+    bool showStep(std::string_view name, int direction, DesktopOutput* invokingOutput);
     // Show and hide on one key: hide the pad while `focus`, the seat's focused window, is one of its windows, bring it
     // here and focus it while another window has focus, and otherwise show only one window. That is the window after
     // (`direction` > 0) or before the one focused last when cycle() hid the pad, else the one focused last.
-    bool cycle(std::string_view name, int direction, Output* invokingOutput, const View* focus);
+    bool cycle(std::string_view name, int direction, DesktopOutput* invokingOutput, const View* focus);
     View* focused(std::string_view name) const;
     bool hasFocus(std::string_view name) const;
     // The most recently focused window when that focus went to a scratchpad
     // and the window is still visible on `output`.
-    View* focusedOn(const Output* output) const;
+    View* focusedOn(const DesktopOutput* output) const;
     void noteFocus(View* view);
-    void finishMove(View* view, Output* output);
+    void finishMove(View* view, DesktopOutput* output);
     void remove(View* view);
-    void moveOutput(Output* from, Output* to);
-    void releaseOutput(Output* output);
+    void moveOutput(DesktopOutput* from, DesktopOutput* to);
+    void releaseOutput(DesktopOutput* output);
     // Keep assigned scratchpads in output-local coordinates after the output
     // layout or usable area changes.
-    void refreshOutputGeometry(Output* output);
+    void refreshOutputGeometry(DesktopOutput* output);
     // Lift every scratchpad above fullscreen windows, below pinned ones, while a pad shown or fading on an output
     // shares it with a fullscreen window or holds one; otherwise keep them below panels. Pads share one tree, so the
     // lift is global.
@@ -129,7 +130,7 @@ namespace umbriel {
     // Windows belonging to removed definitions return to their saved workspaces.
     void reconcileConfig();
     // Return entries to the output they were parked on. Entries whose output is still gone park on `fallback`.
-    size_t restoreDisplaced(Output* fallback);
+    size_t restoreDisplaced(DesktopOutput* fallback);
 
   private:
     struct PendingSpawn {
@@ -139,7 +140,7 @@ namespace umbriel {
     };
 
     struct Scratchpad {
-      Output* output = nullptr;
+      DesktopOutput* output = nullptr;
       bool visible = false;
       // The pad's own visibility fade. Its backdrop and its closing members follow it, independently of any other pad
       // on the same output.
@@ -200,21 +201,21 @@ namespace umbriel {
     // is no other.
     View* memberBeside(std::string_view name, const View* view, int direction) const;
     // Show only `member` of scratchpad `name` on the invoking output and focus it.
-    bool showOnly(std::string_view name, Scratchpad& scratchpad, View* member, Output* invokingOutput);
+    bool showOnly(std::string_view name, Scratchpad& scratchpad, View* member, DesktopOutput* invokingOutput);
     // Called as `view` leaves scratchpad `name`: if it was the window focused last, a dialog hands that over to the
     // nearest window of the scratchpad it was opened from, and any other window clears it and leaves cycle() to resume
     // at the member after it.
     void forgetLastFocused(Scratchpad& scratchpad, std::string_view name, const View* view) const;
     enum class Admission { Interactive, Automatic };
     bool admit(
-        View* view, std::string_view name, Output* invokingOutput, Admission admission,
+        View* view, std::string_view name, DesktopOutput* invokingOutput, Admission admission,
         const AutomaticAdmission& options
     );
     // Create, move, or drop the scratchpad's workspace so it follows the pad's output.
     void syncWorkspace(std::string_view name, Scratchpad& scratchpad);
     void setVisible(std::string_view name, bool visible, bool animateTransition = true);
     void moveScratchpad(
-        std::string_view name, Output* output, View* alreadyPositioned = nullptr, bool clearDisplacement = true
+        std::string_view name, DesktopOutput* output, View* alreadyPositioned = nullptr, bool clearDisplacement = true
     );
     bool usesProportionalSize(std::string_view name) const;
     void remapViewGeometry(
@@ -222,17 +223,17 @@ namespace umbriel {
         bool reposition = true
     );
     // Leaves the view at full opacity; an interactive restore fades it in with finishRestoreTransition().
-    bool restoreView(View* view, Output* fallback, bool focus, Workspace* target = nullptr);
+    bool restoreView(View* view, DesktopOutput* fallback, bool focus, Workspace* target = nullptr);
     // The modal pad with the greatest fade on `output`: it owns the output's dim and blur, whose shader binds to its
     // fade. Null when no modal pad is there.
-    const Scratchpad* backdropOwner(const Output* output) const;
+    const Scratchpad* backdropOwner(const DesktopOutput* output) const;
     // The fade of `backdropOwner(output)`, which is the dim and blur alpha there; 0 when no modal pad draws a backdrop.
-    [[nodiscard]] float backdropFade(Output* output) const;
+    [[nodiscard]] float backdropFade(DesktopOutput* output) const;
     // Retarget the pad's own fade, animating the transition when configured, and refresh its output's dim/blur.
     void retargetFade(std::string_view name, bool visible, bool animateTransition = true);
-    wlr_scene_rect* dimRectFor(Output* output);
-    wlr_scene_blur* blurNodeFor(Output* output);
-    void updateDimAndBlur(Output* output);
+    wlr_scene_rect* dimRectFor(DesktopOutput* output);
+    wlr_scene_blur* blurNodeFor(DesktopOutput* output);
+    void updateDimAndBlur(DesktopOutput* output);
 
     Server* m_server = nullptr;
     wlr_scene_tree* m_root = nullptr;
@@ -246,8 +247,8 @@ namespace umbriel {
       bool active = false;
     };
     std::vector<HiddenPad> m_hiddenByHideAll;
-    std::unordered_map<Output*, wlr_scene_rect*> m_dimRects;
-    std::unordered_map<Output*, wlr_scene_blur*> m_blurNodes;
+    std::unordered_map<DesktopOutput*, wlr_scene_rect*> m_dimRects;
+    std::unordered_map<DesktopOutput*, wlr_scene_blur*> m_blurNodes;
     View* m_focusedView = nullptr;
   };
 

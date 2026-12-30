@@ -150,7 +150,7 @@ namespace umbriel {
 
   // `effects.screen_cast` follows the sessions on an output source; only that output rebinds.
   void CaptureSessions::refreshScreenCast(wlr_output* output) {
-    Output* target = m_server.outputs().fromWlr(output);
+    Output* target = Output::from(DesktopOutput::from(output));
     if (target == nullptr) {
       return;
     }

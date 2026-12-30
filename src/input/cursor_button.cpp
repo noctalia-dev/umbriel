@@ -7,8 +7,8 @@
 #include "layer/layer_surface.h"
 #include "layout/layout.h"
 #include "lock/session_lock.h"
-#include "output/output.h"
 #include "overview/overview.h"
+#include "scene/desktop_output.h"
 #include "scene/ssd_frame.h"
 #include "server/overlays.h"
 #include "server/server.h"
@@ -499,8 +499,9 @@ namespace umbriel {
         }
       } else if (surface == nullptr || wlr_xwayland_surface_try_from_wlr_surface(surface) == nullptr) {
         // A press on an override-redirect X11 menu leaves the keyboard with the menu.
-        wlr_output* wlrOutput = wlr_output_layout_output_at(m_server->outputs().layout(), m_cursor->x, m_cursor->y);
-        Output* output = m_server->outputs().fromWlr(wlrOutput);
+        wlr_output* wlrOutput =
+            wlr_output_layout_output_at(m_server->desktopOutputs().layout(), m_cursor->x, m_cursor->y);
+        DesktopOutput* output = DesktopOutput::from(wlrOutput);
         // A press on a modal scratchpad's backdrop dismisses it.
         if (ScratchpadManager* pad = m_server->scratchpadManager(); pad != nullptr && pad->modalOn(output)) {
           pad->dismissOn(output);

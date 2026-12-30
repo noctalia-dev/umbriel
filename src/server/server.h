@@ -2,24 +2,25 @@
 #include "config/change.h"
 #include "config/value_parse.h"
 #include "core/animation.h"
+#include "core/animation_clock.h"
 #include "core/dirty.h"
 #include "output/session_handoff.h"
 #include "scene/border_rect.h"
+#include "scene/close_snapshots.h"
+#include "scene/desktop_outputs.h"
 #include "scene/effect_registry.h"
+#include "scene/scene_roots.h"
 #include "scene/surface_shadow.h"
-#include "server/animation_clock.h"
 #include "server/application_launcher.h"
 #include "server/bindings.h"
 #include "server/capture_sessions.h"
 #include "server/client_frames.h"
-#include "server/close_snapshots.h"
 #include "server/display_gpu_allocators.h"
 #include "server/effects.h"
 #include "server/focus.h"
 #include "server/lock_controller.h"
 #include "server/output_topology.h"
 #include "server/permissions.h"
-#include "server/scene_roots.h"
 #include "server/screenshot.h"
 #include "server/session_runtime.h"
 #include "server/shortcuts_inhibitors.h"
@@ -254,9 +255,7 @@ namespace umbriel {
     [[nodiscard]] bool injectPlaneCursor(std::string_view spec, std::string* error);
 #endif
     Ipc* ipc() const { return m_ipc.get(); }
-    [[nodiscard]] HintRect& insertHint();
-    // Hides the hint, or only when it is on `only`.
-    void hideInsertHint(const Output* only = nullptr);
+    HintRect& insertHint() const { return *m_insertHint; }
     uint64_t uptimeMs() const;
     LockController& lock() { return m_lock; }
     const LockController& lock() const { return m_lock; }
@@ -278,6 +277,8 @@ namespace umbriel {
     std::string_view modKeyName() const;
     ToplevelIconProtocol* toplevelIconProtocol() const { return m_toplevelIconProtocol.get(); }
 
+    DesktopOutputs& desktopOutputs() { return m_desktopOutputs; }
+    const DesktopOutputs& desktopOutputs() const { return m_desktopOutputs; }
     // Read-only iteration over the registries. These replace the friend list: callers can walk the registry without
     // reaching into Server's internals or being able to add to and remove from it.
     OutputTopology& outputs() { return m_outputs; }
@@ -322,6 +323,7 @@ namespace umbriel {
     CaptureSessions& captureSessions() { return m_captureSessions; }
     const CaptureSessions& captureSessions() const { return m_captureSessions; }
     WorkspaceInventory& workspaceInventory() { return m_workspaceInventory; }
+    const WorkspaceInventory& workspaceInventory() const { return m_workspaceInventory; }
     WorkspaceDisplacement& workspaceDisplacement() { return *m_displacement; }
     void removeView(View* view);
     void removeLayerSurface(LayerSurface* layerSurface, wlr_output* output);
@@ -425,12 +427,13 @@ namespace umbriel {
     wlr_ext_foreign_toplevel_list_v1* m_extForeignToplevelList = nullptr;
     wlr_tearing_control_manager_v1* m_tearingControlManager = nullptr;
     wlr_ext_workspace_manager_v1* m_workspaceManager = nullptr;
-    AnimationClock m_animations{*this};
-    CloseSnapshots m_closeSnapshots{*this};
+    AnimationClock m_animations;
+    CloseSnapshots m_closeSnapshots;
     ClientFrames m_clientFrames{*this};
     CaptureSessions m_captureSessions{*this};
-    OutputTopology m_outputs{*this};
+    DesktopOutputs m_desktopOutputs;
     WorkspaceInventory m_workspaceInventory;
+    OutputTopology m_outputs{*this};
     wlr_pointer_constraints_v1* m_pointerConstraints = nullptr;
     wlr_relative_pointer_manager_v1* m_relativePointerManager = nullptr;
     wlr_pointer_gestures_v1* m_pointerGestures = nullptr;

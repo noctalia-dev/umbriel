@@ -1,8 +1,8 @@
 #include "server/client_frames.h"
 
 #include "core/log.h"
-#include "output/output.h"
 #include "overview/overview.h"
+#include "scene/desktop_output.h"
 #include "server/capture_sessions.h"
 #include "server/server.h"
 #include "view/view.h"
@@ -59,7 +59,7 @@ namespace umbriel {
     // Behind a session lock or on a powered-off output, every presented window is undrawn. Nobody can see it or
     // anything that waits on it, so it goes without callbacks instead of drawing through the night.
     bool pacesUndrawn(const Server& server, const View& view) {
-      const Output* output = view.currentOutput();
+      const DesktopOutput* output = view.currentOutput();
       return !server.lock().active() && output != nullptr && output->wlr()->enabled && hasUndrawnSurface(view);
     }
 
@@ -139,7 +139,7 @@ namespace umbriel {
     // An undrawn background_render window's callback interval: its output's refresh period, or 60 Hz when the output
     // reports none (headless and nested outputs).
     int backgroundRenderIntervalMs(const View& view) {
-      const Output* output = view.currentOutput();
+      const DesktopOutput* output = view.currentOutput();
       const int refreshMhz = output != nullptr ? output->wlr()->refresh : 0;
       if (refreshMhz <= 0) {
         return 16;

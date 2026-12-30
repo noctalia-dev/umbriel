@@ -9,7 +9,7 @@
 
 namespace umbriel {
 
-  class Output;
+  class DesktopOutput;
 
   // A fresh id for one animation transition, never 0 (reserved for "no transition") and never repeated
   // for the process lifetime. Shared by every transition source, including drag physics.
@@ -159,7 +159,7 @@ namespace umbriel {
     virtual bool hasActiveAnimations() const = 0;
     // Whether `output` has to keep scheduling frames for this owner. An owner spanning every output (the overview)
     // answers true for all of them; one with no output yet answers false for all.
-    virtual bool animatesOn(const Output* output) const = 0;
+    virtual bool animatesOn(const DesktopOutput* output) const = 0;
   };
 
   // Identifies a CloseSnapshot for as long as it fades; 0 is never assigned.

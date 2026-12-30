@@ -27,7 +27,7 @@ namespace umbriel {
 
   class DwindleLayout;
   class MasterStackLayout;
-  class Output;
+  class DesktopOutput;
   class ScrollingLayout;
   class Server;
   class View;
@@ -150,8 +150,8 @@ namespace umbriel {
     wlr_box scrolledTargetBox(const View* view, const Layout* layout = nullptr) const;
     // Tile box (including tab bar reserve) shifted by the live scrolling presentation offset.
     wlr_box scrolledTileBox(const View* view) const;
-    // Output box a fullscreen view rests in. A member of the scrolling strip keeps its column's position, so scrolling
-    // still carries it off-screen.
+    // DesktopOutput box a fullscreen view rests in. A member of the scrolling strip keeps its column's position, so
+    // scrolling still carries it off-screen.
     wlr_box fullscreenTargetBox(const View* view, const Layout* layout = nullptr) const;
     // Primary extent the strip scrolls within, less edge padding on both sides.
     // At least 1, so callers can divide by it.
@@ -378,6 +378,9 @@ namespace umbriel {
     void rename(std::string name, size_t index, bool named);
 
     const std::vector<View*>& allViews() const noexcept { return m_views; }
+    // Whether it holds a mapped window, other than `ignored`, from the moment it starts entering fullscreen until its
+    // client has committed the exit.
+    bool holdsFullscreenView(const View* ignored = nullptr) const;
     // Floating frames from back to front, matching their workspace stacking order.
     const std::vector<View*>& floatingStack() const noexcept { return m_floatingStack; }
     // Every view from back to front, in the order the scene draws their frames across the workspace's trees.
@@ -590,13 +593,13 @@ namespace umbriel {
 
   class WorkspaceGroup : public Animatable {
   public:
-    WorkspaceGroup(Server& server, Output& output);
+    WorkspaceGroup(Server& server, DesktopOutput& output);
     ~WorkspaceGroup() override;
 
     WorkspaceGroup(const WorkspaceGroup&) = delete;
     WorkspaceGroup& operator=(const WorkspaceGroup&) = delete;
 
-    Output* output() const { return m_output; }
+    DesktopOutput* output() const { return m_output; }
     Server* server() const { return m_server; }
     wlr_ext_workspace_group_handle_v1* handle() const { return m_handle; }
     Workspace* active() const { return m_active; }
@@ -682,7 +685,7 @@ namespace umbriel {
     AnimationPhase animationPhase() const override { return AnimationPhase::Workspaces; }
     bool tickAnimations(double nowMsec) override;
     bool hasActiveAnimations() const override;
-    bool animatesOn(const Output* output) const override { return m_output == output; }
+    bool animatesOn(const DesktopOutput* output) const override { return m_output == output; }
 
   private:
     std::unique_ptr<Workspace>
@@ -720,7 +723,7 @@ namespace umbriel {
     };
 
     Server* m_server = nullptr;
-    Output* m_output = nullptr;
+    DesktopOutput* m_output = nullptr;
     wlr_ext_workspace_group_handle_v1* m_handle = nullptr;
     Workspace* m_active = nullptr;
     Workspace* m_previous = nullptr;

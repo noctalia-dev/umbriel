@@ -19,6 +19,7 @@ struct wlr_output_layout;
 struct wlr_output_manager_v1;
 
 namespace umbriel {
+  class DesktopOutput;
   class Output;
   class Server;
 
@@ -40,18 +41,9 @@ namespace umbriel {
     void clear();
 
     const std::vector<std::unique_ptr<Output>>& all() const { return m_outputs; }
-    wlr_output_layout* layout() const { return m_layout; }
-    // The output under the pointer, else the first enabled one.
-    Output* preferred() const;
-    wlr_output* preferredWlr() const;
     // The output holding keyboard focus, or nullptr when focus is not on any
     // output (no surface, or an unmapped workspace).
-    Output* focused() const;
-    Output* at(double lx, double ly) const;
-    Output* fromWlr(wlr_output* output) const;
-    // The enabled output with this connector or descriptor.
-    Output* named(std::string_view name) const;
-    wlr_box usableAreaAt(double lx, double ly) const;
+    DesktopOutput* focused() const;
 
     void add(wlr_output* output);
     void remove(Output* output);
@@ -77,8 +69,6 @@ namespace umbriel {
     // Re-send every surface's output scale (views, layer surfaces, popups). Run after anything that changes an output's
     // scale or moves surfaces between outputs outside setWorkspace; the notifies dedup, so extra calls are cheap.
     void refreshSurfaceScales();
-    // Re-evaluate each output's policy after keyboard focus or a dynamic window rule changes.
-    void refreshPolicies();
 
     const std::optional<GreeterLayout>& greeterLayout() const { return m_greeterLayout; }
     void setGreeterLayout(std::optional<GreeterLayout> layout) { m_greeterLayout = std::move(layout); }
@@ -97,7 +87,6 @@ namespace umbriel {
     Output* evacuationTarget(const Output& leaving) const;
 
     Server& m_server;
-    wlr_output_layout* m_layout = nullptr;
     wlr_output_manager_v1* m_manager = nullptr;
     std::vector<std::unique_ptr<Output>> m_outputs;
     // Output-management choices are session state. Preserve them across

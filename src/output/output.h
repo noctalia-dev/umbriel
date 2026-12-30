@@ -1,6 +1,5 @@
 #pragma once
 
-#include "core/dirty.h"
 #include "output/colorimetry.h"
 #include "output/cursor_plane_pace.h"
 #include "output/direct_scanout.h"
@@ -12,6 +11,7 @@
 #include "output/scanout_surface.h"
 #include "output/session_handoff.h"
 #include "output/vrr_transition.h"
+#include "scene/desktop_output.h"
 #include "scene/effect_audio.h"
 #include "scene/effect_selection.h"
 #include "scene/live_effect_uniforms.h"
@@ -57,26 +57,24 @@ namespace umbriel {
   struct Config;
   struct OutputRule;
 
-  class Output {
+  // The backend side of a desktop output: modes, color, effects and frame commits.
+  class Output : public DesktopOutput {
   public:
-    static constexpr uint32_t kLayerCount = 4;
-
     Output(Server& server, wlr_output* output);
     ~Output();
 
     Output(const Output&) = delete;
     Output& operator=(const Output&) = delete;
 
-    wlr_output* wlr() const { return m_output; }
+    // Every desktop output is an Output; lower layers only know the desktop side.
+    static Output* from(DesktopOutput* output) { return static_cast<Output*>(output); }
     // Binds the output to the server's renderer and the allocator its GPU needs.
     void initRender();
-    OutputIdentity identity() const;
     // Drive all outputs together under a single shutdown deadline.
     [[nodiscard]] bool advanceHandoff();
     void finishHandoff();
     void placeStartupFrame(const wlr_output_state* pending = nullptr) const;
     void finishGreeterLayout(bool applied);
-    wlr_scene_output* sceneOutput() const { return m_sceneOutput; }
     struct FrameMaskDeleter {
       wlr_scene_node* wallpaper = nullptr;
       wlr_scene_node* backdrop = nullptr;
@@ -85,19 +83,9 @@ namespace umbriel {
     using FrameMask = std::unique_ptr<wlr_scene_rect, FrameMaskDeleter>;
     // Keep the opaque mask and any public wallpaper above it through the commit.
     FrameMask createConfiguredFrameMask(const wlr_output_state& state) const;
-    wlr_scene_tree* layerTree(uint32_t layer) const;
-    // Popups stack above regular surfaces within the same shell layer.
-    wlr_scene_tree* layerPopupTree(uint32_t layer) const;
-    // Clipped roots for this output's window content. Every descendant is scissored to the output's layout box, which
-    // is what keeps a scrolled or animating view from rendering on, or entering, a neighbouring output. Positioned at
-    // the layout origin, so root-local coordinates are layout coordinates.
-    wlr_scene_tree* viewRoot() const { return m_viewRoot; }
-    wlr_scene_tree* fullscreenRoot() const { return m_fullscreenRoot; }
-    wlr_scene_tree* pinnedRoot() const { return m_pinnedRoot; }
-    // Full logical box at the live layout origin, or the last arranged origin while temporarily removed.
-    wlr_box layoutBox() const;
-    wlr_box usableArea() const;
-    WorkspaceGroup* workspaceGroup() const { return m_workspaceGroup.get(); }
+    // Resumes a workspace slide as separate native animations, for a frame built without the pair the reveal
+    // composites.
+    void abandonReveal();
     void applyWorkspaceReveal(wlr_scene_output_state_options& options) const;
     // True from the moment any view starts entering fullscreen until its client
     // has committed the exit. Output-wide fullscreen policies such as HDR and
@@ -105,15 +93,7 @@ namespace umbriel {
     bool hasFullscreenView(const View* ignored = nullptr) const;
     // Like hasFullscreenView, but across every workspace of this output, active or not.
     bool hasFullscreenViewOnAnyWorkspace() const;
-    // Fullscreen stacking and top-layer keyboard priority share the same presentation state.
-    bool fullscreenAboveTopLayer() const { return m_fullscreenAboveTopLayer; }
-    bool topLayerAboveScratchpad() const { return m_topLayerAboveScratchpad; }
-    void setTopLayerAboveScratchpad(bool above);
-
     void arrangeLayers();
-    // Record that something on this output became stale; flushed at the top of the next frame. Schedules that frame, so
-    // recording is always enough on its own: marking work that nothing then asks for would simply never happen.
-    void markDirty(Dirty what);
     // Asks for a frame on behalf of persistent effects.
     void scheduleEffectFrame();
     void scheduleAudioFrame();
@@ -128,10 +108,6 @@ namespace umbriel {
     void scheduleEffectCaptureRelease();
     // Drawn frames that advanced persistent effects' time.
     uint64_t effectFrames() const { return m_effectFrames; }
-    // Seconds persistent effects on this output draw at. Advances on effect frames, follows the clock while nothing
-    // here needs them, and holds the frozen instant while the clock is frozen.
-    float effectSeconds() const { return m_effectSeconds; }
-    double latestVblankMsec() const;
     // Effect instances on this output that need frames of their own.
     unsigned effectEligible() const;
     void onGammaChanged(wlr_gamma_control_v1* control);
@@ -149,13 +125,8 @@ namespace umbriel {
     // output-management head that enables this output. The head otherwise
     // copies the live backend state, which a never-lit connector lacks.
     void stageConfiguredHead(wlr_output_head_v1_state& head) const;
-    // DPMS power is independent of logical enablement. A powered-off output
-    // stays in the logical layout with its workspace and windows intact.
     [[nodiscard]] bool setPowered(bool powered);
-    bool dpmsOff() const { return m_dpmsOff; }
-    bool framesStalled() const { return m_failedFrameCommits >= kStalledAfterFailedFrames; }
     bool configuredEnabled() const;
-    bool desktopEnabled() const { return m_desktopEnabled; }
     HdrMode hdrMode() const;
     bool hdrRequested() const;
     bool hdrActive() const;
@@ -179,8 +150,6 @@ namespace umbriel {
     const std::string& bitDepthFallbackReason() const { return m_bitDepthFallbackReason; }
     bool configuredDirectScanoutEnabled() const;
     bool configuredTearingAllowed() const;
-    // Whether a workspace step wraps around the ends of this output's inventory.
-    bool configuredCyclicWorkspaces() const;
     bool tearingRequested() const;
     bool lastCommitTearing() const { return m_lastCommitTearing; }
     const std::optional<uint32_t>& lastPresentationFlags() const { return m_lastPresentationFlags; }
@@ -226,25 +195,18 @@ namespace umbriel {
     // or output membership changes.
     void updateHdr();
     void forgetHdrView(const View* view);
-    void markBlurBackgroundDirty();
     bool shouldDeferScratchRetirement() const;
     void scheduleScratchRetirement();
     void scheduleFullFrame();
     // Commit this custom mode and arrange around it. `refreshMHz` paces frames; 0 keeps the backend's default.
     void applyMode(int width, int height, int refreshMHz = 0);
     void handleExternalConfigChange();
-    // Tell one surface this output's scale (fractional + integer preferred buffer scale). Both wlroots calls dedup
-    // internally, so re-notifying is free. Shaped as a wlr_surface_iterator_func_t so shell for_each helpers can walk a
-    // whole surface tree with it; `data` is the Output*.
-    static void notifySurfaceScaleIter(wlr_surface* surface, int sx, int sy, void* data);
 
   private:
     bool audioPending() const;
     // Flushed at the top of handleFrame, in Dirty declaration order: layer arrange defines the usable area, which the
     // layout depends on, which the chrome over it depends on.
     void flushDirty();
-
-    Dirty m_dirty = Dirty::None;
 
     static void onFrame(wl_listener* listener, void* data);
     static void onRequestState(wl_listener* listener, void* data);
@@ -295,33 +257,20 @@ namespace umbriel {
     // The configured position, or where addToLayout would place the output automatically.
     std::array<int, 2> configuredPosition() const;
     void arrangeLayer(wlr_scene_tree* tree, const wlr_box* fullArea, wlr_box* usableArea, bool exclusive);
-    void updateOptimizedBlur(const wlr_box& fullArea);
     void updateHdrAvailability(bool activationRejected = false);
 
     Server* m_server = nullptr;
-    wlr_output* m_output = nullptr;
     struct Preview;
     std::unique_ptr<Preview> m_preview;
     const OutputRule* outputRule() const;
+    WorkspaceGroup* workspaceGroup() const;
     float m_defaultScale = 1.0F;
     std::optional<HdrStaticMetadata> m_hdrStaticMetadata;
     std::optional<float> m_runtimeSdrWhite;
     PanelProfile m_panelProfile;
-    wlr_scene_output* m_sceneOutput = nullptr;
     StartupFrame m_startupFrame;
     wl_event_source* m_startupFrameTimer = nullptr;
     bool m_pendingGreeterFrame = false;
-    wlr_scene_tree* m_layerTrees[kLayerCount]{};
-    wlr_scene_tree* m_layerPopupTrees[kLayerCount]{};
-    wlr_scene_tree* m_viewRoot = nullptr;
-    wlr_scene_tree* m_fullscreenRoot = nullptr;
-    wlr_scene_tree* m_pinnedRoot = nullptr;
-    wlr_scene_optimized_blur* m_optimizedBlur = nullptr;
-    std::unique_ptr<WorkspaceGroup> m_workspaceGroup;
-    wlr_box m_localUsableArea{};
-    wlr_box m_arrangedUsableArea{};
-    int m_arrangedLayoutX = 0;
-    int m_arrangedLayoutY = 0;
 
     bool m_inFrame = false;
     bool m_handlingFrame = false;
@@ -330,15 +279,11 @@ namespace umbriel {
     bool m_vrrPending = false; // a VRR change waiting for the next frame commit
     bool m_softwareCursorLocked = false;
     bool m_animationRenderLocked = false;
-    bool m_fullscreenAboveTopLayer = false;
-    bool m_topLayerAboveScratchpad = false;
     CursorPlaneState m_lastCursorPlane{};
     VrrCursorPacing m_vrrCursorPacing;
 #ifdef UMBRIEL_HARNESS
     std::optional<CursorPlaneState> m_syntheticPlaneCursor;
 #endif
-    bool m_desktopEnabled = true;
-    bool m_dpmsOff = false;
     bool m_modeFallbackWarned = false;
     std::optional<FormatTier> m_vrrDroppedTier;
     bool m_fullscreenHdrRequested = false;
@@ -355,8 +300,6 @@ namespace umbriel {
     bool m_trackingPresentation = false;
     // Cadence of the last presented frame, which places this output's animation samples on its vblanks. 0 while
     // unknown, including under adaptive sync, whose refresh varies.
-    uint64_t m_lastPresentNs = 0;
-    uint64_t m_refreshNs = 0;
     bool m_appliedConfiguredScale = false;
     wl_event_source* m_frameRetryTimer = nullptr;
     unsigned m_failedFrameCommits = 0; // frame commits failed in a row; paces armFrameRetry()
@@ -373,7 +316,6 @@ namespace umbriel {
     std::unique_ptr<OutputZoom> m_zoom;
     EffectAudio m_effectAudio{}; // bands and availability latched at the last effect frame
     uint64_t m_effectFrames = 0;
-    float m_effectSeconds = 0.0F;
     bool m_outputEffectsTimed = false; // a visible screen or cursor instance here reads umbriel_time
     std::optional<LiveEffectUniforms> m_effectLiveUniforms; // values latched for the selected screen program
     char m_cursorEffectOwner{};        // ledger identity of the cursor slot; the screen slot uses `this`
@@ -403,9 +345,5 @@ namespace umbriel {
     wl_listener m_backgroundPopupUpdate{};
     wl_listener m_destroy{};
   };
-
-  // The enabled output `name` refers to by connector or descriptor. Disabled outputs are off the desktop: rules and
-  // keybinds must not be able to address them, or windows and focus would land on a blank screen.
-  Output* findEnabledOutput(std::span<const std::unique_ptr<Output>> outputs, std::string_view name);
 
 } // namespace umbriel

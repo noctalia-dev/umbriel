@@ -1,11 +1,11 @@
-#include "server/close_snapshots.h"
+#include "scene/close_snapshots.h"
 
 #include "config/store.h"
+#include "core/animation_clock.h"
 #include "core/log.h"
-#include "output/output.h"
+#include "scene/desktop_output.h"
 #include "scene/effect_registry.h"
 #include "scene/update_batch.h"
-#include "server/server.h"
 #include "wlr.h"
 
 #include <algorithm>
@@ -19,12 +19,14 @@ namespace umbriel {
   }
 
   CloseSnapshot::CloseSnapshot(
-      Server& server, CloseSnapshotId id, Output* output, CloseSnapshotCapture capture, CloseSnapshotOverrides overrides
+      AnimationClock& clock, EffectRegistry& effects, CloseSnapshotId id, DesktopOutput* output,
+      CloseSnapshotCapture capture, CloseSnapshotOverrides overrides
   )
-      : m_server(&server), m_id(id), m_tree(capture.tree), m_content(capture.content), m_output(output),
-        m_event(overrides.event), m_effect(std::move(overrides.effect)), m_overviewCard(overrides.overviewCard),
-        m_captured(capture.box), m_canvasX(m_tree->node.x), m_canvasY(m_tree->node.y), m_frame(capture.frame),
-        m_borders(std::move(capture.borders)), m_shadow(capture.shadow) {
+      : m_clock(clock), m_effects(effects), m_id(id), m_tree(capture.tree), m_content(capture.content),
+        m_output(output), m_event(overrides.event), m_effect(std::move(overrides.effect)),
+        m_overviewCard(overrides.overviewCard), m_captured(capture.box), m_canvasX(m_tree->node.x),
+        m_canvasY(m_tree->node.y), m_frame(capture.frame), m_borders(std::move(capture.borders)),
+        m_shadow(capture.shadow) {
     // Undo the parent's map to retain the node-local correction when its canvas
     // moves. Workspace offsets must not discard an interrupted resize's scale.
     const auto localPresentation = [](wlr_scene_node* node) {
@@ -61,7 +63,7 @@ namespace umbriel {
     m_retainedPersistent = requirements.persistent;
     m_retainedInPlace = requirements.in_place;
     m_retainedLight = requirements.light;
-    server.effects().retainRequirements(requirements);
+    m_effects.retainRequirements(requirements);
     if (m_shadow.node != nullptr) {
       m_shadowWidth = m_shadow.node->width;
       m_shadowHeight = m_shadow.node->height;
@@ -127,7 +129,7 @@ namespace umbriel {
     }
     m_alpha.retarget(0.0, overrides.durationMs, overrides.curve);
 
-    if (m_server->effects().animationEffect(m_event, m_effect ? &*m_effect : nullptr) == nullptr) {
+    if (m_effects.animationEffect(m_event, m_effect ? &*m_effect : nullptr) == nullptr) {
       if (overrides.style == WindowAnimationStyle::Slide) {
         m_slide.snap(0.0);
         m_slide.retarget(80.0, overrides.durationMs, overrides.curve);
@@ -140,9 +142,7 @@ namespace umbriel {
   }
 
   CloseSnapshot::~CloseSnapshot() {
-    if (m_server != nullptr) {
-      m_server->animations().remove(this);
-    }
+    m_clock.remove(this);
     if (m_shadow.tree != nullptr) {
       wlr_scene_node_destroy(&m_shadow.tree->node);
     }
@@ -152,11 +152,9 @@ namespace umbriel {
     if (m_blurBackground && m_output != nullptr) {
       m_output->markBlurBackgroundDirty();
     }
-    if (m_server != nullptr) {
-      m_server->effects().releaseRequirements(
-          {.persistent = m_retainedPersistent, .in_place = m_retainedInPlace, .light = m_retainedLight}
-      );
-    }
+    m_effects.releaseRequirements(
+        {.persistent = m_retainedPersistent, .in_place = m_retainedInPlace, .light = m_retainedLight}
+    );
   }
 
   void CloseSnapshot::applyShrink(int width, int height) {
@@ -331,7 +329,7 @@ namespace umbriel {
     m_visible = visible;
     m_fractionalOffsetX = fractionalOffsetX;
     m_fractionalOffsetY = fractionalOffsetY;
-    const SceneUpdateBatch batch(m_server->scene());
+    const SceneUpdateBatch batch(m_tree->node);
     applyPresentation();
   }
 
@@ -364,7 +362,7 @@ namespace umbriel {
     m_fadeMultiplier = multiplier;
     // A held snapshot shows its captured frame unchanged.
     if (!m_held) {
-      const SceneUpdateBatch batch(m_server->scene());
+      const SceneUpdateBatch batch(m_tree->node);
       applyOpacity();
     }
   }
@@ -385,7 +383,7 @@ namespace umbriel {
     const float rawAlpha = std::clamp(static_cast<float>(m_alpha.current()), 0.0F, 1.0F);
     // A lifecycle shader fades the whole snapshot at once, so its buffers and borders stay opaque under it.
     const bool composited =
-        m_server->effects().lifecycleEffect(m_event, m_effect ? &*m_effect : nullptr, m_builtinFade) != nullptr;
+        m_effects.lifecycleEffect(m_event, m_effect ? &*m_effect : nullptr, m_builtinFade) != nullptr;
     const bool builtInSlide = !composited && m_slide.target() != m_slide.from();
     // Keep the moving snapshot visible long enough for slide to read as motion. Fade keeps the configured timeline.
     const float lifecycle = composited ? 1.0F : (builtInSlide ? std::sqrt(rawAlpha) : rawAlpha);
@@ -430,15 +428,13 @@ namespace umbriel {
     }
     const bool movedAlpha = m_alpha.tick(nowMsec);
     const bool movedSlide = m_slide.tick(nowMsec);
-    m_server->effects().bindAnimation(
-        &m_tree->node, m_event, m_alpha, -1.0F, m_effect ? &*m_effect : nullptr, m_builtinFade
-    );
+    m_effects.bindAnimation(&m_tree->node, m_event, m_alpha, -1.0F, m_effect ? &*m_effect : nullptr, m_builtinFade);
 
     if (!movedAlpha && !movedSlide) {
       return false;
     }
     // The snapshot and its background blur need only one visibility walk.
-    const SceneUpdateBatch batch(m_server->scene());
+    const SceneUpdateBatch batch(m_tree->node);
     applyOpacity();
     applyPresentation();
     if (m_blurBackground && m_output != nullptr) {
@@ -447,11 +443,15 @@ namespace umbriel {
     return m_alpha.animating() || m_slide.animating();
   }
 
-  CloseSnapshots::CloseSnapshots(Server& server) : m_server(server) {}
+  CloseSnapshots::CloseSnapshots(
+      AnimationClock& clock, EffectRegistry& effects, std::function<void(DesktopOutput&)> windowClosed
+  )
+      : m_clock(clock), m_effects(effects), m_windowClosed(std::move(windowClosed)) {}
 
   CloseSnapshots::~CloseSnapshots() = default;
 
-  CloseSnapshotId CloseSnapshots::add(Output* output, CloseSnapshotCapture capture, CloseSnapshotOverrides overrides) {
+  CloseSnapshotId
+  CloseSnapshots::add(DesktopOutput* output, CloseSnapshotCapture capture, CloseSnapshotOverrides overrides) {
     if (!overrides.held && overrides.durationMs <= 0) {
       if (capture.shadow.tree != nullptr) {
         wlr_scene_node_destroy(&capture.shadow.tree->node);
@@ -461,9 +461,9 @@ namespace umbriel {
     }
     const CloseSnapshotId id = m_nextId++;
     m_snapshots.push_back(
-        std::make_unique<CloseSnapshot>(m_server, id, output, std::move(capture), std::move(overrides))
+        std::make_unique<CloseSnapshot>(m_clock, m_effects, id, output, std::move(capture), std::move(overrides))
     );
-    m_server.animations().add(m_snapshots.back().get());
+    m_clock.add(m_snapshots.back().get());
     return id;
   }
 
@@ -472,25 +472,25 @@ namespace umbriel {
     return it != m_snapshots.end() ? it->get() : nullptr;
   }
 
-  bool CloseSnapshots::windowClosingOn(const Output* output) const {
+  bool CloseSnapshots::windowClosingOn(const DesktopOutput* output) const {
     return output != nullptr && std::ranges::any_of(m_snapshots, [output](const auto& snapshot) {
              return snapshot->windowCloseOutput() == output && snapshot->hasActiveAnimations();
            });
   }
 
   void CloseSnapshots::reap() {
-    std::erase_if(m_snapshots, [](const auto& snapshot) {
+    std::erase_if(m_snapshots, [this](const auto& snapshot) {
       if (snapshot->hasActiveAnimations()) {
         return false;
       }
-      if (Output* output = snapshot->windowCloseOutput()) {
-        output->scheduleScratchRetirement();
+      if (DesktopOutput* output = snapshot->windowCloseOutput()) {
+        m_windowClosed(*output);
       }
       return true;
     });
   }
 
-  void CloseSnapshots::drop(const Output& output) {
+  void CloseSnapshots::drop(const DesktopOutput& output) {
     std::erase_if(m_snapshots, [&output](const auto& snapshot) { return snapshot->animatesOn(&output); });
   }
 

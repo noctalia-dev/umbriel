@@ -1,9 +1,9 @@
 #include "view/popup.h"
 
 #include "layer/layer_surface.h"
-#include "output/output.h"
+#include "scene/background_effect.h"
+#include "scene/desktop_output.h"
 #include "scene/node.h"
-#include "server/background_effect.h"
 #include "server/server.h"
 #include "server/shell_material.h"
 #include "view/view.h"
@@ -157,14 +157,14 @@ namespace umbriel {
 
     // New popups miss the parent's map/workspace-time scale notify; tell them the parent's output scale before the
     // first configure so scale-aware clients size and map input correctly from frame one.
-    Output* output = nullptr;
+    DesktopOutput* output = nullptr;
     if (LayerSurface* layer = LayerSurface::fromSurface(m_popup->parent)) {
       output = layer->output();
     } else if (View* view = View::fromSurface(m_popup->parent)) {
       output = view->currentOutput();
     }
     if (output != nullptr) {
-      wlr_xdg_surface_for_each_surface(m_popup->base, &Output::notifySurfaceScaleIter, output);
+      wlr_xdg_surface_for_each_surface(m_popup->base, &DesktopOutput::notifySurfaceScaleIter, output);
     }
 
     unconstrain();

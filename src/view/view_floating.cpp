@@ -4,8 +4,8 @@
 #include "layer/layer_surface.h"
 #include "layout/layout.h"
 #include "layout/scrolling.h"
-#include "output/output.h"
 #include "overview/overview.h"
+#include "scene/desktop_output.h"
 #include "scene/effect_registry.h"
 #include "scene/surface_blur.h"
 #include "server/server.h"
@@ -53,11 +53,11 @@ namespace umbriel {
       return m_workspace->group()->output()->usableArea();
     }
     if (m_server != nullptr && m_server->scratchpadManager() != nullptr) {
-      if (Output* output = m_server->scratchpadManager()->outputFor(this)) {
+      if (DesktopOutput* output = m_server->scratchpadManager()->outputFor(this)) {
         return output->usableArea();
       }
     }
-    return m_server->outputs().usableAreaAt(layoutX(), layoutY());
+    return m_server->desktopOutputs().usableAreaAt(layoutX(), layoutY());
   }
 
   namespace {
@@ -72,13 +72,14 @@ namespace umbriel {
       return inset.width > 0 && inset.height > 0 ? inset : usable;
     }
 
-    std::optional<FloatingPoint> placementPointer(Server& server, const Workspace& workspace, const Output& output) {
+    std::optional<FloatingPoint>
+    placementPointer(Server& server, const Workspace& workspace, const DesktopOutput& output) {
       const auto* pointer = server.cursor() != nullptr ? server.cursor()->wlr() : nullptr;
       if (!workspace.active()
           || pointer == nullptr
-          || output.hasFullscreenView()
+          || workspace.holdsFullscreenView()
           || (server.overview() != nullptr && server.overview()->active())
-          || wlr_output_layout_output_at(server.outputs().layout(), pointer->x, pointer->y) != output.wlr()) {
+          || wlr_output_layout_output_at(server.desktopOutputs().layout(), pointer->x, pointer->y) != output.wlr()) {
         return std::nullopt;
       }
       auto [view, surface, sx, sy, layer] = server.focus().viewAt(pointer->x, pointer->y);
@@ -134,17 +135,17 @@ namespace umbriel {
     return {.x = layoutTargetX(), .y = layoutTargetY(), .width = width, .height = height};
   }
 
-  wlr_box View::openingUsableArea(Output* targetOutput) const {
+  wlr_box View::openingUsableArea(DesktopOutput* targetOutput) const {
     const wlr_cursor* cursor = m_server->cursor()->wlr();
     if (targetOutput == nullptr) {
-      return m_server->outputs().usableAreaAt(cursor->x, cursor->y);
+      return m_server->desktopOutputs().usableAreaAt(cursor->x, cursor->y);
     }
     wlr_box usable = targetOutput->usableArea();
     if (usable.width <= 0 || usable.height <= 0) {
-      wlr_output_layout_get_box(m_server->outputs().layout(), targetOutput->wlr(), &usable);
+      wlr_output_layout_get_box(m_server->desktopOutputs().layout(), targetOutput->wlr(), &usable);
     }
     if (usable.width <= 0 || usable.height <= 0) {
-      usable = m_server->outputs().usableAreaAt(cursor->x, cursor->y);
+      usable = m_server->desktopOutputs().usableAreaAt(cursor->x, cursor->y);
     }
     return usable;
   }
@@ -409,7 +410,7 @@ namespace umbriel {
     const wlr_box usable = floatingUsableArea();
 
     const bool stacking = m_workspace != nullptr && m_workspace->layoutMode() == LayoutMode::Stacking;
-    Output* output =
+    DesktopOutput* output =
         m_workspace != nullptr && m_workspace->group() != nullptr ? m_workspace->group()->output() : nullptr;
     if (output == nullptr
         || position

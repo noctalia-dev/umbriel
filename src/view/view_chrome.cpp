@@ -5,11 +5,11 @@
 #include "input/seat.h"
 #include "layer/layer_surface.h"
 #include "layout/scrolling.h"
-#include "output/output.h"
 #include "overview/overview.h"
+#include "scene/background_effect.h"
+#include "scene/desktop_output.h"
 #include "scene/effect_registry.h"
 #include "scene/surface_blur.h"
-#include "server/background_effect.h"
 #include "server/server.h"
 #include "view/view.h"
 
@@ -291,8 +291,8 @@ namespace umbriel {
     const bool moves = target != m_focusDim.current() || resolvedPreset;
     if (focusChanged && fades && moves) {
       m_focusDim.retarget(target, dim.durationMs, dim.curve);
-      if (const Output* out = currentOutput()) {
-        m_focusDim.seedStartMsec(out->latestVblankMsec());
+      if (const DesktopOutput* out = currentOutput()) {
+        m_focusDim.seedStartMsec(out->latestVblankMsec(m_server->animations()));
       }
       scheduleFrame();
     } else {
@@ -488,7 +488,7 @@ namespace umbriel {
     if (m_sceneTree == nullptr) {
       return;
     }
-    Output* out = currentOutput();
+    DesktopOutput* out = currentOutput();
     const bool overview = m_server->overview() != nullptr && m_server->overview()->active();
     const float alpha = m_mapped && out != nullptr && !overview
         ? static_cast<float>(resolvedRules().dimBehind.value_or(0.0)) * m_fadeAlpha
@@ -680,7 +680,7 @@ namespace umbriel {
     if (m_contentTree == nullptr) {
       return;
     }
-    const Output* output = currentOutput();
+    const DesktopOutput* output = currentOutput();
     ViewChromeGeometry geometry{
         .contentX = 0,
         .contentY = 0,

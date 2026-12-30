@@ -4,7 +4,7 @@
 #include "core/process.h"
 #include "input/seat.h"
 #include "layer/layer_surface.h"
-#include "output/output.h"
+#include "scene/desktop_output.h"
 #include "server/server.h"
 #include "server/server_internal.h"
 #include "view/view.h"
@@ -182,9 +182,10 @@ namespace umbriel {
       if (entry->toplevel() == toplevel) {
         const std::optional<bool> rulePolicy = entry->resolvedRules().focusOnActivate;
         const bool focusOnActivate = rulePolicy.value_or(trusted || config().general.focusOnActivate);
-        Output* preferredOutput = self->outputs().preferred();
-        Workspace* preferredWorkspace = preferredOutput != nullptr && preferredOutput->workspaceGroup() != nullptr
-            ? preferredOutput->workspaceGroup()->active()
+        DesktopOutput* preferredOutput = self->desktopOutputs().preferred();
+        Workspace* preferredWorkspace =
+            preferredOutput != nullptr && self->workspaceInventory().groupOn(preferredOutput) != nullptr
+            ? self->workspaceInventory().groupOn(preferredOutput)->active()
             : nullptr;
         const bool launchAway = launchStartup
             && (self->scratchpadManager() != nullptr && self->scratchpadManager()->contains(entry.get())
@@ -262,8 +263,9 @@ namespace umbriel {
 
     Workspace* launchWorkspace = nullptr;
     if (compositorIssued) {
-      if (Output* output = m_server.outputs().preferred(); output != nullptr && output->workspaceGroup() != nullptr) {
-        launchWorkspace = output->workspaceGroup()->active();
+      if (DesktopOutput* output = m_server.desktopOutputs().preferred();
+          output != nullptr && m_server.workspaceInventory().groupOn(output) != nullptr) {
+        launchWorkspace = m_server.workspaceInventory().groupOn(output)->active();
         if (const ScratchpadManager* scratchpad = m_server.scratchpadManager()) {
           watch->launchScratchpad = scratchpad->launchDestination(scratchpad->activeOn(output));
         }
@@ -276,17 +278,19 @@ namespace umbriel {
         launchWorkspace = source->workspace();
         // A scratchpad window's launch returns to the workspace under the pad, as its own windows do.
         if (source->pinned() || launchWorkspace == nullptr || launchWorkspace->scratchpad()) {
-          if (Output* output = source->currentOutput(); output != nullptr && output->workspaceGroup() != nullptr) {
-            launchWorkspace = output->workspaceGroup()->active();
+          if (DesktopOutput* output = source->currentOutput();
+              output != nullptr && m_server.workspaceInventory().groupOn(output) != nullptr) {
+            launchWorkspace = m_server.workspaceInventory().groupOn(output)->active();
           }
         }
       } else if (
-          LayerSurface* source = LayerSurface::fromSurface(token->surface);
-          source != nullptr && source->output() != nullptr && source->output()->workspaceGroup() != nullptr
+          LayerSurface* source = LayerSurface::fromSurface(token->surface); source != nullptr
+          && source->output() != nullptr
+          && m_server.workspaceInventory().groupOn(source->output()) != nullptr
       ) {
         // Keep the origin even if the launcher destroys its surface before the application maps.
         watch->layerShellLaunch = true;
-        launchWorkspace = source->output()->workspaceGroup()->active();
+        launchWorkspace = m_server.workspaceInventory().groupOn(source->output())->active();
         if (const ScratchpadManager* scratchpad = m_server.scratchpadManager()) {
           watch->launchScratchpad = scratchpad->launchDestination(scratchpad->activeOn(source->output()));
         }
@@ -299,7 +303,8 @@ namespace umbriel {
     if (launchWorkspace != nullptr && launchWorkspace->group() != nullptr) {
       watch->launchWorkspace = launchWorkspace->reserveForLaunch();
       watch->launchWorkspaceId = launchWorkspace->id();
-      if (Output* output = launchWorkspace->group()->output(); output != nullptr && output->wlr()->name != nullptr) {
+      if (DesktopOutput* output = launchWorkspace->group()->output();
+          output != nullptr && output->wlr()->name != nullptr) {
         watch->launchOutputName = output->wlr()->name;
       }
     }
@@ -324,9 +329,10 @@ namespace umbriel {
     if (watch->launchScratchpad.empty()
         && watch->pointerBacked
         && sameWaylandClient(token->surface, view.rootSurface())) {
-      Output* output = m_server.outputs().preferred();
-      Workspace* pointerWorkspace =
-          output != nullptr && output->workspaceGroup() != nullptr ? output->workspaceGroup()->active() : nullptr;
+      DesktopOutput* output = m_server.desktopOutputs().preferred();
+      Workspace* pointerWorkspace = output != nullptr && m_server.workspaceInventory().groupOn(output) != nullptr
+          ? m_server.workspaceInventory().groupOn(output)->active()
+          : nullptr;
       if (pointerWorkspace != nullptr
           && pointerWorkspace->group() != nullptr
           && pointerWorkspace->group() != sourceGroup) {

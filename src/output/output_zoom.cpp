@@ -26,6 +26,8 @@ namespace umbriel {
     retarget(factor < 1.0 + 1e-3 ? 1.0 : std::min(factor, kMaxFactor), lx, ly);
   }
 
+  bool OutputZoom::animatesOn(const DesktopOutput* output) const { return output == m_output; }
+
   void OutputZoom::reset() {
     if (m_factor.target() > 1.0) {
       animateTo(1.0);

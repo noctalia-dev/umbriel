@@ -590,7 +590,7 @@ namespace umbriel {
       const View* root = view.placementRoot();
       entry["visible"] = root->pinned()
           || (root->onActiveWorkspace() && !root->tabHidden() && !root->layoutCovered() && !root->minimized());
-      const Output* output = view.currentOutput();
+      const DesktopOutput* output = view.currentOutput();
       entry["output"] = output != nullptr ? output->wlr()->name : "";
       const View* parent = view.shellParent();
       entry["parent"] =
@@ -800,9 +800,9 @@ namespace umbriel {
 
   nlohmann::json IpcCommands::workspaces(Server& server, IpcArgs /*args*/) {
     nlohmann::json workspaces = nlohmann::json::array();
-    const Output* preferred = server.outputs().preferred();
-    for (const auto& output : server.outputs().all()) {
-      WorkspaceGroup* group = output->workspaceGroup();
+    const DesktopOutput* preferred = server.desktopOutputs().preferred();
+    for (const DesktopOutput* output : server.desktopOutputs().all()) {
+      WorkspaceGroup* group = server.workspaceInventory().groupOn(output);
       if (group == nullptr) {
         continue;
       }
@@ -826,7 +826,7 @@ namespace umbriel {
             {"output", output->wlr()->name},
             {"active", workspace->active()},
             {"previous", workspace == group->previous()},
-            {"focused", output.get() == preferred && workspace->active()},
+            {"focused", output == preferred && workspace->active()},
             {"occupied", workspace->occupied()},
             {"window_count",
              std::ranges::count_if(views, [](const View* view) { return view->mapped() && !view->pinned(); })},
@@ -921,7 +921,7 @@ namespace umbriel {
 
   nlohmann::json IpcCommands::outputs(Server& server, IpcArgs /*args*/) {
     nlohmann::json outputs = nlohmann::json::array();
-    const Output* preferred = server.outputs().preferred();
+    const DesktopOutput* preferred = server.desktopOutputs().preferred();
     for (const auto& output : server.outputs().all()) {
       wlr_output* wlrOutput = output->wlr();
       nlohmann::json modes = nlohmann::json::array();
@@ -956,7 +956,7 @@ namespace umbriel {
       const bool desktopEnabled = output->desktopEnabled();
       const wlr_box layoutBox = output->layoutBox();
       const wlr_box usable = desktopEnabled ? output->usableArea() : wlr_box{};
-      const WorkspaceGroup* group = output->workspaceGroup();
+      const WorkspaceGroup* group = server.workspaceInventory().groupOn(output.get());
       const Workspace* activeWorkspace = group != nullptr ? group->active() : nullptr;
       // Unknown while the output is off: nothing is drawn to scan out.
       nlohmann::json directScanout = nullptr;
@@ -1161,7 +1161,7 @@ namespace umbriel {
       if (!view->mapped()) {
         continue;
       }
-      Output* output = view->currentOutput();
+      DesktopOutput* output = view->currentOutput();
       const bool asyncHint = server.surfaceTreeTearingAsync(view->rootSurface());
       nlohmann::json entry = {
           {"id", view->extForeignIdentifier() != nullptr ? view->extForeignIdentifier() : ""},
@@ -1170,7 +1170,7 @@ namespace umbriel {
           {"output", output != nullptr ? output->wlr()->name : ""},
           {"hint", asyncHint ? "async" : "vsync"},
           {"fullscreen", view->currentFullscreen()},
-          {"eligible", output != nullptr && output->tearingEligible(view.get())},
+          {"eligible", output != nullptr && Output::from(output)->tearingEligible(view.get())},
       };
       entry["rule_override"] = nullptr;
       if (const std::optional<bool> rule = view->tearingRuleOverride()) {
@@ -1477,8 +1477,8 @@ namespace umbriel {
       wlr_pointer_swipe_end_event event{.pointer = nullptr, .time_msec = time, .cancelled = cancelled != 0};
       wl_signal_emit_mutable(&cursor->events.swipe_end, &event);
     }
-    Output* output = server.outputs().preferred();
-    WorkspaceGroup* group = output != nullptr ? output->workspaceGroup() : nullptr;
+    DesktopOutput* output = server.desktopOutputs().preferred();
+    WorkspaceGroup* group = output != nullptr ? server.workspaceInventory().groupOn(output) : nullptr;
     return nlohmann::json{
         {"ok",
          {{"progress", group != nullptr ? group->slideProgress() : 0.0},

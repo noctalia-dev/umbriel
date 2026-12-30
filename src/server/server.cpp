@@ -24,13 +24,13 @@
 #include "lock/session_lock.h"
 #include "output/output.h"
 #include "overview/overview.h"
+#include "scene/background_effect.h"
 #include "scene/effect_registry.h"
 #include "scene/hint_rect.h"
 #include "scene/update_batch.h"
 #include "server/activation.h"
 #include "server/allocator.h"
 #include "server/backend_manager.h"
-#include "server/background_effect.h"
 #include "server/capture_scale_protocol.h"
 #include "server/color_manager.h"
 #include "server/dmabuf_implicit_barrier.h"
@@ -330,12 +330,31 @@ namespace umbriel {
   }
 
   Server::Server()
-      : m_effects(*this),
+      : m_effects(*this), m_animations({
+                              .ticked = [this] { m_closeSnapshots.reap(); },
+                              .requestFrames =
+                                  [this] {
+                                    for (const DesktopOutput* output : m_desktopOutputs.all()) {
+                                      wlr_output_schedule_frame(output->wlr());
+                                    }
+                                  },
+                              .flushLayout =
+                                  [this] {
+                                    for (const DesktopOutput* output : m_desktopOutputs.all()) {
+                                      if (WorkspaceGroup* group = m_workspaceInventory.groupOn(output)) {
+                                        group->flushArrange();
+                                      }
+                                    }
+                                  },
+                          }),
+        m_closeSnapshots(
+            m_animations, m_effects, [](DesktopOutput& output) { Output::from(&output)->scheduleScratchRetirement(); }
+        ),
         m_workspaceInventory(
-            m_outputs.all(),
+            m_desktopOutputs,
             {
                 .focusedOutput = [this] { return m_outputs.focused(); },
-                .preferredOutput = [this] { return m_outputs.preferred(); },
+                .preferredOutput = [this] { return m_desktopOutputs.preferred(); },
                 .createParked =
                     [this](std::string id, ResolvedWorkspace resolved, WorkspaceDeclaration declaration) {
                       wlr_ext_workspace_handle_v1* handle = createWorkspaceHandle(m_workspaceManager, id);
@@ -485,18 +504,19 @@ namespace umbriel {
         m_scene, blur.passes, blur.radius, static_cast<float>(blur.noise), static_cast<float>(blur.brightness),
         static_cast<float>(blur.contrast), static_cast<float>(blur.saturation)
     );
-    m_sceneLayout = wlr_scene_attach_output_layout(m_scene, m_outputs.layout());
+    m_sceneLayout = wlr_scene_attach_output_layout(m_scene, m_desktopOutputs.layout());
     wlr_scene_set_background_color(m_scene, config().colors.backdrop.data());
 
     m_backdrop = wlr_scene_rect_create(&m_scene->tree, 0, 0, config().colors.backdrop.data());
     wlr_scene_rect_set_corner_radius(m_backdrop, 0);
     m_sceneRoots = std::make_unique<SceneRoots>(m_scene);
     wlr_scene_node_lower_to_bottom(&m_backdrop->node);
+    m_insertHint = std::make_unique<HintRect>(m_animations, m_sceneRoots->tree(SceneRoot::Drag));
     m_scratchpadManager = std::make_unique<ScratchpadManager>(*this, m_sceneRoots->tree(SceneRoot::Scratchpads));
     m_displacement = std::make_unique<WorkspaceDisplacement>(
-        wl_display_get_event_loop(m_display), m_outputs.all(), m_registry, m_workspaceInventory, *m_scratchpadManager,
+        wl_display_get_event_loop(m_display), m_desktopOutputs, m_registry, m_workspaceInventory, *m_scratchpadManager,
         WorkspaceDisplacement::Hooks{
-            .preferredOutput = [this] { return m_outputs.preferred(); },
+            .preferredOutput = [this] { return m_desktopOutputs.preferred(); },
             .refreshSurfaceScales = [this] { m_outputs.refreshSurfaceScales(); },
             .refocus = [this] { m_focus.refocus(); },
             .windowsChanged = [this] { scheduleIpcWindowsEvent(); },
@@ -613,6 +633,7 @@ namespace umbriel {
     m_activation = std::make_unique<Activation>(*this, m_display);
 
     m_cursor = std::make_unique<Cursor>(*this);
+    m_desktopOutputs.setPointer(m_cursor->wlr());
     m_outputs.watchLayout();
     m_seat = std::make_unique<Seat>(*this);
     m_tabletDevices = std::make_unique<TabletDevices>(*this);
@@ -722,6 +743,7 @@ namespace umbriel {
     // Holds listeners on the wlr_cursor's gesture signals. wlr_cursor_destroy
     // asserts its signal lists are empty, so this must precede the cursor.
     m_gestures.reset();
+    m_desktopOutputs.setPointer(nullptr);
     m_cursor.reset();
 
     if (m_startupRulesTimer != nullptr) {
@@ -913,7 +935,7 @@ namespace umbriel {
         continue;
       }
       wlr_box box{};
-      wlr_output_layout_get_box(m_outputs.layout(), output->wlr(), &box);
+      wlr_output_layout_get_box(m_desktopOutputs.layout(), output->wlr(), &box);
       if (box.width <= 0 || box.height <= 0) {
         continue;
       }
@@ -1173,19 +1195,6 @@ namespace umbriel {
     return "Super";
   }
 
-  HintRect& Server::insertHint() {
-    if (m_insertHint == nullptr) {
-      m_insertHint = std::make_unique<HintRect>(*this, m_sceneRoots->tree(SceneRoot::Drag));
-    }
-    return *m_insertHint;
-  }
-
-  void Server::hideInsertHint(const Output* only) {
-    if (m_insertHint != nullptr && (only == nullptr || m_insertHint->output() == only)) {
-      m_insertHint->hideImmediate();
-    }
-  }
-
   void Server::setEffectLightLayer(bool present) {
     // Effects can ask before the scene exists.
     if (m_sceneRoots != nullptr) {
@@ -1256,8 +1265,8 @@ namespace umbriel {
         return false;
       }
     }
-    for (const auto& output : m_outputs.all()) {
-      const WorkspaceGroup* group = output->workspaceGroup();
+    for (const DesktopOutput* output : m_desktopOutputs.all()) {
+      const WorkspaceGroup* group = m_workspaceInventory.groupOn(output);
       if (group == nullptr) {
         continue;
       }

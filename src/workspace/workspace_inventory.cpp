@@ -1,7 +1,8 @@
 #include "workspace/workspace_inventory.h"
 
 #include "config/store.h"
-#include "output/output.h"
+#include "scene/desktop_output.h"
+#include "scene/desktop_outputs.h"
 #include "view/view.h"
 #include "wlr.h"
 #include "workspace/workspace.h"
@@ -62,20 +63,37 @@ namespace umbriel {
     }
   }
 
-  WorkspaceInventory::WorkspaceInventory(const std::vector<std::unique_ptr<Output>>& outputs, Hooks hooks)
+  WorkspaceInventory::WorkspaceInventory(const DesktopOutputs& outputs, Hooks hooks)
       : m_outputs(outputs), m_hooks(std::move(hooks)) {}
 
   WorkspaceInventory::~WorkspaceInventory() = default;
 
-  Output* WorkspaceInventory::outputWithRoom(Output* preferred) const {
-    const auto hasRoom = [](const Output* output) {
-      return output->wlr()->enabled && output->workspaceGroup() != nullptr && output->workspaceGroup()->hasCapacity();
+  WorkspaceGroup* WorkspaceInventory::groupOn(const DesktopOutput* output) const {
+    const auto it = std::ranges::find_if(m_groups, [output](const auto& group) { return group->output() == output; });
+    return it != m_groups.end() ? it->get() : nullptr;
+  }
+
+  void WorkspaceInventory::addGroup(std::unique_ptr<WorkspaceGroup> group) { m_groups.push_back(std::move(group)); }
+
+  void WorkspaceInventory::removeGroup(const DesktopOutput& output) {
+    const auto it = std::ranges::find_if(m_groups, [&output](const auto& group) { return group->output() == &output; });
+    if (it == m_groups.end()) {
+      return;
+    }
+    // Out of the list first: its workspaces' destructors look groups up.
+    const std::unique_ptr<WorkspaceGroup> group = std::move(*it);
+    m_groups.erase(it);
+  }
+
+  DesktopOutput* WorkspaceInventory::outputWithRoom(DesktopOutput* preferred) const {
+    const auto hasRoom = [this](const DesktopOutput* output) {
+      return output->wlr()->enabled && groupOn(output) != nullptr && groupOn(output)->hasCapacity();
     };
     if (preferred != nullptr && hasRoom(preferred)) {
       return preferred;
     }
-    const auto it = std::ranges::find_if(m_outputs, [&hasRoom](const auto& output) { return hasRoom(output.get()); });
-    return it != m_outputs.end() ? it->get() : nullptr;
+    const auto it = std::ranges::find_if(m_outputs.all(), [&hasRoom](const auto& output) { return hasRoom(output); });
+    return it != m_outputs.all().end() ? *it : nullptr;
   }
 
   void WorkspaceInventory::park(std::unique_ptr<Workspace> workspace) { m_parked.push_back(std::move(workspace)); }
@@ -100,11 +118,11 @@ namespace umbriel {
 
   // A homed workspace resolves layout against its home output, matched by name while absent, so one materialized on a
   // fallback does not keep the fallback's layout after returning home.
-  OutputIdentity WorkspaceInventory::layoutIdentity(const std::string& homeOutput, const Output* current) const {
+  OutputIdentity WorkspaceInventory::layoutIdentity(const std::string& homeOutput, const DesktopOutput* current) const {
     if (homeOutput.empty()) {
       return current != nullptr ? current->identity() : OutputIdentity{};
     }
-    if (const Output* home = findEnabledOutput(m_outputs, homeOutput)) {
+    if (const DesktopOutput* home = m_outputs.named(homeOutput)) {
       return home->identity();
     }
     return {.connector = homeOutput, .make = {}, .model = {}, .serial = {}};
@@ -122,11 +140,11 @@ namespace umbriel {
 
   Workspace* WorkspaceInventory::findByName(std::string_view name) const {
     // Every live group claims its names, including one on a powered-off output: DPMS keeps its inventory.
-    for (const auto& output : m_outputs) {
-      if (output->workspaceGroup() == nullptr) {
+    for (DesktopOutput* output : m_outputs.all()) {
+      if (groupOn(output) == nullptr) {
         continue;
       }
-      WorkspaceGroup* group = output->workspaceGroup();
+      WorkspaceGroup* group = groupOn(output);
       for (size_t index = 0; index < group->workspaceCount(); ++index) {
         Workspace* workspace = group->workspaceAt(index);
         if (workspace->named() && workspace->name() == name) {
@@ -150,12 +168,12 @@ namespace umbriel {
   }
 
   std::expected<WorkspaceInventory::CreatePlan, std::string>
-  WorkspaceInventory::planCreation(std::string_view name, bool allowUndeclared, Output* fallback) const {
+  WorkspaceInventory::planCreation(std::string_view name, bool allowUndeclared, DesktopOutput* fallback) const {
     if (const auto declared = findDeclaredWorkspace(config(), name)) {
-      Output* target = nullptr;
+      DesktopOutput* target = nullptr;
       if (!declared->homeOutput.empty()) {
-        if (Output* home = findEnabledOutput(m_outputs, declared->homeOutput);
-            home != nullptr && home->workspaceGroup() != nullptr && home->workspaceGroup()->hasCapacity()) {
+        if (DesktopOutput* home = m_outputs.named(declared->homeOutput);
+            home != nullptr && groupOn(home) != nullptr && groupOn(home)->hasCapacity()) {
           target = home;
         }
       }
@@ -174,7 +192,7 @@ namespace umbriel {
     if (!allowUndeclared) {
       return std::unexpected("unknown workspace: " + std::string(name));
     }
-    Output* target = outputWithRoom(fallback);
+    DesktopOutput* target = outputWithRoom(fallback);
     if (target == nullptr) {
       return std::unexpected("output workspace limit reached");
     }
@@ -187,8 +205,8 @@ namespace umbriel {
 
   std::expected<Workspace*, std::string> WorkspaceInventory::materialize(const CreatePlan& plan) {
     if (Workspace* existing = findByName(plan.name)) {
-      if (!existing->attached() && plan.targetOutput != nullptr && plan.targetOutput->workspaceGroup() != nullptr) {
-        Workspace* adopted = attachParked(*existing, *plan.targetOutput->workspaceGroup(), false);
+      if (!existing->attached() && plan.targetOutput != nullptr && groupOn(plan.targetOutput) != nullptr) {
+        Workspace* adopted = attachParked(*existing, *groupOn(plan.targetOutput), false);
         if (adopted == nullptr) {
           return std::unexpected("output workspace limit reached");
         }
@@ -196,11 +214,11 @@ namespace umbriel {
       }
       return existing;
     }
-    if (plan.targetOutput == nullptr || plan.targetOutput->workspaceGroup() == nullptr) {
+    if (plan.targetOutput == nullptr || groupOn(plan.targetOutput) == nullptr) {
       return std::unexpected("no output available for workspace: " + plan.name);
     }
     std::string error;
-    Workspace* created = plan.targetOutput->workspaceGroup()->createNamedWorkspace(plan.name, plan.declaration, &error);
+    Workspace* created = groupOn(plan.targetOutput)->createNamedWorkspace(plan.name, plan.declaration, &error);
     if (created == nullptr) {
       return std::unexpected(error.empty() ? "failed to create workspace: " + plan.name : error);
     }
@@ -231,8 +249,8 @@ namespace umbriel {
         workspace->updateDeclaration(runtimeDeclaration(workspace->name()));
       }
     };
-    for (const auto& output : m_outputs) {
-      if (WorkspaceGroup* group = output->workspaceGroup()) {
+    for (DesktopOutput* output : m_outputs.all()) {
+      if (WorkspaceGroup* group = groupOn(output)) {
         for (size_t i = 0; i < group->workspaceCount(); ++i) {
           updateExisting(group->workspaceAt(i));
         }
@@ -247,29 +265,29 @@ namespace umbriel {
 
     // 3. Return hotplug-displaced attached named workspaces whose original output is back online.
     // Names, not pointers: a transfer can prune an emptied ephemeral workspace that is also waiting to return.
-    std::vector<std::pair<std::string, Output*>> toReturn;
-    for (const auto& output : m_outputs) {
-      if (!output->wlr()->enabled || output->workspaceGroup() == nullptr) {
+    std::vector<std::pair<std::string, DesktopOutput*>> toReturn;
+    for (DesktopOutput* output : m_outputs.all()) {
+      if (!output->wlr()->enabled || groupOn(output) == nullptr) {
         continue;
       }
-      WorkspaceGroup* group = output->workspaceGroup();
+      WorkspaceGroup* group = groupOn(output);
       for (size_t i = 0; i < group->workspaceCount(); ++i) {
         Workspace* ws = group->workspaceAt(i);
         if (!ws->named() || !ws->displacedFrom()) {
           continue;
         }
-        Output* home = nullptr;
-        for (const auto& candidate : m_outputs) {
-          if (candidate.get() != output.get()
+        DesktopOutput* home = nullptr;
+        for (DesktopOutput* candidate : m_outputs.all()) {
+          if (candidate != output
               && candidate->wlr()->enabled
-              && candidate->workspaceGroup() != nullptr
-              && candidate->workspaceGroup()->hasCapacity()
+              && groupOn(candidate) != nullptr
+              && groupOn(candidate)->hasCapacity()
               && ((!ws->displacedFrom()->serial.empty()
                    && candidate->identity().serial == ws->displacedFrom()->serial
                    && candidate->identity().make == ws->displacedFrom()->make
                    && candidate->identity().model == ws->displacedFrom()->model)
                   || outputNameMatch(candidate->identity(), ws->displacedFrom()->connector) != OutputNameMatch::None)) {
-            home = candidate.get();
+            home = candidate;
             break;
           }
         }
@@ -280,11 +298,8 @@ namespace umbriel {
     }
     for (const auto& [name, home] : toReturn) {
       Workspace* ws = findByName(name);
-      if (ws != nullptr
-          && ws->group() != nullptr
-          && home->workspaceGroup() != nullptr
-          && ws->group() != home->workspaceGroup()) {
-        ws->group()->transferTo(*ws, *home->workspaceGroup(), nullptr, true, false);
+      if (ws != nullptr && ws->group() != nullptr && groupOn(home) != nullptr && ws->group() != groupOn(home)) {
+        ws->group()->transferTo(*ws, *groupOn(home), nullptr, true, false);
       }
     }
 
@@ -293,12 +308,12 @@ namespace umbriel {
       if (!decl.persistent || findByName(decl.name) != nullptr) {
         continue;
       }
-      Output* target = nullptr;
+      DesktopOutput* target = nullptr;
       bool displaced = false;
       if (!decl.homeOutput.empty()) {
-        if (Output* home = findEnabledOutput(m_outputs, decl.homeOutput); home != nullptr
-            && home->workspaceGroup() != nullptr
-            && (home->workspaceGroup()->hasCapacity() || home->workspaceGroup()->reclaimEmptyAnonymousForCapacity())) {
+        if (DesktopOutput* home = m_outputs.named(decl.homeOutput); home != nullptr
+            && groupOn(home) != nullptr
+            && (groupOn(home)->hasCapacity() || groupOn(home)->reclaimEmptyAnonymousForCapacity())) {
           target = home;
         } else {
           target = outputWithRoom(m_hooks.focusedOutput());
@@ -307,8 +322,8 @@ namespace umbriel {
       } else {
         target = outputWithRoom(m_hooks.focusedOutput());
       }
-      if (target != nullptr && target->workspaceGroup() != nullptr) {
-        Workspace* created = target->workspaceGroup()->createNamedWorkspace(decl.name, declarationOf(decl));
+      if (target != nullptr && groupOn(target) != nullptr) {
+        Workspace* created = groupOn(target)->createNamedWorkspace(decl.name, declarationOf(decl));
         if (created != nullptr && displaced) {
           created->setDisplacedFrom(
               OutputIdentity{.connector = decl.homeOutput, .make = {}, .model = {}, .serial = {}}
@@ -338,40 +353,40 @@ namespace umbriel {
     if (m_parked.empty()) {
       return;
     }
-    const auto canReceive = [](Output* output) {
+    const auto canReceive = [this](DesktopOutput* output) {
       return output != nullptr
           && output->desktopEnabled()
           && output->wlr()->enabled
-          && output->workspaceGroup() != nullptr
-          && (output->workspaceGroup()->hasCapacity() || output->workspaceGroup()->reclaimEmptyAnonymousForCapacity());
+          && groupOn(output) != nullptr
+          && (groupOn(output)->hasCapacity() || groupOn(output)->reclaimEmptyAnonymousForCapacity());
     };
-    const auto pickFallback = [this, &canReceive] -> Output* {
-      if (Output* focused = m_hooks.focusedOutput(); canReceive(focused)) {
+    const auto pickFallback = [this, &canReceive] -> DesktopOutput* {
+      if (DesktopOutput* focused = m_hooks.focusedOutput(); canReceive(focused)) {
         return focused;
       }
-      for (const auto& output : m_outputs) {
-        if (canReceive(output.get())) {
-          return output.get();
+      for (DesktopOutput* output : m_outputs.all()) {
+        if (canReceive(output)) {
+          return output;
         }
       }
       return nullptr;
     };
     for (size_t i = 0; i < m_parked.size();) {
       Workspace* ws = m_parked[i].get();
-      Output* target = nullptr;
+      DesktopOutput* target = nullptr;
       bool reachedHome = false;
       if (ws->displacedFrom()) {
-        for (const auto& output : m_outputs) {
+        for (DesktopOutput* output : m_outputs.all()) {
           if (outputNameMatch(output->identity(), ws->displacedFrom()->connector) != OutputNameMatch::None
-              && canReceive(output.get())) {
-            target = output.get();
+              && canReceive(output)) {
+            target = output;
             reachedHome = true;
             break;
           }
         }
       }
       if (target == nullptr && !ws->homeOutput().empty()) {
-        if (Output* home = findEnabledOutput(m_outputs, ws->homeOutput()); canReceive(home)) {
+        if (DesktopOutput* home = m_outputs.named(ws->homeOutput()); canReceive(home)) {
           target = home;
           reachedHome = true;
         }
@@ -380,7 +395,7 @@ namespace umbriel {
         target = pickFallback();
       }
       // Attaching reconciles the group, which can reattach further entries, so only a kept entry advances the index.
-      if (target == nullptr || attachParked(*ws, *target->workspaceGroup(), reachedHome) == nullptr) {
+      if (target == nullptr || attachParked(*ws, *groupOn(target), reachedHome) == nullptr) {
         ++i;
       }
     }
@@ -396,11 +411,11 @@ namespace umbriel {
     if (workspace.homeOutput().empty()) {
       return reject("workspace has no home_output: " + workspace.name());
     }
-    Output* home = findEnabledOutput(m_outputs, workspace.homeOutput());
-    if (home == nullptr || home->workspaceGroup() == nullptr) {
+    DesktopOutput* home = m_outputs.named(workspace.homeOutput());
+    if (home == nullptr || groupOn(home) == nullptr) {
       return reject("home output is unavailable: " + workspace.homeOutput());
     }
-    if (workspace.group() == home->workspaceGroup()) {
+    if (workspace.group() == groupOn(home)) {
       workspace.clearDisplacedFrom();
       for (View* view : workspace.allViews()) {
         view->refreshCaptureProtection();
@@ -408,34 +423,34 @@ namespace umbriel {
       return true;
     }
     if (!workspace.attached()) {
-      if (attachParked(workspace, *home->workspaceGroup(), true) == nullptr) {
+      if (attachParked(workspace, *groupOn(home), true) == nullptr) {
         return reject("output workspace limit reached");
       }
       return true;
     }
-    return workspace.group()->transferTo(workspace, *home->workspaceGroup(), error, true);
+    return workspace.group()->transferTo(workspace, *groupOn(home), error, true);
   }
 
   size_t WorkspaceInventory::returnAllHome(std::string* error) {
     // Collect names, not pointers: each return can prune an emptied fallback or ephemeral workspace elsewhere.
     std::vector<std::string> away;
-    for (const auto& output : m_outputs) {
-      if (!output->wlr()->enabled || output->workspaceGroup() == nullptr) {
+    for (DesktopOutput* output : m_outputs.all()) {
+      if (!output->wlr()->enabled || groupOn(output) == nullptr) {
         continue;
       }
-      WorkspaceGroup* group = output->workspaceGroup();
+      WorkspaceGroup* group = groupOn(output);
       for (size_t i = 0; i < group->workspaceCount(); ++i) {
         Workspace* ws = group->workspaceAt(i);
         if (!ws->homeOutput().empty()) {
-          if (Output* home = findEnabledOutput(m_outputs, ws->homeOutput());
-              home != nullptr && home->workspaceGroup() != nullptr && home->workspaceGroup() != group) {
+          if (DesktopOutput* home = m_outputs.named(ws->homeOutput());
+              home != nullptr && groupOn(home) != nullptr && groupOn(home) != group) {
             away.push_back(ws->name());
           }
         }
       }
     }
     for (const auto& ws : m_parked) {
-      if (!ws->homeOutput().empty() && findEnabledOutput(m_outputs, ws->homeOutput()) != nullptr) {
+      if (!ws->homeOutput().empty() && m_outputs.named(ws->homeOutput()) != nullptr) {
         away.push_back(ws->name());
       }
     }
@@ -449,8 +464,8 @@ namespace umbriel {
   }
 
   void WorkspaceInventory::reconcileDynamic() {
-    for (const auto& output : m_outputs) {
-      if (WorkspaceGroup* group = output->workspaceGroup()) {
+    for (DesktopOutput* output : m_outputs.all()) {
+      if (WorkspaceGroup* group = groupOn(output)) {
         group->reconcileDynamic();
       }
     }
@@ -463,8 +478,8 @@ namespace umbriel {
   }
 
   void WorkspaceInventory::syncFocused() {
-    if (Output* output = m_hooks.preferredOutput(); output != nullptr && output->workspaceGroup() != nullptr) {
-      recordFocused(output->workspaceGroup()->active());
+    if (DesktopOutput* output = m_hooks.preferredOutput(); output != nullptr && groupOn(output) != nullptr) {
+      recordFocused(groupOn(output)->active());
     }
   }
 
@@ -474,8 +489,8 @@ namespace umbriel {
     }
     syncFocused();
     m_history.beginBrowse();
-    for (const auto& output : m_outputs) {
-      if (WorkspaceGroup* group = output->workspaceGroup()) {
+    for (DesktopOutput* output : m_outputs.all()) {
+      if (WorkspaceGroup* group = groupOn(output)) {
         group->beginBrowse();
       }
     }
@@ -487,8 +502,8 @@ namespace umbriel {
     }
     m_history.endBrowse();
     recordFocused(landed);
-    for (const auto& output : m_outputs) {
-      if (WorkspaceGroup* group = output->workspaceGroup()) {
+    for (DesktopOutput* output : m_outputs.all()) {
+      if (WorkspaceGroup* group = groupOn(output)) {
         group->endBrowse();
       }
     }

@@ -8,7 +8,7 @@ struct wl_event_source;
 
 namespace umbriel {
 
-  class Output;
+  class DesktopOutput;
   class Overview;
   class Workspace;
 
@@ -21,7 +21,7 @@ namespace umbriel {
     struct Targets {
       Workspace* workspace = nullptr;
       double workspaceSpeed = 0; // logical pixels per second
-      Output* filmstrip = nullptr;
+      DesktopOutput* filmstrip = nullptr;
       double filmstripSpeed = 0;
       // Set for a card drag, whose strip the overview pans.
       Overview* overview = nullptr;

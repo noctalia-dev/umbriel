@@ -5,8 +5,8 @@
 #include "config/resolve.h"
 #include "input/cursor.h"
 #include "input/seat.h"
-#include "output/output.h"
 #include "overview/overview.h"
+#include "scene/desktop_output.h"
 #include "scene/effect_registry.h"
 #include "scene/update_batch.h"
 #include "server/server.h"
@@ -34,13 +34,13 @@ namespace umbriel {
     // Presented opacity at or below which a fading window counts as hidden.
     constexpr float kFadedOutOpacity = 0.002F;
 
-    wlr_box usableArea(Server& server, Output* output) {
+    wlr_box usableArea(Server& server, DesktopOutput* output) {
       if (output == nullptr) {
         return {};
       }
       wlr_box area = output->usableArea();
       if (area.width <= 0 || area.height <= 0) {
-        wlr_output_layout_get_box(server.outputs().layout(), output->wlr(), &area);
+        wlr_output_layout_get_box(server.desktopOutputs().layout(), output->wlr(), &area);
       }
       return area;
     }
@@ -135,7 +135,7 @@ namespace umbriel {
         || std::ranges::any_of(m_scratchpads, [](const auto& entry) { return entry.second.fade.animating(); });
   }
 
-  bool ScratchpadManager::animatesOn(const Output* output) const {
+  bool ScratchpadManager::animatesOn(const DesktopOutput* output) const {
     const bool padFading = std::ranges::any_of(m_scratchpads, [output](const auto& entry) {
       return entry.second.output == output && entry.second.fade.animating();
     });
@@ -169,14 +169,14 @@ namespace umbriel {
     return std::ranges::any_of(m_entries, [name](const Entry& entry) { return entry.scratchpad == name; });
   }
 
-  bool ScratchpadManager::modalOn(const Output* output) const {
+  bool ScratchpadManager::modalOn(const DesktopOutput* output) const {
     return std::ranges::any_of(m_scratchpads, [output](const auto& entry) {
       const ScratchpadConfig* definition = definitionFor(entry.first);
       return entry.second.visible && entry.second.output == output && (definition == nullptr || definition->modal);
     });
   }
 
-  bool ScratchpadManager::stickyOn(const Output* output) const {
+  bool ScratchpadManager::stickyOn(const DesktopOutput* output) const {
     return std::ranges::any_of(m_scratchpads, [output](const auto& entry) {
       const ScratchpadConfig* definition = definitionFor(entry.first);
       return entry.second.visible && entry.second.output == output && definition != nullptr && definition->sticky;
@@ -195,7 +195,7 @@ namespace umbriel {
     return 0.0F;
   }
 
-  const ScratchpadManager::Scratchpad* ScratchpadManager::backdropOwner(const Output* output) const {
+  const ScratchpadManager::Scratchpad* ScratchpadManager::backdropOwner(const DesktopOutput* output) const {
     if (output == nullptr) {
       return nullptr;
     }
@@ -220,7 +220,7 @@ namespace umbriel {
     return owner;
   }
 
-  float ScratchpadManager::backdropFade(Output* output) const {
+  float ScratchpadManager::backdropFade(DesktopOutput* output) const {
     const Scratchpad* owner = backdropOwner(output);
     return owner != nullptr ? static_cast<float>(std::clamp(owner->fade.current(), 0.0, 1.0)) : 0.0F;
   }
@@ -315,7 +315,7 @@ namespace umbriel {
     return view != nullptr && findEntry(view->placementRoot()) != nullptr;
   }
 
-  Output* ScratchpadManager::outputFor(const View* view) const {
+  DesktopOutput* ScratchpadManager::outputFor(const View* view) const {
     const Scratchpad* scratchpad = scratchpadFor(view);
     return scratchpad != nullptr ? scratchpad->output : nullptr;
   }
@@ -346,7 +346,7 @@ namespace umbriel {
     return scratchpad != nullptr ? scratchpad->workspace.get() : nullptr;
   }
 
-  Workspace* ScratchpadManager::visibleWorkspaceOn(const Output* output) const {
+  Workspace* ScratchpadManager::visibleWorkspaceOn(const DesktopOutput* output) const {
     const auto shown = std::ranges::find_if(m_scratchpads, [output](const auto& entry) {
       return output != nullptr && entry.second.visible && entry.second.output == output;
     });
@@ -381,7 +381,8 @@ namespace umbriel {
   }
 
   void ScratchpadManager::syncWorkspace(std::string_view name, Scratchpad& scratchpad) {
-    WorkspaceGroup* group = scratchpad.output != nullptr ? scratchpad.output->workspaceGroup() : nullptr;
+    WorkspaceGroup* group =
+        scratchpad.output != nullptr ? m_server->workspaceInventory().groupOn(scratchpad.output) : nullptr;
     if (group != nullptr && scratchpad.workspace == nullptr) {
       scratchpad.workspace = std::make_unique<Workspace>(*group, name, resolveScratchpadLayout(config(), name));
       for (const Entry& entry : m_entries) {
@@ -407,23 +408,23 @@ namespace umbriel {
     }
   }
 
-  Output* ScratchpadManager::presentationOutput(std::string_view name, Output* fallback) const {
+  DesktopOutput* ScratchpadManager::presentationOutput(std::string_view name, DesktopOutput* fallback) const {
     const Scratchpad* scratchpad = findScratchpad(name);
     return scratchpad != nullptr && scratchpad->visible && scratchpad->output != nullptr ? scratchpad->output
                                                                                          : fallback;
   }
 
-  Output* ScratchpadManager::restoreOutputFor(const View* view) const {
+  DesktopOutput* ScratchpadManager::restoreOutputFor(const View* view) const {
     const Entry* entry = view != nullptr ? findEntry(view->placementRoot()) : nullptr;
-    return entry != nullptr ? m_server->outputs().named(entry->returnOutput) : nullptr;
+    return entry != nullptr ? m_server->desktopOutputs().named(entry->returnOutput) : nullptr;
   }
 
-  bool ScratchpadManager::moveToScratchpad(View* view, std::string_view name, Output* invokingOutput) {
+  bool ScratchpadManager::moveToScratchpad(View* view, std::string_view name, DesktopOutput* invokingOutput) {
     return admit(view, name, invokingOutput, Admission::Interactive, {});
   }
 
   bool ScratchpadManager::assignAutomatic(
-      View* view, std::string_view name, Output* placementOutput, const AutomaticAdmission& options
+      View* view, std::string_view name, DesktopOutput* placementOutput, const AutomaticAdmission& options
   ) {
     return admit(view, name, placementOutput, Admission::Automatic, options);
   }
@@ -447,7 +448,8 @@ namespace umbriel {
   }
 
   bool ScratchpadManager::admit(
-      View* view, std::string_view name, Output* invokingOutput, Admission admission, const AutomaticAdmission& options
+      View* view, std::string_view name, DesktopOutput* invokingOutput, Admission admission,
+      const AutomaticAdmission& options
   ) {
     assert(!view->attached());
     Scratchpad* scratchpad = findScratchpad(name);
@@ -466,14 +468,14 @@ namespace umbriel {
     const bool transferring = existing != nullptr;
     const bool sameScratchpad = existing != nullptr && existing->scratchpad == name;
     const bool wasActivated = view->activated();
-    Output* sourceOutput = options.focusOrigin != nullptr ? options.focusOrigin : view->currentOutput();
+    DesktopOutput* sourceOutput = options.focusOrigin != nullptr ? options.focusOrigin : view->currentOutput();
     // Read before the member joins the pad, whose output then resolves the window's own.
-    Output* arrivalOutput = view->currentOutput();
+    DesktopOutput* arrivalOutput = view->currentOutput();
     std::string previousScratchpad;
     // Set when the window leaving another scratchpad was the one that scratchpad showed on its own.
     bool leftPreviousSolo = false;
 
-    const auto setReturnLocation = [](Entry& entry, Output* output, Workspace* workspace) {
+    const auto setReturnLocation = [](Entry& entry, DesktopOutput* output, Workspace* workspace) {
       entry.returnOutput.clear();
       entry.returnWorkspace.clear();
       entry.returnWorkspaceIndex = 0;
@@ -528,7 +530,7 @@ namespace umbriel {
       moveScratchpad(name, invokingOutput);
       scratchpad = findScratchpad(name);
     }
-    Output* output = scratchpad != nullptr ? scratchpad->output : nullptr;
+    DesktopOutput* output = scratchpad != nullptr ? scratchpad->output : nullptr;
     Workspace* padWorkspace = scratchpad != nullptr ? scratchpad->workspace.get() : nullptr;
     if (output == nullptr || padWorkspace == nullptr) {
       return false;
@@ -597,8 +599,7 @@ namespace umbriel {
       setVisible(previousScratchpad, false, admission == Admission::Interactive);
     }
     view->notifyOutputScale();
-    output->updateVrr();
-    output->updateHdr();
+    output->presentationChanged();
     m_server->scheduleIpcWindowsEvent();
     // A focused window that ends up off screen gives up focus: its scratchpad may be hidden, or may show another
     // window on its own.
@@ -644,7 +645,7 @@ namespace umbriel {
       state->solo = nullptr;
       state->active = false;
     }
-    Output* output = state->output;
+    DesktopOutput* output = state->output;
     const auto& animation = config().animation;
     const auto& scratchpad = animation.scratchpad;
     const bool animate = animateTransition && output != nullptr && animation.enabled && scratchpad.enabled;
@@ -704,13 +705,13 @@ namespace umbriel {
   }
 
   void ScratchpadManager::moveScratchpad(
-      std::string_view name, Output* output, View* alreadyPositioned, bool clearDisplacement
+      std::string_view name, DesktopOutput* output, View* alreadyPositioned, bool clearDisplacement
   ) {
     Scratchpad* state = findScratchpad(name);
     if (state == nullptr) {
       return;
     }
-    Output* previous = state->output;
+    DesktopOutput* previous = state->output;
     if (previous == output) {
       if (output != nullptr) {
         refreshOutputGeometry(output);
@@ -806,12 +807,10 @@ namespace umbriel {
       updateDimAndBlur(output);
     }
     if (previous != nullptr) {
-      previous->updateVrr();
-      previous->updateHdr();
+      previous->presentationChanged();
     }
     if (output != nullptr) {
-      output->updateVrr();
-      output->updateHdr();
+      output->presentationChanged();
     }
     m_server->scheduleIpcWindowsEvent();
   }
@@ -877,7 +876,7 @@ namespace umbriel {
     }
   }
 
-  void ScratchpadManager::refreshOutputGeometry(Output* output) {
+  void ScratchpadManager::refreshOutputGeometry(DesktopOutput* output) {
     if (output == nullptr || m_server == nullptr) {
       return;
     }
@@ -930,7 +929,7 @@ namespace umbriel {
     }
   }
 
-  wlr_scene_rect* ScratchpadManager::dimRectFor(Output* output) {
+  wlr_scene_rect* ScratchpadManager::dimRectFor(DesktopOutput* output) {
     if (const auto it = m_dimRects.find(output); it != m_dimRects.end()) {
       return it->second;
     }
@@ -942,7 +941,7 @@ namespace umbriel {
     return rect;
   }
 
-  wlr_scene_blur* ScratchpadManager::blurNodeFor(Output* output) {
+  wlr_scene_blur* ScratchpadManager::blurNodeFor(DesktopOutput* output) {
     if (const auto it = m_blurNodes.find(output); it != m_blurNodes.end()) {
       return it->second;
     }
@@ -955,7 +954,7 @@ namespace umbriel {
     return blur;
   }
 
-  void ScratchpadManager::updateDimAndBlur(Output* output) {
+  void ScratchpadManager::updateDimAndBlur(DesktopOutput* output) {
     if (output == nullptr) {
       return;
     }
@@ -967,7 +966,7 @@ namespace umbriel {
     const auto blurStrength = static_cast<float>(config().animation.scratchpad.blurStrength);
 
     wlr_box box{};
-    wlr_output_layout_get_box(m_server->outputs().layout(), output->wlr(), &box);
+    wlr_output_layout_get_box(m_server->desktopOutputs().layout(), output->wlr(), &box);
 
     const SceneUpdateBatch batch(m_server->scene());
     if (wlr_scene_rect* rect = dimRectFor(output)) {
@@ -1004,11 +1003,11 @@ namespace umbriel {
 
   void ScratchpadManager::updateStacking() {
     bool anyOverFullscreen = false;
-    for (const auto& output : m_server->outputs().all()) {
-      const bool fading = animatesOn(output.get());
+    for (DesktopOutput* output : m_server->desktopOutputs().all()) {
+      const bool fading = animatesOn(output);
       bool topLayerOverScratchpad = false;
       for (const auto& [name, scratchpad] : m_scratchpads) {
-        if (scratchpad.output != output.get()) {
+        if (scratchpad.output != output) {
           continue;
         }
         // A pad fading out stays lifted until it is gone, so it does not drop under the fullscreen window.
@@ -1036,7 +1035,7 @@ namespace umbriel {
     m_server->sceneRoots().placeScratchpads(anyOverFullscreen);
   }
 
-  void ScratchpadManager::releaseOutput(Output* output) {
+  void ScratchpadManager::releaseOutput(DesktopOutput* output) {
     std::vector<std::string> stranded;
     for (auto& [name, scratchpad] : m_scratchpads) {
       if (scratchpad.output == output) {
@@ -1083,7 +1082,7 @@ namespace umbriel {
     }
   }
 
-  bool ScratchpadManager::summon(std::string_view name, Output* invokingOutput, View* member) {
+  bool ScratchpadManager::summon(std::string_view name, DesktopOutput* invokingOutput, View* member) {
     Scratchpad* scratchpad = findScratchpad(name);
     if (scratchpad == nullptr || invokingOutput == nullptr || overviewOpen(*m_server)) {
       return false;
@@ -1125,7 +1124,7 @@ namespace umbriel {
     return true;
   }
 
-  bool ScratchpadManager::toggle(std::string_view name, Output* invokingOutput) {
+  bool ScratchpadManager::toggle(std::string_view name, DesktopOutput* invokingOutput) {
     Scratchpad* scratchpad = findScratchpad(name);
     if (scratchpad == nullptr || invokingOutput == nullptr || overviewOpen(*m_server)) {
       return false;
@@ -1167,7 +1166,7 @@ namespace umbriel {
     return true;
   }
 
-  std::string_view ScratchpadManager::activeOn(const Output* output) const {
+  std::string_view ScratchpadManager::activeOn(const DesktopOutput* output) const {
     for (const auto& [name, scratchpad] : m_scratchpads) {
       if (output != nullptr && scratchpad.output == output && scratchpad.visible && scratchpad.active) {
         return name;
@@ -1181,7 +1180,7 @@ namespace umbriel {
     return definition == nullptr || definition->captureLaunches ? name : std::string_view{};
   }
 
-  void ScratchpadManager::deactivateOn(const Output* output) {
+  void ScratchpadManager::deactivateOn(const DesktopOutput* output) {
     for (auto& [name, scratchpad] : m_scratchpads) {
       if (scratchpad.output == output) {
         scratchpad.active = false;
@@ -1189,7 +1188,7 @@ namespace umbriel {
     }
   }
 
-  bool ScratchpadManager::dismissOn(Output* output) {
+  bool ScratchpadManager::dismissOn(DesktopOutput* output) {
     const auto shown = std::ranges::find_if(m_scratchpads, [output](const auto& entry) {
       return output != nullptr && entry.second.visible && entry.second.output == output;
     });
@@ -1200,7 +1199,7 @@ namespace umbriel {
     return true;
   }
 
-  bool ScratchpadManager::focusOn(Output* output) {
+  bool ScratchpadManager::focusOn(DesktopOutput* output) {
     for (auto& [name, scratchpad] : m_scratchpads) {
       if (output != nullptr && scratchpad.visible && scratchpad.output == output) {
         scratchpad.active = true;
@@ -1210,7 +1209,7 @@ namespace umbriel {
     return false;
   }
 
-  bool ScratchpadManager::refocusActive(Output* output) {
+  bool ScratchpadManager::refocusActive(DesktopOutput* output) {
     const std::string_view name = activeOn(output);
     if (name.empty()) {
       return false;
@@ -1293,7 +1292,7 @@ namespace umbriel {
     return entry != nullptr && entry->scratchpad == name;
   }
 
-  View* ScratchpadManager::focusedOn(const Output* output) const {
+  View* ScratchpadManager::focusedOn(const DesktopOutput* output) const {
     if (output == nullptr
         || m_focusedView == nullptr
         || !m_focusedView->mapped()
@@ -1326,7 +1325,7 @@ namespace umbriel {
     scratchpad->lastFocused = view;
   }
 
-  void ScratchpadManager::finishMove(View* view, Output* output) {
+  void ScratchpadManager::finishMove(View* view, DesktopOutput* output) {
     Entry* entry = findEntry(view);
     if (entry == nullptr || view == nullptr) {
       return;
@@ -1368,7 +1367,7 @@ namespace umbriel {
     return true;
   }
 
-  bool ScratchpadManager::showStep(std::string_view name, int direction, Output* invokingOutput) {
+  bool ScratchpadManager::showStep(std::string_view name, int direction, DesktopOutput* invokingOutput) {
     Scratchpad* scratchpad = findScratchpad(name);
     if (scratchpad == nullptr
         || invokingOutput == nullptr
@@ -1397,7 +1396,8 @@ namespace umbriel {
     return showOnly(name, *scratchpad, target, invokingOutput);
   }
 
-  bool ScratchpadManager::cycle(std::string_view name, int direction, Output* invokingOutput, const View* focus) {
+  bool
+  ScratchpadManager::cycle(std::string_view name, int direction, DesktopOutput* invokingOutput, const View* focus) {
     Scratchpad* scratchpad = findScratchpad(name);
     if (scratchpad == nullptr || invokingOutput == nullptr || overviewOpen(*m_server)) {
       return false;
@@ -1440,8 +1440,9 @@ namespace umbriel {
     return showOnly(name, *scratchpad, target, invokingOutput);
   }
 
-  bool
-  ScratchpadManager::showOnly(std::string_view name, Scratchpad& scratchpad, View* member, Output* invokingOutput) {
+  bool ScratchpadManager::showOnly(
+      std::string_view name, Scratchpad& scratchpad, View* member, DesktopOutput* invokingOutput
+  ) {
     scratchpad.solo = member;
     if (scratchpad.visible && scratchpad.output == invokingOutput) {
       setVisible(name, true);
@@ -1453,7 +1454,7 @@ namespace umbriel {
     return true;
   }
 
-  bool ScratchpadManager::restoreView(View* view, Output* fallback, bool focus, Workspace* target) {
+  bool ScratchpadManager::restoreView(View* view, DesktopOutput* fallback, bool focus, Workspace* target) {
     const auto iterator =
         std::ranges::find_if(m_entries, [view](const Entry& candidate) { return candidate.view == view; });
     if (iterator == m_entries.end()) {
@@ -1461,7 +1462,7 @@ namespace umbriel {
     }
     Entry entry = std::move(*iterator);
     Scratchpad* scratchpad = findScratchpad(entry.scratchpad);
-    Output* scratchpadOutput = scratchpad != nullptr ? scratchpad->output : fallback;
+    DesktopOutput* scratchpadOutput = scratchpad != nullptr ? scratchpad->output : fallback;
     if (scratchpad != nullptr) {
       forgetLastFocused(*scratchpad, entry.scratchpad, view);
     }
@@ -1475,8 +1476,9 @@ namespace umbriel {
     // A hidden pad leaves its windows transparent even after the fade ends (scratchpad/named).
     view->cancelFadeAnimation();
     view->setInScratchpad(false);
-    Output* restoreOutput = target != nullptr && target->attached() ? target->group()->output()
-                                                                    : m_server->outputs().named(entry.returnOutput);
+    DesktopOutput* restoreOutput = target != nullptr && target->attached()
+        ? target->group()->output()
+        : m_server->desktopOutputs().named(entry.returnOutput);
     if (restoreOutput == nullptr) {
       restoreOutput = scratchpadOutput;
     }
@@ -1484,8 +1486,8 @@ namespace umbriel {
     const auto origin = target == nullptr ? entry.returnDisplacedWorkspace : nullptr;
     bool homeAvailable = false;
     if (origin) {
-      Output* homeOutput = m_server->outputs().named(origin->outputName);
-      WorkspaceGroup* homeGroup = homeOutput != nullptr ? homeOutput->workspaceGroup() : nullptr;
+      DesktopOutput* homeOutput = m_server->desktopOutputs().named(origin->outputName);
+      WorkspaceGroup* homeGroup = homeOutput != nullptr ? m_server->workspaceInventory().groupOn(homeOutput) : nullptr;
       homeAvailable = homeGroup != nullptr;
       if (homeAvailable) {
         restoreOutput = homeOutput;
@@ -1520,7 +1522,7 @@ namespace umbriel {
         if (const auto anchor = entry.returnWorkspaceAnchor.lock(); anchor != nullptr && anchor->workspace != nullptr) {
           Workspace* saved = anchor->workspace;
           if (saved->attached() && saved->displacedWorkspace()) {
-            Output* output = saved->group()->output();
+            DesktopOutput* output = saved->group()->output();
             if (output->desktopEnabled() && output->wlr()->enabled) {
               workspace = saved;
             }
@@ -1534,8 +1536,10 @@ namespace umbriel {
         restoreOutput = workspace->group()->output();
       }
     }
-    if (target == nullptr && restoreOutput != nullptr && restoreOutput->workspaceGroup() != nullptr) {
-      WorkspaceGroup* group = restoreOutput->workspaceGroup();
+    if (target == nullptr
+        && restoreOutput != nullptr
+        && m_server->workspaceInventory().groupOn(restoreOutput) != nullptr) {
+      WorkspaceGroup* group = m_server->workspaceInventory().groupOn(restoreOutput);
       if (!origin && !entry.returnWorkspace.empty()) {
         if (entry.returnWorkspaceNamed) {
           Workspace* found = m_server->workspaceInventory().findByName(entry.returnWorkspace);
@@ -1600,8 +1604,7 @@ namespace umbriel {
       setVisible(entry.scratchpad, false);
     }
     if (scratchpadOutput != nullptr) {
-      scratchpadOutput->updateVrr();
-      scratchpadOutput->updateHdr();
+      scratchpadOutput->presentationChanged();
     }
     if (focus) {
       m_server->focus().focusView(view);
@@ -1685,7 +1688,7 @@ namespace umbriel {
     }
   }
 
-  void ScratchpadManager::moveOutput(Output* from, Output* to) {
+  void ScratchpadManager::moveOutput(DesktopOutput* from, DesktopOutput* to) {
     if (from == to) {
       return;
     }
@@ -1734,10 +1737,10 @@ namespace umbriel {
       }
     }
     bool refocusNeeded = false;
-    std::vector<Output*> releasedOutputs;
+    std::vector<DesktopOutput*> releasedOutputs;
     for (const std::string& name : removed) {
       Scratchpad* scratchpad = findScratchpad(name);
-      Output* fallback = scratchpad != nullptr ? scratchpad->output : nullptr;
+      DesktopOutput* fallback = scratchpad != nullptr ? scratchpad->output : nullptr;
       if (scratchpad != nullptr && scratchpad->visible) {
         setVisible(name, false, false);
         refocusNeeded = true;
@@ -1772,7 +1775,7 @@ namespace umbriel {
       retargetFade(name, scratchpad.visible);
     }
     // A removed pad may have been the only one on its output, so its dim/blur needs settling without it.
-    for (Output* output : releasedOutputs) {
+    for (DesktopOutput* output : releasedOutputs) {
       updateDimAndBlur(output);
     }
     // A pad that turned modal does not stay up over the window behind it that has focus.
@@ -1785,7 +1788,7 @@ namespace umbriel {
     }
   }
 
-  size_t ScratchpadManager::restoreDisplaced(Output* fallback) {
+  size_t ScratchpadManager::restoreDisplaced(DesktopOutput* fallback) {
     if (fallback == nullptr || m_server == nullptr) {
       return 0;
     }
@@ -1802,9 +1805,9 @@ namespace umbriel {
       if (scratchpad == nullptr) {
         continue;
       }
-      Output* home =
-          scratchpad->displacedOutput.empty() ? nullptr : m_server->outputs().named(scratchpad->displacedOutput);
-      Output* target = home != nullptr ? home : (scratchpad->output == nullptr ? fallback : nullptr);
+      DesktopOutput* home =
+          scratchpad->displacedOutput.empty() ? nullptr : m_server->desktopOutputs().named(scratchpad->displacedOutput);
+      DesktopOutput* target = home != nullptr ? home : (scratchpad->output == nullptr ? fallback : nullptr);
       if (target == nullptr) {
         continue;
       }

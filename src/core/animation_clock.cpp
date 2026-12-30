@@ -1,11 +1,7 @@
-#include "server/animation_clock.h"
+#include "core/animation_clock.h"
 
 #include "core/animation.h"
 #include "core/tracy.h"
-#include "output/output.h"
-#include "server/server.h"
-#include "wlr.h"
-#include "workspace/workspace.h"
 
 #include <algorithm>
 #include <ctime>
@@ -53,7 +49,7 @@ namespace umbriel {
       active = owner->tickAnimations(nowMsec) || active;
     }
 
-    m_server.closeSnapshots().reap();
+    m_hooks.ticked();
     return active;
   }
 
@@ -61,7 +57,7 @@ namespace umbriel {
     return std::ranges::any_of(m_owners, [](const Animatable* owner) { return owner->hasActiveAnimations(); });
   }
 
-  bool AnimationClock::activeFor(const Output* output) const {
+  bool AnimationClock::activeFor(const DesktopOutput* output) const {
     if (output == nullptr) {
       return false;
     }
@@ -93,9 +89,7 @@ namespace umbriel {
     // The frozen instant may equal the last tick's; ticking it once more lets views re-sync their effects'
     // clockAdvancing on the next frame instead of skipping it as a repeat.
     m_lastTickMsec = 0;
-    for (const auto& output : m_server.outputs().all()) {
-      wlr_output_schedule_frame(output->wlr());
-    }
+    m_hooks.requestFrames();
   }
 
   bool AnimationClock::advance(uint64_t ms) {
@@ -105,17 +99,11 @@ namespace umbriel {
     // An action taken while frozen may have left its arrange for the next frame; run it now so the motion it starts
     // belongs to this instant. Every frame since the freeze ticked the same instant, which the tick skips as a repeat,
     // so an animation that began meanwhile has no start time yet. Tick once more at that instant to give it one.
-    for (const auto& output : m_server.outputs().all()) {
-      if (WorkspaceGroup* group = output->workspaceGroup()) {
-        group->flushArrange();
-      }
-    }
+    m_hooks.flushLayout();
     m_lastTickMsec = 0;
     tick(static_cast<double>(*m_frozenMsec));
     *m_frozenMsec += ms;
-    for (const auto& output : m_server.outputs().all()) {
-      wlr_output_schedule_frame(output->wlr());
-    }
+    m_hooks.requestFrames();
     return true;
   }
 
@@ -124,9 +112,7 @@ namespace umbriel {
       m_offsetMsec = static_cast<int64_t>(*m_frozenMsec) - static_cast<int64_t>(monotonicClockMsec());
       m_frozenMsec.reset();
     }
-    for (const auto& output : m_server.outputs().all()) {
-      wlr_output_schedule_frame(output->wlr());
-    }
+    m_hooks.requestFrames();
   }
 #endif
 

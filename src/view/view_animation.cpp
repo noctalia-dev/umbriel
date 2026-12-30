@@ -4,8 +4,8 @@
 #include "input/seat.h"
 #include "layer/layer_surface.h"
 #include "layout/scrolling.h"
-#include "output/output.h"
 #include "overview/overview.h"
+#include "scene/desktop_output.h"
 #include "scene/effect_registry.h"
 #include "scene/presentation_coords.h"
 #include "scene/ssd_frame.h"
@@ -798,7 +798,7 @@ namespace umbriel {
     return DragFit{.bounds = *bounds, .grab = grab};
   }
 
-  bool View::dragPhysicsOn(const Output* output) const {
+  bool View::dragPhysicsOn(const DesktopOutput* output) const {
     double x = 0.0;
     double y = 0.0;
     if (output == nullptr || !sceneNodePresentationCoords(&m_contentTree->node, &x, &y)) {
@@ -1221,7 +1221,7 @@ namespace umbriel {
 
   void View::syncAnimationEffects(
       wlr_scene_tree* target, wlr_scene_node* border, wlr_scene_node* surface, const BorderEffectGate* gate,
-      Output* cardOutput, float scale, wlr_scene_blur* backdrop, wlr_scene_blur* titlebarBackdrop
+      DesktopOutput* cardOutput, float scale, wlr_scene_blur* backdrop, wlr_scene_blur* titlebarBackdrop
   ) {
     const bool ownTrees = target == nullptr;
     if (ownTrees) {
@@ -1405,7 +1405,7 @@ namespace umbriel {
           .urgent = m_urgent,
           .fullscreen = scheduledFullscreen(),
       };
-      Output* output = cardOutput != nullptr ? cardOutput : currentOutput();
+      DesktopOutput* output = cardOutput != nullptr ? cardOutput : currentOutput();
       const std::array backdrops{
           backdrop != nullptr ? &backdrop->node : nullptr,
           titlebarBackdrop != nullptr ? &titlebarBackdrop->node : nullptr,
@@ -1470,7 +1470,7 @@ namespace umbriel {
   bool View::tickAnimations(double nowMsec) {
     bool active = false;
     bool openingFinished = false;
-    const Output* animationOutput = currentOutput();
+    const DesktopOutput* animationOutput = currentOutput();
     const double pixelsPerUnit = animationOutput != nullptr ? animationOutput->wlr()->scale : 1.0;
     const wlr_box outputBox = animationOutput != nullptr ? animationOutput->layoutBox() : wlr_box{};
     int parentX = 0;
@@ -1719,7 +1719,7 @@ namespace umbriel {
           const double elapsed = std::max(0.0, nowMsec - m_dragPhysicsMsec);
           m_dragPhysicsMsec = std::max(m_dragPhysicsMsec, nowMsec);
           // The stall guard compares against the output's refresh period; 0 when the output reports none.
-          const Output* output = currentOutput();
+          const DesktopOutput* output = currentOutput();
           const int refreshMhz = output != nullptr ? output->wlr()->refresh : 0;
           const double cadenceS = refreshMhz > 0 ? 1000.0 / refreshMhz : 0.0;
           const bool stillActive = m_dragPhysics.tick(elapsed / 1000.0, cadenceS);
@@ -1755,7 +1755,7 @@ namespace umbriel {
     return active;
   }
 
-  bool View::animatesOn(const Output* output) const {
+  bool View::animatesOn(const DesktopOutput* output) const {
     // A dragged window's sheet draws on every output its box reaches.
     if (m_dragPhysics.active() && dragPhysicsOn(output)) {
       return true;
@@ -1783,16 +1783,16 @@ namespace umbriel {
   }
 
   wlr_box View::fullscreenArea() const {
-    Output* output = nullptr;
+    DesktopOutput* output = nullptr;
     if (m_workspace != nullptr && m_workspace->group() != nullptr) {
       output = m_workspace->group()->output();
     }
     if (output == nullptr) {
       output = currentOutput();
     }
-    wlr_output* wlrOutput = output != nullptr ? output->wlr() : m_server->outputs().preferredWlr();
+    wlr_output* wlrOutput = output != nullptr ? output->wlr() : m_server->desktopOutputs().preferredWlr();
     wlr_box fullArea{};
-    wlr_output_layout_get_box(m_server->outputs().layout(), wlrOutput, &fullArea);
+    wlr_output_layout_get_box(m_server->desktopOutputs().layout(), wlrOutput, &fullArea);
     return fullArea;
   }
 
@@ -1830,7 +1830,7 @@ namespace umbriel {
   View::captureSnapshot(CloseSnapshotOverrides overrides, bool withShadow, Workspace* resolvedWorkspace) {
     // A dialog has no workspace of its own, so its pad was resolved before the attachment link was released.
     Workspace* workspace = resolvedWorkspace != nullptr ? resolvedWorkspace : m_workspace;
-    Output* output =
+    DesktopOutput* output =
         workspace != nullptr && workspace->group() != nullptr ? workspace->group()->output() : currentOutput();
     if (output == nullptr) {
       return kInvalidCloseSnapshot;
@@ -1838,8 +1838,8 @@ namespace umbriel {
 
     // Under the output's clipped root, so a snapshot of a view straddling the shared edge stays contained while it
     // fades; a scratchpad snapshot is reparented below into the pad's tree, whose clip (or lack of one) the live member
-    // already follows. Server::removeOutput purges this output's snapshots before the Output is destroyed. The tree
-    // remains at the captured presented box in output-root coordinates; the buffers keep their offsets inside the
+    // already follows. Server::removeOutput purges this output's snapshots before the DesktopOutput is destroyed. The
+    // tree remains at the captured presented box in output-root coordinates; the buffers keep their offsets inside the
     // content subtree.
     wlr_scene_tree* snap = wlr_scene_tree_create(output->viewRoot());
     if (snap == nullptr) {

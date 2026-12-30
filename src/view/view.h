@@ -52,7 +52,7 @@ struct wlr_xwayland_surface_configure_event;
 namespace umbriel {
 
   class Server;
-  class Output;
+  class DesktopOutput;
   class SsdFrame;
   class ScratchpadManager;
   class ForeignToplevel;
@@ -173,7 +173,7 @@ namespace umbriel {
     // `border`, and `surface`, gated by `gate` and driven by `cardOutput`.
     void syncAnimationEffects(
         wlr_scene_tree* target = nullptr, wlr_scene_node* border = nullptr, wlr_scene_node* surface = nullptr,
-        const BorderEffectGate* gate = nullptr, Output* cardOutput = nullptr, float scale = 1.0F,
+        const BorderEffectGate* gate = nullptr, DesktopOutput* cardOutput = nullptr, float scale = 1.0F,
         wlr_scene_blur* backdrop = nullptr, wlr_scene_blur* titlebarBackdrop = nullptr
     );
     ViewEffects& effects() { return m_effects; }
@@ -191,7 +191,7 @@ namespace umbriel {
     Workspace* workspace() const { return m_attachedTo != nullptr ? m_attachedTo->workspace() : m_workspace; }
     // The output currently presenting this view. Unassigned views follow the
     // preferred output until they are attached to a workspace.
-    Output* currentOutput() const;
+    DesktopOutput* currentOutput() const;
     // Effective optional window-rule override used by tearing diagnostics.
     std::optional<bool> tearingRuleOverride();
     bool confinePointer();
@@ -516,7 +516,7 @@ namespace umbriel {
     // The usable area an opening window is sized against: the target output's,
     // then its full layout box, then whatever sits under the cursor. A hotplug
     // race can leave an output with no usable area computed yet.
-    wlr_box openingUsableArea(Output* targetOutput) const;
+    wlr_box openingUsableArea(DesktopOutput* targetOutput) const;
     // Record the floating position as a fraction of the current usable area,
     // so a cross-output move can land the window proportionally. No-op when tiled.
     void rememberFloatingPosition();
@@ -605,7 +605,7 @@ namespace umbriel {
     AnimationPhase animationPhase() const override { return AnimationPhase::Views; }
     bool tickAnimations(double nowMsec) override;
     bool hasActiveAnimations() const override;
-    bool animatesOn(const Output* output) const override;
+    bool animatesOn(const DesktopOutput* output) const override;
     // Push the current output's scale to every surface of this toplevel (fractional-scale + preferred buffer scale,
     // popups included). Scale-aware clients size and map pointer coordinates by this, so it must follow the view across
     // outputs and track scale changes.
@@ -693,7 +693,7 @@ namespace umbriel {
     // view's presentation tree, so the caller re-homes the subtree and collapses the drag elevation.
     bool syncTransientSceneParent();
     void enterForeignOutput();
-    void enterForeignOutput(Output* output);
+    void enterForeignOutput(DesktopOutput* output);
     bool assignLaunchOrigin(
         std::string_view token, std::shared_ptr<WorkspaceLaunchAnchor> workspace, uint32_t timeoutMsec,
         std::string_view scratchpad, bool floating
@@ -876,7 +876,7 @@ namespace umbriel {
     void handleRequestMinimize(void* data);
     void setMaximized(bool maximized, bool animate = true);
     void handleRequestFullscreen();
-    Output* requestedFullscreenOutput() const;
+    DesktopOutput* requestedFullscreenOutput() const;
     bool openingParented() const;
     void handleSetParent();
     void handleSetTitle();
@@ -1033,7 +1033,7 @@ namespace umbriel {
     // The drag slot's expand: the sheet's displacement bound plus a filtering margin.
     int dragPhysicsExpand() const;
     // True when the drag slot's drawn box reaches `output`.
-    bool dragPhysicsOn(const Output* output) const;
+    bool dragPhysicsOn(const DesktopOutput* output) const;
     // Kick the owning output so an animation started outside a frame gets ticked.
     void scheduleFrame();
     void cancelSizeAnimation();
@@ -1118,15 +1118,15 @@ namespace umbriel {
     // Resolves the rules with `alone` forced, so the alone effect can compare both outcomes, and so the opening paths
     // can read the alone rules before the view is in the layout. `output` selects what `match.output` tests; null
     // resolves against the window's current output.
-    ResolvedWindowRule resolveRulesWithAlone(bool alone, const Output* output = nullptr) const;
+    ResolvedWindowRule resolveRulesWithAlone(bool alone, const DesktopOutput* output = nullptr) const;
     // Opening rules resolved against the output the window is about to open on. Placement rules pick that output
     // and `match.output` rules pick the placement, so resolution iterates until the prediction settles.
     ResolvedWindowRule resolveRulesForOpening(WindowRuleState state) const;
     // The output the placement rules in `rule` would open this window on, mirroring the map-time attach order.
-    Output* predictedRuleOutput(const ResolvedWindowRule& rule) const;
-    Output* preferredOpeningOutput(const ResolvedWindowRule& rule) const;
+    DesktopOutput* predictedRuleOutput(const ResolvedWindowRule& rule) const;
+    DesktopOutput* preferredOpeningOutput(const ResolvedWindowRule& rule) const;
     // The identity `match.output` tests: `output`, or the window's current output when null.
-    std::optional<OutputIdentity> ruleOutputIdentity(const Output* output = nullptr) const;
+    std::optional<OutputIdentity> ruleOutputIdentity(const DesktopOutput* output = nullptr) const;
     ResolvedWindowRule aloneRuleDiff(const ResolvedWindowRule& alone, const ResolvedWindowRule& other) const;
     bool applyAloneRuleEffects(const ResolvedWindowRule& delta);
     void revertAloneRuleEffects();
@@ -1159,11 +1159,11 @@ namespace umbriel {
     ContentType m_rulesContentType = ContentType::None;
     WindowRuleState m_rulesState;
     // `match.output` resolves against the window's output, so it is part of the resolution key too.
-    Output* m_rulesOutput = nullptr;
+    DesktopOutput* m_rulesOutput = nullptr;
     // The state applyDynamicRules last applied effects for. Any resolvedRules() caller refreshes the cache above, so
     // only this tells a transition whether the effects on screen still match the window's state.
     WindowRuleState m_appliedRuleState;
-    Output* m_appliedRuleOutput = nullptr;
+    DesktopOutput* m_appliedRuleOutput = nullptr;
     // Alone effects: one of the four size effects applies while the window is alone, and the window remembers which
     // one to undo once it is not alone anymore.
     enum class AloneAction {

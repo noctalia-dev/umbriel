@@ -22,6 +22,6 @@ namespace umbriel {
   std::string_view windowRegionName(WindowRegion region);
   std::optional<WindowRegion> windowRegionNamed(std::string_view name);
   wlr_box windowRegionBox(const wlr_box& area, WindowRegion region, int spacing);
-  // Output coordinates and thresholds are logical. Shared edges are excluded until the drag dwell expires.
+  // DesktopOutput coordinates and thresholds are logical. Shared edges are excluded until the drag dwell expires.
   std::optional<WindowRegion> dropZoneAt(const wlr_box& output, double x, double y, uint32_t closedEdges);
 } // namespace umbriel

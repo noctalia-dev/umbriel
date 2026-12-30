@@ -1,6 +1,6 @@
 #include "config/config.h"
-#include "output/output.h"
 #include "overview/overview.h"
+#include "scene/desktop_output.h"
 #include "scene/surface_shape.h"
 #include "server/server.h"
 #include "view/floating.h"
@@ -540,7 +540,7 @@ namespace umbriel {
   }
 
   XwaylandRegion View::xwaylandRegion() const {
-    const Output* output = currentOutput();
+    const DesktopOutput* output = currentOutput();
     return m_server->xwayland()->outputs().region(output != nullptr ? output->wlr() : nullptr, layoutX(), layoutY());
   }
 

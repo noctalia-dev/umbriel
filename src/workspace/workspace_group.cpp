@@ -3,8 +3,8 @@
 #include "config/store.h"
 #include "core/log.h"
 #include "input/cursor.h"
-#include "output/output.h"
 #include "overview/overview.h"
+#include "scene/desktop_output.h"
 #include "scene/effect_registry.h"
 #include "scene/update_batch.h"
 #include "server/server.h"
@@ -66,7 +66,7 @@ namespace umbriel {
       if (const auto& origin = workspace.displacedWorkspace()) {
         return displacedWorkspaceLayout(*origin);
       }
-      const Output* output = workspace.group()->output();
+      const DesktopOutput* output = workspace.group()->output();
       if (workspace.named()) {
         const OutputIdentity identity =
             workspace.group()->server()->workspaceInventory().layoutIdentity(workspace.homeOutput(), output);
@@ -76,7 +76,7 @@ namespace umbriel {
     }
   } // namespace
 
-  WorkspaceGroup::WorkspaceGroup(Server& server, Output& output) : m_server(&server), m_output(&output) {
+  WorkspaceGroup::WorkspaceGroup(Server& server, DesktopOutput& output) : m_server(&server), m_output(&output) {
     m_server->animations().add(this);
     wlr_ext_workspace_manager_v1* manager = m_server->workspaceManager();
     m_handle = wlr_ext_workspace_group_handle_v1_create(manager, kGroupCaps);
@@ -909,7 +909,7 @@ namespace umbriel {
       return false;
     }
     wlr_box box{};
-    wlr_output_layout_get_box(m_server->outputs().layout(), m_output->wlr(), &box);
+    wlr_output_layout_get_box(m_server->desktopOutputs().layout(), m_output->wlr(), &box);
     const double extent = m_workspaceAxis == WorkspaceAxis::Horizontal ? box.width : box.height;
     if (extent <= 0) {
       return false;
@@ -1111,7 +1111,7 @@ namespace umbriel {
       return;
     }
     wlr_box box{};
-    wlr_output_layout_get_box(m_server->outputs().layout(), m_output->wlr(), &box);
+    wlr_output_layout_get_box(m_server->desktopOutputs().layout(), m_output->wlr(), &box);
     const double extent = m_workspaceAxis == WorkspaceAxis::Horizontal ? box.width : box.height;
     if (extent <= 0) {
       m_previous = m_active;
@@ -1149,7 +1149,7 @@ namespace umbriel {
     if (m_active == workspace
         && config().workspaces.backAndForth
         && m_output != nullptr
-        && m_output == m_server->outputs().preferred()) {
+        && m_output == m_server->desktopOutputs().preferred()) {
       Workspace* last = m_server->workspaceInventory().lastFocused();
       if (last != nullptr && last != workspace && last->group() == this) {
         selected = last;
@@ -1302,8 +1302,7 @@ namespace umbriel {
     }
     refreshWorkspaceMetadata();
     reconcileDynamic(result);
-    m_output->updateVrr();
-    m_output->updateHdr();
+    m_output->presentationChanged();
     wlr_output_schedule_frame(m_output->wlr());
     if (Overview* overview = m_server->overview(); overview != nullptr && overview->active()) {
       overview->onWorkspaceInventoryChanged(this);
@@ -1415,8 +1414,7 @@ namespace umbriel {
     reconcileDynamic();
     destination.reconcileDynamic();
     for (WorkspaceGroup* group : {this, &destination}) {
-      group->m_output->updateVrr();
-      group->m_output->updateHdr();
+      group->m_output->presentationChanged();
       wlr_output_schedule_frame(group->m_output->wlr());
     }
     if (Overview* overview = m_server->overview(); overview != nullptr && overview->active()) {

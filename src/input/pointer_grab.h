@@ -15,7 +15,7 @@ namespace umbriel {
 
   class Cursor;
   class Layout;
-  class Output;
+  class DesktopOutput;
   class Server;
   class View;
   class Workspace;
@@ -150,11 +150,11 @@ namespace umbriel {
       ColumnHeights sourceHeights;
       DropTarget drop;
       std::optional<WindowRegion> region;
-      Output* regionOutput = nullptr;
+      DesktopOutput* regionOutput = nullptr;
       int preDragX = 0;
       int preDragY = 0;
       wlr_box preDragArea{};
-      Output* dwellOutput = nullptr;
+      DesktopOutput* dwellOutput = nullptr;
       uint32_t dwellEdges = 0;
       bool dwellReady = false;
       // Tiled and title bar moves wait for the drag threshold before taking over presentation.
@@ -231,7 +231,7 @@ namespace umbriel {
     void beginDrag(MoveGrab& grab);
     // Turn a pending title bar move that crossed the drag threshold along the scrolling axis into a strip pan.
     bool beginTitleBarScroll(const MoveGrab& grab, uint32_t timeMsec);
-    void showMoveHint(Output* output, const wlr_box& box);
+    void showMoveHint(DesktopOutput* output, const wlr_box& box);
     void hideMoveHint();
     void clearDropZonePreview();
     static int onDropZoneDwellTimer(void* data);

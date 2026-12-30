@@ -1,7 +1,7 @@
 #include "view/view_capture.h"
 
 #include "core/log.h"
-#include "output/output.h"
+#include "scene/desktop_output.h"
 #include "server/color_manager.h"
 #include "view/view.h"
 #include "wlr.h"
@@ -137,7 +137,7 @@ namespace umbriel {
   }
 
   void ViewCapture::syncScale(const Source& source) const {
-    if (Output* output = m_view.currentOutput()) {
+    if (DesktopOutput* output = m_view.currentOutput()) {
       umbrielfx_scene_capture_source_set_scale(source.source, output->wlr()->scale * source.factor);
     }
   }

@@ -12,7 +12,7 @@ namespace umbriel {
   namespace {
     constexpr Logger kLog("server");
 
-    Output* outputOf(const wlr_backend_output_state& state) { return static_cast<Output*>(state.output->data); }
+    Output* outputOf(const wlr_backend_output_state& state) { return Output::from(DesktopOutput::from(state.output)); }
 
     bool matchesCurrentBackend(const wlr_output_state& state, const wlr_output& output) {
       if ((state.committed & WLR_OUTPUT_STATE_MODE) != 0) {
@@ -172,9 +172,7 @@ namespace umbriel {
         output->placeStartupFrame(&state.base);
       }
       // This frame is built without the reveal pair, so resume native slide first.
-      if (WorkspaceGroup* group = output->workspaceGroup()) {
-        group->abandonReveal();
-      }
+      output->abandonReveal();
       // The pending mode, scale or transform may resize the optimized blur cache.
       output->markBlurBackgroundDirty();
       wlr_scene_output_state_options options{};

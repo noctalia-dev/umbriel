@@ -14,9 +14,9 @@
 #include "scene/capture_overlay.h"
 #include "scene/color_picker_overlay.h"
 #include "scene/region_overlay.h"
+#include "scene/scene_roots.h"
 #include "server/keyboards.h"
 #include "server/region_selection.h"
-#include "server/scene_roots.h"
 #include "server/server.h"
 #include "view/view.h"
 #include "wlr.h"
@@ -584,17 +584,17 @@ namespace umbriel {
       return (pixel[0] << 16) | (pixel[1] << 8) | pixel[2];
     }
 
-    static wlr_box outputBox(Output& output) {
+    static wlr_box outputBox(DesktopOutput& output) {
       auto* scene = output.sceneOutput();
       wlr_box box{scene->x, scene->y, 0, 0};
       wlr_output_effective_resolution(output.wlr(), &box.width, &box.height);
       return box;
     }
 
-    bool snapshot(Output& output, wlr_scene_node* root, Frame& frame) {
+    bool snapshot(DesktopOutput& output, wlr_scene_node* root, Frame& frame) {
       wlr_scene_output_state_options options{};
       if (root == nullptr) {
-        output.applyWorkspaceReveal(options);
+        Output::from(&output)->applyWorkspaceReveal(options);
       }
       auto& buffer = buffers.emplace_back(
           umbrielfx_scene_snapshot(output.sceneOutput(), root, &options, &frame.box), wlr_buffer_drop
@@ -611,7 +611,7 @@ namespace umbriel {
     bool captureLive(Server& server) {
       job.count = 0;
       job.when = std::time(nullptr);
-      for (const auto& output : server.outputs().all()) {
+      for (const auto& output : server.desktopOutputs().all()) {
         if (!output->wlr()->enabled || !output->sceneOutput()) {
           continue;
         }
@@ -638,7 +638,7 @@ namespace umbriel {
         return;
       }
       const auto* seatCursor = cursor->wlr();
-      auto* output = wlr_output_layout_output_at(server.outputs().layout(), seatCursor->x, seatCursor->y);
+      auto* output = wlr_output_layout_output_at(server.desktopOutputs().layout(), seatCursor->x, seatCursor->y);
       if (!output) {
         return;
       }
@@ -789,8 +789,9 @@ namespace umbriel {
       return capture(server, bind, error);
     }
     if (arg->pick
-        && std::ranges::count_if(server.outputs().all(), [](const auto& output) { return output->wlr()->enabled; })
-            == 1) {
+        && std::ranges::count_if(
+               server.desktopOutputs().all(), [](const auto& output) { return output->wlr()->enabled; }
+           ) == 1) {
       // Nothing to choose from.
       Keybind direct = bind;
       std::get<ScreenshotArg>(direct.payload).pick = false;
@@ -904,7 +905,7 @@ namespace umbriel {
     }
 
     const time_t when = std::time(nullptr);
-    std::vector<Output*> targets;
+    std::vector<DesktopOutput*> targets;
     // Never traverse the desktop underneath the lock, even when the locker leaves a transparent area.
     wlr_scene_node* root = locked ? &server.sceneRoots().tree(SceneRoot::Lock)->node : nullptr;
     wlr_fbox windowPosition{};
@@ -917,11 +918,13 @@ namespace umbriel {
       windowPosition = view->fractionalPresentedBox();
       targets.push_back(view->currentOutput());
     } else if (bind.action == KeybindAction::ScreenshotOutput && mode != Mode::PickOutput) {
-      targets.push_back(arg->output.empty() ? server.outputs().preferred() : server.outputs().named(arg->output));
+      targets.push_back(
+          arg->output.empty() ? server.desktopOutputs().preferred() : server.desktopOutputs().named(arg->output)
+      );
     } else {
-      for (const auto& output : server.outputs().all()) {
+      for (const auto& output : server.desktopOutputs().all()) {
         if (output->wlr()->enabled) {
-          targets.push_back(output.get());
+          targets.push_back(output);
         }
       }
     }
@@ -1155,7 +1158,7 @@ namespace umbriel {
       frame = job.frames[pending->selected];
       job.count = 1;
       if (pending->live) {
-        auto* output = m_server->outputs().named(pending->outputs[pending->selected].output);
+        auto* output = m_server->desktopOutputs().named(pending->outputs[pending->selected].output);
         if (!output || !output->sceneOutput() || !pending->snapshot(*output, nullptr, frame)) {
           fail();
           return;

@@ -9,7 +9,7 @@
 
 namespace umbriel {
 
-  class Output;
+  class DesktopOutput;
   class Overview;
   class Server;
   class Workspace;
@@ -25,7 +25,7 @@ namespace umbriel {
     Gestures& operator=(const Gestures&) = delete;
 
     void cancelActive();
-    void cancelForOutput(Output* output);
+    void cancelForOutput(DesktopOutput* output);
     // Settle every compositor-owned gesture before a layout change replaces the
     // objects and axes it captured. Client-forwarded gestures are left alone.
     void cancelForLayoutChange();
@@ -101,7 +101,7 @@ namespace umbriel {
     State m_state = State::Idle;
     double m_accumX = 0;
     double m_accumY = 0;
-    Output* m_output = nullptr;
+    DesktopOutput* m_output = nullptr;
     // Workspace axis of the preferred output, captured when the three-finger
     // gesture locks. An in-flight gesture keeps it even over another output.
     WorkspaceAxis m_workspaceAxis{};

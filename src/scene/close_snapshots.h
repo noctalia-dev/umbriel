@@ -7,6 +7,7 @@
 #include "scene/surface_shadow.h"
 
 #include <array>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -19,8 +20,9 @@ struct wlr_scene_rect;
 struct wlr_scene_tree;
 
 namespace umbriel {
-  class Output;
-  class Server;
+  class AnimationClock;
+  class DesktopOutput;
+  class EffectRegistry;
 
   // Longest a held close snapshot stays: a safety net well past kRedrawWaitMs, released by the switch before then.
   inline constexpr double kMaxCloseHoldMs = 1000.0;
@@ -55,8 +57,8 @@ namespace umbriel {
   class CloseSnapshot : public Animatable {
   public:
     CloseSnapshot(
-        Server& server, CloseSnapshotId id, Output* output, CloseSnapshotCapture capture,
-        CloseSnapshotOverrides overrides
+        AnimationClock& clock, EffectRegistry& effects, CloseSnapshotId id, DesktopOutput* output,
+        CloseSnapshotCapture capture, CloseSnapshotOverrides overrides
     );
     ~CloseSnapshot() override;
 
@@ -79,8 +81,10 @@ namespace umbriel {
     AnimationPhase animationPhase() const override { return AnimationPhase::Overlays; }
     bool tickAnimations(double nowMsec) override;
     bool hasActiveAnimations() const override { return m_held || m_alpha.animating() || m_slide.animating(); }
-    bool animatesOn(const Output* output) const override { return m_output == output; }
-    Output* windowCloseOutput() const { return m_event == AnimationEvent::WindowsOut && !m_held ? m_output : nullptr; }
+    bool animatesOn(const DesktopOutput* output) const override { return m_output == output; }
+    DesktopOutput* windowCloseOutput() const {
+      return m_event == AnimationEvent::WindowsOut && !m_held ? m_output : nullptr;
+    }
 
   private:
     void applyPresentation();
@@ -90,11 +94,12 @@ namespace umbriel {
     // Recompute the owner's multiplier and push it, unless the snapshot is held as captured.
     void applyFade();
 
-    Server* m_server = nullptr;
+    AnimationClock& m_clock;
+    EffectRegistry& m_effects;
     CloseSnapshotId m_id = kInvalidCloseSnapshot;
     wlr_scene_tree* m_tree = nullptr;
     wlr_scene_tree* m_content = nullptr;
-    Output* m_output = nullptr;
+    DesktopOutput* m_output = nullptr;
     AnimatedValue m_alpha;
     AnimationEvent m_event = AnimationEvent::WindowsOut;
     std::optional<std::string> m_effect;
@@ -165,7 +170,8 @@ namespace umbriel {
   // they let go of it.
   class CloseSnapshots {
   public:
-    explicit CloseSnapshots(Server& server);
+    // `windowClosed` hears of each window whose fade on an output finished.
+    CloseSnapshots(AnimationClock& clock, EffectRegistry& effects, std::function<void(DesktopOutput&)> windowClosed);
     ~CloseSnapshots();
 
     CloseSnapshots(const CloseSnapshots&) = delete;
@@ -173,19 +179,22 @@ namespace umbriel {
 
     // Takes over the captured trees. Destroys them at once and returns kInvalidCloseSnapshot when there is nothing to
     // animate.
-    [[nodiscard]] CloseSnapshotId add(Output* output, CloseSnapshotCapture capture, CloseSnapshotOverrides overrides);
+    [[nodiscard]] CloseSnapshotId
+    add(DesktopOutput* output, CloseSnapshotCapture capture, CloseSnapshotOverrides overrides);
     // Null once the snapshot has been reaped.
     CloseSnapshot* find(CloseSnapshotId id) const;
     // Whether a window is closing on `output`.
-    bool windowClosingOn(const Output* output) const;
+    bool windowClosingOn(const DesktopOutput* output) const;
     // Destroys finished fades and released holds. Only after every animation owner has ticked.
     void reap();
     // Destroys the snapshots on an output that is going away.
-    void drop(const Output& output);
+    void drop(const DesktopOutput& output);
     void clear();
 
   private:
-    Server& m_server;
+    AnimationClock& m_clock;
+    EffectRegistry& m_effects;
+    std::function<void(DesktopOutput&)> m_windowClosed;
     CloseSnapshotId m_nextId = 1;
     // unique_ptr because the animation clock holds raw pointers to these.
     std::vector<std::unique_ptr<CloseSnapshot>> m_snapshots;

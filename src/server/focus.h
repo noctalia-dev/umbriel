@@ -13,7 +13,7 @@ struct wlr_surface;
 namespace umbriel {
 
   class LayerSurface;
-  class Output;
+  class DesktopOutput;
   class Server;
   class View;
   class Workspace;
@@ -82,10 +82,10 @@ namespace umbriel {
     // Reconcile focus on `preferred`, keeping a visible scratchpad focused.
     // Workspace transitions use this overload; otherwise it delegates to
     // refocusExplicit.
-    void refocus(Output* preferred);
+    void refocus(DesktopOutput* preferred);
     // Deliberately select a fallback on `preferred`. Explicit focus actions use
     // this overload, including with null when no output is available.
-    void refocusExplicit(Output* preferred);
+    void refocusExplicit(DesktopOutput* preferred);
     // A layer is taking the keyboard from `from`; refocus() returns it there unless a window is chosen meanwhile.
     void noteSeatHandoffToLayer(View* from);
     // `view` is being destroyed; drop any reference kept for a later refocus.
@@ -104,7 +104,7 @@ namespace umbriel {
     // exists it owns the seat and views only get chrome, not the keyboard.
     LayerSurface* exclusiveKeyboardLayer() const;
     // Reconcile top-layer ownership after fullscreen coverage changes, preserving the viewport.
-    void refreshLayerFocus(Output* output);
+    void refreshLayerFocus(DesktopOutput* output);
 
     // Hit-test the scene.
     SceneHit sceneHitAt(double lx, double ly) const;
@@ -117,7 +117,7 @@ namespace umbriel {
     // A modal scratchpad owns its output's pointer: the windows behind it are reached by dismissing it.
     bool behindModalScratchpad(const View* view, const SceneHit& hit) const;
     [[nodiscard]] bool retainCurrentKeyboardFocus();
-    void refocusFallback(Output* preferred);
+    void refocusFallback(DesktopOutput* preferred);
     // The window chosen while an exclusive layer held the seat, or null when it can no longer take focus.
     [[nodiscard]] View* takeDeferredView();
 
