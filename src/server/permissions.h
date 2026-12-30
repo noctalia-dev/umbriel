@@ -58,6 +58,8 @@ namespace umbriel {
     [[nodiscard]] bool requestGlobalShortcutEdit(GlobalShortcutEdit edit);
     void cancelGlobalShortcuts(uint64_t id);
 
+    // Asks before ending the session.
+    void confirmSessionQuit();
     void confirmScreenCastDynamic();
     void confirmInputEmulation();
     void confirmInputCapture(bool remember = false);
@@ -84,6 +86,8 @@ namespace umbriel {
     bool requestScreenCastCommand(ScreenCastCommandKind kind, std::string value, std::string* error);
     void confirmDialog(bool rememberCapture = false);
     QuitConfirm* confirmation() const;
+    // The prompt, with input taken back from clients so that it gets the answer.
+    QuitConfirm& openConfirmation();
 
     Server& m_server;
     ScreenCastCommand m_screenCastCommand;

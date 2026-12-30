@@ -304,7 +304,7 @@ namespace umbriel {
       m_server->seat()->notifyPointerModifiers();
     }
     if (Overview* overview = m_server->overview(); overview != nullptr && overview->switching()) {
-      overview->switcherModifiers(m_server->keyboardModifiers());
+      overview->switcherModifiers(m_server->bindings().modifiers());
     }
     if (m_server->screenshots().selecting()) {
       m_server->cursor()->updateRegionCursor();
@@ -348,7 +348,7 @@ namespace umbriel {
         m_consumedKeycodes.insert(event->keycode);
       } else {
         m_consumedKeycodes.erase(event->keycode);
-        m_server->pendingReleases().forgetPress(this, event->keycode);
+        m_server->bindings().pendingReleases().forgetPress(this, event->keycode);
       }
       return;
     }
@@ -372,13 +372,13 @@ namespace umbriel {
     // An XF86 key can arrive from a dedicated hotkey device while its modifiers are held on the main keyboard. Match
     // against the combined seat-wide state so those chords behave like keys on one device. A virtual keyboard sends
     // its own modifiers, so it uses only those.
-    uint32_t modifiers = m_virtual ? wlr_keyboard_get_modifiers(m_keyboard) : m_server->keyboardModifiers(true);
+    uint32_t modifiers = m_virtual ? wlr_keyboard_get_modifiers(m_keyboard) : m_server->bindings().modifiers(true);
     if (m_virtual && m_server->permissions().blocksVirtualKeyboard()) {
       if (event->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
         m_consumedKeycodes.insert(event->keycode);
       } else {
         m_consumedKeycodes.erase(event->keycode);
-        m_server->pendingReleases().forgetPress(this, event->keycode);
+        m_server->bindings().pendingReleases().forgetPress(this, event->keycode);
       }
       return;
     }
@@ -394,7 +394,7 @@ namespace umbriel {
                });
         bool vt = false;
         for (int index = 0; index < nsyms && !escape; ++index) {
-          vt = m_server->handleVtSwitch(syms[index], modifiers) || vt;
+          vt = m_server->bindings().handleVtSwitch(syms[index], modifiers) || vt;
         }
         if (escape || vt) {
           capture->suspend();
@@ -407,7 +407,7 @@ namespace umbriel {
           m_consumedKeycodes.insert(event->keycode);
         } else {
           m_consumedKeycodes.erase(event->keycode);
-          m_server->pendingReleases().forgetPress(this, event->keycode);
+          m_server->bindings().pendingReleases().forgetPress(this, event->keycode);
         }
         if (!m_virtual) {
           capture->captureKey(event->time_msec, m_keyboard, event->keycode, pressed);
@@ -424,16 +424,16 @@ namespace umbriel {
     if (event->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
       if (nsyms > 0 && syms[0] == XKB_KEY_Escape && m_server->screenshots().cancelWaitingSelection()) {
         cancelRepeat();
-        m_server->cancelModifierTap();
+        m_server->bindings().cancelModifierTap();
         m_consumedKeycodes.insert(event->keycode);
         return;
       }
       if (m_server->screenshots().selecting()) {
         cancelRepeat();
-        m_server->cancelModifierTap();
+        m_server->bindings().cancelModifierTap();
         m_consumedKeycodes.insert(event->keycode);
         if (freshPress && !modifierOnly && nsyms > 0) {
-          if (m_server->handleVtSwitch(syms[0], modifiers)) {
+          if (m_server->bindings().handleVtSwitch(syms[0], modifiers)) {
             m_server->keyboards().forgetConsumedKeycodes();
           } else {
             m_server->screenshots().key(syms[0], modifiers);
@@ -446,14 +446,14 @@ namespace umbriel {
       }
       // IME echoes must not cancel the original key's pending tap.
       if (!m_server->inputMethodRelay()->ownsKeyboard(m_keyboard)) {
-        m_server->armModifierTap(
+        m_server->bindings().armModifierTap(
             this, event->keycode, std::span<const uint32_t>(syms, nsyms > 0 ? static_cast<size_t>(nsyms) : 0), modifiers
         );
       }
       cancelRepeat();
       bool vtSwitched = false;
       for (int i = 0; i < nsyms; ++i) {
-        if (m_server->handleVtSwitch(syms[i], modifiers)) {
+        if (m_server->bindings().handleVtSwitch(syms[i], modifiers)) {
           vtSwitched = true;
           handled = true;
         }
@@ -497,9 +497,9 @@ namespace umbriel {
       if (!confirmationConsumed) {
         // Snapshot before the press action can change focus, submap, or configuration.
         for (int i = 0; i < nsyms; ++i) {
-          const Keybind* release = m_server->matchKeybind(syms[i], rawSym, modifiers, true);
+          const Keybind* release = m_server->bindings().matchKey(syms[i], rawSym, modifiers, true);
           if (release != nullptr) {
-            m_server->pendingReleases().armRelease(this, event->keycode, *release);
+            m_server->bindings().pendingReleases().armRelease(this, event->keycode, *release);
             m_consumedKeycodes.insert(event->keycode);
             handled = true;
             break;
@@ -510,7 +510,7 @@ namespace umbriel {
           // this press is consumed, or the incoming surface is handed a held key
           // whose release never comes.
           m_consumedKeycodes.insert(event->keycode);
-          std::optional<Keybind> result = m_server->handleKeybind(syms[i], rawSym, modifiers);
+          std::optional<Keybind> result = m_server->bindings().handleKey(syms[i], rawSym, modifiers);
           if (result.has_value()) {
             matched = std::move(result);
             handled = true;
@@ -546,7 +546,7 @@ namespace umbriel {
         }
       }
       if (!modifierOnly && m_server->overlays().cheatsheetVisible()) {
-        const Keybind* release = m_server->pendingReleases().releaseBind(this, event->keycode);
+        const Keybind* release = m_server->bindings().pendingReleases().releaseBind(this, event->keycode);
         if (!(matched && keepsCheatsheet(*matched)) && !(release && keepsCheatsheet(*release))) {
           m_server->overlays().hideCheatsheet();
         }
@@ -586,7 +586,7 @@ namespace umbriel {
     }
     // Every release action runs after delivery/consumption, so focus changes cannot strand a held modifier.
     if (event->state == WL_KEYBOARD_KEY_STATE_RELEASED) {
-      m_server->executeReleaseBind(this, event->keycode);
+      m_server->bindings().executeRelease(this, event->keycode);
       // Keep consumed keys excluded from any focus enter performed by the release action.
       m_consumedKeycodes.erase(event->keycode);
     }
@@ -603,14 +603,14 @@ namespace umbriel {
     m_modifiers.link.next = nullptr;
     m_key.link.next = nullptr;
     m_destroy.link.next = nullptr;
-    m_server->pendingReleases().forgetSource(this);
+    m_server->bindings().pendingReleases().forgetSource(this);
     if (GlobalShortcuts* shortcuts = m_server->globalShortcuts()) {
       shortcuts->forgetSource(this);
     }
     Server* server = m_server;
     server->keyboards().remove(this);
     if (Overview* overview = server->overview(); overview != nullptr && overview->switching()) {
-      overview->switcherModifiers(server->keyboardModifiers());
+      overview->switcherModifiers(server->bindings().modifiers());
     }
   }
 
@@ -657,7 +657,7 @@ namespace umbriel {
       self->cancelRepeat();
       return 0;
     }
-    if (self->m_server->keyboardShortcutsInhibited() && !self->m_repeatBind.allowWhenInhibited) {
+    if (self->m_server->shortcutsInhibitors().active() && !self->m_repeatBind.allowWhenInhibited) {
       self->cancelRepeat();
       return 0;
     }
@@ -668,7 +668,7 @@ namespace umbriel {
       self->cancelRepeat();
       return 0;
     }
-    self->m_server->executeAction(self->m_repeatBind);
+    self->m_server->bindings().execute(self->m_repeatBind);
     wl_event_source_timer_update(self->m_repeatTimer, self->m_repeatIntervalMs);
     return 0;
   }

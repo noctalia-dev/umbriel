@@ -750,30 +750,6 @@ namespace umbriel {
     }
   }
 
-  void Server::onNewShortcutsInhibitor(wl_listener* listener, void* data) {
-    Server* self;
-    self = wl_container_of(listener, self, m_newShortcutsInhibitor);
-    auto* inhibitor = static_cast<wlr_keyboard_shortcuts_inhibitor_v1*>(data);
-    auto watch = std::make_unique<ShortcutsInhibitorWatch>();
-    watch->server = self;
-    watch->inhibitor = inhibitor;
-    watch->destroy.notify = onShortcutsInhibitorDestroy;
-    wl_signal_add(&inhibitor->events.destroy, &watch->destroy);
-    self->m_shortcutsInhibitors.push_back(std::move(watch));
-    self->refreshKeyboardShortcutsInhibitors();
-    kLog.debug("keyboard shortcuts inhibitor {}", inhibitor->active ? "activated" : "blocked by window rule");
-  }
-
-  void Server::onShortcutsInhibitorDestroy(wl_listener* listener, void* /*data*/) {
-    ShortcutsInhibitorWatch* watch;
-    watch = wl_container_of(listener, watch, destroy);
-    Server* server = watch->server;
-    wl_list_remove(&watch->destroy.link);
-    std::erase_if(server->m_shortcutsInhibitors, [watch](const std::unique_ptr<ShortcutsInhibitorWatch>& candidate) {
-      return candidate.get() == watch;
-    });
-    kLog.debug("keyboard shortcuts inhibitor removed");
-  }
   void Server::onWorkspaceCommit(wl_listener* listener, void* data) {
     Server* self;
     self = wl_container_of(listener, self, m_workspaceCommit);

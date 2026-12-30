@@ -1246,8 +1246,8 @@ namespace umbriel {
 
   nlohmann::json IpcCommands::submap(Server& server, IpcArgs /*args*/) {
     nlohmann::json active = nullptr;
-    if (server.inSubmap()) {
-      active = server.activeSubmap();
+    if (server.bindings().inSubmap()) {
+      active = server.bindings().activeSubmap();
     }
     return nlohmann::json{{"ok", std::move(active)}};
   }
@@ -1595,7 +1595,7 @@ namespace umbriel {
     if (!bind) {
       return nlohmann::json{{"err", error}};
     }
-    server.executeAction(*bind, &error);
+    server.bindings().execute(*bind, &error);
     if (!error.empty()) {
       return nlohmann::json{{"err", error}};
     }

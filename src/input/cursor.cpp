@@ -544,7 +544,7 @@ namespace umbriel {
     const bool horizontal = *side == OutputDirection::Left || *side == OutputDirection::Right;
     if (m_hotEdge.push(*side, std::abs(horizontal ? overX : overY), edge.resistancePx)) {
       Keybind triggered = *edge.action;
-      m_server->executeAction(triggered);
+      m_server->bindings().execute(triggered);
     }
   }
 
@@ -576,7 +576,7 @@ namespace umbriel {
     if (delayMs == 0) {
       m_hotCornerTriggered = true;
       Keybind triggered = *action;
-      m_server->executeAction(triggered);
+      m_server->bindings().execute(triggered);
       return;
     }
     if (m_hotCornerPending) {
@@ -601,7 +601,7 @@ namespace umbriel {
         action != nullptr && cornerIndex == cursor->m_hotCornerIndex) {
       cursor->m_hotCornerTriggered = true;
       Keybind triggered = *action;
-      cursor->m_server->executeAction(triggered);
+      cursor->m_server->bindings().execute(triggered);
     }
     return 0;
   }
@@ -1187,7 +1187,7 @@ namespace umbriel {
     if (InputCapture* capture = m_server->inputCapture(); capture != nullptr && (capture->capabilities() & 2U) != 0) {
       m_server->notifyIdleActivity();
       if (event->state == WL_POINTER_BUTTON_STATE_RELEASED) {
-        m_server->pendingReleases().forgetPress(&event->pointer->base, event->button);
+        m_server->bindings().pendingReleases().forgetPress(&event->pointer->base, event->button);
         std::erase(m_swallowedButtons, event->button);
       }
       if (m_server->physicalInputDevice(&event->pointer->base)) {
@@ -1305,10 +1305,10 @@ namespace umbriel {
     } else {
       m_server->notifyInputActivity();
     }
-    m_server->cancelModifierTap();
+    m_server->bindings().cancelModifierTap();
     cancelHotCorner();
 
-    const uint32_t modifiers = m_server->keyboardModifiers();
+    const uint32_t modifiers = m_server->bindings().modifiers();
     const uint32_t effective = modifiers & ~(WLR_MODIFIER_CAPS | WLR_MODIFIER_MOD2);
 
     // Determine this event's signed wheel direction from delta and orientation.
@@ -1328,7 +1328,7 @@ namespace umbriel {
 
     const bool shiftWheel = effective == WLR_MODIFIER_SHIFT && event->source != WL_POINTER_AXIS_SOURCE_FINGER;
     const bool boundShiftWheel = shiftWheel && std::ranges::any_of(config().keybinds, [&](const Keybind& bind) {
-                                   return bind.submap == m_server->activeSubmap()
+                                   return bind.submap == m_server->bindings().activeSubmap()
                                        && bind.wheel == eventDir
                                        && effective == (bind.modifiers | (bind.useMod ? m_server->modKey() : 0));
                                  });
@@ -1425,7 +1425,7 @@ namespace umbriel {
       } else {
         direction = acc < 0 ? WheelDirection::Left : WheelDirection::Right;
       }
-      if (m_server->handleWheelBind(direction, modifiers)) {
+      if (m_server->bindings().handleWheel(direction, modifiers)) {
         // A wheel action can move the strip without pointer motion. Recompute
         // the active target so release drops where the pointer now points.
         updateDropTarget();

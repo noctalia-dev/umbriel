@@ -44,8 +44,8 @@ namespace umbriel {
           && (server.session() == nullptr || server.session()->active)
           && (server.inputCapture() == nullptr || !server.inputCapture()->active())
           && !server.overlays().confirmationVisible()
-          && !server.inSubmap()
-          && !server.keyboardShortcutsInhibited();
+          && !server.bindings().inSubmap()
+          && !server.shortcutsInhibitors().active();
     }
   };
 

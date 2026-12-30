@@ -237,7 +237,7 @@ namespace umbriel {
     }
     const uint32_t capabilities = active ? m_inputCapture->capabilities() : m_inputCaptureCapabilities;
     m_inputCaptureCapabilities = active ? capabilities : 0;
-    m_pendingReleases.clearForCapture((capabilities & 1U) != 0, (capabilities & 2U) != 0);
+    m_bindings.pendingReleases().clearForCapture((capabilities & 1U) != 0, (capabilities & 2U) != 0);
     if ((capabilities & 1U) != 0) {
       for (const auto& keyboard : m_keyboards->all()) {
         keyboard->prepareInputCapture(!active);
@@ -600,12 +600,9 @@ namespace umbriel {
     m_idleInhibitManager = wlr_idle_inhibit_v1_create(m_display);
     m_newIdleInhibitor.notify = onNewIdleInhibitor;
     wl_signal_add(&m_idleInhibitManager->events.new_inhibitor, &m_newIdleInhibitor);
-    m_shortcutsInhibitManager = wlr_keyboard_shortcuts_inhibit_v1_create(m_display);
-    if (m_shortcutsInhibitManager == nullptr) {
+    if (!m_shortcutsInhibitors.connect(m_display)) {
       throw std::runtime_error("failed to create keyboard-shortcuts-inhibit manager");
     }
-    m_newShortcutsInhibitor.notify = onNewShortcutsInhibitor;
-    wl_signal_add(&m_shortcutsInhibitManager->events.new_inhibitor, &m_newShortcutsInhibitor);
 
     wlr_screencopy_manager_v1_create(m_display);
     m_screenshots.initialize(*this);
@@ -758,7 +755,7 @@ namespace umbriel {
     wl_list_remove(&m_newVirtualKeyboard.link);
     wl_list_remove(&m_newVirtualPointer.link);
     wl_list_remove(&m_newIdleInhibitor.link);
-    wl_list_remove(&m_newShortcutsInhibitor.link);
+    m_shortcutsInhibitors.disconnect();
     wl_list_remove(&m_newImageCopySession.link);
     // The manager listener is gone, so no new track can appear. Unlink each
     // session's destroy listener before freeing its track: otherwise a session
@@ -797,7 +794,7 @@ namespace umbriel {
     m_xwayland.reset();
     m_eisInput.reset();
     m_keyboards.reset();
-    m_manualShortcutsInhibit.clear();
+    m_shortcutsInhibitors.clearManual();
     // The backend destroys physical input devices below, after the seat and cursor; detach their watchers first.
     m_pointers.reset();
     m_touchDevices.reset();

@@ -15,8 +15,7 @@ struct wlr_output;
 namespace umbriel {
   class Server;
 
-  // Modal confirmation panel. Rendering only: key and button handling live in
-  // Keyboard::handleKey and Cursor::handleButton.
+  // Modal confirmation panel. Rendering only: Permissions opens it and interprets the answer.
   class QuitConfirm {
   public:
     enum class Kind {

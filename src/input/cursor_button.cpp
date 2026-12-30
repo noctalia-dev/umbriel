@@ -34,7 +34,7 @@ namespace umbriel {
   void Cursor::processButton(const void* source, uint32_t timeMsec, uint32_t button, wl_pointer_button_state state) {
     dispatchButton(source, timeMsec, button, state);
     if (state == WL_POINTER_BUTTON_STATE_RELEASED) {
-      m_server->executeReleaseBind(source, button);
+      m_server->bindings().executeRelease(source, button);
       m_server->screenshots().resumeSelection();
     }
   }
@@ -59,7 +59,7 @@ namespace umbriel {
       m_server->focus().notePointerHover(nullptr);
       m_server->notifyInputActivity();
       cancelHotCorner();
-      m_server->cancelModifierTap();
+      m_server->bindings().cancelModifierTap();
       if (m_server->overlays().dismissForPress(m_cursor->x, m_cursor->y, button)) {
         m_swallowedButtons.push_back(button);
         return;
@@ -210,16 +210,16 @@ namespace umbriel {
   }
 
   bool Cursor::pressMouseBind(const void* source, uint32_t button) {
-    const uint32_t modifiers = m_server->keyboardModifiers();
-    const Keybind* release = m_server->matchMouseBind(button, modifiers, true);
+    const uint32_t modifiers = m_server->bindings().modifiers();
+    const Keybind* release = m_server->bindings().matchMouse(button, modifiers, true);
     const bool releaseBound = release != nullptr;
     const bool keepOnRelease = releaseBound && keepsCheatsheet(*release);
     // Arm before the press action can replace configuration or change the submap.
     if (releaseBound) {
-      m_server->pendingReleases().armRelease(source, button, *release);
+      m_server->bindings().pendingReleases().armRelease(source, button, *release);
     }
     bool mouseBindExecuted = false;
-    const std::optional<Keybind> bound = m_server->handleMouseBind(button, modifiers, &mouseBindExecuted);
+    const std::optional<Keybind> bound = m_server->bindings().handleMouse(button, modifiers, &mouseBindExecuted);
     // A click that dismisses the cheatsheet must not also reach the surface behind it.
     const bool keepCheatsheet = keepOnRelease || (bound && keepsCheatsheet(*bound, mouseBindExecuted));
     if (!keepCheatsheet && m_server->overlays().hideCheatsheet() && !bound.has_value() && !releaseBound) {
@@ -461,7 +461,7 @@ namespace umbriel {
     }
     // Actions run on the focused window, which is another one when the target refuses the keyboard.
     if (m_server->seat()->wlr()->keyboard_state.focused_surface == target->inputDelegate()->rootSurface()) {
-      m_server->executeAction(bind);
+      m_server->bindings().execute(bind);
     }
   }
 

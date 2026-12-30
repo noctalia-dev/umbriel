@@ -3,8 +3,6 @@
 #include "config/value_parse.h"
 #include "core/animation.h"
 #include "core/dirty.h"
-#include "input/pending_releases.h"
-#include "input/shortcuts_inhibit.h"
 #include "output/session_handoff.h"
 #include "scene/border_rect.h"
 #include "scene/effect_registry.h"
@@ -12,6 +10,7 @@
 #include "scene/surface_shadow.h"
 #include "server/animation_clock.h"
 #include "server/application_launcher.h"
+#include "server/bindings.h"
 #include "server/close_snapshots.h"
 #include "server/display_gpu_allocators.h"
 #include "server/focus.h"
@@ -21,6 +20,7 @@
 #include "server/scene_roots.h"
 #include "server/screenshot.h"
 #include "server/session_runtime.h"
+#include "server/shortcuts_inhibitors.h"
 #include "view/registry.h"
 #include "workspace/workspace_inventory.h"
 
@@ -279,15 +279,9 @@ namespace umbriel {
     uint64_t uptimeMs() const;
     LockController& lock() { return m_lock; }
     const LockController& lock() const { return m_lock; }
-    const std::string& activeSubmap() const {
-      static const std::string empty;
-      return m_activeSubmaps.empty() ? empty : m_activeSubmaps.back();
-    }
-    // Distinct from activeSubmap(): the stack can hold an entry whose name is
-    // empty, and the submap-reset action keys off depth, not the name.
-    bool inSubmap() const { return !m_activeSubmaps.empty(); }
-    void pushSubmap(const std::string& name);
-    void popSubmap();
+    Bindings& bindings() { return m_bindings; }
+    ShortcutsInhibitors& shortcutsInhibitors() { return m_shortcutsInhibitors; }
+    const ShortcutsInhibitors& shortcutsInhibitors() const { return m_shortcutsInhibitors; }
     wlr_foreign_toplevel_manager_v1* foreignToplevelManager() const { return m_foreignToplevelManager; }
     wlr_ext_foreign_toplevel_list_v1* extForeignToplevelList() const { return m_extForeignToplevelList; }
     wlr_ext_workspace_manager_v1* workspaceManager() const { return m_workspaceManager; }
@@ -313,11 +307,6 @@ namespace umbriel {
     // Registers a view created for a new toplevel of either shell role.
     View& adoptView(std::unique_ptr<View> view);
 
-    // Runs a parsed action, whether a keybind, hot corner, hot edge, overview shortcut, or IPC request triggered it.
-    bool executeAction(const Keybind& bind, std::string* error = nullptr, bool* cooldownBlocked = nullptr);
-    bool cooldownAllows(const Keybind& bind);
-    // Re-evaluates alone rules on every workspace whose arrange is still pending.
-    void refreshPendingAloneRules();
     // Record that server-wide chrome became stale. Schedules a frame on every output; the first output to frame
     // flushes it (see Output::flushDirty).
     void markDirty(Dirty what);
@@ -359,32 +348,6 @@ namespace umbriel {
     void scheduleIpcOutputsEvent();
 
     FocusManager& focus() { return m_focus; }
-    std::optional<Keybind> handleKeybind(uint32_t keysym, uint32_t rawKeysym, uint32_t modifiers);
-    // Match the selected trigger phase without dispatching, respecting lock and keyboard inhibition permissions.
-    const Keybind* matchKeybind(uint32_t keysym, uint32_t rawKeysym, uint32_t modifiers, bool onRelease = false) const;
-    // Mouse matching respects lock permissions but is unaffected by keyboard shortcut inhibition.
-    const Keybind* matchMouseBind(uint32_t button, uint32_t modifiers, bool onRelease = false) const;
-    bool releaseBindAllowed(const Keybind& bind) const;
-    PendingReleases& pendingReleases() { return m_pendingReleases; }
-    // Dispatch only after the release has been delivered/consumed and its interactive grab has ended. An action that
-    // would confirm the visible dialog is skipped: only presses confirm.
-    void executeReleaseBind(const void* source, uint32_t code);
-    // Combined state across independent keyboard devices. Media and brightness
-    // keys commonly come from a device separate from held modifiers. An input
-    // method's mirrored keyboard is not independent and is excluded.
-    uint32_t keyboardModifiers(bool includeCaptured = false) const;
-    bool keyboardShortcutsInhibited() const;
-    bool toggleKeyboardShortcutsInhibit();
-    // Reconcile existing client inhibitors after a window's rule or the user's override changes.
-    void refreshKeyboardShortcutsInhibitors();
-    bool handleWheelBind(WheelDirection direction, uint32_t modifiers);
-    // Null when no bind matched or its action declined. A throttled bind still
-    // returns its chord so the caller can consume the press.
-    std::optional<Keybind> handleMouseBind(uint32_t button, uint32_t modifiers, bool* actionExecuted = nullptr);
-    bool handleVtSwitch(uint32_t keysym, uint32_t modifiers);
-    void armModifierTap(const void* source, uint32_t keycode, std::span<const uint32_t> keysyms, uint32_t modifiers);
-    // Other input cancels modifier-only binds; explicit release bindings stay armed.
-    void cancelModifierTap() { m_pendingReleases.cancelForInput(); }
     WorkspaceInventory& workspaceInventory() { return m_workspaceInventory; }
     WorkspaceDisplacement& workspaceDisplacement() { return *m_displacement; }
     void removeView(View* view);
@@ -421,9 +384,6 @@ namespace umbriel {
     static void onNewVirtualPointer(wl_listener* listener, void* data);
     static void onNewIdleInhibitor(wl_listener* listener, void* data);
     static void onIdleInhibitorDestroy(wl_listener* listener, void* data);
-    static void onNewShortcutsInhibitor(wl_listener* listener, void* data);
-    bool clientShortcutsInhibitAllowed(wlr_surface* surface) const;
-    static void onShortcutsInhibitorDestroy(wl_listener* listener, void* data);
     static void onNewImageCopySession(wl_listener* listener, void* data);
     static void onImageCopySessionDestroy(wl_listener* listener, void* data);
     void refreshCaptureRuleEffects(const wlr_ext_image_capture_source_v1* source);
@@ -458,13 +418,6 @@ namespace umbriel {
 
     struct IdleInhibitorWatch {
       Server* server = nullptr;
-      wl_listener destroy{};
-    };
-    struct ShortcutsInhibitorWatch {
-      Server* server = nullptr;
-      wlr_keyboard_shortcuts_inhibitor_v1* inhibitor = nullptr;
-      // Preserve the user's manual deactivation while a rule temporarily prevents client inhibition.
-      bool requestedActive = true;
       wl_listener destroy{};
     };
     struct ImageCopySessionWatch {
@@ -532,7 +485,6 @@ namespace umbriel {
     wlr_virtual_pointer_manager_v1* m_virtualPointerManager = nullptr;
     wlr_tablet_manager_v2* m_tabletManager = nullptr;
     wlr_idle_inhibit_manager_v1* m_idleInhibitManager = nullptr;
-    wlr_keyboard_shortcuts_inhibit_manager_v1* m_shortcutsInhibitManager = nullptr;
     wlr_idle_notifier_v1* m_idleNotifier = nullptr;
     bool m_idleInhibited = false;
     std::unique_ptr<Activation> m_activation;
@@ -540,19 +492,8 @@ namespace umbriel {
     std::unique_ptr<SceneRoots> m_sceneRoots;
     wlr_scene_rect* m_backdrop = nullptr;
     LockController m_lock{*this};
-    struct BindCooldown {
-      std::string submap;
-      uint32_t modifiers = 0;
-      bool useMod = false;
-      bool modifierOnly = false;
-      bool onRelease = false;
-      uint32_t keysym = 0;
-      WheelDirection wheel{};
-      uint32_t mouseButton = 0;
-      std::chrono::steady_clock::time_point lastTriggered;
-    };
-    std::vector<BindCooldown> m_bindCooldowns;
-    std::vector<std::string> m_activeSubmaps;
+    Bindings m_bindings{*this};
+    ShortcutsInhibitors m_shortcutsInhibitors{*this};
     std::chrono::steady_clock::time_point m_startTime;
 
     std::unique_ptr<Seat> m_seat;
@@ -609,7 +550,6 @@ namespace umbriel {
     wl_listener m_newVirtualKeyboard{};
     wl_listener m_newVirtualPointer{};
     wl_listener m_newIdleInhibitor{};
-    wl_listener m_newShortcutsInhibitor{};
     wl_listener m_newImageCopySession{};
     // Live ext-image-copy-capture sessions, the cursor-metadata pacing gate reads them per output, then
     // per client, to find the cursor session attached to that output's source.
@@ -622,9 +562,6 @@ namespace umbriel {
     wl_listener m_keyboardFocusChange{};
 
     std::unique_ptr<Keyboards> m_keyboards;
-    std::vector<std::unique_ptr<ShortcutsInhibitorWatch>> m_shortcutsInhibitors;
-    ManualShortcutsInhibit m_manualShortcutsInhibit;
-    PendingReleases m_pendingReleases;
     std::unique_ptr<PointerDevices> m_pointers;
     std::unique_ptr<TouchDevices> m_touchDevices;
     std::unique_ptr<TabletDevices> m_tabletDevices;

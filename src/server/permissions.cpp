@@ -28,6 +28,19 @@ namespace umbriel {
 
   QuitConfirm* Permissions::confirmation() const { return m_server.overlays().confirmation(); }
 
+  QuitConfirm& Permissions::openConfirmation() {
+    // The answer must reach the prompt, not a client that captured the input.
+    if (GlobalShortcuts* shortcuts = m_server.globalShortcuts()) {
+      shortcuts->suspend();
+    }
+    if (InputCapture* capture = m_server.inputCapture(); capture != nullptr && capture->active()) {
+      capture->suspend();
+    }
+    return *confirmation();
+  }
+
+  void Permissions::confirmSessionQuit() { openConfirmation().show(QuitConfirm::Kind::SessionQuit); }
+
   void Permissions::confirmDialog(bool rememberCapture) {
     switch (confirmation()->kind()) {
     case QuitConfirm::Kind::SessionQuit:
@@ -120,7 +133,7 @@ namespace umbriel {
     }
 
     m_pendingScreenCastCommand = std::move(requested);
-    confirmation()->show(QuitConfirm::Kind::ScreenCastDynamic);
+    openConfirmation().show(QuitConfirm::Kind::ScreenCastDynamic);
     return true;
   }
 
@@ -215,7 +228,7 @@ namespace umbriel {
       displayName += character >= 32 && character < 127 ? static_cast<char>(character) : '?';
     }
     kLog.info("input permission requested id={} app='{}'", id, displayName);
-    confirmation()->showInputEmulation(displayName);
+    openConfirmation().showInputEmulation(displayName);
   }
 
   void Permissions::confirmInputEmulation() {
@@ -259,7 +272,7 @@ namespace umbriel {
     for (const unsigned char character : name) {
       label += character >= 32 && character < 127 ? static_cast<char>(character) : '?';
     }
-    confirmation()->showInputCapture(label.empty() ? "Unknown application" : label, persistMode);
+    openConfirmation().showInputCapture(label.empty() ? "Unknown application" : label, persistMode);
     if (!confirmation()->visible()) {
       dismissConfirmation();
     }
@@ -303,7 +316,7 @@ namespace umbriel {
       return;
     }
     m_pendingGlobalShortcutsId = id;
-    confirmation()->showGlobalShortcuts(application, bind.shortcuts);
+    openConfirmation().showGlobalShortcuts(application, bind.shortcuts);
     if (!confirmation()->visible()) {
       failGlobalShortcuts();
     }
@@ -322,7 +335,7 @@ namespace umbriel {
       return false;
     }
     m_pendingGlobalShortcutEdit = std::move(edit);
-    confirmation()->showGlobalShortcuts(
+    openConfirmation().showGlobalShortcuts(
         m_pendingGlobalShortcutEdit->application, m_pendingGlobalShortcutEdit->review, true
     );
     if (!confirmation()->visible()) {
@@ -469,9 +482,9 @@ namespace umbriel {
 
     // Match without dispatching, preserving the screencast command whose warning is visible.
     for (const uint32_t keysym : keysyms) {
-      const Keybind* matched = m_server.matchKeybind(keysym, rawKeysym, modifiers);
+      const Keybind* matched = m_server.bindings().matchKey(keysym, rawKeysym, modifiers);
       if (confirm->kind() == QuitConfirm::Kind::SessionQuit
-          && isScreenshotBind(matched ? matched : m_server.matchKeybind(keysym, rawKeysym, modifiers, true))) {
+          && isScreenshotBind(matched ? matched : m_server.bindings().matchKey(keysym, rawKeysym, modifiers, true))) {
         return false;
       }
       if (matched != nullptr && confirmsVisibleDialog(matched->action)) {

@@ -868,7 +868,7 @@ namespace umbriel {
     m_appliedRuleOutput = currentOutput();
     if (const bool allowed = rule.allowShortcutsInhibit.value_or(true); allowed != m_allowShortcutsInhibit) {
       m_allowShortcutsInhibit = allowed;
-      m_server->refreshKeyboardShortcutsInhibitors();
+      m_server->shortcutsInhibitors().refresh();
     }
     const std::optional<TitleBarMode> titleBarMode = rule.titleBar;
     if (m_titleBarMode != titleBarMode) {

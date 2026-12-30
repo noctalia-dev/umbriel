@@ -535,16 +535,16 @@ namespace umbriel {
       case RegionModifier::None:
         return State::None;
       case RegionModifier::Super:
-        held = (server.keyboardModifiers() & WLR_MODIFIER_LOGO) != 0;
+        held = (server.bindings().modifiers() & WLR_MODIFIER_LOGO) != 0;
         break;
       case RegionModifier::Ctrl:
-        held = (server.keyboardModifiers() & WLR_MODIFIER_CTRL) != 0;
+        held = (server.bindings().modifiers() & WLR_MODIFIER_CTRL) != 0;
         break;
       case RegionModifier::Alt:
-        held = (server.keyboardModifiers() & WLR_MODIFIER_ALT) != 0;
+        held = (server.bindings().modifiers() & WLR_MODIFIER_ALT) != 0;
         break;
       case RegionModifier::Shift:
-        held = (server.keyboardModifiers() & WLR_MODIFIER_SHIFT) != 0;
+        held = (server.bindings().modifiers() & WLR_MODIFIER_SHIFT) != 0;
         break;
       case RegionModifier::Space:
         held = std::ranges::any_of(server.keyboards().all(), [&](const auto& keyboard) {

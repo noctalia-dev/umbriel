@@ -212,8 +212,7 @@ namespace umbriel {
         kLog.warn("DRM configuration changed; restart Umbriel to apply it");
       }
       if (result.change.keybinds) {
-        m_bindCooldowns.clear();
-        m_pendingReleases.reconcileReleaseBinds(config().keybinds);
+        m_bindings.reload();
       }
       if (result.change.scratchpads && m_scratchpadManager != nullptr) {
         m_scratchpadManager->reconcileConfig();

@@ -46,7 +46,7 @@ namespace umbriel {
     TabletToolState* watch;
     watch = wl_container_of(listener, watch, destroy);
     Cursor* cursor = watch->cursor;
-    cursor->m_server->pendingReleases().forgetSource(watch->tool);
+    cursor->m_server->bindings().pendingReleases().forgetSource(watch->tool);
     if (watch->emulating && watch->tipDown) {
       cursor->processButton(watch->tool, monotonicMsec(), BTN_LEFT, WL_POINTER_BUTTON_STATE_RELEASED);
       wlr_seat_pointer_notify_frame(cursor->m_server->seat()->wlr());
@@ -304,7 +304,7 @@ namespace umbriel {
       m_server->notifyIdleActivity();
     }
     if (event->state == WLR_TABLET_TOOL_TIP_DOWN) {
-      m_server->cancelModifierTap();
+      m_server->bindings().cancelModifierTap();
     }
     TabletToolState* state = toolState(event->tool);
     const bool down = event->state == WLR_TABLET_TOOL_TIP_DOWN;

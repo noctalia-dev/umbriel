@@ -1,4 +1,6 @@
-#include "config/config.h"
+#include "server/bindings.h"
+
+#include "config/store.h"
 #include "input/cursor.h"
 #include "input/global_shortcuts_controller.h"
 #include "input/input_capture.h"
@@ -45,8 +47,13 @@ namespace umbriel {
     }
   } // namespace
 
-  bool Server::handleVtSwitch(uint32_t keysym, uint32_t modifiers) {
-    if (m_session == nullptr) {
+  void Bindings::reload() {
+    m_cooldowns.clear();
+    m_pending.reconcileReleaseBinds(config().keybinds);
+  }
+
+  bool Bindings::handleVtSwitch(uint32_t keysym, uint32_t modifiers) {
+    if (m_server.session() == nullptr) {
       return false;
     }
 
@@ -65,25 +72,25 @@ namespace umbriel {
       return false;
     }
 
-    if (m_globalShortcuts != nullptr) {
-      m_globalShortcuts->suspend();
+    if (m_server.globalShortcuts() != nullptr) {
+      m_server.globalShortcuts()->suspend();
     }
-    if (m_inputCapture != nullptr) {
-      m_inputCapture->suspend();
+    if (m_server.inputCapture() != nullptr) {
+      m_server.inputCapture()->suspend();
     }
-    if (!wlr_session_change_vt(m_session, vt)) {
+    if (!wlr_session_change_vt(m_server.session(), vt)) {
       wlr_log(WLR_ERROR, "failed to switch to VT %u", vt);
     }
     return true;
   }
 
-  bool Server::cooldownAllows(const Keybind& bind) {
+  bool Bindings::cooldownAllows(const Keybind& bind) {
     if (bind.cooldownMs <= 0) {
       return true;
     }
     using Clock = std::chrono::steady_clock;
     const Clock::time_point now = Clock::now();
-    const auto it = std::ranges::find_if(m_bindCooldowns, [&bind](const BindCooldown& cooldown) {
+    const auto it = std::ranges::find_if(m_cooldowns, [&bind](const Cooldown& cooldown) {
       return cooldown.submap == bind.submap
           && cooldown.modifiers == bind.modifiers
           && cooldown.useMod == bind.useMod
@@ -93,7 +100,7 @@ namespace umbriel {
           && cooldown.wheel == bind.wheel
           && cooldown.mouseButton == bind.mouseButton;
     });
-    if (it != m_bindCooldowns.end()) {
+    if (it != m_cooldowns.end()) {
       const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(now - it->lastTriggered).count();
       if (elapsed < bind.cooldownMs) {
         return false;
@@ -101,7 +108,7 @@ namespace umbriel {
       it->lastTriggered = now;
       return true;
     }
-    m_bindCooldowns.push_back({
+    m_cooldowns.push_back({
         .submap = bind.submap,
         .modifiers = bind.modifiers,
         .useMod = bind.useMod,
@@ -117,8 +124,8 @@ namespace umbriel {
 
   // An action's reply and the inspection after it see alone rules for its final layout, before the arrange that a
   // sleeping output may not run for a while. Running once per action keeps intermediate layouts out of the rules.
-  void Server::refreshPendingAloneRules() {
-    for (const auto& output : m_outputs.all()) {
+  void Bindings::refreshPendingAloneRules() {
+    for (const auto& output : m_server.outputs().all()) {
       WorkspaceGroup* group = output->workspaceGroup();
       if (group == nullptr) {
         continue;
@@ -129,8 +136,8 @@ namespace umbriel {
         }
       }
     }
-    if (m_scratchpadManager != nullptr) {
-      for (Workspace* workspace : m_scratchpadManager->workspaces()) {
+    if (m_server.scratchpadManager() != nullptr) {
+      for (Workspace* workspace : m_server.scratchpadManager()->workspaces()) {
         if (workspace->arrangePending()) {
           workspace->refreshAloneRuleStates();
         }
@@ -138,7 +145,7 @@ namespace umbriel {
     }
   }
 
-  bool Server::executeAction(const Keybind& bind, std::string* error, bool* cooldownBlocked) {
+  bool Bindings::execute(const Keybind& bind, std::string* error, bool* cooldownBlocked) {
     if (error != nullptr) {
       error->clear();
     }
@@ -164,10 +171,10 @@ namespace umbriel {
     // Config reload may replace the keybind storage while its action runs, so
     // retain the transition before dispatching the primary action.
     const std::optional<SubmapArg> submapAfter = bind.submapAfter;
-    Overview* overview = this->overview();
+    Overview* overview = m_server.overview();
     bool handled = overview != nullptr && overview->handleKeybindAction(bind.action);
     if (!handled) {
-      handled = handler(*this, bind, error);
+      handled = handler(m_server, bind, error);
     }
     refreshPendingAloneRules();
     if (!submapAfter.has_value()) {
@@ -183,9 +190,10 @@ namespace umbriel {
     return true;
   }
 
-  void
-  Server::armModifierTap(const void* source, uint32_t keycode, std::span<const uint32_t> keysyms, uint32_t modifiers) {
-    if (m_pendingReleases.cancelForInput()) {
+  void Bindings::armModifierTap(
+      const void* source, uint32_t keycode, std::span<const uint32_t> keysyms, uint32_t modifiers
+  ) {
+    if (m_pending.cancelForInput()) {
       return;
     }
 
@@ -197,114 +205,50 @@ namespace umbriel {
       return;
     }
 
-    const std::string_view currentSubmap = m_activeSubmaps.empty() ? std::string_view{} : m_activeSubmaps.back();
+    const std::string_view currentSubmap = m_submaps.empty() ? std::string_view{} : m_submaps.back();
     for (const Keybind& bind : config().keybinds) {
       if (!bind.modifierOnly) {
         continue;
       }
-      if (m_lock.active() && !bind.allowWhenLocked) {
+      if (m_server.lock().active() && !bind.allowWhenLocked) {
         continue;
       }
-      if (keyboardShortcutsInhibited() && !bind.allowWhenInhibited) {
+      if (m_server.shortcutsInhibitors().active() && !bind.allowWhenInhibited) {
         continue;
       }
       if (bind.submap != currentSubmap) {
-        if (m_activeSubmaps.empty() || !bind.submap.empty() || !isSubmapResetBind(bind)) {
+        if (m_submaps.empty() || !bind.submap.empty() || !isSubmapResetBind(bind)) {
           continue;
         }
       }
-      const uint32_t expected = bind.modifiers | (bind.useMod ? modKey() : 0);
+      const uint32_t expected = bind.modifiers | (bind.useMod ? m_server.modKey() : 0);
       if (modifierTapPressMatches(modifiers, pressedModifier, expected)) {
-        m_pendingReleases.armRelease(source, keycode, bind);
+        m_pending.armRelease(source, keycode, bind);
         return;
       }
     }
   }
 
-  void Server::executeReleaseBind(const void* source, uint32_t code) {
-    auto pending = m_pendingReleases.takeRelease(source, code);
-    if (!pending || !releaseBindAllowed(*pending)) {
+  void Bindings::executeRelease(const void* source, uint32_t code) {
+    auto pending = m_pending.takeRelease(source, code);
+    if (!pending || !releaseAllowed(*pending)) {
       return;
     }
-    if (!m_permissions->confirmsVisibleDialog(pending->action)) {
-      executeAction(*pending);
+    if (!m_server.permissions().confirmsVisibleDialog(pending->action)) {
+      execute(*pending);
     }
   }
 
-  bool Server::keyboardShortcutsInhibited() const {
-    if (m_seat == nullptr) {
-      return false;
-    }
-    wlr_seat* seat = m_seat->wlr();
-    wlr_surface* focused = seat->keyboard_state.focused_surface;
-    if (!m_lock.active() && m_manualShortcutsInhibit.enabled(focused)) {
-      return true;
-    }
-    return focused != nullptr
-        && clientShortcutsInhibitAllowed(focused)
-        && std::ranges::any_of(m_shortcutsInhibitors, [seat, focused](const auto& watch) {
-             const wlr_keyboard_shortcuts_inhibitor_v1* inhibitor = watch->inhibitor;
-             return inhibitor->active && inhibitor->seat == seat && inhibitor->surface == focused;
-           });
+  bool Bindings::releaseAllowed(const Keybind& bind) const {
+    return (!m_server.lock().active() || bind.allowWhenLocked)
+        && (bind.mouseButton != 0 || !m_server.shortcutsInhibitors().active() || bind.allowWhenInhibited);
   }
 
-  bool Server::clientShortcutsInhibitAllowed(wlr_surface* surface) const {
-    View* view = surface != nullptr ? View::fromSurface(wlr_surface_get_root_surface(surface)) : nullptr;
-    return view == nullptr || view->allowsShortcutsInhibit();
-  }
-
-  void Server::refreshKeyboardShortcutsInhibitors() {
-    for (const auto& watch : m_shortcutsInhibitors) {
-      wlr_keyboard_shortcuts_inhibitor_v1* inhibitor = watch->inhibitor;
-      const bool active = watch->requestedActive && clientShortcutsInhibitAllowed(inhibitor->surface);
-      if (active && !inhibitor->active) {
-        wlr_keyboard_shortcuts_inhibitor_v1_activate(inhibitor);
-      } else if (!active && inhibitor->active) {
-        wlr_keyboard_shortcuts_inhibitor_v1_deactivate(inhibitor);
-      }
-    }
-  }
-
-  bool Server::toggleKeyboardShortcutsInhibit() {
-    if (m_seat == nullptr || m_lock.active()) {
-      return false;
-    }
-    wlr_seat* seat = m_seat->wlr();
-    wlr_surface* focused = seat->keyboard_state.focused_surface;
-    if (focused == nullptr) {
-      return false;
-    }
-
-    const bool enable = !keyboardShortcutsInhibited();
-    // A client may have created an inhibitor after manual passthrough began.
-    // Disable both sources together so a single escape always restores binds.
-    m_manualShortcutsInhibit.disable(focused);
-    bool clientInhibitor = false;
-    for (const auto& watch : m_shortcutsInhibitors) {
-      wlr_keyboard_shortcuts_inhibitor_v1* inhibitor = watch->inhibitor;
-      if (inhibitor->seat != seat || inhibitor->surface != focused) {
-        continue;
-      }
-      watch->requestedActive = enable;
-      clientInhibitor = clientShortcutsInhibitAllowed(focused);
-    }
-    refreshKeyboardShortcutsInhibitors();
-    if (enable && !clientInhibitor) {
-      m_manualShortcutsInhibit.enable(focused);
-    }
-    return true;
-  }
-
-  bool Server::releaseBindAllowed(const Keybind& bind) const {
-    return (!m_lock.active() || bind.allowWhenLocked)
-        && (bind.mouseButton != 0 || !keyboardShortcutsInhibited() || bind.allowWhenInhibited);
-  }
-
-  const Keybind* Server::matchKeybind(uint32_t keysym, uint32_t rawKeysym, uint32_t modifiers, bool onRelease) const {
-    const std::string_view currentSubmap = m_activeSubmaps.empty() ? std::string_view{} : m_activeSubmaps.back();
-    uint32_t held = m_overview != nullptr ? modifiers & m_overview->switcherHeldModifiers() : 0;
-    if (m_cursor && !m_cursor->isPassthrough()) {
-      held |= modifiers & modKey();
+  const Keybind* Bindings::matchKey(uint32_t keysym, uint32_t rawKeysym, uint32_t modifiers, bool onRelease) const {
+    const std::string_view currentSubmap = m_submaps.empty() ? std::string_view{} : m_submaps.back();
+    uint32_t held = m_server.overview() != nullptr ? modifiers & m_server.overview()->switcherHeldModifiers() : 0;
+    if (m_server.cursor() && !m_server.cursor()->isPassthrough()) {
+      held |= modifiers & m_server.modKey();
     }
     const Keybind* screenshot = nullptr;
     bool exactChord = false;
@@ -313,16 +257,16 @@ namespace umbriel {
       if (bind.submap != currentSubmap) {
         // Allow `submap reset` from the default context to always match, so users
         // can define a global emergency exit.
-        if (!m_activeSubmaps.empty() && bind.submap.empty() && isSubmapResetBind(bind)) {
+        if (!m_submaps.empty() && bind.submap.empty() && isSubmapResetBind(bind)) {
           // Fall through to match below.
         } else {
           continue;
         }
       }
-      if (m_lock.active() && !bind.allowWhenLocked) {
+      if (m_server.lock().active() && !bind.allowWhenLocked) {
         continue;
       }
-      if (keyboardShortcutsInhibited() && !bind.allowWhenInhibited) {
+      if (m_server.shortcutsInhibitors().active() && !bind.allowWhenInhibited) {
         continue;
       }
       if (bind.modifierOnly || (held == 0 && bind.onRelease != onRelease)) {
@@ -331,7 +275,7 @@ namespace umbriel {
       if (bind.wheel != WheelDirection::None || bind.mouseButton != 0) {
         continue;
       }
-      const uint32_t expected = bind.modifiers | (bind.useMod ? modKey() : 0);
+      const uint32_t expected = bind.modifiers | (bind.useMod ? m_server.modKey() : 0);
       if (matchesShortcutKeysym(expected, bind.keysym, modifiers, keysym, rawKeysym)) {
         if (bind.onRelease == onRelease) {
           return &bind;
@@ -352,15 +296,15 @@ namespace umbriel {
     return exactChord ? nullptr : screenshot;
   }
 
-  uint32_t Server::keyboardModifiers(bool includeCaptured) const {
-    if (!includeCaptured && m_inputCapture != nullptr && (m_inputCapture->capabilities() & 1U) != 0) {
+  uint32_t Bindings::modifiers(bool includeCaptured) const {
+    if (!includeCaptured && m_server.inputCapture() != nullptr && (m_server.inputCapture()->capabilities() & 1U) != 0) {
       return 0;
     }
     uint32_t modifiers = 0;
-    for (const auto& keyboard : m_keyboards->all()) {
+    for (const auto& keyboard : m_server.keyboards().all()) {
       if (keyboard == nullptr
           || keyboard->wlr() == nullptr
-          || (m_inputMethodRelay != nullptr && m_inputMethodRelay->ownsKeyboard(keyboard->wlr()))) {
+          || (m_server.inputMethodRelay() != nullptr && m_server.inputMethodRelay()->ownsKeyboard(keyboard->wlr()))) {
         continue;
       }
       // Input-method-owned virtual keyboards mirror events that already ran
@@ -371,58 +315,58 @@ namespace umbriel {
     return modifiers;
   }
 
-  std::optional<Keybind> Server::handleKeybind(uint32_t keysym, uint32_t rawKeysym, uint32_t modifiers) {
-    const Keybind* bind = matchKeybind(keysym, rawKeysym, modifiers);
+  std::optional<Keybind> Bindings::handleKey(uint32_t keysym, uint32_t rawKeysym, uint32_t modifiers) {
+    const Keybind* bind = matchKey(keysym, rawKeysym, modifiers);
     if (bind == nullptr) {
       return std::nullopt;
     }
     const Keybind matched = *bind;
     bool cooldownBlocked = false;
-    const bool handled = executeAction(matched, nullptr, &cooldownBlocked);
+    const bool handled = execute(matched, nullptr, &cooldownBlocked);
     // A rejected screenshot still owns the shortcut, including its release (input/screenshot).
     return handled || cooldownBlocked || isScreenshotBind(&matched) ? std::optional<Keybind>{matched} : std::nullopt;
   }
 
-  bool Server::handleWheelBind(WheelDirection direction, uint32_t modifiers) {
+  bool Bindings::handleWheel(WheelDirection direction, uint32_t modifiers) {
     const uint32_t effective = modifiers & ~(WLR_MODIFIER_CAPS | WLR_MODIFIER_MOD2);
-    const std::string_view currentSubmap = m_activeSubmaps.empty() ? std::string_view{} : m_activeSubmaps.back();
+    const std::string_view currentSubmap = m_submaps.empty() ? std::string_view{} : m_submaps.back();
 
     for (const Keybind& bind : config().keybinds) {
       if (bind.submap != currentSubmap) {
         continue;
       }
-      if (m_lock.active() && !bind.allowWhenLocked) {
+      if (m_server.lock().active() && !bind.allowWhenLocked) {
         continue;
       }
       if (bind.wheel != direction) {
         continue;
       }
-      const uint32_t expected = bind.modifiers | (bind.useMod ? modKey() : 0);
+      const uint32_t expected = bind.modifiers | (bind.useMod ? m_server.modKey() : 0);
       if (effective != expected) {
         continue;
       }
-      return executeAction(bind);
+      return execute(bind);
     }
 
     return false;
   }
 
-  const Keybind* Server::matchMouseBind(uint32_t button, uint32_t modifiers, bool onRelease) const {
+  const Keybind* Bindings::matchMouse(uint32_t button, uint32_t modifiers, bool onRelease) const {
     const uint32_t effective = modifiers & ~(WLR_MODIFIER_CAPS | WLR_MODIFIER_MOD2);
-    const std::string_view currentSubmap = m_activeSubmaps.empty() ? std::string_view{} : m_activeSubmaps.back();
+    const std::string_view currentSubmap = m_submaps.empty() ? std::string_view{} : m_submaps.back();
 
     for (const Keybind& bind : config().keybinds) {
       if (bind.submap != currentSubmap) {
         continue;
       }
-      if (m_lock.active() && !bind.allowWhenLocked) {
+      if (m_server.lock().active() && !bind.allowWhenLocked) {
         continue;
       }
       // Non-mouse binds carry 0 here, which never equals a BTN_* code.
       if (bind.mouseButton != canonicalMouseButton(button) || bind.onRelease != onRelease) {
         continue;
       }
-      const uint32_t expected = bind.modifiers | (bind.useMod ? modKey() : 0);
+      const uint32_t expected = bind.modifiers | (bind.useMod ? m_server.modKey() : 0);
       if (effective != expected) {
         continue;
       }
@@ -432,32 +376,32 @@ namespace umbriel {
     return nullptr;
   }
 
-  std::optional<Keybind> Server::handleMouseBind(uint32_t button, uint32_t modifiers, bool* actionExecuted) {
+  std::optional<Keybind> Bindings::handleMouse(uint32_t button, uint32_t modifiers, bool* actionExecuted) {
     if (actionExecuted != nullptr) {
       *actionExecuted = false;
     }
-    const Keybind* bind = matchMouseBind(button, modifiers);
+    const Keybind* bind = matchMouse(button, modifiers);
     if (bind == nullptr) {
       return std::nullopt;
     }
     const Keybind matched = *bind;
     bool cooldownBlocked = false;
-    const bool handled = executeAction(matched, nullptr, &cooldownBlocked);
+    const bool handled = execute(matched, nullptr, &cooldownBlocked);
     if (actionExecuted != nullptr) {
       *actionExecuted = handled;
     }
     return handled || cooldownBlocked || isScreenshotBind(&matched) ? std::optional<Keybind>{matched} : std::nullopt;
   }
 
-  void Server::pushSubmap(const std::string& name) {
-    m_activeSubmaps.push_back(name);
-    notifySubmapChanged();
+  void Bindings::pushSubmap(const std::string& name) {
+    m_submaps.push_back(name);
+    m_server.notifySubmapChanged();
   }
 
-  void Server::popSubmap() {
-    if (!m_activeSubmaps.empty()) {
-      m_activeSubmaps.pop_back();
-      notifySubmapChanged();
+  void Bindings::popSubmap() {
+    if (!m_submaps.empty()) {
+      m_submaps.pop_back();
+      m_server.notifySubmapChanged();
     }
   }
 

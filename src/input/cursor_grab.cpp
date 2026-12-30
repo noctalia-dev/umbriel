@@ -1157,12 +1157,12 @@ namespace umbriel {
   }
 
   std::optional<Cursor::WindowDrag> Cursor::windowDragFor(uint32_t button) const {
-    const uint32_t modifiers = m_server->keyboardModifiers() & ~(WLR_MODIFIER_CAPS | WLR_MODIFIER_MOD2);
+    const uint32_t modifiers = m_server->bindings().modifiers() & ~(WLR_MODIFIER_CAPS | WLR_MODIFIER_MOD2);
     // Mouse binds need a modifier, so plain motion skips the search.
     if (modifiers == 0) {
       return std::nullopt;
     }
-    if (const Keybind* bind = m_server->matchMouseBind(button, modifiers)) {
+    if (const Keybind* bind = m_server->bindings().matchMouse(button, modifiers)) {
       if (bind->action == KeybindAction::WindowMoveDrag) {
         return WindowDrag::Move;
       }
