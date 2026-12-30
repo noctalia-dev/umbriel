@@ -10,7 +10,7 @@ For dependencies and normal build commands, start with [building from source](do
 - Domain-oriented C++23: one domain per directory, headers beside their sources, and `src/` as the include root.
 - Effects (blur, shadows, rounded corners, animations) go through `umbrielfx`; new visuals land there rather than as ad-hoc scene hacks.
 - Mechanism and policy stay separate. Example: `View::applySeatFocus` is mechanism; focus policy lives in `FocusManager::focusView`.
-- Keep the compositor event loop single-threaded. `Server::spawn` relies on that property to make its `fork` and environment setup safe.
+- Keep the compositor event loop single-threaded. `ApplicationLauncher::spawn` relies on that property to make its `fork` and environment setup safe.
 - Packaging targets Nix first, plus plain system packages via pkg-config.
 
 ## Stack
@@ -350,7 +350,7 @@ cmake --build tracy/b && cmake --install tracy/b
 
 That installs `libTracyClient.a`, which links statically, so the instrumented binary needs no library path at runtime. `tracy` mode adds `$HOME/.local/lib/pkgconfig` to the pkg-config path; put a `tracy.pc` there whose `Libs` is `-L${libdir} -lTracyClient` and whose `Cflags` points at `${prefix}/include/tracy`.
 
-The zones cover `Output::handleFrame`, `flushDirty`, `render` (split into `buildState` and `commitState`), `Server::tickAnimations`, the overview's setup, and umbrielfx's render pass, with the GPU zone `fx_render_pass` spanning a whole pass. Every `wlr_scene_output_build_state` exit emits a frame mark, so a scanned-out frame shows a frame mark and no render-pass zones. `Output::handlePresent` plots `<output> present interval ms` and `<output> vblanks per present`; a step above 1 is a missed vblank. GPU zones need `EXT_disjoint_timer_query`.
+The zones cover `Output::handleFrame`, `flushDirty`, `render` (split into `buildState` and `commitState`), `AnimationClock::tick`, the overview's setup, and umbrielfx's render pass, with the GPU zone `fx_render_pass` spanning a whole pass. Every `wlr_scene_output_build_state` exit emits a frame mark, so a scanned-out frame shows a frame mark and no render-pass zones. `Output::handlePresent` plots `<output> present interval ms` and `<output> vblanks per present`; a step above 1 is a missed vblank. GPU zones need `EXT_disjoint_timer_query`.
 
 Pick the workload for the question. An uncapped client's frame rate measures how fast Umbriel releases superseded buffers, not presentation, so:
 
