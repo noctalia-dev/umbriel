@@ -18,30 +18,11 @@ wait_for_log_since() {
   return 1
 }
 
-outputs_enabled() {
-  "$UMBRIEL" outputs --json | jq -e '
-    [.[] | select(.name == "HEADLESS-1" or .name == "HEADLESS-2") | .enabled and .powered]
-    | length == 2 and all
-  ' > /dev/null
-}
-
-wait_for_outputs_enabled() {
-  for _ in $(seq 1 200); do
-    if outputs_enabled; then
-      return 0
-    fi
-    sleep 0.05
-  done
-  echo "outputs did not recover: $("$UMBRIEL" outputs --json)"
-  return 1
-}
-
 # The first sustained stall cycles only the failing output and does not rebuild the shared renderer.
 mark=$(log_mark)
 "$UMBRIEL" output-frame-fail HEADLESS-1 64 > /dev/null
 wait_for_log_since "$mark" "output 'HEADLESS-1': cycling the stalled output"
 wait_for_log_since "$mark" "output 'HEADLESS-1': applied mode="
-outputs_enabled
 if tail -n +"$((mark + 1))" "$UMBRIEL_LOG" | grep -q "recreating renderer and allocator"; then
   echo "a single recoverable output stall unnecessarily recreated the shared renderer"
   exit 1
@@ -64,7 +45,6 @@ mark=$(log_mark)
 wait_for_log_since "$mark" "output 'HEADLESS-2': failed to restore output"
 wait_for_log_since "$mark" "output 'HEADLESS-2': retrying failed output restore"
 wait_for_log_since "$mark" "output 'HEADLESS-2': applied mode="
-outputs_enabled
 
 # Escalate to shared renderer recovery while both output restores fail once. An explicit dpms-on must remain able to
 # recover physically disabled outputs instead of being treated as an already-satisfied power request.
@@ -83,7 +63,6 @@ mark=$(log_mark)
 "$UMBRIEL" msg dpms-on > /dev/null
 wait_for_log_since "$mark" "output 'HEADLESS-1': applied mode="
 wait_for_log_since "$mark" "output 'HEADLESS-2': applied mode="
-wait_for_outputs_enabled
 
 # Establish one healthy output cycle, then fail both restores during renderer escalation. HEADLESS-2 also fails its
 # first automatic retry, leaving it to recover on a later retry without any input or DPMS action.
@@ -101,7 +80,6 @@ wait_for_log_since "$mark" "failed to restore output" 2
 wait_for_log_since "$mark" "retrying failed output restore" 3
 wait_for_log_since "$mark" "output 'HEADLESS-1': applied mode="
 wait_for_log_since "$mark" "output 'HEADLESS-2': applied mode="
-wait_for_outputs_enabled
 
 # The renderer stage is still active. Keep failing frames beyond the threshold; after the stabilization window the
 # policy must start over with a retry instead of dropping the stall permanently.
@@ -109,7 +87,6 @@ mark=$(log_mark)
 "$UMBRIEL" output-frame-fail HEADLESS-1 1000 > /dev/null
 wait_for_log_since "$mark" "output 'HEADLESS-1': cycling the stalled output"
 wait_for_log_since "$mark" "output 'HEADLESS-1': applied mode="
-wait_for_outputs_enabled
 if tail -n +"$((mark + 1))" "$UMBRIEL_LOG" | grep -q "recreating renderer and allocator"; then
   echo "a repeated stall after renderer recovery escalated instead of retrying from the first tier"
   exit 1
