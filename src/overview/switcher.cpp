@@ -48,10 +48,18 @@ namespace umbriel {
       wlr_scene_rect_set_color(node, color.data());
     }
 
-    void label(
-        wlr_scene_tree* tree, wlr_scene_buffer*& node, std::string_view text, const Color& color, int width, int x,
-        int y, double scale
-    ) {
+    // A line of text centred on a point, cut to `width`.
+    struct Caption {
+      std::string_view text;
+      const Color& color;
+      int width = 0;
+      int x = 0;
+      int y = 0;
+      double scale = 1.0;
+    };
+
+    void label(wlr_scene_tree* tree, wlr_scene_buffer*& node, const Caption& caption) {
+      const auto& [text, color, width, x, y, scale] = caption;
       if (text.empty() || width <= 0) {
         if (node != nullptr) {
           wlr_scene_node_set_enabled(&node->node, false);
@@ -393,8 +401,13 @@ namespace umbriel {
     }
     if (cfg.showCount) {
       label(
-          s.tree, s.count, std::format("{} / {}", selected + 1, count), colors.textPrimary, 86, left + stripW / 2,
-          top - header + 16, s.output->wlr()->scale
+          s.tree, s.count,
+          {.text = std::format("{} / {}", selected + 1, count),
+           .color = colors.textPrimary,
+           .width = 86,
+           .x = left + stripW / 2,
+           .y = top - header + 16,
+           .scale = s.output->wlr()->scale}
       );
     }
 
@@ -593,7 +606,7 @@ namespace umbriel {
           presentChild(tile, &tile.icon->node, {x, y, size, size});
         }
       } else if (tile.fallback == nullptr) {
-        label(tile.tree, tile.fallback, "▣", colors.textPrimary, size, x + size / 2, y + size / 2, scale);
+        label(tile.tree, tile.fallback, {"▣", colors.textPrimary, size, x + size / 2, y + size / 2, scale});
       }
       if (tile.icon != nullptr) {
         wlr_scene_node_set_enabled(&tile.icon->node, image != nullptr);
@@ -637,12 +650,12 @@ namespace umbriel {
     const bool changed = tile.captionWidth != width || tile.subtitleText != subtitle;
     if (changed || tile.titleText != title) {
       tile.titleText = title;
-      label(tile.tree, tile.title, title, colors.textPrimary, width, x, y, scale);
+      label(tile.tree, tile.title, {title, colors.textPrimary, width, x, y, scale});
     }
     if (changed) {
       tile.subtitleText = subtitle;
       if (!icons) {
-        label(tile.tree, tile.subtitle, subtitle, colors.textMuted, width, x, y + 19, scale);
+        label(tile.tree, tile.subtitle, {subtitle, colors.textMuted, width, x, y + 19, scale});
       }
     }
     tile.captionWidth = width;
@@ -679,8 +692,13 @@ namespace umbriel {
       if (over && entry->close == nullptr && entry->surfaceTree != nullptr) {
         const auto& box = entry->closeBox;
         label(
-            entry->tree, entry->close, "×", colors.textPrimary, box.width, box.x + box.width / 2,
-            box.y + box.height / 2, s.output->wlr()->scale
+            entry->tree, entry->close,
+            {.text = "×",
+             .color = colors.textPrimary,
+             .width = box.width,
+             .x = box.x + box.width / 2,
+             .y = box.y + box.height / 2,
+             .scale = s.output->wlr()->scale}
         );
       }
       if (entry->close != nullptr) {

@@ -191,8 +191,9 @@ UMBRIEL_TEST(overviewZoomReachesEveryPhysicalPixel) {
   // by exactly one physical pixel.
   for (int step = 0; step <= 6; ++step) {
     const double zoom = 0.5 + step / 1920.0;
-    CHECK_EQ(std::lround(umbriel::previewZoomEdge(0.0, 2560.0, zoom, kZoom, kScale) * kScale), 960 - step);
-    CHECK_EQ(std::lround(umbriel::previewZoomEdge(2560.0, 2560.0, zoom, kZoom, kScale) * kScale), 2880 + step);
+    const umbriel::PreviewAxis axis{.extent = 2560.0, .outputScale = kScale, .zoom = zoom, .overviewZoom = kZoom};
+    CHECK_EQ(std::lround(umbriel::previewZoomEdge(axis, 0.0) * kScale), 960 - step);
+    CHECK_EQ(std::lround(umbriel::previewZoomEdge(axis, 2560.0) * kScale), 2880 + step);
   }
   const umbriel::PreviewGrid desktop = umbriel::previewGrid(2560, 1440, 1.0, false);
   CHECK_EQ(desktop.width, 2560);
@@ -202,7 +203,7 @@ UMBRIEL_TEST(overviewZoomReachesEveryPhysicalPixel) {
 UMBRIEL_TEST(overviewCloseReachesTheOutputsExactLastPixel) {
   for (double extent : {1706.0, 1707.0}) {
     for (double zoom : {0.99999, 1.0}) {
-      const double right = umbriel::previewZoomEdge(extent, extent, zoom, kZoom, kScale, 0, 2560);
+      const double right = umbriel::previewZoomEdge({extent, 2560.0, kScale, zoom, kZoom}, extent);
       CHECK_EQ(std::lround(right * kScale), 2560);
     }
   }
@@ -220,7 +221,10 @@ UMBRIEL_TEST(overviewHalfPixelEdgesSettleTogether) {
     const double travel = std::ceil((1.0 - kZoom) * extent * kScale * (closing ? 0.5 : 1.6)) + 1.0;
     const auto pixel = [&](double edge, double value) {
       const double zoom = std::lerp(startZoom, targetZoom, value);
-      return std::lround(umbriel::previewZoomEdge(edge, extent, zoom, kZoom, kScale) * kScale);
+      return std::lround(
+          umbriel::previewZoomEdge({.extent = extent, .outputScale = kScale, .zoom = zoom, .overviewZoom = kZoom}, edge)
+          * kScale
+      );
     };
     umbriel::AnimatedValue animation{0.0};
     animation.settleSpring(1.0, spring);
