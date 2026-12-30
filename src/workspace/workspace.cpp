@@ -937,7 +937,9 @@ namespace umbriel {
     if (m_layoutMode == LayoutMode::Scrolling) {
       m_extents.restoreAll();
       if (m_focusedView != nullptr) {
-        ensureFocusedVisible();
+        // A parked workspace has no viewport yet, but its strip still has to rest on the focused column.
+        ScrollingLayout* scrolling = scrollingLayout();
+        scrolling->ensureVisible(scrolling->columnOf(m_focusedView), scrollViewportExtent());
       }
     }
     for (View* view : m_views) {
