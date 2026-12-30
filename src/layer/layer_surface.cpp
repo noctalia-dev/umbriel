@@ -261,7 +261,7 @@ namespace umbriel {
     wlr_scene_node_copy_animations_for_snapshot(&snap->node, &tree->node);
     (void)m_server->animateCloseSnapshot(
         out, snap, snap, {}, {},
-        Server::CloseSnapshotOverrides{
+        CloseSnapshotOverrides{
             .durationMs = layers.durationMs,
             .curve = layers.curve,
             .style = WindowAnimationStyle::Fade,
@@ -308,6 +308,27 @@ namespace umbriel {
 
   bool LayerSurface::hasKeyboardFocus() const {
     return m_layerSurface != nullptr && fromSurface(m_server->seat()->wlr()->keyboard_state.focused_surface) == this;
+  }
+
+  bool LayerSurface::coversBackground(const wlr_box& box) const {
+    if (!m_mapped
+        || !m_scene
+        || hasActiveAnimations()
+        || m_layerSurface->current.layer != ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND) {
+      return false;
+    }
+    int x = 0, y = 0;
+    if (!wlr_scene_node_coords(&m_scene->tree->node, &x, &y)) {
+      return false;
+    }
+    auto* surface = m_layerSurface->surface;
+    const wlr_box bounds{x, y, surface->current.width, surface->current.height};
+    const auto* alpha = wlr_alpha_modifier_v1_get_surface_state(surface);
+    if (!wlr_box_contains_box(&bounds, &box) || (alpha && alpha->multiplier < 1.0)) {
+      return false;
+    }
+    // A mapped background can be a transparent input surface or cover only part of the output.
+    return !surfaceTransparent(surface, {box.x - x, box.y - y, box.width, box.height});
   }
 
   void LayerSurface::reparentToLayer(uint32_t layer) {
@@ -508,15 +529,17 @@ namespace umbriel {
     } else {
       stopBackdropClock();
     }
-    const auto* clip = wlr_scene_node_get_clip_region(&blur->node);
-    if (refreshShape && clip != nullptr && fx_effect_shader_reads(shader, "umbriel_region_area")) {
+    // Layer requests are already node-local. The blur's work clip can span several separate cards.
+    const auto* request = wlr_scene_blur_get_region(blur);
+    const auto* shape = request != nullptr ? request : wlr_scene_node_get_clip_region(&blur->node);
+    if (refreshShape && shape != nullptr && fx_effect_shader_reads(shader, "umbriel_region_area")) {
       const auto& node = m_scene->tree->node;
-      m_bodies = glassBodies(*clip, {-node.x, -node.y, area.width, area.height});
+      m_bodies = glassBodies(*shape, {-node.x, -node.y, area.width, area.height});
     }
     fx_animation_parameters parameters{};
     registry.fillBackdropUniforms(
         parameters, out->effectSeconds(), *registry.presetConfig(*m_rule.backdropEffect), shader,
-        clip != nullptr ? &m_bodies : nullptr
+        shape != nullptr ? &m_bodies : nullptr
     );
     wlr_scene_node_set_animation(&blur->node, FX_SLOT_WINDOW, shader, &parameters);
   }
@@ -626,15 +649,12 @@ namespace umbriel {
     m_server->updateIdleInhibit();
     updateBlur();
     m_fade.snap(1.0);
-    // Avoid sending configures while unmapping (wrong serial / client abort).
-    m_arrangingOut = true;
     if (Output* out = output()) {
       out->markDirty(Dirty::LayerArrange);
       if (m_layerSurface->current.layer == ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND) {
         out->markBlurBackgroundDirty();
       }
     }
-    m_arrangingOut = false;
     notifyDesktopStack();
     if (hadFocus) {
       m_server->focus().refocus();
@@ -657,9 +677,8 @@ namespace umbriel {
     if (m_layerSurface->initial_commit) {
       if (Output* out = output()) {
         // Arrange now: a client that requests 0x0 learns its size from this first configure, and would otherwise
-        // allocate a zero-sized buffer. The dirty flag retries while the output has no effective resolution.
+        // allocate a zero-sized buffer. Output-resolution changes already mark LayerArrange if the output is not ready.
         out->arrangeLayers();
-        out->markDirty(Dirty::LayerArrange);
       }
       return;
     }
@@ -684,10 +703,18 @@ namespace umbriel {
       }
     }
 
-    if (m_layerSurface->current.committed != 0) {
+    constexpr uint32_t kGeometryChanges = WLR_LAYER_SURFACE_V1_STATE_DESIRED_SIZE
+        | WLR_LAYER_SURFACE_V1_STATE_ANCHOR
+        | WLR_LAYER_SURFACE_V1_STATE_EXCLUSIVE_ZONE
+        | WLR_LAYER_SURFACE_V1_STATE_EXCLUSIVE_EDGE
+        | WLR_LAYER_SURFACE_V1_STATE_MARGIN
+        | WLR_LAYER_SURFACE_V1_STATE_LAYER;
+    if ((m_layerSurface->current.committed & kGeometryChanges) != 0) {
       if (Output* out = output()) {
         out->markDirty(Dirty::LayerArrange);
       }
+    } else if ((m_layerSurface->current.committed & WLR_LAYER_SURFACE_V1_STATE_KEYBOARD_INTERACTIVITY) != 0) {
+      m_server->scheduleIpcLayersEvent();
     }
   }
 

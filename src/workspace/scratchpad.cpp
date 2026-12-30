@@ -559,23 +559,13 @@ namespace umbriel {
       view->setMaximizedToEdges(false, false);
     }
     // A tile floats while its layout still holds it, so the column's width and maximize state survive for its return.
-    if (!options.openingView && view->tiled() && padWorkspace->layoutMode() == LayoutMode::Stacking) {
+    if (view->tiled() && padWorkspace->layoutMode() == LayoutMode::Stacking) {
       view->floatForStackingLayout();
     }
     if (newEntry) {
       m_entries.push_back(std::move(*newEntry));
     }
-    if (options.openingView) {
-      // Let the pad's layout decide whether an opener floats before it has a tile or floating geometry to save.
-      view->moveToWorkspace(padWorkspace, false, LayoutAttachOrigin::OpeningView);
-      view->registerOpeningAloneColumn();
-      padWorkspace->layoutAttach(
-          view, view->m_initialRules.defaultScrollingExtent, view->m_initialRules.defaultScrollingExtentPx,
-          LayoutAttachOrigin::OpeningView
-      );
-    } else {
-      view->moveToWorkspace(padWorkspace);
-    }
+    view->moveToWorkspace(padWorkspace);
     if (!view->tiled()) {
       // Settle at the float target, not wherever the float animation started.
       const int settledX = view->layoutTargetX();
@@ -1624,17 +1614,43 @@ namespace umbriel {
     return true;
   }
 
+  void ScratchpadManager::finishRestoreTransition(View& view) const {
+    const auto& animation = config().animation;
+    const bool animateRestore = view.workspace() != nullptr
+        && view.mapped()
+        && view.onActiveWorkspace()
+        && !view.tabHidden()
+        && !view.minimized()
+        && !overviewOpen(*m_server)
+        && animation.enabled
+        && animation.scratchpad.enabled;
+    if (animateRestore) {
+      view.beginScratchpadRestoreFade(animation.scratchpad.durationMs, animation.scratchpad.curve);
+    } else {
+      view.cancelFadeAnimation();
+    }
+  }
+
   bool ScratchpadManager::restoreFocused(std::string_view name) {
     View* view = focused(name);
     if (view == nullptr) {
       return false;
     }
     const Scratchpad* scratchpad = findScratchpad(name);
-    return restoreView(view, scratchpad != nullptr ? scratchpad->output : nullptr, true);
+    if (!restoreView(view, scratchpad != nullptr ? scratchpad->output : nullptr, true)) {
+      return false;
+    }
+    // After the focus, which activates the window's saved workspace.
+    finishRestoreTransition(*view);
+    return true;
   }
 
   bool ScratchpadManager::restoreToWorkspace(View* view, Workspace* workspace) {
-    return workspace != nullptr && restoreView(view, outputFor(view), false, workspace);
+    if (workspace == nullptr || !restoreView(view, outputFor(view), false, workspace)) {
+      return false;
+    }
+    finishRestoreTransition(*view);
+    return true;
   }
 
   void ScratchpadManager::remove(View* view) {

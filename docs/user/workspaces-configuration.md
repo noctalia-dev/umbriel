@@ -102,7 +102,7 @@ An `index` rule applies to whichever workspace is at that position, optionally o
 Settings apply from least to most specific:
 
 1. Global `[layout]`.
-2. The output's `layout.mode` and `layout.scrolling.default_extent_fraction`. A named workspace with a home monitor takes these from its home monitor wherever it is, so moving it never changes its layout.
+2. The output's `layout.mode`, `layout.scrolling.default_extent_fraction`, and `layout.scrolling.underfull_strip_align`. A named workspace with a home monitor takes these from its home monitor wherever it is, so moving it never changes its layout.
 3. Matching `[[workspace]]` rules by `name` and by `index` without `output`, together in declaration order.
 4. Matching `[[workspace]]` rules by `index` with `output`, in declaration order.
 
@@ -123,12 +123,14 @@ Later values replace earlier ones, so a named workspace that also matches an ind
 | `layout.gap`                                 | Set the window gap.                                                                                                                                            |
 | `layout.struts.{left,right,top,bottom}`      | Reserve signed logical pixels at each edge.                                                                                                                    |
 | `layout.extent_presets`                      | Set extent-cycle fractions.                                                                                                                                    |
+| `layout.new_floating_placement`              | Choose where floating windows open. See [Opening floating windows](layout.md#opening-floating-windows).                                                        |
 | `layout.new_exits_fullscreen`                | Choose which arriving windows exit fullscreen; see [Leaving fullscreen](layout.md#leaving-fullscreen).                                                         |
 | `layout.client_maximize`                     | Choose `"column"` or `"edges"` for a tiled or stacking window's own maximize request; see [Maximize and fullscreen](window-states.md#maximize-and-fullscreen). |
 | `layout.stacking.drop_zones`                 | Enable edge and corner drag previews and placement in stacking; defaults to `true`.                                                                            |
-| `layout.stacking.drop_zone_actions.*`        | Choose `"region"`, `"maximize"`, or `"none"` for what each drop zone does with a dropped window; defaults to `"region"`.                                       |
+| `layout.stacking.drop_zone_actions.*`        | Choose `"region"`, `"maximize"`, `"edges"`, or `"none"` for what each drop zone does with a dropped window; defaults to `"region"`.                            |
 | `layout.scrolling.default_extent_fraction`   | Set the initial scrolling-column extent.                                                                                                                       |
-| `layout.scrolling.center_underfull_strip`    | Center or start-align an underfull strip.                                                                                                                      |
+| `layout.scrolling.underfull_strip_align`     | Place a narrower strip at `"left"`, `"right"`, `"top"`, `"bottom"`, or `"center"`. Takes precedence over `center_underfull_strip` in this rule.                |
+| `layout.scrolling.center_underfull_strip`    | Center an underfull strip or align it to the leading edge.                                                                                                     |
 | `layout.scrolling.center_focused`            | Control when focus changes center a column.                                                                                                                    |
 | `layout.scrolling.center_on_overview_select` | Center the column picked in the overview.                                                                                                                      |
 | `layout.master.position`                     | Place the master area left, right, or center.                                                                                                                  |

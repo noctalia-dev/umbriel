@@ -1,6 +1,7 @@
 # Unit tests. Each entry is [name, test sources, extra dependencies]. Every test gets umbriel_pure_dep; add umbriel_core_dep to the third field for a test that
 # needs compositor code. Either way a test never lists or recompiles a source.
 unit_tests = [
+  ['handoff-image', ['unit/handoff_image.cpp'], []],
   ['overview-navigation', ['unit/overview_navigation.cpp'], []],
   ['overview-spread-geometry', ['unit/overview_spread_geometry.cpp'], []],
   ['gesture-physics', ['unit/gesture_physics.cpp'], []],
@@ -13,6 +14,7 @@ unit_tests = [
   ['scratchpad-inheritance', ['unit/scratchpad_inheritance.cpp'], []],
   ['xwayland-outputs', ['unit/xwayland_outputs.cpp'], [umbriel_core_dep]],
   ['xwayland-xsettings', ['unit/xwayland_xsettings.cpp'], []],
+  ['xwayland-extents', ['unit/xwayland_extents.cpp'], []],
   ['xwayland-wm-icon', ['unit/xwayland_wm_icon.cpp'], []],
   ['presentation', ['unit/presentation.cpp'], [umbriel_core_dep]],
   ['animation', ['unit/animation.cpp'], [umbriel_core_dep]],
@@ -60,6 +62,7 @@ unit_tests = [
   ['global-shortcuts-bridge', ['unit/global_shortcuts_bridge.cpp', global_shortcuts_client_h], [umbriel_core_dep]],
   ['xcursor-matcher', ['unit/xcursor_matcher.cpp'], []],
   ['output-direction', ['unit/output_direction.cpp'], []],
+  ['hot-edge', ['unit/hot_edge.cpp'], []],
   ['output-identity', ['unit/output_identity.cpp'], []],
   ['output-mode-selection', ['unit/output_mode_selection.cpp'], []],
   ['cursor-plane-pace', ['unit/cursor_plane_pace.cpp'], []],
@@ -92,6 +95,7 @@ unit_tests = [
   ['colorimetry', ['unit/colorimetry.cpp'], [umbriel_core_dep]],
   ['hdr-format', ['unit/hdr_format.cpp'], []],
   ['sdr-format', ['unit/sdr_format.cpp'], []],
+  ['spatial-focus', ['unit/spatial_focus.cpp'], []],
   ['layout-struts', ['unit/layout_struts.cpp'], []],
   ['layout-motion', ['unit/layout_motion.cpp'], []],
   ['scrolling-layout', ['unit/scrolling_layout.cpp'], []],
@@ -101,6 +105,7 @@ unit_tests = [
   ['tabbed-layout', ['unit/tabbed_layout.cpp'], []],
   ['tile-edge', ['unit/tile_edge.cpp'], []],
   ['cheatsheet-rows', ['unit/cheatsheet_rows.cpp'], []],
+  ['text-buffer', ['unit/text_buffer.cpp'], [umbriel_core_dep]],
   ['shortcut-labels', ['unit/shortcut_labels.cpp'], []],
   ['border-ring', ['unit/border_ring.cpp'], []],
   ['ssd-frame-geometry', ['unit/ssd_frame_geometry.cpp'], []],
@@ -125,6 +130,7 @@ unit_tests = [
     ],
   ],
   ['allocator-policy', ['unit/allocator_policy.cpp'], []],
+  ['display-gpu-allocators', ['unit/display_gpu_allocators.cpp'], [umbriel_core_dep]],
   ['drm-policy', ['unit/drm_policy.cpp'], []],
   ['config-watcher', ['unit/config_watcher.cpp'], [umbriel_core_dep]],
   ['action-registry', ['unit/action_registry.cpp'], [umbriel_core_dep]],
@@ -262,7 +268,11 @@ layer_client = executable(
   'layer-client',
   [
     'harness/clients/layer_client.cpp',
+    foreign_toplevel_client_h,
+    foreign_toplevel_client_c,
     ext_background_effect_client_h, ext_background_effect_client_c,
+    xdg_activation_client_h,
+    xdg_activation_client_c,
     layer_shell_client_h,
     layer_shell_client_c,
     xdg_shell_client_h,
@@ -508,6 +518,8 @@ seat_log_client = executable(
   [
     'harness/clients/seat_log_client.cpp',
     constraint_client_protocols,
+    pointer_warp_client_h,
+    pointer_warp_protocol_c,
     xdg_shell_client_h,
     xdg_shell_client_c,
     xdg_foreign_client_h,
@@ -587,6 +599,14 @@ xwayland_cursor_client = executable(
   'xwayland-cursor-client',
   ['harness/clients/xwayland_cursor_client.cpp'],
   dependencies: [xcb_dep, xcb_render_dep, wlroots_dep],
+)
+
+# Presents full-window pixmaps back to back through X Present and logs each completion, so a check can measure the
+# frame-callback rate Xwayland sees for a window.
+xwayland_present_client = executable(
+  'xwayland-present-client',
+  ['harness/clients/xwayland_present_client.cpp'],
+  dependencies: [xcb_dep, dependency('xcb-present')],
 )
 
 # Reads the XSETTINGS manager's selection and settings property on DISPLAY.
@@ -703,6 +723,7 @@ harness_client_targets = [
   xwayland_selection_client,
   xwayland_shape_client,
   xwayland_cursor_client,
+  xwayland_present_client,
   xsettings_client,
   wayland_cursor_client,
   output_management_client,

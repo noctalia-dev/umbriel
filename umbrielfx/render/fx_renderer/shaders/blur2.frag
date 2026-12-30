@@ -85,6 +85,9 @@ float noiseAmount(vec2 p) {
 #endif
 
 #if COMPOSITE
+uniform bool has_region_mask;
+uniform sampler2D region_mask;
+uniform mat3 region_mask_matrix;
 // The final upsample draws straight into the pass target, in place of storing
 // the full-resolution level and drawing that as a texture. An 8-bit level
 // would clamp to [0, 1] before alpha and corners scale it, so `clamp_level`
@@ -281,6 +284,10 @@ void main() {
 #else
   gl_FragColor = color * alpha;
 #endif
+  if (has_region_mask) {
+    vec2 uv = (vec3(gl_FragCoord.xy, 1.0) * region_mask_matrix).xy;
+    gl_FragColor *= texture2D(region_mask, uv).a;
+  }
 #else
   gl_FragColor = color;
 #endif

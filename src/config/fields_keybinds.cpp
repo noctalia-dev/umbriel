@@ -189,12 +189,17 @@ namespace umbriel {
           Keybind phase = binding;
           phase.onRelease = onRelease;
           phase.repeat = phase.repeat && !onRelease;
-          if (!parseAction(action, phase)) {
-            warnAt(key.source(), "ignoring keybind '{}' (unknown action '{}')", chord, action);
+          if (const auto parsed = parseAction(action, phase); !parsed) {
+            // ConfigStore tells warnings apart by message, so the text must include the rejected action
+            // (keybindOverridesRejectDifferentInvalidArguments).
+            const auto reason = parsed.spec != nullptr
+                ? std::format("invalid arguments in '{}'; usage: {}", action, parsed.spec->usage())
+                : std::format("unknown action '{}'", action);
+            warnAt(key.source(), "ignoring keybind '{}' ({})", chord, reason);
             return false;
           }
-          if (onRelease && phase.action == KeybindAction::LayoutScrollDrag) {
-            warnAt(key.source(), "ignoring keybind '{}' (layout-scroll-drag requires a press binding)", chord);
+          if (onRelease && isPointerDragAction(phase.action)) {
+            warnAt(key.source(), "ignoring keybind '{}' ({} requires a press binding)", chord, action);
             return false;
           }
           if (const auto invalid =

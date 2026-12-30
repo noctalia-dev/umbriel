@@ -7,6 +7,7 @@
 #include "scene/surface_shadow.h"
 
 #include <array>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -49,7 +50,7 @@ namespace umbriel {
     ) const;
     // Take the rule's blur options, border colors, and decoration overrides. True when the ring geometry, corner
     // radius, or shadow switch changed, so the caller redraws them.
-    bool applyRule(const ResolvedWindowRule& rule);
+    bool applyRule(const ResolvedWindowRule& rule, const std::string& backdrop);
 
     // Blur
     SurfaceBlurOptions blurOptions() const { return m_blurOptions; }
@@ -71,7 +72,7 @@ namespace umbriel {
     bool shadowPooled() const { return m_shadowPooled; }
     // Only a pooled container needs these; under the frame it inherits both.
     void setShadowPosition(int x, int y);
-    bool setShadowFractionalTransform(double x, double y, double scaleX, double scaleY);
+    bool setShadowFractionalTransform(double x, double y, double scaleX, double scaleY, bool rigid = false);
     void setShadowEnabled(bool enabled);
     void updateShadow(
         int contentWidth, int contentHeight, int borderInset, int cornerRadius, const FrameExtension& extension

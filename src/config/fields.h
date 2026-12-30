@@ -13,6 +13,7 @@
 #include <filesystem>
 #include <format>
 #include <functional>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -51,6 +52,19 @@ namespace umbriel {
     emitDiag(ConfigDiagnostic::Severity::Warning, &src, std::format(fmt, std::forward<A>(args)...));
   }
 
+  // A curve name resolved against [animation.beziers] and [animation.springs], then the built-in easings. Null when the
+  // name is not a curve.
+  std::optional<AnimationCurve> parseAnimationCurve(
+      std::string_view str, const std::map<std::string, BezierCurve>& beziers,
+      const std::map<std::string, SpringConfig>& springs
+  );
+
+  // The node adapter over a `curve`-format value: a non-string or an unknown name warns at `path`.
+  std::optional<AnimationCurve> parseCurve(
+      const toml::node& node, const std::string& path, const std::map<std::string, BezierCurve>& beziers,
+      const std::map<std::string, SpringConfig>& springs
+  );
+
   template <typename... A> void warnNoSrc(std::format_string<A...> fmt, A&&... args) {
     emitDiag(ConfigDiagnostic::Severity::Warning, nullptr, std::format(fmt, std::forward<A>(args)...));
   }
@@ -69,6 +83,7 @@ namespace umbriel {
   const registry::Choices<HdrMode>& hdrModes();
   const registry::Choices<ContentType>& contentTypes();
   const registry::Choices<LayoutMode>& layoutModes();
+  const registry::Choices<UnderfullStripAlign>& underfullStripAligns();
   // The `layout` keys of a [[workspace]] rule, shared by [[scratchpad]].
   const registry::Fields<WorkspaceLayoutOverrides>& workspaceLayoutFields();
   // Shared by [layout.tabs] and window rules.
@@ -94,7 +109,8 @@ namespace umbriel {
 
   // Record the effect selector a rule holds under `key`, once the rule is kept.
   void recordRuleEffect(
-      registry::ReadContext& context, Section& keys, std::string_view key, EffectKind kind, std::function<void()> clear
+      registry::ReadContext& context, Section& keys, std::string_view key, EffectKind kind, std::function<void()> clear,
+      EffectReferenceConstraint constraint = EffectReferenceConstraint::PresetOrPool
   );
 
   // An effect selector, validated after all definitions are loaded.
@@ -139,6 +155,7 @@ namespace umbriel {
   registry::Field<Config> appearanceTable();
   registry::Field<Config> overviewTable();
   registry::Field<Config> hotCornersTable();
+  registry::Field<Config> hotEdgesTable();
   registry::Field<Config> generalTable();
   registry::Field<Config> environmentTable();
   registry::Field<Config> eventsTable();

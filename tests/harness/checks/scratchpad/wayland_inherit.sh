@@ -18,6 +18,9 @@ position = [1280, 0]
 name = "tool"
 layout.mode = "dwindle"
 [[window_rule]]
+match.title = "^native-source$"
+inherit_scratchpad = true
+[[window_rule]]
 match.title = "^independent-(peer|other|fullscreen)$"
 inherit_scratchpad = true
 default_floating = true
@@ -51,8 +54,8 @@ expect_window() {
 "$UMBRIEL" settle > /dev/null
 mkfifo "$UMBRIEL_RUNTIME_DIR/control"
 exec 8<> "$UMBRIEL_RUNTIME_DIR/control"
-LOG_CONFIGURES=1 APP_ID=native-probe PEER_APP_ID=native-probe FULLSCREEN_OUTPUT=HEADLESS-2 "$UMBRIEL_UNMAP_CLIENT" native-source 480 300 \
-  <&8 > "$UMBRIEL_RUNTIME_DIR/source.log" 2>&1 &
+REMAP_ON_STDIN=1 LOG_CONFIGURES=1 APP_ID=native-probe PEER_APP_ID=native-probe FULLSCREEN_OUTPUT=HEADLESS-2 \
+  "$UMBRIEL_UNMAP_CLIENT" native-source 480 300 <&8 > "$UMBRIEL_RUNTIME_DIR/source.log" 2>&1 &
 await_window native-source
 source_pid=$(window_by_title native-source | jq -er '.pid | select(. > 0)')
 "$UMBRIEL" msg window-move-to-scratchpad tool > /dev/null
@@ -91,4 +94,20 @@ printf F >&8
 await_window independent-fullscreen
 "$UMBRIEL" settle > /dev/null
 expect_window independent-fullscreen '.pid == $source and .fullscreen and .output == "HEADLESS-2" and .scratchpad == ""'
-echo "native peers inherited the scratchpad while separate processes and explicit fullscreen outputs stayed outside"
+
+# A previously mapped toplevel keeps its workspace even if a matching peer now has focus in the pad.
+source_id=$(window_by_title native-source | jq -er .id)
+"$UMBRIEL" msg window-focus "$source_id" > /dev/null
+"$UMBRIEL" msg window-restore-from-scratchpad tool > /dev/null
+"$UMBRIEL" settle > /dev/null
+home=$(window_by_title native-source | jq -er '.workspace | select(length > 0)')
+"$UMBRIEL" msg window-close "$source_id" > /dev/null
+await_window_closed native-source
+"$UMBRIEL" msg window-focus "$(window_by_title independent-peer | jq -er .id)" > /dev/null
+"$UMBRIEL" settle > /dev/null
+expect_window independent-peer '.active and .scratchpad == "tool"'
+printf r >&8
+await_window native-source
+"$UMBRIEL" settle > /dev/null
+expect_window native-source ".workspace == \"$home\" and .scratchpad == \"\""
+echo "native peers inherited the scratchpad while separate processes, explicit fullscreen outputs and remaps stayed outside"

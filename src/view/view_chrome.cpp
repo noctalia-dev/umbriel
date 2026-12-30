@@ -18,6 +18,7 @@
 extern "C" {
 #include <umbrielfx/render/effect.h>
 }
+#include "scene/presentation_coords.h"
 #include "scene/ssd_frame.h"
 #include "scene/tab_label_cache.h"
 #include "view/size_hints.h"
@@ -135,9 +136,9 @@ namespace umbriel {
     if (m_ssdFrame == nullptr) {
       return {};
     }
-    int x = 0;
-    int y = 0;
-    if (!wlr_scene_node_coords(&m_contentTree->node, &x, &y)) {
+    double x = 0;
+    double y = 0;
+    if (!sceneNodePresentationCoords(&m_contentTree->node, &x, &y)) {
       return {};
     }
     return m_ssdFrame->pointAt(lx - x, ly - y);
@@ -275,16 +276,18 @@ namespace umbriel {
 
   void View::retargetFocusShade(bool focusChanged) {
     const auto& animation = config().animation;
-    const auto& dim = animation.dimUnfocused;
+    const auto& dim = dimUnfocusedAnimation();
     const double target = m_borderFocusedState || !m_mapped ? 1.0 : 1.0 - dim.dim;
     const bool fades = m_mapped && animation.enabled && dim.enabled;
     // A running fade lands at once when a reload turns fading off.
     if (!focusChanged && target == m_focusDim.target() && (fades || !m_focusDim.animating())) {
       return;
     }
-    // A preset on the event plays on every focus change, even one that leaves the shade where it is.
-    const bool moves =
-        target != m_focusDim.current() || effectRegistry().animationEffect(AnimationEvent::DimUnfocused) != nullptr;
+    // A preset on the event plays on every focus change, even one that leaves the shade where it is. A rule's own
+    // selection counts too, so `dim = 0` with a rule-selected shader still runs.
+    const std::string* dimEffect = animationEffectOverride(AnimationEvent::DimUnfocused);
+    const bool resolvedPreset = effectRegistry().animationEffect(AnimationEvent::DimUnfocused, dimEffect) != nullptr;
+    const bool moves = target != m_focusDim.current() || resolvedPreset;
     if (focusChanged && fades && moves) {
       m_focusDim.retarget(target, dim.durationMs, dim.curve);
       if (const Output* out = currentOutput()) {
@@ -348,7 +351,7 @@ namespace umbriel {
     const auto& animation = config().animation;
     const Config::Colors::Border& colors = m_decoration.borderColors();
     const auto& targetBase = m_borderFocusedState ? colors.focused : colors.unfocused;
-    const auto& border = animation.border;
+    const auto& border = borderAnimation();
     const bool borderAnimates = m_mapped && animation.enabled && border.enabled && borderInset() > 0;
     const auto update = [&](AnimatedColor& value, const auto& target, bool focusEvent) {
       if (borderAnimates && (focusChanged || value.animating())) {
@@ -601,7 +604,7 @@ namespace umbriel {
                               },
     };
     m_decoration.updateBlur(
-        m_contentTree, rootSurface(), nodeBox, geometry, corners, nullptr, effectiveOpacity(), surfaceBlurAlpha(),
+        m_contentTree, rootSurface(), nodeBox, geometry, corners, nullptr, surfaceOpacity(), surfaceBlurAlpha(),
         options, clientBlur
     );
   }

@@ -1,5 +1,5 @@
-// [colors], [appearance], [overview], [hot_corners], [general], [environment], [events], [workspaces], and
-// [screencast].
+// [colors], [appearance], [overview], [hot_corners], [hot_edges], [general], [environment], [events], [workspaces],
+// and [screencast].
 
 #include "config/fields.h"
 #include "config/keybind_parse.h"
@@ -61,6 +61,7 @@ namespace umbriel {
           color("background_tint", &C::Overview::backgroundTint),
           color("workspace_background", &C::Overview::workspaceBackground),
           color("badge", &C::Overview::badge),
+          color("shadow", &C::Overview::shadow),
       };
       static const registry::Fields<C::TabBar> tabBar{
           color("background", &C::TabBar::background),
@@ -92,11 +93,67 @@ namespace umbriel {
       return fields;
     }
 
+    // A compositor action, as a keybind names it. Scratchpads it names must already be declared.
+    std::optional<Keybind> parseActionKey(const toml::node& node, const std::string& path, const Config& loaded) {
+      const auto value = node.value<std::string>();
+      if (!value) {
+        warnAt(node.source(), "{} must be a string", path);
+        return std::nullopt;
+      }
+      Keybind bind;
+      if (!parseAction(*value, bind)) {
+        warnAt(node.source(), R"(invalid {} "{}")", path, *value);
+        return std::nullopt;
+      }
+      if (const auto invalid =
+              scratchpadSelectorError(loaded, bind).or_else([&] { return effectActionError(loaded, bind); })) {
+        warnAt(node.source(), "ignoring {} ({})", path, *invalid);
+        return std::nullopt;
+      }
+      return bind;
+    }
+
+    template <typename T>
+    registry::Field<T> optionalActionField(std::string_view name, std::optional<Keybind> T::* member) {
+      auto reader =
+          [member](const toml::node& node, const std::string& path, T& target, registry::ReadContext& context) {
+            if (const auto value = node.value<std::string>(); value && value->empty()) {
+              target.*member = std::nullopt;
+              return;
+            }
+            if (auto bind = parseActionKey(node, path, context.loaded)) {
+              target.*member = std::move(*bind);
+            }
+          };
+      auto defaultJson = [member](const T& defaults) -> nlohmann::ordered_json {
+        const auto& bind = defaults.*member;
+        if (!bind) {
+          return nullptr;
+        }
+        for (const ActionSpec& spec : actionSpecs()) {
+          if (spec.action == bind->action) {
+            return std::string(spec.name);
+          }
+        }
+        return nullptr;
+      };
+      return registry::custom<T>(
+          name, registry::KeyDescription("string").withFormat("action"), std::move(reader), std::move(defaultJson)
+      );
+    }
+
     const registry::Fields<Config::Appearance>& appearanceFields() {
       using registry::boolean;
       using registry::integer;
       using registry::real;
       using A = Config::Appearance;
+      static const registry::Fields<A::TitleBar::Actions> titleBarActions{
+          optionalActionField("double_click", &A::TitleBar::Actions::doubleClick),
+          optionalActionField("middle_click", &A::TitleBar::Actions::middleClick),
+          optionalActionField("right_click", &A::TitleBar::Actions::rightClick),
+          optionalActionField("scroll_up", &A::TitleBar::Actions::scrollUp),
+          optionalActionField("scroll_down", &A::TitleBar::Actions::scrollDown),
+      };
       static const registry::Fields<A::TitleBar> titleBar{
           registry::choice(
               "mode", &A::TitleBar::mode,
@@ -139,6 +196,7 @@ namespace umbriel {
               },
               [](const A::TitleBar& defaults) { return titleBarButtonsJson(defaults.buttons); }
           ),
+          registry::table("actions", &A::TitleBar::actions, titleBarActions),
       };
       static const registry::Fields<A::Blur> blur{
           boolean("enabled", &A::Blur::enabled),          boolean("client_requests", &A::Blur::clientRequests),
@@ -251,9 +309,9 @@ namespace umbriel {
       using O = Config::Overview;
       using S = O::Spread;
       static const registry::Fields<S> spread{
-          boolean("all_workspaces", &S::allWorkspaces),
-          boolean("all_outputs", &S::allOutputs),
-          boolean("workspace_strip", &S::workspaceStrip),
+          boolean("all_workspaces", &S::allWorkspaces),   boolean("all_outputs", &S::allOutputs),
+          boolean("workspace_strip", &S::workspaceStrip), real("strip_size", 0.25, 4.0, &S::stripSize),
+          boolean("show_app_icon", &S::showAppIcon),
       };
       using W = O::Switcher;
       static const registry::Choices<SwitcherStyle> styles{
@@ -293,26 +351,6 @@ namespace umbriel {
       return fields;
     }
 
-    // A compositor action, as a keybind names it. Scratchpads it names must already be declared.
-    std::optional<Keybind> parseActionKey(const toml::node& node, const std::string& path, const Config& loaded) {
-      const auto value = node.value<std::string>();
-      if (!value) {
-        warnAt(node.source(), "{} must be a string", path);
-        return std::nullopt;
-      }
-      Keybind bind;
-      if (!parseAction(*value, bind)) {
-        warnAt(node.source(), R"(invalid {} "{}")", path, *value);
-        return std::nullopt;
-      }
-      if (const auto invalid =
-              scratchpadSelectorError(loaded, bind).or_else([&] { return effectActionError(loaded, bind); })) {
-        warnAt(node.source(), "ignoring {} ({})", path, *invalid);
-        return std::nullopt;
-      }
-      return bind;
-    }
-
     const registry::Fields<Config::HotCorners>& hotCornerFields() {
       using Corners = Config::HotCorners;
       using Corner = Config::HotCorner;
@@ -340,6 +378,38 @@ namespace umbriel {
               "bottom_left", [](auto& c) -> auto& { return c.corners[2]; }, corner
           ),
           registry::table<Corners>("bottom_right", [](auto& c) -> auto& { return c.corners[3]; }, corner),
+      };
+      return fields;
+    }
+
+    const registry::Fields<Config::HotEdges>& hotEdgeFields() {
+      using Edges = Config::HotEdges;
+      using Edge = Config::HotEdge;
+      static const registry::Fields<Edge> edge{
+          registry::boolean("enabled", &Edge::enabled),
+          registry::integer("resistance_px", 1, 65535, &Edge::resistancePx),
+          registry::custom<Edge>(
+              "action", registry::KeyDescription("string").withFormat("action"),
+              [](const toml::node& node, const std::string& path, Edge& target, registry::ReadContext& context) {
+                if (auto bind = parseActionKey(node, path, context.loaded)) {
+                  target.action = std::move(*bind);
+                }
+              }
+          ),
+          registry::boolean("overview", &Edge::overview),
+      };
+      // Edges are ordered left, right, top, bottom.
+      static const registry::Fields<Edges> fields{
+          registry::table<Edges>(
+              "left", [](auto& e) -> auto& { return e.edges[0]; }, edge
+          ),
+          registry::table<Edges>(
+              "right", [](auto& e) -> auto& { return e.edges[1]; }, edge
+          ),
+          registry::table<Edges>(
+              "top", [](auto& e) -> auto& { return e.edges[2]; }, edge
+          ),
+          registry::table<Edges>("bottom", [](auto& e) -> auto& { return e.edges[3]; }, edge),
       };
       return fields;
     }
@@ -491,6 +561,8 @@ namespace umbriel {
   registry::Field<Config> hotCornersTable() {
     return registry::table("hot_corners", &Config::hotCorners, hotCornerFields());
   }
+
+  registry::Field<Config> hotEdgesTable() { return registry::table("hot_edges", &Config::hotEdges, hotEdgeFields()); }
 
   registry::Field<Config> generalTable() { return registry::table("general", &Config::general, generalFields()); }
 

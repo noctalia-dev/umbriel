@@ -215,12 +215,13 @@ struct wlr_scene_rect {
 struct wlr_scene_border {
   struct wlr_scene_node node;
   int width, height;
-  int inner_width, outer_width;
+  float inner_width, outer_width;
   float inner_color[4];
   float outer_color[4];
   struct clipped_region clipped_region;
   struct fx_corner_radii seam_corners;
   struct fx_corner_radii outer_corners;
+  bool continuous_sampling;
 };
 
 /** A scene-graph node displaying a shadow */
@@ -397,6 +398,8 @@ struct wlr_scene_buffer {
   bool independent_size;
   // Fixed desktop destination extent in source-buffer axes, for continuous mirrors.
   int sampling_reference_width, sampling_reference_height;
+  // Normalized crop relative to the texel-snapped source box. Empty means uncropped.
+  struct wlr_fbox sampling_source_crop;
 };
 
 /** A viewport for an output in the scene-graph */
@@ -519,6 +522,14 @@ void wlr_scene_node_set_position(struct wlr_scene_node* node, int x, int y);
 bool wlr_scene_node_set_fractional_transform(
     struct wlr_scene_node* node, double x, double y, double scale_x, double scale_y
 );
+
+/**
+ * Store a rigid 1:1 fractional translation on `node`. Physical output rounding
+ * shifts the resting integer box by round(offset * scale) so sizes stay
+ * invariant across slides, scrolls, and pure moves without affecting mixed
+ * resize+move motions. Returns false on allocation failure.
+ */
+bool wlr_scene_node_set_fractional_translation(struct wlr_scene_node* node, double x, double y);
 
 /** Map a layout-coordinate box through this node's effective presentation without rounding. */
 void wlr_scene_node_get_presentation_box(
@@ -899,13 +910,16 @@ wlr_scene_border_create(struct wlr_scene_tree* parent, const float inner_color[4
  * Seam and outer radii describe the other two nested contours explicitly.
  */
 void wlr_scene_border_set_geometry(
-    struct wlr_scene_border* border, int width, int height, int inner_width, int outer_width,
+    struct wlr_scene_border* border, int width, int height, float inner_width, float outer_width,
     struct clipped_region clipped_region, struct fx_corner_radii seam_corners, struct fx_corner_radii outer_corners
 );
 
 void wlr_scene_border_set_colors(
     struct wlr_scene_border* border, const float inner_color[4], const float outer_color[4]
 );
+
+/** Preserve continuous sub-pixel border geometry and coverage while presentation bounds animate. */
+void wlr_scene_border_set_continuous_sampling(struct wlr_scene_border* border, bool enabled);
 
 /**
  * Add a node displaying a shadow to the scene-graph.
@@ -958,6 +972,14 @@ void wlr_scene_blur_set_shell_material(struct wlr_scene_blur* blur, const struct
  * Change the width and height of an existing blur node.
  */
 void wlr_scene_blur_set_size(struct wlr_scene_blur* blur, int width, int height);
+
+/** Set a client-declared surface-local blur region; NULL restores rule-based masking. */
+bool wlr_scene_blur_set_region(
+    struct wlr_scene_blur* blur, const pixman_region32_t* requested, const struct wlr_box* source
+);
+
+/** The stored surface-local request clipped to its source, or NULL for rule-based blur. */
+const pixman_region32_t* wlr_scene_blur_get_region(const struct wlr_scene_blur* blur);
 
 /**
  * Change the corner radius of all corners of an existing blur node.
@@ -1147,6 +1169,9 @@ void wlr_scene_buffer_set_continuous_sampling(struct wlr_scene_buffer* scene_buf
  * clears the reference and keeps the original source extent.
  */
 void wlr_scene_buffer_set_sampling_reference_size(struct wlr_scene_buffer* scene_buffer, int width, int height);
+
+/** Crop the sampled source in normalized buffer axes without snapping the crop to texels. NULL clears it. */
+void wlr_scene_buffer_set_sampling_source_crop(struct wlr_scene_buffer* scene_buffer, const struct wlr_fbox* crop);
 
 /**
  * Sets the corner radius of all corners to round of this buffer
@@ -1343,6 +1368,14 @@ bool wlr_scene_output_build_state(
     struct wlr_scene_output* scene_output, struct wlr_output_state* state,
     const struct wlr_scene_output_state_options* options
 );
+
+/**
+ * Begin a final full-output redraw without scene content, using the last
+ * composition's color transform and the output's SDR decoding curve. The
+ * caller must cover the entire buffer, submit the pass and commit the state.
+ */
+struct wlr_render_pass*
+wlr_scene_output_begin_final_pass(struct wlr_scene_output* scene_output, struct wlr_output_state* state);
 
 /**
  * Retrieve the duration in nanoseconds between the last wlr_scene_output_commit() call and the end

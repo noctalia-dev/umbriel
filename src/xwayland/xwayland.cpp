@@ -6,6 +6,7 @@
 #include "input/seat.h"
 #include "server/server.h"
 #include "wlr.h"
+#include "xwayland/frame_extents.h"
 #include "xwayland/primary.h"
 #include "xwayland/shape.h"
 #include "xwayland/window.h"
@@ -78,6 +79,7 @@ namespace umbriel {
       return;
     }
     m_outputs = std::make_unique<XwaylandOutputs>(server.display(), server.outputLayout(), m_nativeResolution);
+    m_frameExtents = std::make_unique<XwaylandFrameExtentsTracker>();
     m_shapes = std::make_unique<XwaylandShapes>(server.display());
     m_primary = std::make_unique<XwaylandPrimary>(server.display());
     m_wlr->data = this;
@@ -121,6 +123,7 @@ namespace umbriel {
     m_windows.clear();
     m_wlr->user_event_handler = nullptr;
     m_wlr->data = nullptr;
+    m_frameExtents.reset();
     m_shapes.reset();
     m_primary.reset();
     if (m_clientDestroy.link.next != nullptr) {
@@ -195,9 +198,14 @@ namespace umbriel {
   }
 
   void Xwayland::forget(XwaylandWindow* window) {
+    m_frameExtents->remove(window->xsurface());
     m_shapes->remove(window->xsurface());
+    std::erase(m_overrideRedirectFocus, window->xsurface());
+    // wlroots retires the focus record of a destroyed surface itself.
+    if (m_xwmFocus == window->xsurface()) {
+      setXwmFocus(nullptr);
+    }
     if (m_focusRecord == window->xsurface()) {
-      // wlroots retires the focus record of a destroyed surface itself.
       m_focusRecord = nullptr;
       scheduleFocusClear();
     }
@@ -228,6 +236,12 @@ namespace umbriel {
   const pixman_region32_t* Xwayland::surfaceShape(wlr_surface* surface) const { return m_shapes->shape(surface); }
 
   wl_signal* Xwayland::shapeChanged() const { return m_shapes->changed(); }
+
+  XwaylandFrameExtents Xwayland::frameExtents(const wlr_xwayland_surface* xsurface) const {
+    return m_frameExtents->extents(xsurface);
+  }
+
+  wl_signal* Xwayland::frameExtentsChanged() const { return m_frameExtents->changed(); }
 
   double Xwayland::surfaceScale(wlr_surface* surface) const {
     if (!m_nativeResolution || surface == nullptr) {
@@ -275,18 +289,63 @@ namespace umbriel {
     m_primary->setOutput(m_outputs->primaryOutput(config().general.xwaylandPrimaryOutput));
   }
 
+  void Xwayland::setXwmFocus(wlr_xwayland_surface* xsurface) {
+    m_xwmFocus = xsurface;
+    m_overrideRedirectFocus.clear();
+    m_focusStale = false;
+  }
+
   void Xwayland::activateSurface(wlr_xwayland_surface* xsurface, bool activated) {
-    wlr_xwayland_surface_activate(xsurface, activated);
     if (activated) {
       // wlroots never records an override-redirect window.
       if (!xsurface->override_redirect) {
         m_focusRecord = xsurface;
+        if (m_xwmFocus != xsurface) {
+          setXwmFocus(xsurface);
+        } else if (m_focusStale && m_overrideRedirectFocus.empty()) {
+          // wlroots skips SetInputFocus and _NET_ACTIVE_WINDOW when its cached focus_surface already matches. Retire
+          // the stale record first so the activation below re-asserts X11 focus. An open popup keeps its focus.
+          wlr_xwayland_surface_activate(xsurface, false);
+          m_focusStale = false;
+        }
       }
-    } else if (m_focusRecord == xsurface) {
+      wlr_xwayland_surface_activate(xsurface, true);
+      return;
+    }
+    wlr_xwayland_surface_activate(xsurface, false);
+    if (m_xwmFocus == xsurface) {
+      setXwmFocus(nullptr);
+    }
+    if (m_focusRecord == xsurface) {
       m_focusRecord = nullptr;
       // Retiring the record moved X core focus to PointerRoot. No native enter follows when nothing takes the
       // keyboard, so this is the only point that sees X11 lose it.
       scheduleFocusClear();
+    }
+  }
+
+  void Xwayland::handleFocusIn(wlr_xwayland_surface* xsurface) {
+    if (!xsurface->override_redirect) {
+      // wlroots records a managed window that takes focus, so its cache is right again and no popup holds focus.
+      setXwmFocus(xsurface);
+    } else if (m_xwmFocus != nullptr) {
+      if (std::ranges::find(m_overrideRedirectFocus, xsurface) == m_overrideRedirectFocus.end()) {
+        m_overrideRedirectFocus.push_back(xsurface);
+      }
+      m_focusStale = true;
+    }
+  }
+
+  void Xwayland::releaseOverrideRedirectFocus(const wlr_xwayland_surface* xsurface) {
+    if (std::erase(m_overrideRedirectFocus, xsurface) == 0 || !m_overrideRedirectFocus.empty()) {
+      return;
+    }
+    if (m_focusRecord != nullptr
+        && m_focusRecord->surface != nullptr
+        && !m_server.sessionLocked()
+        && m_server.focus().exclusiveKeyboardLayer() == nullptr
+        && m_server.seat()->wlr()->keyboard_state.focused_surface == m_focusRecord->surface) {
+      activateSurface(m_focusRecord, true);
     }
   }
 
@@ -329,6 +388,9 @@ namespace umbriel {
     Xwayland* self = wl_container_of(listener, self, m_serverStart); // NOLINT(modernize-use-auto)
     self->m_xwmSyncConnection = nullptr;
     self->m_xwmSyncWindow = XCB_NONE;
+    self->m_focusRecord = nullptr;
+    self->setXwmFocus(nullptr);
+    self->m_frameExtents->stop();
     self->m_shapes->stop();
     self->m_primary->stop();
     if (self->m_clientDestroy.link.next != nullptr) {
@@ -353,6 +415,9 @@ namespace umbriel {
     self->m_clientDestroy.link = {};
     self->m_xwmSyncConnection = nullptr;
     self->m_xwmSyncWindow = XCB_NONE;
+    self->m_focusRecord = nullptr;
+    self->setXwmFocus(nullptr);
+    self->m_frameExtents->stop();
     self->m_shapes->stop();
     self->m_primary->stop();
   }
@@ -382,6 +447,7 @@ namespace umbriel {
         }
       }
     }
+    self->m_frameExtents->handleEvent(event);
     return self->m_primary->handleEvent(event) || self->m_shapes->handleEvent(event);
   }
 
@@ -447,14 +513,16 @@ namespace umbriel {
     updatePrimaryOutput();
     m_primary->start(m_wlr);
     m_shapes->start(m_wlr);
-    const auto atoms = resolveAtoms<5>(
-        m_wlr->display_name, {"_NET_ACTIVE_WINDOW", "_XSETTINGS_S0", "_XSETTINGS_SETTINGS", "MANAGER", "_NET_WM_ICON"}
+    const auto atoms = resolveAtoms<6>(
+        m_wlr->display_name,
+        {"_NET_ACTIVE_WINDOW", "_XSETTINGS_S0", "_XSETTINGS_SETTINGS", "MANAGER", "_GTK_FRAME_EXTENTS", "_NET_WM_ICON"}
     );
+    m_frameExtents->start(m_wlr, atoms[4]);
     m_netActiveWindow = atoms[0];
     if (m_netActiveWindow == XCB_ATOM_NONE) {
       kLog.warn("could not resolve _NET_ACTIVE_WINDOW");
     }
-    m_netWmIcon = atoms[4];
+    m_netWmIcon = atoms[5];
     if (m_netWmIcon == XCB_ATOM_NONE) {
       kLog.warn("could not resolve _NET_WM_ICON");
     }
@@ -470,6 +538,7 @@ namespace umbriel {
   }
 
   void Xwayland::handleNewSurface(wlr_xwayland_surface* xsurface) {
+    m_frameExtents->add(xsurface);
     m_shapes->add(xsurface);
     m_windows.push_back(std::make_unique<XwaylandWindow>(m_server, *this, xsurface));
   }
@@ -490,6 +559,12 @@ namespace umbriel {
     xcb_connection_t* connection = wlr_xwayland_get_xwm_connection(m_wlr);
     if (connection == nullptr) {
       return;
+    }
+    // Retire whatever wlroots still records, which can be a window the client focused itself, so the next activation
+    // is not skipped as redundant. This takes X focus from any popup as well.
+    if (m_xwmFocus != nullptr) {
+      wlr_xwayland_surface_activate(m_xwmFocus, false);
+      setXwmFocus(nullptr);
     }
     constexpr xcb_window_t kNoWindow = XCB_WINDOW_NONE;
     // Clearing _NET_ACTIVE_WINDOW alone is not enough: an X11 launcher keeps claiming controller input while X core

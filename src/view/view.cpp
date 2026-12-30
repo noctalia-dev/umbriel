@@ -5,7 +5,6 @@
 #include "core/log.h"
 #include "input/cursor.h"
 #include "input/seat.h"
-#include "input/toplevel_drag.h"
 #include "layer/layer_surface.h"
 #include "layout/scrolling.h"
 #include "output/output.h"
@@ -22,7 +21,6 @@ extern "C" {
 }
 #include "view/popup.h"
 #include "view/popup_constraint.h"
-#include "view/scratchpad_inheritance.h"
 #include "view/size_hints.h"
 #include "view/view_internal.h"
 // clang-format off
@@ -201,6 +199,11 @@ namespace umbriel {
 
   View::View(Server& server, wlr_xdg_toplevel* toplevel)
       : SceneNode(SceneNodeKind::View), m_server(&server), m_toplevel(toplevel) {
+    if (const wlr_security_context_v1_state* context =
+            server.clientSecurityContext(wl_resource_get_client(toplevel->resource));
+        context != nullptr) {
+      m_sandboxEngine = ruleText(context->sandbox_engine);
+    }
     initCommon();
   }
 
@@ -316,11 +319,18 @@ namespace umbriel {
       wl_signal_add(&m_xsurface->events.request_activate, &m_xRequestActivate);
       m_xSetHints.notify = onXwaylandSetHints;
       wl_signal_add(&m_xsurface->events.set_hints, &m_xSetHints);
+      m_xRequestDemandsAttention.notify = onXwaylandRequestDemandsAttention;
+      wl_signal_add(&m_xsurface->events.request_demands_attention, &m_xRequestDemandsAttention);
       m_setDecorations.notify = onSetDecorations;
       wl_signal_add(&m_xsurface->events.set_decorations, &m_setDecorations);
       m_xShapeChanged.notify = onXwaylandShapeChanged;
       wl_signal_add(m_server->xwayland()->shapeChanged(), &m_xShapeChanged);
+      m_xFrameExtentsChanged.notify = onXwaylandFrameExtentsChanged;
+      wl_signal_add(m_server->xwayland()->frameExtentsChanged(), &m_xFrameExtentsChanged);
       syncXwaylandShape();
+      m_xSetOpacity.notify = onXwaylandSetOpacity;
+      wl_signal_add(&m_xsurface->events.set_opacity, &m_xSetOpacity);
+      syncXwaylandOpacity();
       m_xSetIcon.notify = onXwaylandSetIcon;
       wl_signal_add(&m_xsurface->events.set_icon, &m_xSetIcon);
       syncXwaylandIcon();
@@ -336,6 +346,8 @@ namespace umbriel {
         wl_signal_add(&m_foreign->events.request_close, &m_foreignClose);
         m_foreignMinimize.notify = onForeignMinimize;
         wl_signal_add(&m_foreign->events.request_minimize, &m_foreignMinimize);
+        m_foreignSetRectangle.notify = onForeignSetRectangle;
+        wl_signal_add(&m_foreign->events.set_rectangle, &m_foreignSetRectangle);
         m_foreignDestroy.notify = onForeignDestroy;
         wl_signal_add(&m_foreign->events.destroy, &m_foreignDestroy);
         updateForeignIdentity();
@@ -407,9 +419,28 @@ namespace umbriel {
       }
     }
     for (wl_listener* listener :
-         {&m_map, &m_unmap, &m_commit, &m_configure, &m_destroy, &m_requestMove, &m_requestResize, &m_requestMaximize,
-          &m_requestMinimize, &m_requestFullscreen, &m_setParent, &m_setTitle, &m_setAppId, &m_xRequestConfigure,
-          &m_xRequestActivate, &m_xSetHints, &m_xShapeChanged, &m_xSetIcon, &m_setDecorations}) {
+         {&m_map,
+          &m_unmap,
+          &m_commit,
+          &m_configure,
+          &m_destroy,
+          &m_requestMove,
+          &m_requestResize,
+          &m_requestMaximize,
+          &m_requestMinimize,
+          &m_requestFullscreen,
+          &m_setParent,
+          &m_setTitle,
+          &m_setAppId,
+          &m_xRequestConfigure,
+          &m_xRequestActivate,
+          &m_xSetHints,
+          &m_xRequestDemandsAttention,
+          &m_xShapeChanged,
+          &m_xFrameExtentsChanged,
+          &m_xSetOpacity,
+          &m_xSetIcon,
+          &m_setDecorations}) {
       removeListener(*listener);
     }
     if (m_rootSurfaceDestroy.link.next != nullptr) {
@@ -417,6 +448,7 @@ namespace umbriel {
       m_rootSurfaceDestroy.link.next = nullptr;
       m_rootSurfaceDestroy.link.prev = nullptr;
     }
+    clearMinimizeRectangle();
     if (m_foreign != nullptr) {
       leaveForeignOutput();
       wlr_foreign_toplevel_handle_v1_destroy(m_foreign);
@@ -497,6 +529,7 @@ namespace umbriel {
     if (m_workspace == workspace) {
       return;
     }
+    resetResizePhysics();
     if (workspace == nullptr || workspace->layoutMode() != LayoutMode::Stacking) {
       clearRegionState();
     }
@@ -618,6 +651,24 @@ namespace umbriel {
     return true;
   }
 
+  void View::setLaunchPlacement(
+      LaunchOrigin origin, std::shared_ptr<WorkspaceLaunchAnchor> workspace, std::string_view scratchpad
+  ) {
+    // Only a token has an expiry. An unmapped peer must let an empty dynamic workspace disappear.
+    m_launchWorkspace = workspace;
+    if (origin == LaunchOrigin::Token) {
+      m_launchReservation = std::move(workspace);
+      ++m_launchReservation->pendingViews;
+    }
+    m_launchScratchpad = scratchpad;
+    m_pendingLaunch = origin;
+  }
+
+  Workspace* View::pendingLaunchWorkspace() const {
+    const auto anchor = m_launchWorkspace.lock();
+    return anchor != nullptr ? anchor->workspace : nullptr;
+  }
+
   bool View::assignLaunchOrigin(
       std::string_view token, std::shared_ptr<WorkspaceLaunchAnchor> workspace, uint32_t timeoutMsec,
       std::string_view scratchpad, bool floating
@@ -627,7 +678,7 @@ namespace umbriel {
         || target == nullptr
         || m_mapped
         || m_hasEverMapped
-        || m_launchPlacementPending
+        || m_pendingLaunch
         || m_launchToken.has_value()) {
       return false;
     }
@@ -641,13 +692,9 @@ namespace umbriel {
         return false;
       }
     }
-    m_launchWorkspace = std::move(workspace);
-    ++m_launchWorkspace->pendingViews;
-    m_launchScratchpad = scratchpad;
+    setLaunchPlacement(LaunchOrigin::Token, std::move(workspace), scratchpad);
     m_launchFloating = floating;
     m_launchToken = token;
-    m_launchWorkspaceId = target->id();
-    m_launchPlacementPending = true;
     m_launchPlacementTimer = timer;
     if (target->group() != nullptr) {
       target->group()->restoreLaunchWorkspace(*target);
@@ -676,20 +723,20 @@ namespace umbriel {
   }
 
   void View::clearLaunchPlacement(bool reconcile, bool clearToken) {
-    Workspace* workspace = m_launchWorkspace != nullptr ? m_launchWorkspace->workspace : nullptr;
+    Workspace* workspace = m_launchReservation != nullptr ? m_launchReservation->workspace : nullptr;
     WorkspaceGroup* group = workspace != nullptr ? workspace->group() : nullptr;
     if (m_launchPlacementTimer != nullptr) {
       wl_event_source_remove(m_launchPlacementTimer);
       m_launchPlacementTimer = nullptr;
     }
-    if (m_launchWorkspace != nullptr && m_launchPlacementPending) {
-      --m_launchWorkspace->pendingViews;
+    if (m_launchReservation != nullptr) {
+      --m_launchReservation->pendingViews;
+      m_launchReservation.reset();
     }
     m_launchWorkspace.reset();
     m_launchScratchpad.clear();
     m_launchFloating = false;
-    m_launchPlacementPending = false;
-    m_launchWorkspaceId.clear();
+    m_pendingLaunch.reset();
     if (clearToken) {
       m_launchToken.reset();
     }
@@ -700,7 +747,7 @@ namespace umbriel {
 
   void View::detachWorkspace() {
     m_workspace = nullptr;
-    if (!m_hasEverMapped && m_launchPlacementPending) {
+    if (!m_hasEverMapped && m_pendingLaunch) {
       clearLaunchPlacement(true, true);
     }
     m_openingScale = 1.0;
@@ -717,6 +764,7 @@ namespace umbriel {
     }
     m_onActiveWorkspace = active;
     if (!active) {
+      resetResizePhysics();
       // The deferral only protects visible displaced pixels. A view parked under
       // the shared drag tree cannot travel or hide with its workspace, so land it
       // before the workspace stops presenting it.
@@ -932,68 +980,18 @@ namespace umbriel {
     if (parent == nullptr) {
       return false;
     }
-    return inheritScratchpadFrom(parent, m_workspace, restoreTiled, LayoutAttachOrigin::ExistingView);
-  }
-
-  const View* View::focusedScratchpadSource() const {
-    if (m_launchPlacementPending
-        || requestedFullscreenOutput() != nullptr
-        || shellParent() != nullptr
-        || passiveXwaylandUtility()
-        || m_server->seat()->toplevelDrags().attached(m_toplevel)) {
-      return nullptr;
-    }
-    const View* source = focusedScratchpadWindow(*m_server);
-    if (source == nullptr
-        || !sameScratchpadApplication(
-            {pid(), appId(), xwayland()}, {source->pid(), source->appId(), source->xwayland()}
-        )) {
-      return nullptr;
-    }
-    const ScratchpadManager* scratchpad = m_server->scratchpadManager();
-    const Output* output = scratchpad->outputFor(source);
-    // Keyboard focus can remain on this pad after the pointer moves to another output.
-    const std::string_view active = scratchpad->activeOn(output);
-    if (active.empty() || active != scratchpad->nameFor(source) || scratchpad->launchDestination(active).empty()) {
-      return nullptr;
-    }
-    // Match the focused dialog itself, but use the entry of the window it is attached to.
-    return source->placementRoot();
-  }
-
-  bool View::inheritScratchpadFromFocusedApp(const View* source, bool restoreTiled) {
-    if (source == nullptr || !allowsScratchpadInheritance(m_initialRules)) {
-      return false;
-    }
-    // Like a scratchpad launch, restore under the pad even if the pointer selected a different output.
-    const Output* output = source->currentOutput();
-    WorkspaceGroup* group = output != nullptr ? output->workspaceGroup() : nullptr;
-    Workspace* restoreWorkspace = group != nullptr ? group->active() : nullptr;
-    return inheritScratchpadFrom(
-        source, restoreWorkspace != nullptr ? restoreWorkspace : m_workspace, restoreTiled,
-        LayoutAttachOrigin::OpeningView
-    );
-  }
-
-  bool View::inheritScratchpadFrom(
-      const View* source, Workspace* restoreWorkspace, bool restoreTiled, LayoutAttachOrigin origin
-  ) {
-    ScratchpadManager* scratchpad = m_server->scratchpadManager();
-    if (scratchpad == nullptr) {
-      return false;
-    }
+    Workspace* restoreWorkspace = m_workspace;
     Output* restoreOutput = restoreWorkspace != nullptr && restoreWorkspace->group() != nullptr
         ? restoreWorkspace->group()->output()
         : currentOutput();
     return scratchpad->assignFromParent(
-        this, source,
+        this, parent,
         ScratchpadManager::AutomaticAdmission{
             .restoreOutput = restoreOutput,
             .restoreWorkspace = restoreWorkspace,
-            .focusOrigin = scratchpad->outputFor(source),
+            .focusOrigin = scratchpad->outputFor(parent),
             .restoreTiled = restoreTiled,
             .updateRestoreLocation = true,
-            .openingView = origin == LayoutAttachOrigin::OpeningView,
         }
     );
   }
@@ -1201,15 +1199,16 @@ namespace umbriel {
     syncFractionalPresentation();
   }
 
-  void View::setScenePosition(double x, double y) {
+  void View::setScenePosition(double x, double y, std::optional<int> anchorX, std::optional<int> anchorY) {
     // An attached dialog's frame offset belongs to its parent's layoutAttachments().
     if (attached()) {
       return;
     }
-    const int ix = static_cast<int>(std::lround(x));
-    const int iy = static_cast<int>(std::lround(y));
+    const int ix = anchorX.value_or(static_cast<int>(std::lround(x)));
+    const int iy = anchorY.value_or(static_cast<int>(std::lround(y)));
     m_fractionalX = x - ix;
     m_fractionalY = y - iy;
+    m_rigidPresentation = anchorX.has_value() && anchorY.has_value();
     wlr_scene_node_set_position(&m_sceneTree->node, ix, iy);
     m_decoration.setShadowPosition(ix, iy);
     syncFractionalPresentation();
@@ -1219,20 +1218,26 @@ namespace umbriel {
   }
 
   wlr_fbox View::fractionalPresentedBox() const {
+    int lx = 0;
+    int ly = 0;
+    wlr_scene_node_coords(&m_sceneTree->node, &lx, &ly);
+    const wlr_box base{lx, ly, m_presentedBox.width, m_presentedBox.height};
     wlr_fbox box{};
-    wlr_scene_node_get_presentation_box(&m_sceneTree->node, &m_presentedBox, &box);
+    wlr_scene_node_get_presentation_box(&m_sceneTree->node, &base, &box);
     return box;
   }
 
   void View::syncFractionalPresentation() {
     double x = attached() ? 0.0 : m_fractionalX;
     double y = attached() ? 0.0 : m_fractionalY;
+    bool hasScrollOffset = false;
     const Cursor* cursor = m_server->cursor();
     if (m_tiled && m_workspace != nullptr && (cursor == nullptr || !cursor->isDraggingView(this))) {
       if (const ScrollingLayout* scrolling = m_workspace->scrollingLayout()) {
         const double remainder = scrolling->scrollPresentationOffset();
         if (remainder != 0.0 && scrolling->columnOf(this) >= 0) {
           (m_workspace->scrollingVertical() ? y : x) += remainder;
+          hasScrollOffset = true;
         }
       }
     }
@@ -1243,8 +1248,11 @@ namespace umbriel {
     const double sy = fractionalSize && m_presentedBox.height > 0 && m_presentation.height() == m_presentedBox.height
         ? std::max(1.0, m_presentation.fractionalHeight()) / m_presentedBox.height
         : 1.0;
-    if (!wlr_scene_node_set_fractional_transform(&m_sceneTree->node, x, y, sx, sy)
-        || !m_decoration.setShadowFractionalTransform(x, y, sx, sy)) {
+    const bool rigid = (sx == 1.0 && sy == 1.0)
+        && (m_rigidPresentation || (m_fractionalX == 0.0 && m_fractionalY == 0.0 && hasScrollOffset));
+    const bool nodeOk = rigid ? wlr_scene_node_set_fractional_translation(&m_sceneTree->node, x, y)
+                              : wlr_scene_node_set_fractional_transform(&m_sceneTree->node, x, y, sx, sy);
+    if (!nodeOk || !m_decoration.setShadowFractionalTransform(x, y, sx, sy, rigid)) {
       kLog.error("failed to store fractional presentation");
     }
   }
@@ -1349,14 +1357,14 @@ namespace umbriel {
     const bool inLayout = m_workspace != nullptr && m_workspace->layout().columnOf(this) >= 0;
     if (inLayout) {
       m_workspace->flushArrange();
+      if (const wlr_box box = m_workspace->scrolledTargetBox(this); box.width > 0 && box.height > 0) {
+        return box;
+      }
     }
     if (scheduledFullscreen()) {
       // Fullscreen takes the output's size; the strip still places a tiled one at its column.
       const wlr_box area = fullscreenArea();
       return {layoutTargetX(), layoutTargetY(), area.width, area.height};
-    }
-    if (inLayout) {
-      return m_workspace->presentedTiledBox(this);
     }
     // A float's scheduled size is the one a maximize or resize is taking it to, and the client's own once it settled.
     const wlr_box& geometry = geometryBox();
@@ -1650,7 +1658,7 @@ namespace umbriel {
     static uint64_t nextSerial = 0;
     m_iconSerial = ++nextSerial;
     if (Overview* overview = m_server->overview()) {
-      overview->refreshSwitcherIcons();
+      overview->refreshAppIcons(this);
     }
     if (ToplevelIconProtocol* protocol = m_server->toplevelIconProtocol(); protocol != nullptr) {
       protocol->notifyViewIconChanged(*this);

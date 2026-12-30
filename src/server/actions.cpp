@@ -312,6 +312,9 @@ namespace umbriel {
       view.restoreFloatingPosition();
     }
     server.focus().focusView(&view, FocusReason::Directional);
+    if (fromScratchpad) {
+      scratchpad->finishRestoreTransition(view);
+    }
     if (workspaceChanged) {
       finishWorkspaceTransfer(server, view);
     }
@@ -916,6 +919,44 @@ namespace umbriel {
       return true;
     }
 
+    bool actionWindowSetOpacity(Server& server, const Keybind& bind, std::string* error) {
+      const auto* arg = payloadIf<WindowOpacitySetArg>(bind);
+      if (arg == nullptr) {
+        return reject(error, "action carries no opacity argument");
+      }
+      const auto target = clientTarget(server, arg->id);
+      if (!target.has_value()) {
+        return reject(error, target.error());
+      }
+      View* view = *target;
+      if (view == nullptr) {
+        return reject(error, "no focused window");
+      }
+      if (arg->opacity.has_value()) {
+        view->setOpacityOverride(*arg->opacity);
+      } else {
+        view->clearOpacityOverride();
+      }
+      return true;
+    }
+
+    bool actionWindowModifyOpacity(Server& server, const Keybind& bind, std::string* error) {
+      const auto* arg = payloadIf<WindowOpacityModifyArg>(bind);
+      if (arg == nullptr) {
+        return reject(error, "action carries no opacity delta");
+      }
+      const auto target = clientTarget(server, arg->id);
+      if (!target.has_value()) {
+        return reject(error, target.error());
+      }
+      View* view = *target;
+      if (view == nullptr) {
+        return reject(error, "no focused window");
+      }
+      view->modifyOpacityOverride(arg->delta);
+      return true;
+    }
+
     bool actionWindowKill(Server& server, const Keybind& bind, std::string* error) {
       const auto target = clientTarget(server, windowIdArg(bind));
       if (!target.has_value()) {
@@ -1010,10 +1051,10 @@ namespace umbriel {
       }
     }
 
-    bool actionLayoutScrollDrag(Server& /*server*/, const Keybind& bind, std::string* error) {
+    bool actionPointerDrag(Server& /*server*/, const Keybind& bind, std::string* error) {
       if (bind.mouseButton == 0) {
         if (error != nullptr) {
-          *error = "layout-scroll-drag requires a mouse-button binding";
+          *error = "a drag action requires a mouse-button binding";
         }
         return false;
       }
@@ -2438,7 +2479,7 @@ namespace umbriel {
       std::string_view name;
       std::string_view target;
       if constexpr (Action == EffectSlotAction::Set || Action == EffectSlotAction::Cycle) {
-        if constexpr (Kind == EffectKind::Window || Kind == EffectKind::Border) {
+        if constexpr (isViewEffect(Kind)) {
           const auto* arg = payloadIf<EffectWindowArg>(bind);
           if (arg == nullptr) {
             return reject(error, "action carries no window effect selector");
@@ -2459,7 +2500,7 @@ namespace umbriel {
           }
           name = arg->name;
         }
-      } else if constexpr (Kind == EffectKind::Window || Kind == EffectKind::Border) {
+      } else if constexpr (isViewEffect(Kind)) {
         const auto* arg = payloadIf<WindowIdArg>(bind);
         if (arg == nullptr) {
           return reject(error, "action carries no window target");
@@ -2477,7 +2518,7 @@ namespace umbriel {
       EffectSlot* slot = nullptr;
       View* view = nullptr;
       Output* output = nullptr;
-      if constexpr (Kind == EffectKind::Window || Kind == EffectKind::Border) {
+      if constexpr (isViewEffect(Kind)) {
         const auto resolved = clientTarget(server, target);
         if (!resolved.has_value()) {
           return reject(error, resolved.error());
@@ -2595,7 +2636,7 @@ namespace umbriel {
         &actionKeyboardLayoutNext,
         &actionKeyboardLayoutSet,
         &actionShortcutsInhibitToggle,
-        &actionLayoutScrollDrag,
+        &actionPointerDrag,
         &actionLayoutScroll<-1>,
         &actionLayoutScroll<1>,
         &actionLayoutScroll<-1>,
@@ -2654,6 +2695,8 @@ namespace umbriel {
         &actionWindowCenter,
         &actionWindowMoveTo,
         &actionWindowMoveBy,
+        &actionPointerDrag,
+        &actionPointerDrag,
         &actionWorkspaceSetLayout,
         &actionDpms<false>,
         &actionDpms<true>,
@@ -2686,6 +2729,10 @@ namespace umbriel {
         &actionCycleHeight<-1>,
         &actionWindowFocusLast,
         &actionWorkspaceFocusLast,
+        &actionEffect<EffectKind::Backdrop, EffectSlotAction::Set>,
+        &actionEffect<EffectKind::Backdrop, EffectSlotAction::Cycle>,
+        &actionEffect<EffectKind::Backdrop, EffectSlotAction::Toggle>,
+        &actionEffect<EffectKind::Backdrop, EffectSlotAction::Reset>,
         &actionEffect<EffectKind::Window, EffectSlotAction::Set>,
         &actionEffect<EffectKind::Window, EffectSlotAction::Cycle>,
         &actionEffect<EffectKind::Window, EffectSlotAction::Toggle>,
@@ -2727,6 +2774,8 @@ namespace umbriel {
         &actionScreenshot,
         &actionScreenshot,
         &actionScreenshot,
+        &actionWindowSetOpacity,
+        &actionWindowModifyOpacity,
     };
 
     consteval bool everyActionHasHandler() {

@@ -8,9 +8,8 @@
 // token instead. An `i` command requests a token from the latest focused key press and writes it to that file. When the
 // surface is hidden, `a` or `c` queues activation before the remap commit.
 // PEER_APP_ID enables P to map an independent toplevel without a parent or activation token. F maps another
-// such peer requesting fullscreen on FULLSCREEN_OUTPUT. LOG_CONFIGURES reports P's sizes before and after mapping.
+// such peer requesting fullscreen on FULLSCREEN_OUTPUT. LOG_CONFIGURES reports P's opening size.
 // HOLD_PEER pauses P after the first configure until C commits its buffer. T changes its title to renamed-peer.
-// FOLLOW_CONFIGURES lets P draw at the compositor's requested size, including its first buffer.
 // ACTIVATE_ON_START uses the inherited XDG_ACTIVATION_TOKEN before the initial surface commit.
 // MAP_ON_STDIN creates the toplevel role, prints "map-pending", then waits for one byte before its initial commit.
 // CONTENT_TYPE sets a surface hint before its initial commit. CONTENT_TYPE_ON_SUBSURFACE places it on a rendering
@@ -216,9 +215,6 @@ namespace {
     bool mapped = false;
     bool logConfigures = false;
     bool holdBeforeMap = false;
-    State* followSize = nullptr;
-    int configuredWidth = 0;
-    int configuredHeight = 0;
   };
 
   void colorManagerSupportedIntent(void*, wp_color_manager_v1*, uint32_t) {}
@@ -384,20 +380,7 @@ namespace {
   constexpr wl_callback_listener kRepaintListener = {.done = repaintFrameDone};
 
   void commitAuxiliaryBuffer(AuxiliaryToplevel& window) {
-    const bool resize = window.followSize != nullptr
-        && window.configuredWidth > 0
-        && window.configuredHeight > 0
-        && (window.configuredWidth != window.width || window.configuredHeight != window.height);
-    if (resize) {
-      window.width = window.configuredWidth;
-      window.height = window.configuredHeight;
-      destroyBuffer(window.buffer);
-      window.buffer = createBuffer(*window.followSize, window.width, window.height);
-      if (window.buffer.resource == nullptr) {
-        std::exit(EXIT_FAILURE);
-      }
-    }
-    if (!window.mapped || resize) {
+    if (!window.mapped) {
       window.mapped = true;
       wl_surface_attach(window.surface, window.buffer.resource, 0, 0);
       wl_surface_damage_buffer(window.surface, 0, 0, window.width, window.height);
@@ -409,7 +392,7 @@ namespace {
     auto& window = *static_cast<AuxiliaryToplevel*>(data);
     xdg_surface_ack_configure(xdgSurface, serial);
     if (window.holdBeforeMap) {
-      std::println("peer-held {}x{}", window.configuredWidth, window.configuredHeight);
+      std::println("peer-held");
       std::fflush(stdout);
       return;
     }
@@ -422,10 +405,8 @@ namespace {
 
   void auxiliaryToplevelConfigure(void* data, xdg_toplevel*, int32_t width, int32_t height, wl_array*) {
     auto& window = *static_cast<AuxiliaryToplevel*>(data);
-    window.configuredWidth = width;
-    window.configuredHeight = height;
-    if (window.logConfigures) {
-      std::println("peer-{}={}x{}", window.mapped ? "reconfigured-size" : "configured-size", width, height);
+    if (window.logConfigures && !window.mapped) {
+      std::println("peer-configured-size={}x{}", width, height);
       std::fflush(stdout);
     }
   }
@@ -1443,7 +1424,6 @@ int main(int argc, char** argv) {
             }
             window.logConfigures = !fullscreen && state.logConfigures;
             window.holdBeforeMap = !fullscreen && std::getenv("HOLD_PEER") != nullptr;
-            window.followSize = !fullscreen && state.followConfigures ? &state : nullptr;
             xdg_toplevel_set_app_id(window.toplevel, peerAppId);
             if (fullscreen) {
               xdg_toplevel_set_fullscreen(window.toplevel, state.fullscreenOutput);

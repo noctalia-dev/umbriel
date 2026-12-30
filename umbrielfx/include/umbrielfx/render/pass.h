@@ -117,10 +117,13 @@ void fx_render_pass_end_animation(
 // target, including on allocation failure. When `out_caster` is non-NULL and
 // the shadow renders, ownership of the caster texture transfers to `*out_caster`
 // instead of destroying it (release via fx_render_pass_release_shadow_caster).
-// False requests the analytic fallback.
+// False requests the analytic fallback. `outline` is the window's rounded
+// shape in parent buffer pixels before `outline_outset` grows it, as in
+// fx_render_box_shadow_options.
 bool fx_render_pass_end_animation_shadow(
     struct fx_gles_render_pass* pass, float softness, float offset_x, float offset_y, const float color[4],
-    const pixman_region32_t* clip, struct wlr_texture** out_caster
+    const struct clipped_fregion* outline, float outline_outset, const pixman_region32_t* clip,
+    struct wlr_texture** out_caster
 );
 
 struct fx_gradient {
@@ -141,6 +144,10 @@ struct fx_render_texture_options {
   struct wlr_render_texture_options base;
   const struct wlr_box* clip_box; // Used to clip csd. Ignored if NULL
   struct fx_corner_fradii corners;
+  // Multiplies the draw by this texture's alpha, placed at region_mask_box in render-buffer pixels. Ignored if NULL
+  struct wlr_texture* region_mask;
+  struct wlr_fbox region_mask_box;
+  enum wl_output_transform region_mask_transform;
   float discard_transparent; // discard pixels with alpha < this; 0.0 discards nothing
   struct clipped_fregion clipped_region;
   // Texels the draw may sample, in buffer coordinates. Duplicates edge texels
@@ -162,6 +169,9 @@ struct fx_render_texture_options {
   // Unrounded destination in render-buffer pixels, for texture coordinates and
   // filter footprint. Empty uses base.dst_box for both sampling and rasterization.
   struct wlr_fbox sampling_box;
+  // Unrounded clip rectangle in render-buffer pixels for continuous corner_alpha()
+  // edges (both rounded and straight) matching wlr_scene_border's sampling_hole.
+  struct wlr_fbox sampling_clip_box;
 };
 
 struct fx_render_rect_options {
@@ -184,6 +194,7 @@ struct fx_render_border_options {
   struct wlr_box box;
   const pixman_region32_t* clip;
   struct clipped_fregion clipped_region;
+  struct wlr_fbox sampling_hole;
   struct fx_corner_fradii seam_corners;
   struct fx_corner_fradii outer_corners;
   float inner_width;
@@ -224,6 +235,9 @@ struct fx_render_blur_pass_options {
   const struct fx_render_texture_options* mask_textures;
   size_t mask_texture_count;
   struct wlr_box unmasked_box;
+  // Pixels the mask is known to pass, in output buffer coordinates. The composite draws them without the stencil
+  // test; the stencil is cleared and the mask drawn only over the rest of the blur. NULL when no pixel is known.
+  const pixman_region32_t* mask_pass_region;
   struct fx_framebuffer* current_buffer;
   struct blur_data* blur_data;
   bool use_optimized_blur;

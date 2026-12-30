@@ -5,6 +5,7 @@
 #include "types/scene/effects.h"
 #include "types/scene/output_effects.h"
 #include "types/scene/presentation.h"
+#include "types/scene/render_fx_nodes.h"
 #include "types/wlr_scene.h"
 #include "umbrielfx/render/pass.h"
 #include "umbrielfx/types/wlr_scene.h"
@@ -371,9 +372,12 @@ static bool render_animation_shadow(
   render_animated_range(data->entries, high, low, stop, &capture);
   pixman_region32_fini(&capture.damage);
   const struct wlr_box offset = cast_shadow_offset(node, data);
+  const struct clipped_fregion outline =
+      shadow_clip_shape(node, data, entry->x - data->logical.x, entry->y - data->logical.y, data->transform);
   struct wlr_texture* reused = NULL;
   bool rendered = fx_render_pass_end_animation_shadow(
-      pass, node->blur_sigma * data->scale, offset.x, offset.y, shadow->color, &clip, reusable ? &reused : NULL
+      pass, node->blur_sigma * data->scale, offset.x, offset.y, shadow->color, &outline,
+      node->clip_outset * data->scale, &clip, reusable ? &reused : NULL
   );
   if (rendered && reused != NULL) {
     cached->node = source;
@@ -506,7 +510,7 @@ static bool border_effect_cache_key(
   }
   pixman_region32_t bounds;
   pixman_region32_init(&bounds);
-  scene_node_bounds(animation->node, lx, ly, &bounds);
+  scene_node_exact_bounds(animation->node, lx, ly, &bounds);
   if (pixman_region32_empty(&bounds)) {
     pixman_region32_fini(&bounds);
     return false;
@@ -723,7 +727,7 @@ static void render_in_place_slots(
         physical_corner.x -= data->logical.x;
         physical_corner.y -= data->logical.y;
         transform_node_box(&physical_corner, data, shape_node);
-        scene_presentation_bounds(shape_node, &corner_box);
+        scene_presentation_exact_bounds(shape_node, &corner_box);
         corner_box.x -= data->logical.x;
         corner_box.y -= data->logical.y;
         // The node bounds can cut edges off the corner box (a client buffer lagging a resize);
@@ -836,7 +840,7 @@ void render_animated_range(
     wlr_scene_node_coords(animation->node, &lx, &ly);
     pixman_region32_t bounds;
     pixman_region32_init(&bounds);
-    scene_node_bounds(animation->node, lx, ly, &bounds);
+    scene_node_exact_bounds(animation->node, lx, ly, &bounds);
     if (cached.texture != NULL && cached.node == animation->node) {
       pixman_region32_t clip;
       if (scene_animation_clip(animation->node, lx, ly, data, &clip)) {
@@ -1176,7 +1180,7 @@ bool animation_effect_box(struct scene_animation* animation, const struct render
   }
   pixman_region32_t bounds;
   pixman_region32_init(&bounds);
-  scene_node_bounds(animation->node, lx, ly, &bounds);
+  scene_node_exact_bounds(animation->node, lx, ly, &bounds);
   if (pixman_region32_empty(&bounds)) {
     pixman_region32_fini(&bounds);
     return false;

@@ -13,6 +13,7 @@
 #include "scene/effect_registry.h"
 #include "scene/ssd_frame.h"
 #include "scene/surface_blur.h"
+#include "server/activation.h"
 #include "server/ipc.h"
 #include "server/server.h"
 #include "view/view.h"
@@ -215,23 +216,42 @@ namespace umbriel {
     return m_server->outputFromWlr(m_server->preferredOutput());
   }
 
-  std::string_view View::openingScratchpadName(const ResolvedWindowRule& rule, const View* scratchpadSource) const {
-    if (rule.defaultScratchpad) {
-      return *rule.defaultScratchpad;
+  void View::claimInheritedScratchpad(const WindowRuleState& state) {
+    if (m_pendingLaunch
+        || (!xwayland() && m_hasEverMapped)
+        || requestedFullscreenOutput() != nullptr
+        || openingParented()
+        || passiveXwaylandUtility()
+        || m_server->seat()->toplevelDrags().attached(m_toplevel)) {
+      return;
     }
-    if (m_launchPlacementPending
-        && !rule.defaultOutput
-        && !rule.defaultWorkspace
-        && !rule.defaultPinned.value_or(false)) {
-      return m_launchScratchpad;
+    const View* source = focusedScratchpadWindow(*m_server);
+    if (source == nullptr
+        || !sameScratchpadApplication(
+            {pid(), appId(), xwayland()}, {source->pid(), source->appId(), source->xwayland()}
+        )) {
+      return;
     }
-    if (scratchpadSource != nullptr && allowsScratchpadInheritance(rule)) {
-      return m_server->scratchpadManager()->nameFor(scratchpadSource);
+    const ScratchpadManager* scratchpad = m_server->scratchpadManager();
+    const Output* output = scratchpad->outputFor(source);
+    const std::string_view name = scratchpad->launchDestination(scratchpad->activeOn(output));
+    if (name.empty() || name != scratchpad->nameFor(source)) {
+      return;
     }
-    return {};
+
+    // Keyboard focus may be on a different output from the pointer. Match and restore under the pad.
+    const OutputIdentity identity = output->identity();
+    const auto rule = resolveWindowRules(
+        config(), ruleText(appId()), ruleText(title()), m_xdgTag, m_contentType, state, m_server->uptimeMs(), &identity,
+        initialTitle(), m_sandboxEngine
+    );
+    WorkspaceGroup* group = output->workspaceGroup();
+    if (allowsScratchpadInheritance(rule) && group != nullptr && group->active() != nullptr) {
+      setLaunchPlacement(LaunchOrigin::FocusedApp, group->active()->reserveForLaunch(), name);
+    }
   }
 
-  Output* View::predictedRuleOutput(const ResolvedWindowRule& rule, const View* scratchpadSource) const {
+  Output* View::predictedRuleOutput(const ResolvedWindowRule& rule) const {
     // Before map a requested parent stands in for the attachment.
     if (attached()) {
       return currentOutput();
@@ -242,15 +262,11 @@ namespace umbriel {
       }
     }
     Output* preferred = preferredOpeningOutput(rule);
-    const bool launchRuleOverride = m_launchPlacementPending
+    const bool launchRuleOverride = m_pendingLaunch
         && (rule.defaultOutput.has_value() || rule.defaultWorkspace.has_value() || rule.defaultScratchpad.has_value());
     Workspace* target = nullptr;
     if (!launchRuleOverride) {
-      if (m_workspace != nullptr) {
-        target = m_workspace;
-      } else if (m_launchWorkspace != nullptr && m_launchWorkspace->workspace != nullptr) {
-        target = m_launchWorkspace->workspace;
-      }
+      target = m_workspace != nullptr ? m_workspace : pendingLaunchWorkspace();
     }
     if (target == nullptr) {
       WorkspaceGroup* preferredGroup = preferred != nullptr ? preferred->workspaceGroup() : nullptr;
@@ -259,14 +275,18 @@ namespace umbriel {
     }
     Output* output = target != nullptr && target->group() != nullptr ? target->group()->output() : preferred;
     ScratchpadManager* scratchpadManager = m_server->scratchpadManager();
-    const std::string_view scratchpad = openingScratchpadName(rule, scratchpadSource);
+    const std::string_view scratchpad = rule.defaultScratchpad
+        ? std::string_view(*rule.defaultScratchpad)
+        : (m_pendingLaunch && !launchRuleOverride && !rule.defaultPinned.value_or(false)
+               ? std::string_view(m_launchScratchpad)
+               : std::string_view{});
     if (!scratchpad.empty() && scratchpadManager != nullptr && scratchpadManager->hasScratchpad(scratchpad)) {
       output = scratchpadManager->presentationOutput(scratchpad, output);
     }
     return output;
   }
 
-  ResolvedWindowRule View::resolveRulesForOpening(WindowRuleState state, const View* scratchpadSource) const {
+  ResolvedWindowRule View::resolveRulesForOpening(WindowRuleState state) const {
     const auto resolveForOutput = [&](const Output* output) {
       std::optional<OutputIdentity> identity;
       if (output != nullptr) {
@@ -274,7 +294,7 @@ namespace umbriel {
       }
       return resolveWindowRules(
           config(), ruleText(appId()), ruleText(title()), m_xdgTag, m_contentType, state, m_server->uptimeMs(),
-          identity ? &*identity : nullptr
+          identity ? &*identity : nullptr, initialTitle(), m_sandboxEngine
       );
     };
 
@@ -282,7 +302,7 @@ namespace umbriel {
     // output `match.output` then tests. Follow the placement each resolution predicts until it settles. Configs whose
     // output rules move the window in a circle have no fixed point, so remember the first move and fall back to the
     // rules on its destination with that move's placement fields preserved.
-    Output* openingOutput = predictedRuleOutput(resolveForOutput(nullptr), scratchpadSource);
+    Output* openingOutput = predictedRuleOutput(resolveForOutput(nullptr));
     Output* current = openingOutput;
     std::set<Output*> visited;
     ResolvedWindowRule openingRule;
@@ -292,7 +312,7 @@ namespace umbriel {
         break;
       }
       ResolvedWindowRule candidate = resolveForOutput(current);
-      Output* next = predictedRuleOutput(candidate, scratchpadSource);
+      Output* next = predictedRuleOutput(candidate);
       if (current == openingOutput) {
         openingRule = candidate;
         openingDestination = next;
@@ -311,66 +331,12 @@ namespace umbriel {
     fallback.defaultWorkspace = openingRule.defaultWorkspace;
     fallback.defaultScratchpad = openingRule.defaultScratchpad;
     fallback.defaultPinned = openingRule.defaultPinned;
-    fallback.inheritScratchpad = openingRule.inheritScratchpad;
     return fallback;
   }
 
-  // Save the defaults in their original units until the first switch between tiled and floating.
-  void View::rememberOpeningGeometry(const ResolvedWindowRule& rule, bool tiled) {
-    if (tiled) {
-      m_pendingFloatingWidthPx = rule.defaultFloatingWidthPx;
-      m_pendingFloatingHeightPx = rule.defaultFloatingHeightPx;
-      m_pendingFloatingWidth = rule.defaultFloatingWidth;
-      m_pendingFloatingHeight = rule.defaultFloatingHeight;
-      m_pendingFloatingPosition = rule.defaultPosition;
-    } else {
-      m_savedScrollingExtentPx = rule.defaultScrollingExtentPx;
-      m_savedScrollingExtent = rule.defaultScrollingExtent;
-    }
-  }
-
-  void View::clearOpeningGeometry() {
-    m_pendingFloatingWidthPx.reset();
-    m_pendingFloatingHeightPx.reset();
-    m_pendingFloatingWidth.reset();
-    m_pendingFloatingHeight.reset();
-    m_pendingFloatingPosition.reset();
-    m_savedScrollingExtentPx.reset();
-    m_savedScrollingExtent.reset();
-  }
-
-  // The first buffer can answer a configure for a different placement. Drop only provisional state here, before
-  // the workspace chooses a scene tree. Ordinary map placement and the actual layout apply their own rules below.
-  void View::reconcileOpeningScratchpadState(const ResolvedWindowRule& rule, bool inheriting) {
-    // setWorkspace can consume a tile's pending floating defaults immediately on a floating arrival.
-    clearOpeningGeometry();
-    const bool keepFullscreen = rule.defaultFullscreen.value_or(false) || (!inheriting && requestedFullscreen());
-    const bool keepMaximized = rule.defaultMaximizeToEdges.value_or(false)
-        || (!inheriting
-            && ((!openingParented() && rule.defaultMaximize.value_or(false))
-                || (config().general.honorRestoredMaximize && requestedMaximized())));
-    const bool cancelFullscreen = scheduledFullscreen() && !keepFullscreen;
-    const bool cancelMaximize = scheduledMaximized() && !keepMaximized;
-    if (inheriting && m_windowedFullscreen) {
-      setWindowedFullscreen(false);
-    }
-    if (cancelFullscreen) {
-      setFullscreenState(false);
-      // currentFullscreen() still sees the client's first buffer until it acknowledges this correction.
-      m_windowedFullscreenExitSerial = m_toplevel->base->scheduled_serial;
-    }
-    if (cancelMaximize) {
-      setMaximizedState(false);
-    }
-    if (cancelFullscreen || cancelMaximize) {
-      clearFloatingSizeRequest();
-    }
-    // Re-evaluate lone-window policy on the actual layout. Unwinding the old seed after floating placement would
-    // recenter a window that already received its final default_position.
-    m_aloneOpeningSeed = AloneSeed::None;
-  }
-
   void View::handleMap() {
+    // An X11 window has no opening configure to claim at.
+    m_server->activation().claimInheritedLauncherOrigin(*this);
     m_hasEverMapped = true;
     // The XDG map signal is emitted before the root surface commit signal.
     // Refresh only the root cache here, then let each descendant's own commit
@@ -381,14 +347,14 @@ namespace umbriel {
     if (m_xsurface != nullptr) {
       updateUtilityOffset();
       if (utility && shellParent() == nullptr) {
-        const XwaylandRegion region = m_server->xwayland()->outputs().regionAtX(m_xsurface->x, m_xsurface->y);
-        setPosition(region.toLayoutX(m_xsurface->x), region.toLayoutY(m_xsurface->y));
+        placeAtXwaylandPosition();
       }
       // X11 has no initial-commit handshake: send the opening configure now. The first buffer is presented through
       // committedContentBox() until the client redraws at the configured size. A tool already has its client size.
       handleCommit(!utility);
     }
     const auto openingFloatingRuleSize = std::exchange(m_openingFloatingRuleSize, std::array<int, 2>{});
+    m_initialTitle = ruleText(title());
     m_mapped = true;
     // A remap can keep its hidden place, so no visibility change would schedule this.
     m_server->scheduleSuspensionSync();
@@ -426,26 +392,7 @@ namespace umbriel {
     m_initialRuleState = ruleState();
     m_initialRuleState.focused = false;
     m_initialRuleState.alone = false;
-    // Use the same keyboard focus for output matching and admission, even if the pointer is on another output.
-    const bool draggedToplevel = m_server->seat()->toplevelDrags().attached(m_toplevel);
-    const View* scratchpadSource = utility ? nullptr : focusedScratchpadSource();
-    const bool predictedInheritance = std::exchange(m_openingInheritedScratchpad, false);
-    ResolvedWindowRule rule = resolveRulesForOpening(m_initialRuleState, scratchpadSource);
-    if (m_toplevel != nullptr
-        && (predictedInheritance || scratchpadSource != nullptr)
-        && (m_initialRuleState.fullscreen || m_initialRuleState.maximized)) {
-      // A compositor default from the first configure must not match a state condition on the new destination.
-      WindowRuleState state = m_initialRuleState;
-      state.fullscreen = state.fullscreen && requestedFullscreen();
-      state.maximized = state.maximized && config().general.honorRestoredMaximize && requestedMaximized();
-      ResolvedWindowRule candidate = resolveRulesForOpening(state, scratchpadSource);
-      if (predictedInheritance || allowsScratchpadInheritance(rule) || allowsScratchpadInheritance(candidate)) {
-        m_initialRuleState = state;
-        rule = std::move(candidate);
-      }
-    }
-    const bool inheriting = scratchpadSource != nullptr && allowsScratchpadInheritance(rule);
-    const bool checkPeerPlacement = m_toplevel != nullptr && (predictedInheritance || inheriting);
+    ResolvedWindowRule rule = resolveRulesForOpening(m_initialRuleState);
     // spawn-floating acts as a default_floating rule; an explicit default_floating rule decides instead.
     if (m_launchFloating && !rule.defaultFloating) {
       rule.defaultFloating = true;
@@ -460,18 +407,16 @@ namespace umbriel {
     m_namedScrollingColumnName = rule.defaultScrollingColumn;
     m_namedScrollingColumnOrder = rule.defaultScrollingColumnOrder;
     m_ruleColumnDisplay = rule.defaultColumnDisplay;
-    const bool launchRuleOverride = m_launchPlacementPending
+    const bool launchRuleOverride = m_pendingLaunch
         && (rule.defaultOutput.has_value() || rule.defaultWorkspace.has_value() || rule.defaultScratchpad.has_value());
     if (rule.defaultFloating) {
       m_tiled = !*rule.defaultFloating;
     }
     const bool restoreTiled = m_tiled;
+    const bool draggedToplevel = m_server->seat()->toplevelDrags().attached(m_toplevel);
     // App-wide tiling rules must not turn a tool into an independent column while its owner maps.
     if (draggedToplevel || passiveXwaylandUtility() || utility) {
       m_tiled = false;
-    }
-    if (checkPeerPlacement) {
-      reconcileOpeningScratchpadState(rule, inheriting);
     }
     // Unsettled when any rule uses a title pattern: the first handleSetTitle after map re-applies disruptive effects
     // with the real title, even if the client mapped with a placeholder.
@@ -482,14 +427,10 @@ namespace umbriel {
 
     showDecorations(!scheduledFullscreen());
 
-    reconcileAttachment();
-    // Only independent windows apply opening placement rules, including maximize and fullscreen.
-    const bool placed = !attached() && !utility;
-    // Attaching even briefly to the pointer's workspace can displace an unrelated fullscreen or maximized tile.
-    const bool inheritedFromApp = placed && inheritScratchpadFromFocusedApp(scratchpadSource, restoreTiled);
     // A tool that maps first still needs a temporary workspace while it waits for its owner.
-    if (!attached() && !inheritedFromApp) {
-      Workspace* launchWorkspace = m_launchWorkspace != nullptr ? m_launchWorkspace->workspace : nullptr;
+    reconcileAttachment();
+    if (!attached()) {
+      Workspace* launchWorkspace = pendingLaunchWorkspace();
       if (!launchRuleOverride && m_workspace == nullptr && launchWorkspace != nullptr) {
         setWorkspace(launchWorkspace, false, LayoutAttachOrigin::OpeningView);
       } else if (launchRuleOverride && m_workspace != nullptr) {
@@ -506,7 +447,9 @@ namespace umbriel {
         setOnActiveWorkspace(true);
       }
     }
-    bool assignedScratchpad = inheritedFromApp;
+    // Only independent windows apply opening placement rules, including maximize and fullscreen.
+    const bool placed = !attached() && !utility;
+    bool assignedScratchpad = false;
     if (placed && rule.defaultScratchpad) {
       if (ScratchpadManager* scratchpad = m_server->scratchpadManager();
           scratchpad != nullptr && scratchpad->hasScratchpad(*rule.defaultScratchpad)) {
@@ -535,7 +478,7 @@ namespace umbriel {
     bool assignedLaunchScratchpad = false;
     if (placed
         && !assignedScratchpad
-        && m_launchPlacementPending
+        && m_pendingLaunch
         && !launchRuleOverride
         && !m_launchScratchpad.empty()
         && !rule.defaultPinned.value_or(false)) {
@@ -554,7 +497,9 @@ namespace umbriel {
                 .updateRestoreLocation = true,
             }
         );
-        if (assignedLaunchScratchpad && scratchpad->activeOn(restoreOutput) == m_launchScratchpad) {
+        if (assignedLaunchScratchpad
+            && m_pendingLaunch == LaunchOrigin::Token
+            && scratchpad->activeOn(restoreOutput) == m_launchScratchpad) {
           scratchpad->summon(m_launchScratchpad, restoreOutput, this);
         }
         assignedScratchpad = assignedLaunchScratchpad;
@@ -566,14 +511,6 @@ namespace umbriel {
     if (placed && !assignedScratchpad && rule.defaultPinned && *rule.defaultPinned) {
       setPinned(true, false);
     }
-    if (checkPeerPlacement && placed) {
-      // Stacking may have made the window floating during admission.
-      rememberOpeningGeometry(rule, m_tiled);
-      const bool tiledEdges = m_tiled || config().appearance.preferNoCsd;
-      if (tiledEdges != (m_toplevel->scheduled.tiled != 0)) {
-        setTiledState(tiledEdges ? WLR_EDGE_TOP | WLR_EDGE_RIGHT | WLR_EDGE_BOTTOM | WLR_EDGE_LEFT : 0);
-      }
-    }
     std::optional<std::array<int, 2>> mapFloatingSize;
     if (placed && !m_tiled && !scheduledFullscreen() && !scheduledMaximized()) {
       // The title can select a different rule after the opening configure but before the first buffer maps.
@@ -584,17 +521,22 @@ namespace umbriel {
       if (resizeWidth || resizeHeight) {
         mapFloatingSize = {resizeWidth ? size[0] : mapGeo.width, resizeHeight ? size[1] : mapGeo.height};
         requestFloatingSize((*mapFloatingSize)[0], (*mapFloatingSize)[1]);
-      } else if (checkPeerPlacement && size[0] == 0 && size[1] == 0) {
-        // Track the reset by serial so the mapping commit cannot replace it with the predicted buffer size.
-        if (const auto scheduled = scheduledSize(); scheduled.width > 0 || scheduled.height > 0) {
-          requestFloatingSize(0, 0);
-          // Place this buffer as-is so stacking waits for the client's reply before fitting an oversized float.
-          mapFloatingSize = {mapGeo.width, mapGeo.height};
-        }
       }
     }
     if (!m_tiled && !utility) {
-      placeInUsableArea(rule.defaultPosition, mapFloatingSize);
+      const bool ordinary = m_workspace != nullptr
+          && !assignedScratchpad
+          && !draggedToplevel
+          && !pinned()
+          && !rule.defaultFullscreen.value_or(false)
+          && !rule.defaultMaximize.value_or(false)
+          && !rule.defaultMaximizeToEdges.value_or(false)
+          && !requestedFullscreen()
+          && !(config().general.honorRestoredMaximize && requestedMaximized());
+      placeInUsableArea(
+          rule.defaultPosition, mapFloatingSize,
+          ordinary ? std::optional{m_workspace->layoutConfig().newFloatingPlacement} : std::nullopt
+      );
       // Enable + clip the float against its home output now that per-output
       // visibility is resolved data-side (no per-render-pass pass to do it).
       if (m_workspace != nullptr) {
@@ -611,20 +553,28 @@ namespace umbriel {
       setFadeAlpha(m_fadeAlpha);
     }
 
-    const bool launchPlacementUsed = m_launchPlacementPending
+    const bool launchPlacementUsed = m_pendingLaunch
         && !launchRuleOverride
         && (assignedLaunchScratchpad
-            || (!assignedScratchpad && m_workspace != nullptr && m_workspace->id() == m_launchWorkspaceId));
+            || (!assignedScratchpad && m_workspace != nullptr && m_workspace == pendingLaunchWorkspace()));
     Output* preferredOutput = m_server->outputFromWlr(m_server->preferredOutput());
     Workspace* preferredWorkspace = preferredOutput != nullptr && preferredOutput->workspaceGroup() != nullptr
         ? preferredOutput->workspaceGroup()->active()
         : nullptr;
-    const bool launchPlacementSilent = launchPlacementUsed
-        && (assignedLaunchScratchpad ? m_server->scratchpadManager()->activeOn(preferredOutput)
-                    != m_server->scratchpadManager()->nameFor(this)
-                                     : m_workspace != preferredWorkspace);
-    if (m_launchPlacementPending) {
-      clearLaunchPlacement(!launchPlacementUsed, !launchPlacementUsed);
+    const bool inheritedScratchpad = assignedLaunchScratchpad && m_pendingLaunch == LaunchOrigin::FocusedApp;
+    bool launchPlacementSilent = false;
+    if (inheritedScratchpad) {
+      // The seat can leave a visible pad while it still remembers its last focused member.
+      const View* focused = focusedScratchpadWindow(*m_server);
+      launchPlacementSilent =
+          focused == nullptr || m_server->scratchpadManager()->nameFor(focused) != m_launchScratchpad;
+    } else if (launchPlacementUsed) {
+      launchPlacementSilent = assignedLaunchScratchpad
+          ? m_server->scratchpadManager()->activeOn(preferredOutput) != m_launchScratchpad
+          : m_workspace != preferredWorkspace;
+    }
+    if (m_pendingLaunch) {
+      clearLaunchPlacement(!launchPlacementUsed || assignedLaunchScratchpad, !launchPlacementUsed);
     }
 
     updateForeignIdentity();
@@ -647,9 +597,9 @@ namespace umbriel {
     const bool focusOnMap = !utility
         && (activateOnMap
             || (!deferredActivation.value_or(false) && rule.defaultFocused.value_or(!protectsFullscreen)));
-    // A parentless peer has no transient chain to make it visible alongside a single selected member.
-    // Select it only when it would normally take focus, leaving background windows available for cycling.
-    if (inheritedFromApp
+    // In single-window mode a background peer must not replace the window that keeps focus.
+    if (inheritedScratchpad
+        && !launchPlacementSilent
         && !m_onActiveWorkspace
         && focusOnMap
         && !m_server->sessionLocked()
@@ -666,7 +616,7 @@ namespace umbriel {
       m_server->focus().focusView(this, activateOnMap ? FocusReason::XdgActivation : FocusReason::Startup);
       Overview* overview = m_server->overview();
       warpOnMap = config().input.cursor.warpOnOpen && (overview == nullptr || !overview->active());
-    } else if (deferredActivation.has_value()) {
+    } else if (deferredActivation.has_value() || xwaylandWantsAttention()) {
       setUrgent(true);
     }
 
@@ -699,15 +649,6 @@ namespace umbriel {
     // Fullscreen after workspace + focus so the view lands in the right place.
     if (placed && rule.defaultFullscreen && *rule.defaultFullscreen) {
       setFullscreen(true, FullscreenExitLayout::Immediate, focusOnMap);
-    } else if (
-        placed && predictedInheritance && !assignedScratchpad && requestedFullscreen() && !scheduledFullscreen()
-    ) {
-      // A predicted scratchpad suppressed this request during configure. Honour it on the actual workspace.
-      if (resolvedRules().windowedFullscreen.value_or(false)) {
-        setWindowedFullscreen(true);
-      } else {
-        setFullscreen(true, FullscreenExitLayout::Immediate, focusOnMap);
-      }
     }
 
     if (placed) {
@@ -723,9 +664,12 @@ namespace umbriel {
       m_fade.snap(1.0);
     } else if (m_onActiveWorkspace) {
       const auto& animation = config().animation;
-      const auto& open = animation.windowsIn;
-      const bool customShader = effectRegistry().animationEffect(AnimationEvent::WindowsIn) != nullptr;
+      const auto& open = windowsInAnimation();
+      const std::string* inEffect = animationEffectOverride(AnimationEvent::WindowsIn);
+      const bool customShader = effectRegistry().animationEffect(AnimationEvent::WindowsIn, inEffect) != nullptr;
       m_customFade = animation.enabled && open.enabled && customShader;
+      m_windowsInBuiltinFade = animation.enabled && open.enabled && !customShader && !open.isSlide();
+      m_windowsInSlide = open.isSlide();
       const bool animates =
           animation.enabled && open.enabled && (open.style != WindowAnimationStyle::None || customShader);
       const bool tiledMember =
@@ -826,7 +770,7 @@ namespace umbriel {
     if (attached()) {
       const bool heldInput = View::fromSurface(m_server->seat()->wlr()->keyboard_state.focused_surface) == this;
       View* root = placementRoot();
-      unlinkAttachment();
+      unlinkAttachment(UnlinkCoords::Presented);
       if (heldInput) {
         m_server->focus().focusView(root, FocusReason::Directional);
       }
@@ -848,6 +792,12 @@ namespace umbriel {
         pointerView = nullptr;
       }
     }
+    const wlr_fbox presented = fractionalPresentedBox();
+    const bool pointerInView = cursor != nullptr
+        && cursor->wlr()->x >= presented.x
+        && cursor->wlr()->y >= presented.y
+        && cursor->wlr()->x < presented.x + presented.width
+        && cursor->wlr()->y < presented.y + presented.height;
     const bool focusRevealedTile = closingWorkspace != nullptr
         && closingWorkspace->focusedView() == this
         && closingWorkspace->active()
@@ -863,7 +813,7 @@ namespace umbriel {
         && seat->pointer_state.button_count == 0
         && View::fromSurface(seat->keyboard_state.focused_surface) == this
         && pointerView == this
-        && wlr_box_contains_point(&m_presentedBox, cursor->wlr()->x, cursor->wlr()->y);
+        && pointerInView;
     const double closePointerX = cursor != nullptr ? cursor->wlr()->x : 0.0;
     const double closePointerY = cursor != nullptr ? cursor->wlr()->y : 0.0;
     // A pinned window stacks above a modal scratchpad and focusing it leaves the pad up. Closing it hands focus back
@@ -881,7 +831,8 @@ namespace umbriel {
     m_remaximizeOnTile = false;
     m_maximizedToEdges = false;
     m_fullscreenRestoreBox.reset();
-    clearRegionState();
+    // The close snapshot below captures a resize sheet as drawn, so the sheet resets after it.
+    clearRegionState(true);
     m_restorePinnedAfterFullscreen = false;
     m_xCompositorFullscreen = false;
     if (m_pinned) {
@@ -953,7 +904,7 @@ namespace umbriel {
     m_heldSnapshotMasked = false;
     m_dragSlotBound = false;
     // The snapshot holds the frozen deformation; the live sheet ends here.
-    m_dragPhysics = DragPhysics{};
+    resetDragPhysics();
     // Land the resting tree so a later remap cannot reappear unclipped under the
     // drag tree. homeTree() is authoritative: the states above are already stripped.
     const bool needsRehome =
@@ -992,8 +943,9 @@ namespace umbriel {
       // Move out of the fullscreen layer back to the normal workspace/xdg tree.
       setSceneParent(m_workspace ? m_workspace->viewLayer(m_tiled) : m_server->sceneRoots().tree(SceneRoot::Windows));
     }
-    const bool hadRuntimeEffects = m_effects.slot(EffectKind::Border).runtimeSelector.has_value()
-        || m_effects.slot(EffectKind::Window).runtimeSelector.has_value();
+    const bool hadRuntimeEffects = std::ranges::any_of(kViewEffectKinds, [this](EffectKind kind) {
+      return m_effects.slot(kind).runtimeSelector.has_value();
+    });
     m_mapped = false;
     // The close snapshot already carries the shade. Unfocusing on the way out may have started a fade.
     m_focusDim.snap(1.0);
@@ -1058,7 +1010,6 @@ namespace umbriel {
     m_initialContentTypeRulesSettled = false;
     m_initialRules = {};
     m_openingFloatingRuleSize = {};
-    m_openingInheritedScratchpad = false;
     m_initialRuleHistory.clear();
     m_initialRuleState = {};
     m_initialRulesAppId.reset();
@@ -1069,6 +1020,7 @@ namespace umbriel {
     m_namedScrollingColumnOrder.reset();
     m_ownsNamedScrollingColumnExtent = false;
     m_ruleOpacity.snap(1.0);
+    m_opacityOverride.reset();
     m_ruleBlur.snap(0.0);
     m_outerBorderColorAnim.snap(m_outerBorderColorAnim.target());
     m_appliedRuleState = {};
@@ -1081,7 +1033,13 @@ namespace umbriel {
     m_aloneOpeningSeed = AloneSeed::None;
     m_maximizeRestoreBox.reset();
     clearFloatingSizeRequest();
-    clearOpeningGeometry();
+    m_pendingFloatingWidthPx.reset();
+    m_pendingFloatingHeightPx.reset();
+    m_pendingFloatingWidth.reset();
+    m_pendingFloatingHeight.reset();
+    m_pendingFloatingPosition.reset();
+    m_savedScrollingExtentPx.reset();
+    m_savedScrollingExtent.reset();
     if (m_windowedFullscreen && roleInitialized()) {
       sendClientFullscreen(false);
     }
@@ -1171,26 +1129,33 @@ namespace umbriel {
     syncCaptureClip();
     syncXwaylandShape();
     if (openingConfigurePending() || reconfigureOpeningState) {
+      // The scratchpad must be known before the opening size is chosen (scratchpad/launcher_environment).
+      m_server->activation().claimInheritedLauncherOrigin(*this);
       m_openingFloatingRuleSize = {};
       // Resolve window rules early to influence initial tiled/float decision and size.
       WindowRuleState openingState = ruleState();
       openingState.focused = false;
       openingState.floating = !looksTiled();
       openingState.alone = false;
-      // Predict the pad for the first buffer, then check focus again at map without retaining a view pointer.
-      const View* scratchpadSource = focusedScratchpadSource();
-      ResolvedWindowRule rule = resolveRulesForOpening(openingState, scratchpadSource);
+      // Only the initial XDG commit or the X11 map can claim a pad, never a fullscreen or maximize request.
+      if (!reconfigureOpeningState || (xwayland() && rootSurface() != nullptr && rootSurface()->mapped)) {
+        claimInheritedScratchpad(openingState);
+      }
+      ResolvedWindowRule rule = resolveRulesForOpening(openingState);
       syncXdgDecorationMode(rule.titleBar.value_or(config().appearance.titleBar.mode));
       if (m_launchFloating && !rule.defaultFloating) {
         rule.defaultFloating = true;
       }
       ScratchpadManager* scratchpadManager = m_server->scratchpadManager();
-      const bool launchRuleOverride = m_launchPlacementPending
+      const bool launchRuleOverride = m_pendingLaunch
           && (rule.defaultOutput.has_value()
               || rule.defaultWorkspace.has_value()
               || rule.defaultScratchpad.has_value());
-      m_openingInheritedScratchpad = scratchpadSource != nullptr && allowsScratchpadInheritance(rule);
-      const std::string_view openingScratchpad = openingScratchpadName(rule, scratchpadSource);
+      const std::string_view openingScratchpad = rule.defaultScratchpad
+          ? std::string_view(*rule.defaultScratchpad)
+          : (m_pendingLaunch && !launchRuleOverride && !rule.defaultPinned.value_or(false)
+                 ? std::string_view(m_launchScratchpad)
+                 : std::string_view{});
       const bool openingInScratchpad = !openingScratchpad.empty()
           && scratchpadManager != nullptr
           && scratchpadManager->hasScratchpad(openingScratchpad);
@@ -1206,13 +1171,12 @@ namespace umbriel {
           && (rule.defaultFloating ? !*rule.defaultFloating : looksTiled());
       if (passiveUtility) {
         // The opening configure carries the frame's position, so start it where the client put the window.
-        const XwaylandRegion region = m_server->xwayland()->outputs().regionAtX(m_xsurface->x, m_xsurface->y);
-        setPosition(region.toLayoutX(m_xsurface->x), region.toLayoutY(m_xsurface->y));
+        placeAtXwaylandPosition();
       }
 
       // Resolve the workspace this view will attach to, so the output and layout that will actually arrange it are the
       // ones that size the first configure.
-      Workspace* launchWorkspace = m_launchWorkspace != nullptr ? m_launchWorkspace->workspace : nullptr;
+      Workspace* launchWorkspace = pendingLaunchWorkspace();
       Workspace* target = openingPadWorkspace != nullptr
           ? openingPadWorkspace
           : (launchRuleOverride ? nullptr : (m_workspace != nullptr ? m_workspace : launchWorkspace));
@@ -1234,7 +1198,7 @@ namespace umbriel {
       // maximize-to-edges still need this window to be the only tile in that column. A state that neither the client
       // nor the not-alone rules asked for is recorded as the alone rules' own, for map to hand to that effect.
       const bool openingSoleTiled = target == nullptr || target->isOnlyTiledView(this);
-      ResolvedWindowRule alone = resolveRulesWithAlone(true, predictedRuleOutput(rule, scratchpadSource));
+      ResolvedWindowRule alone = resolveRulesWithAlone(true, predictedRuleOutput(rule));
       const bool openingAlone = wantTiled
           && (target == nullptr
               || target->wouldBeAloneInLayout(
@@ -1276,8 +1240,7 @@ namespace umbriel {
         // The request policy sees the opening placement before m_tiled and layout membership are committed.
         openingState.floating = !wantTiled;
         openingState.alone = openingAlone;
-        wantWindowedFullscreen =
-            resolveRulesForOpening(openingState, scratchpadSource).windowedFullscreen.value_or(false);
+        wantWindowedFullscreen = resolveRulesForOpening(openingState).windowedFullscreen.value_or(false);
       }
       const bool wantFullscreen =
           (clientFullscreen && !wantWindowedFullscreen) || rule.defaultFullscreen.value_or(false);
@@ -1390,7 +1353,13 @@ namespace umbriel {
         if (wantMaximized) {
           setMaximizedState(true);
         }
-        rememberOpeningGeometry(rule, true);
+
+        // Keep floating defaults symbolic until the first float transition, when the target usable area is known.
+        m_pendingFloatingWidthPx = rule.defaultFloatingWidthPx;
+        m_pendingFloatingHeightPx = rule.defaultFloatingHeightPx;
+        m_pendingFloatingWidth = rule.defaultFloatingWidth;
+        m_pendingFloatingHeight = rule.defaultFloatingHeight;
+        m_pendingFloatingPosition = rule.defaultPosition;
       } else {
         if (wantMaximized) {
           const int barHeight = wantsTitleBar(rule.titleBar.value_or(config().appearance.titleBar.mode))
@@ -1407,7 +1376,10 @@ namespace umbriel {
           m_openingFloatingRuleSize = floatingRuleSize(rule, usable);
           requestFloatingSize(m_openingFloatingRuleSize[0], m_openingFloatingRuleSize[1]);
         }
-        rememberOpeningGeometry(rule, false);
+
+        // Keep the configured unit until the window first enters the scrolling layout.
+        m_savedScrollingExtentPx = rule.defaultScrollingExtentPx;
+        m_savedScrollingExtent = rule.defaultScrollingExtent;
       }
     }
     commitFloatingSize();
@@ -1479,10 +1451,12 @@ namespace umbriel {
     cancelFadeAnimation();
     cancelPositionAnimation();
     leaveForeignOutput();
+    clearMinimizeRectangle();
     if (m_foreign != nullptr) {
       wl_list_remove(&m_foreignActivate.link);
       wl_list_remove(&m_foreignClose.link);
       wl_list_remove(&m_foreignMinimize.link);
+      wl_list_remove(&m_foreignSetRectangle.link);
       wl_list_remove(&m_foreignDestroy.link);
       wlr_foreign_toplevel_handle_v1_destroy(m_foreign);
       m_foreign = nullptr;
@@ -1497,9 +1471,28 @@ namespace umbriel {
     clearViewSurfaceWatches();
 
     for (wl_listener* listener :
-         {&m_map, &m_unmap, &m_commit, &m_configure, &m_destroy, &m_requestMove, &m_requestResize, &m_requestMaximize,
-          &m_requestMinimize, &m_requestFullscreen, &m_setParent, &m_setTitle, &m_setAppId, &m_xRequestConfigure,
-          &m_xRequestActivate, &m_xSetHints, &m_xShapeChanged, &m_xSetIcon, &m_setDecorations}) {
+         {&m_map,
+          &m_unmap,
+          &m_commit,
+          &m_configure,
+          &m_destroy,
+          &m_requestMove,
+          &m_requestResize,
+          &m_requestMaximize,
+          &m_requestMinimize,
+          &m_requestFullscreen,
+          &m_setParent,
+          &m_setTitle,
+          &m_setAppId,
+          &m_xRequestConfigure,
+          &m_xRequestActivate,
+          &m_xSetHints,
+          &m_xRequestDemandsAttention,
+          &m_xShapeChanged,
+          &m_xFrameExtentsChanged,
+          &m_xSetOpacity,
+          &m_xSetIcon,
+          &m_setDecorations}) {
       removeListener(*listener);
     }
     m_sceneTree->node.data = nullptr;

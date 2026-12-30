@@ -43,6 +43,17 @@ namespace umbriel {
     OnOverflow,
   };
 
+  // Where a scrolling strip narrower than the viewport comes to rest. A side off the strip's axis falls back to
+  // center; Start is internal-only for center_underfull_strip = false, which aligns to the leading edge on both axes.
+  enum class UnderfullStripAlign {
+    Start,
+    Left,
+    Right,
+    Top,
+    Bottom,
+    Center,
+  };
+
   struct LayoutStruts {
     int left = 0;
     int right = 0;
@@ -135,13 +146,15 @@ namespace umbriel {
     double bottomGapWeight = 0.0;
     double widthFrac = 0.5;
     double savedWidthFrac = 0.0;
-    // Where the strip rested, measured from the column's lane, before the column last came to fill the viewport.
+    // A centered position follows the viewport's center as it resizes. Other positions follow the column's lane.
     struct StripRest {
       double offset = 0.0;
+      CenterFocusedColumn centerFocused = CenterFocusedColumn::Never;
       bool centered = false;
-      // Still filling, so a repeated snap on the way in keeps the rest from before it.
-      bool filling = true;
+      // Only positions governed by on_overflow need the previous fit of the pair.
+      std::optional<bool> pairOverflowed;
     };
+    // Nested fills share one position until the column returns to its normal width.
     std::optional<StripRest> restBeforeFill;
     std::vector<double> rememberedScrollingExtents;
     // Runs of rows shown as tabs, each one unit of the stack.
@@ -185,6 +198,11 @@ namespace umbriel {
     int height = 0;
   };
 
+  // Nearest center in the requested 90-degree sector, keeping candidate order on ties.
+  View* spatialFocusNeighbor(
+      const LayoutTarget& source, std::span<const LayoutTarget> candidates, bool horizontal, int direction
+  );
+
   // Directional focus prefers the smallest nonnegative gap, then the greatest
   // overlap, then the closest perpendicular center.
   View* directionalNeighbor(std::span<const LayoutTarget> targets, const View* view, bool horizontal, int direction);
@@ -207,6 +225,16 @@ namespace umbriel {
       if (preset <= max + kFractionEpsilon) {
         out.push_back(preset);
       }
+    }
+    return out;
+  }
+
+  // Presets a float can realize. `full` is the fraction that fills its area, so the presets past it become that size
+  // and the cycle visits it once.
+  inline std::vector<double> floatingPresets(const std::vector<double>& presets, double full) {
+    std::vector<double> out = boundedPresets(presets, 1.0);
+    for (double& preset : out) {
+      preset = std::min(preset, full);
     }
     return out;
   }
