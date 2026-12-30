@@ -3,6 +3,7 @@
 #include "config/config.h"
 #include "input/cursor.h"
 #include "input/input_capture.h"
+#include "input/pointer_devices.h"
 #include "output/output.h"
 #include "server/server.h"
 #include "wlr.h"
@@ -38,6 +39,7 @@ namespace {
       wl_signal_emit_mutable(&server.backend()->events.new_input, &m_pointer.base);
     }
     ~PhysicalInput() {
+      unplugEmulator();
       unplugPointer();
       unplugKeyboard();
     }
@@ -131,9 +133,16 @@ namespace {
           unplugPointer();
         } else if (device == "keyboard") {
           unplugKeyboard();
+        } else if (device == "emulator") {
+          unplugEmulator();
         } else {
-          throw std::runtime_error("unplug requires pointer or keyboard");
+          throw std::runtime_error("unplug requires pointer, keyboard or emulator");
         }
+      } else if (action == "plug-emulator") {
+        // What an approved input emulation client adds: a pointer no capture takes.
+        wlr_pointer_init(&m_emulator, &kPointerImpl, "capture test emulated pointer");
+        m_server.pointers().addEmulated(&m_emulator.base);
+        m_emulatorPlugged = true;
       } else if (action == "mark") {
         std::string marker;
         words >> marker;
@@ -207,6 +216,11 @@ namespace {
         wlr_pointer_finish(&m_pointer);
       }
     }
+    void unplugEmulator() {
+      if (std::exchange(m_emulatorPlugged, false)) {
+        wlr_pointer_finish(&m_emulator);
+      }
+    }
     void unplugKeyboard() {
       if (std::exchange(m_keyboardPlugged, false)) {
         wlr_keyboard_finish(&m_keyboard);
@@ -226,8 +240,10 @@ namespace {
     umbriel::Server& m_server;
     wlr_keyboard m_keyboard{};
     wlr_pointer m_pointer{};
+    wlr_pointer m_emulator{};
     bool m_keyboardPlugged = true;
     bool m_pointerPlugged = true;
+    bool m_emulatorPlugged = false;
     std::string m_pending;
     uint32_t m_time = 0;
     bool m_failed = false;

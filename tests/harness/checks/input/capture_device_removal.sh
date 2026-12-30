@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Unplugging a captured keyboard or pointer ends the capture and disarms its session, so input that is left stays local.
+# An emulated pointer is never captured, so one that goes away changes nothing.
 # Only backend devices are captured, so this runs the compositor that has them in place of the harness instance.
 set -euo pipefail
 source "$UMBRIEL_HARNESS_LIB"
@@ -87,6 +88,13 @@ expect_ended keyboard 1
 physical 'button 272 0'
 
 capture 2
+physical plug-emulator 'unplug emulator'
+status
+if [[ $STATUS != *active=1* ]] \
+  || (($(events "$LOG" deactivated) != 1 || $(events "$LOG" 'ei-button code=272 state=released') != 1)); then
+  echo "removing an emulated pointer ended the capture: $STATUS"
+  exit 1
+fi
 physical 'unplug pointer'
 expect_ended pointer 2
 

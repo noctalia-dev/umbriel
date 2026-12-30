@@ -168,6 +168,7 @@ namespace umbriel {
     Overview* overview() { return m_overview.alive() ? &*m_overview : nullptr; }
     const Overview* overview() const { return m_overview.alive() ? &*m_overview : nullptr; }
     Overlays& overlays() { return *m_overlays; }
+    PointerDevices& pointers() { return *m_pointers; }
     Permissions& permissions() { return *m_permissions; }
     Activation& activation() { return *m_activation; }
     Keyboards& keyboards() { return *m_keyboards; }

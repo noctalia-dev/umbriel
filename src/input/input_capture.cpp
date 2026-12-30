@@ -170,7 +170,10 @@ namespace umbriel {
   }
 
   void InputCapture::removePointer(const wlr_input_device* device) {
-    m_pointers.erase(device);
+    // Emulated pointers come and go without a say in a capture, which only takes physical ones.
+    if (m_pointers.erase(device) == 0) {
+      return;
+    }
     for (const auto& session : m_sessions) {
       session->forgetAbsoluteDevice(device);
     }
