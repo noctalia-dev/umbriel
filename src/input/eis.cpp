@@ -3,14 +3,15 @@
 #include "config/config.h"
 #include "core/event_time.h"
 #include "core/log.h"
+#include "core/session_state.h"
 #include "input/cursor.h"
 #include "input/eis_socket.h"
 #include "input/keyboard_layout.h"
-#include "input/seat.h"
-#include "server/keyboards.h"
-#include "server/server.h"
+#include "input/keyboards.h"
+#include "input/pointer_devices.h"
+#include "scene/desktop_outputs.h"
 #include "wlr.h"
-#include "xwayland/xwayland.h"
+#include "xwayland/outputs.h"
 
 #include <algorithm>
 #include <array>
@@ -187,7 +188,8 @@ namespace umbriel {
     };
 
     EisInput& owner;
-    Server& server;
+    wl_event_loop* loop;
+    Hooks hooks;
     eis* context = nullptr;
     wl_event_source* eventSource = nullptr;
     wl_event_source* updateSource = nullptr;
@@ -198,12 +200,9 @@ namespace umbriel {
     bool shuttingDown = false;
     bool updateKeyboards = false;
     bool updateAbsolute = false;
-    PeerAuthentication authenticate;
-    AuthorizationRequest authorize;
-    AuthorizationCancelled cancelled;
     std::vector<std::unique_ptr<Client>> clients;
 
-    Impl(EisInput& owner, Server& server) : owner(owner), server(server) {}
+    Impl(EisInput& owner, wl_event_loop* loop, Hooks hooks) : owner(owner), loop(loop), hooks(std::move(hooks)) {}
     ~Impl() {
       shuttingDown = true;
       if (eventSource != nullptr) {
@@ -227,8 +226,7 @@ namespace umbriel {
         return;
       }
       socket = std::make_unique<EisSocket>(
-          wl_display_get_event_loop(server.display()),
-          [this](pid_t pid) { return !locked && !server.sessionState().hidden() && authenticate && authenticate(pid); },
+          loop, [this](pid_t pid) { return !locked && !owner.m_state.hidden() && hooks.authenticate(pid); },
           [this] { return eis_backend_fd_add_client(context); }
       );
       socketFd = socket->fd();
@@ -236,7 +234,7 @@ namespace umbriel {
         return;
       }
       eventSource = wl_event_loop_add_fd(
-          wl_display_get_event_loop(server.display()), eis_get_fd(context), WL_EVENT_READABLE,
+          loop, eis_get_fd(context), WL_EVENT_READABLE,
           [](int, uint32_t, void* data) -> int {
             static_cast<Impl*>(data)->dispatch();
             return 0;
@@ -252,12 +250,7 @@ namespace umbriel {
 
     void requestClient(eis_client* handle) {
       const char* name = eis_client_get_name(handle);
-      if (locked
-          || server.sessionState().hidden()
-          || !eis_client_is_sender(handle)
-          || name == nullptr
-          || *name == '\0'
-          || !authorize) {
+      if (locked || owner.m_state.hidden() || !eis_client_is_sender(handle) || name == nullptr || *name == '\0') {
         eis_client_disconnect(handle);
         return;
       }
@@ -267,7 +260,7 @@ namespace umbriel {
       eis_client_set_user_data(handle, client.get());
       const uint64_t id = client->id;
       clients.push_back(std::move(client));
-      authorize(id, name);
+      hooks.authorize(id, name);
     }
 
     void approve(uint64_t id, bool allowed) {
@@ -276,7 +269,7 @@ namespace umbriel {
         return;
       }
       Client& client = **found;
-      if (!allowed || locked || server.sessionState().hidden()) {
+      if (!allowed || locked || owner.m_state.hidden()) {
         clients.erase(found);
         return;
       }
@@ -293,13 +286,13 @@ namespace umbriel {
     bool configureKeyboard(Device& device) {
       wlr_keyboard_init(&device.keyboard, &kKeyboardImpl, "Umbriel emulated keyboard");
       device.keyboardInitialized = true;
-      wlr_keyboard* source = owner.sourceKeyboard();
+      wlr_keyboard* source = owner.m_keyboards.layoutSource();
       if (source != nullptr && source->keymap != nullptr) {
         wlr_keyboard_set_keymap(&device.keyboard, source->keymap);
         const auto& mods = source->modifiers;
         wlr_keyboard_notify_modifiers(&device.keyboard, 0, 0, mods.locked, mods.group);
       } else {
-        const XkbNames names = resolveXkbNames(config().input.keyboard, nullptr, server.keyboards().systemKeymap());
+        const XkbNames names = resolveXkbNames(config().input.keyboard, nullptr, owner.m_keyboards.systemKeymap());
         const xkb_rule_names rules{
             .rules = nullptr,
             .model = names.model.empty() ? nullptr : names.model.c_str(),
@@ -330,7 +323,7 @@ namespace umbriel {
       }
       eis_keymap_add(keymap);
       eis_keymap_unref(keymap);
-      owner.addKeyboard(&device.keyboard.base);
+      owner.m_keyboards.add(&device.keyboard.base);
       return true;
     }
 
@@ -356,25 +349,21 @@ namespace umbriel {
         }
         if (device->absolute) {
           wlr_box layout{};
-          wlr_output_layout_get_box(server.desktopOutputs().layout(), nullptr, &layout);
+          wlr_output_layout_get_box(owner.m_outputs.layout(), nullptr, &layout);
           if (layout.width <= 0 || layout.height <= 0) {
             return;
           }
           wlr_output_layout_output* output;
-          wl_list_for_each(output, &server.desktopOutputs().layout()->outputs, link) {
+          wl_list_for_each(output, &owner.m_outputs.layout()->outputs, link) {
             if (!output->output->enabled) {
               continue;
             }
             wlr_box box{};
-            wlr_output_layout_get_box(server.desktopOutputs().layout(), output->output, &box);
+            wlr_output_layout_get_box(owner.m_outputs.layout(), output->output, &box);
             if (box.width <= 0 || box.height <= 0) {
               continue;
             }
-            Xwayland* xwayland = server.xwayland();
-            if (xwayland == nullptr) {
-              continue;
-            }
-            const auto mapped = xwayland->outputs().region(output->output, box.x, box.y);
+            const auto mapped = hooks.outputs().region(output->output, box.x, box.y);
             eis_region* region = eis_device_new_region(device->handle);
             eis_region_set_offset(region, mapped.x.x, mapped.x.y);
             eis_region_set_size(region, mapped.x.width, mapped.x.height);
@@ -386,7 +375,7 @@ namespace umbriel {
         }
         wlr_pointer_init(&device->pointer, &kPointerImpl, "Umbriel emulated pointer");
         device->pointerInitialized = true;
-        owner.addPointer(&device->pointer.base);
+        owner.m_pointers.addEmulated(&device->pointer.base);
       }
       eis_device_add(device->handle);
       device->advertised = true;
@@ -416,7 +405,7 @@ namespace umbriel {
       }
       // A config or output action can run inside a native input notification. Rebuild after that signal returns.
       updateSource = wl_event_loop_add_idle(
-          wl_display_get_event_loop(server.display()),
+          loop,
           [](void* data) {
             auto* self = static_cast<Impl*>(data);
             self->updateSource = nullptr;
@@ -458,8 +447,8 @@ namespace umbriel {
         const uint64_t id = client->id;
         const bool pending = !client->approved;
         std::erase_if(clients, [client](const auto& entry) { return entry.get() == client; });
-        if (pending && cancelled) {
-          cancelled(id);
+        if (pending) {
+          hooks.authorizationCancelled(id);
         }
         return;
       }
@@ -491,11 +480,11 @@ namespace umbriel {
         device->emulating = true;
         return;
       }
-      if (locked || server.sessionState().hidden()) {
+      if (locked || owner.m_state.hidden()) {
         return;
       }
       // An authorized client must not answer another request's confirmation.
-      if (server.overlays().confirmationVisible()) {
+      if (hooks.promptVisible()) {
         const bool emulating = device->emulating;
         device->release();
         device->emulating = emulating;
@@ -514,13 +503,11 @@ namespace umbriel {
         if (!std::isfinite(dx) || !std::isfinite(dy)) {
           break;
         }
-        if (Xwayland* xwayland = server.xwayland()) {
-          const wlr_cursor* cursor = server.cursor()->wlr();
-          wlr_output* output = wlr_output_layout_output_at(server.desktopOutputs().layout(), cursor->x, cursor->y);
-          const auto mapped = xwayland->outputs().region(output, cursor->x, cursor->y);
-          dx /= mapped.scale;
-          dy /= mapped.scale;
-        }
+        const wlr_cursor* cursor = owner.m_cursor.wlr();
+        wlr_output* output = wlr_output_layout_output_at(owner.m_outputs.layout(), cursor->x, cursor->y);
+        const auto mapped = hooks.outputs().region(output, cursor->x, cursor->y);
+        dx /= mapped.scale;
+        dy /= mapped.scale;
         wlr_pointer_motion_event motion{
             .pointer = &device->pointer,
             .time_msec = monotonicMsec(),
@@ -536,19 +523,17 @@ namespace umbriel {
         const double x = eis_event_pointer_get_absolute_x(event);
         const double y = eis_event_pointer_get_absolute_y(event);
         wlr_box layout{};
-        wlr_output_layout_get_box(server.desktopOutputs().layout(), nullptr, &layout);
+        wlr_output_layout_get_box(owner.m_outputs.layout(), nullptr, &layout);
         if (!std::isfinite(x) || !std::isfinite(y) || layout.width <= 0 || layout.height <= 0) {
           break;
         }
-        Xwayland* xwayland = server.xwayland();
-        if (xwayland == nullptr
-            || x < std::numeric_limits<int>::min()
+        if (x < std::numeric_limits<int>::min()
             || x > std::numeric_limits<int>::max()
             || y < std::numeric_limits<int>::min()
             || y > std::numeric_limits<int>::max()) {
           break;
         }
-        const auto mapped = xwayland->outputs().regionAtX(x, y);
+        const auto mapped = hooks.outputs().regionAtX(x, y);
         const double logicalX = mapped.layout.x + (x - mapped.x.x) / mapped.scale;
         const double logicalY = mapped.layout.y + (y - mapped.x.y) / mapped.scale;
         wlr_pointer_motion_absolute_event motion{
@@ -599,10 +584,22 @@ namespace umbriel {
     }
   };
 
-  EisInput::EisInput(Server& server) : m_impl(std::make_unique<Impl>(*this, server)) { m_impl->initialize(); }
+  EisInput::EisInput(
+      const SessionState& state, const DesktopOutputs& outputs, const Cursor& cursor, Keyboards& keyboards,
+      PointerDevices& pointers
+  )
+      : m_state(state), m_outputs(outputs), m_cursor(cursor), m_keyboards(keyboards), m_pointers(pointers) {}
   EisInput::~EisInput() = default;
-  int EisInput::socketFd() const { return m_impl->socketFd; }
-  bool EisInput::ownsDevice(const wlr_input_device* device) const {
+
+  int EisInput::start(wl_event_loop* loop, Hooks hooks) {
+    m_impl = std::make_unique<Impl>(*this, loop, std::move(hooks));
+    m_impl->initialize();
+    return m_impl->socketFd;
+  }
+
+  void EisInput::stop() { m_impl.reset(); }
+
+  bool EisInput::ownsDevice(const wlr_input_device* device) {
     if (device == nullptr) {
       return false;
     }
@@ -614,16 +611,27 @@ namespace umbriel {
     }
     return false;
   }
-  void EisInput::setAuthenticate(PeerAuthentication authenticate) { m_impl->authenticate = std::move(authenticate); }
-  void EisInput::setAuthorize(AuthorizationRequest authorize) { m_impl->authorize = std::move(authorize); }
-  void EisInput::setAuthorizationCancelled(AuthorizationCancelled cancelled) {
-    m_impl->cancelled = std::move(cancelled);
+
+  void EisInput::authorizeClient(uint64_t id, bool allowed) {
+    if (m_impl != nullptr) {
+      m_impl->approve(id, allowed);
+    }
   }
-  void EisInput::authorizeClient(uint64_t id, bool allowed) { m_impl->approve(id, allowed); }
-  void EisInput::applyConfig() { m_impl->scheduleUpdate(true, false); }
-  void EisInput::updateOutputs() { m_impl->scheduleUpdate(false, true); }
+
+  void EisInput::applyConfig() {
+    if (m_impl != nullptr) {
+      m_impl->scheduleUpdate(true, false);
+    }
+  }
+
+  void EisInput::updateOutputs() {
+    if (m_impl != nullptr) {
+      m_impl->scheduleUpdate(false, true);
+    }
+  }
+
   void EisInput::updateModifiers(const wlr_keyboard_modifiers& modifiers) {
-    if (m_impl->locked || m_impl->server.sessionState().hidden()) {
+    if (m_impl == nullptr || m_impl->locked || m_state.hidden()) {
       return;
     }
     for (const auto& client : m_impl->clients) {
@@ -642,8 +650,9 @@ namespace umbriel {
       }
     }
   }
+
   void EisInput::setSessionLocked(bool locked) {
-    if (m_impl->locked == locked) {
+    if (m_impl == nullptr || m_impl->locked == locked) {
       return;
     }
     m_impl->locked = locked;
@@ -655,10 +664,8 @@ namespace umbriel {
         }
       }
       std::erase_if(m_impl->clients, [](const auto& client) { return !client->approved; });
-      if (m_impl->cancelled) {
-        for (const uint64_t id : pending) {
-          m_impl->cancelled(id);
-        }
+      for (const uint64_t id : pending) {
+        m_impl->hooks.authorizationCancelled(id);
       }
     }
     // Release held input but leave devices resumed: pausing makes Xwayland queue XTest events and replay them after
@@ -673,8 +680,5 @@ namespace umbriel {
       }
     }
   }
-  void EisInput::addKeyboard(wlr_input_device* device) { m_impl->server.addEmulatedKeyboard(device); }
-  void EisInput::addPointer(wlr_input_device* device) { m_impl->server.addEmulatedPointer(device); }
-  wlr_keyboard* EisInput::sourceKeyboard() const { return m_impl->server.keyboards().layoutSource(); }
 
 } // namespace umbriel

@@ -7,6 +7,22 @@
 #include "core/state_events.h"
 #include "focus/focus_manager.h"
 #include "focus/hit_test.h"
+#include "input/bindings.h"
+#include "input/cursor.h"
+#include "input/eis.h"
+#include "input/gestures.h"
+#include "input/global_shortcuts_controller.h"
+#include "input/input_activity.h"
+#include "input/input_capture.h"
+#include "input/key_router.h"
+#include "input/keyboards.h"
+#include "input/pointer_devices.h"
+#include "input/seat.h"
+#include "input/shortcuts_inhibitors.h"
+#include "input/switches.h"
+#include "input/tablet_devices.h"
+#include "input/text_input.h"
+#include "input/touch_devices.h"
 #include "layer/layer_surfaces.h"
 #include "overview/overview.h"
 #include "scene/border_rect.h"
@@ -20,8 +36,8 @@
 #include "scene/screenshot_selection.h"
 #include "scene/surface_colors.h"
 #include "scene/surface_shadow.h"
+#include "server/action_dispatcher.h"
 #include "server/application_launcher.h"
-#include "server/bindings.h"
 #include "server/capture_sessions.h"
 #include "server/client_frames.h"
 #include "server/client_policy.h"
@@ -35,7 +51,6 @@
 #include "server/screenshot.h"
 #include "server/session_isolation.h"
 #include "server/session_runtime.h"
-#include "server/shortcuts_inhibitors.h"
 #include "view/pointer_hold.h"
 #include "view/registry.h"
 #include "workspace/scratchpad.h"
@@ -115,23 +130,15 @@ namespace umbriel {
   // Longest a resizing reflow holds for its clients' redraw before it moves on without them.
   inline constexpr double kRedrawWaitMs = 150.0;
 
-  enum class WheelDirection;
   struct Keybind;
-  struct GlobalShortcutBind;
 
   class ActionTargets;
   class Navigation;
-  class Cursor;
-  class EisInput;
-  class InputCapture;
-  class GlobalShortcuts;
   class BackendManager;
   class DrmLeaseManager;
   class FocusManager;
   class Xwayland;
   class ConfigWatcher;
-  class InputMethodRelay;
-  class Gestures;
   class ColorManager;
   class DmabufImplicitBarrier;
   class BackgroundEffectManager;
@@ -140,12 +147,8 @@ namespace umbriel {
   class SyncobjBufferlessCommit;
   class SyncobjSupersededRelease;
   class SyncobjUnmapRelease;
-  class HintRect;
-  class Keyboard;
-  class KeyboardLeds;
   class Output;
   class Overview;
-  class Seat;
   class View;
   class Workspace;
   class WorkspaceGroup;
@@ -155,12 +158,7 @@ namespace umbriel {
   class ScratchpadManager;
   class WorkspaceDisplacement;
   class Screenshots;
-  class PointerDevices;
   class Activation;
-  class Keyboards;
-  class Switches;
-  class TabletDevices;
-  class TouchDevices;
   class Ipc;
   class CaptureScaleProtocol;
   class OutputRegionCaptureProtocol;
@@ -190,10 +188,9 @@ namespace umbriel {
     wlr_compositor* compositor() const { return m_compositor; }
     // Null when general.xwayland is off or the Xwayland server could not be created.
     Xwayland* xwayland() const { return m_xwayland.get(); }
-    EisInput* eisInput() const { return m_eisInput.get(); }
-    InputCapture* inputCapture() const { return m_inputCapture.get(); }
-    GlobalShortcuts* globalShortcuts() const { return m_globalShortcuts.get(); }
-    bool physicalInputDevice(const wlr_input_device* device) const;
+    EisInput& eisInput() { return *m_eisInput; }
+    InputCapture& inputCapture() { return *m_inputCapture; }
+    GlobalShortcuts& globalShortcuts() { return *m_globalShortcuts; }
     wlr_backend* backend() const { return m_backend; }
     wlr_session* session() const { return m_session; }
     wlr_renderer* renderer() const { return m_renderer; }
@@ -222,21 +219,15 @@ namespace umbriel {
     Overlays& overlays() { return *m_overlays; }
     Permissions& permissions() { return *m_permissions; }
     Activation& activation() const { return *m_activation; }
-    Keyboards& keyboards() const { return *m_keyboards; }
-    TabletDevices& tabletDevices() const { return *m_tabletDevices; }
-    TouchDevices& touchDevices() const { return *m_touchDevices; }
+    Keyboards& keyboards() { return *m_keyboards; }
     // Creates the border light root once the scene exists, or destroys it and unregisters it from the scene.
     void setEffectLightLayer(bool present);
-    // Devices created for an emulated-input (EIS) client join the seat like physical ones.
-    void addEmulatedKeyboard(wlr_input_device* device);
-    // Advertise keyboard and touch to clients when such devices exist.
-    void updateSeatCapabilities();
-    void addEmulatedPointer(wlr_input_device* device);
     wlr_scene_output_layout* sceneLayout() const { return m_sceneLayout; }
-    InputMethodRelay* inputMethodRelay() const { return m_inputMethodRelay.get(); }
-    Seat* seat() const { return m_seat.get(); }
+    Seat* seat() { return m_seat.alive() ? &*m_seat : nullptr; }
+    const Seat* seat() const { return m_seat.alive() ? &*m_seat : nullptr; }
     bool hasPopupGrab() const;
-    Cursor* cursor() const { return m_cursor.get(); }
+    Cursor* cursor() { return m_cursor.alive() ? &*m_cursor : nullptr; }
+    const Cursor* cursor() const { return m_cursor.alive() ? &*m_cursor : nullptr; }
     EffectRegistry& effects() { return m_effects; }
     const EffectRegistry& effects() const { return m_effects; }
     EffectSelections& effectSelections() { return m_effectSelections; }
@@ -254,22 +245,16 @@ namespace umbriel {
     // committed its latest configure.
     bool settled() const;
     Ipc* ipc() const { return m_ipc.get(); }
-    HintRect& insertHint() const { return *m_insertHint; }
     LockController& lock() { return *m_lock; }
     const LockController& lock() const { return *m_lock; }
-    Bindings& bindings() { return m_bindings; }
-    ShortcutsInhibitors& shortcutsInhibitors() { return m_shortcutsInhibitors; }
-    const ShortcutsInhibitors& shortcutsInhibitors() const { return m_shortcutsInhibitors; }
+    Bindings& bindings() { return *m_bindings; }
+    ActionDispatcher& actions() { return m_actions; }
+    ShortcutsInhibitors& shortcutsInhibitors() { return *m_shortcutsInhibitors; }
     wlr_foreign_toplevel_manager_v1* foreignToplevelManager() const { return m_foreignToplevelManager; }
     wlr_ext_foreign_toplevel_list_v1* extForeignToplevelList() const { return m_extForeignToplevelList; }
     wlr_ext_workspace_manager_v1* workspaceManager() const { return m_workspaceManager; }
     wlr_gamma_control_manager_v1* gammaManager() const { return m_gammaManager; }
-    wlr_pointer_constraints_v1* pointerConstraints() const { return m_pointerConstraints; }
-    wlr_relative_pointer_manager_v1* relativePointerManager() const { return m_relativePointerManager; }
-    wlr_pointer_gestures_v1* pointerGestures() const { return m_pointerGestures; }
-    wlr_virtual_pointer_manager_v1* virtualPointerManager() const { return m_virtualPointerManager; }
-    wlr_tablet_manager_v2* tabletManager() const { return m_tabletManager; }
-    Gestures* gestures() const { return m_gestures.get(); }
+    Gestures* gestures() { return m_gestures.alive() ? &*m_gestures : nullptr; }
     bool nested() const { return m_nested; }
     uint32_t modKey() const;
     ToplevelIconProtocol* toplevelIconProtocol() const { return m_toplevelIconProtocol.get(); }
@@ -310,10 +295,6 @@ namespace umbriel {
     void removeView(View* view);
     // Offers leasable connectors only while the session can show them.
     void updateDrmLeaseState();
-    // Continuations such as releases and repeats still reset the idle timer, but only a new press or motion may wake
-    // outputs that were powered off through a DPMS action.
-    void notifyIdleActivity();
-    void notifyInputActivity();
 
   private:
     SessionContext sessionContext();
@@ -322,7 +303,16 @@ namespace umbriel {
     bool startBackend();
     void createScreenshots();
     OverviewHooks overviewHooks();
-    void inputCaptureStateChanged(bool active);
+    void createInput(const Desktop& desktop);
+    Cursor::Hooks cursorHooks();
+    KeyRouter::Hooks keyRouterHooks();
+    // Lets clients capture input and register shortcuts, once a session runs.
+    void startInputSharing();
+    void inputCaptureChanged(bool active, uint32_t capabilities);
+    void addInputDevice(wlr_input_device* device);
+    // Advertise keyboard and touch to clients when such devices exist.
+    void updateSeatCapabilities();
+    void destroyInput();
     static void onSessionActive(wl_listener* listener, void* data);
 
     static void
@@ -336,11 +326,6 @@ namespace umbriel {
     static void onNewXdgPopup(wl_listener* listener, void* data);
     static void onNewXdgDecoration(wl_listener* listener, void* data);
     static void onNewLegacyDecoration(wl_listener* listener, void* data);
-    static void onNewPointerConstraint(wl_listener* listener, void* data);
-    static void onNewVirtualKeyboard(wl_listener* listener, void* data);
-    static void onPendingVirtualKeyboardKeymap(wl_listener* listener, void* data);
-    static void onPendingVirtualKeyboardDestroy(wl_listener* listener, void* data);
-    static void onNewVirtualPointer(wl_listener* listener, void* data);
     static void onNewIdleInhibitor(wl_listener* listener, void* data);
     static void onIdleInhibitorDestroy(wl_listener* listener, void* data);
     static void onWorkspaceCommit(wl_listener* listener, void* data);
@@ -351,13 +336,6 @@ namespace umbriel {
     static int onTerminateSignal(int signal, void* data);
     static void onKeyboardFocusChange(wl_listener* listener, void* data);
 
-    struct PendingVirtualKeyboard {
-      Server* server = nullptr;
-      wlr_keyboard* keyboard = nullptr;
-      wl_listener keymap{};
-      wl_listener destroy{};
-    };
-    static void destroyPendingVirtualKeyboard(PendingVirtualKeyboard* pending);
     void recreateRenderer();
     ConfigReload::Hooks configReloadHooks();
     void showConfigDiagnostics();
@@ -422,12 +400,6 @@ namespace umbriel {
     DesktopOutputs m_desktopOutputs;
     WorkspaceInventory m_workspaceInventory;
     OutputTopology m_outputs{*this};
-    wlr_pointer_constraints_v1* m_pointerConstraints = nullptr;
-    wlr_relative_pointer_manager_v1* m_relativePointerManager = nullptr;
-    wlr_pointer_gestures_v1* m_pointerGestures = nullptr;
-    wlr_virtual_keyboard_manager_v1* m_virtualKeyboardManager = nullptr;
-    wlr_virtual_pointer_manager_v1* m_virtualPointerManager = nullptr;
-    wlr_tablet_manager_v2* m_tabletManager = nullptr;
     wlr_idle_inhibit_manager_v1* m_idleInhibitManager = nullptr;
     wlr_idle_notifier_v1* m_idleNotifier = nullptr;
     bool m_idleInhibited = false;
@@ -437,17 +409,27 @@ namespace umbriel {
     std::unique_ptr<ClientPolicy> m_clientPolicy;
     Late<SessionIsolation> m_isolation;
     Late<LockController> m_lock;
-    Bindings m_bindings{*this};
-    ShortcutsInhibitors m_shortcutsInhibitors{*this};
 
-    std::unique_ptr<Seat> m_seat;
-    std::unique_ptr<InputMethodRelay> m_inputMethodRelay;
-    std::unique_ptr<Cursor> m_cursor;
-    std::unique_ptr<Gestures> m_gestures;
+    ActionDispatcher m_actions{*this};
+    Late<InputActivity> m_inputActivity;
+    Late<InputCapture> m_inputCapture;
+    Late<ShortcutsInhibitors> m_shortcutsInhibitors;
+    Late<Bindings> m_bindings;
+    Late<GlobalShortcuts> m_globalShortcuts;
+    Late<Seat> m_seat;
+    Late<InputMethodRelay> m_inputMethodRelay;
+    Late<Cursor> m_cursor;
+    Late<Gestures> m_gestures;
+    Late<EisInput> m_eisInput;
+    Late<KeyRouter> m_keyRouter;
+    Late<Keyboards> m_keyboards;
+    Late<PointerDevices> m_pointers;
+    Late<TouchDevices> m_touchDevices;
+    Late<TabletDevices> m_tabletDevices;
+    Late<Switches> m_switches;
     Late<Overview> m_overview;
     Late<ScratchpadManager> m_scratchpadManager;
     std::unique_ptr<WorkspaceDisplacement> m_displacement;
-    std::unique_ptr<HintRect> m_insertHint;
     std::unique_ptr<ConfigWatcher> m_configWatcher;
     std::unique_ptr<Ipc> m_ipc;
     Late<Overlays> m_overlays;
@@ -462,10 +444,6 @@ namespace umbriel {
     std::unique_ptr<Navigation> m_navigation;
 
     std::unique_ptr<Xwayland> m_xwayland;
-    std::unique_ptr<EisInput> m_eisInput;
-    std::unique_ptr<InputCapture> m_inputCapture;
-    std::unique_ptr<GlobalShortcuts> m_globalShortcuts;
-    uint32_t m_inputCaptureCapabilities = 0;
     // One-shot refresh when dynamic startup rules expire.
     wl_event_source* m_startupRulesTimer = nullptr;
     // Coalesces renderer-loss notifications until their signal dispatch and
@@ -484,21 +462,13 @@ namespace umbriel {
     wl_listener m_newXdgPopup{};
     wl_listener m_newXdgDecoration{};
     wl_listener m_newLegacyDecoration{};
-    wl_listener m_newPointerConstraint{};
-    wl_listener m_newVirtualKeyboard{};
-    wl_listener m_newVirtualPointer{};
     wl_listener m_newIdleInhibitor{};
     wl_listener m_workspaceCommit{};
     wl_listener m_setGamma{};
     wl_listener m_rendererLost{};
-    // Keyboard focus drives the IPC layer listing and which window may hold a pointer constraint.
+    // Keyboard focus drives the IPC layer listing.
     wl_listener m_keyboardFocusChange{};
 
-    std::unique_ptr<Keyboards> m_keyboards;
-    std::unique_ptr<PointerDevices> m_pointers;
-    std::unique_ptr<TouchDevices> m_touchDevices;
-    std::unique_ptr<TabletDevices> m_tabletDevices;
-    std::unique_ptr<Switches> m_switches;
     ViewRegistry m_registry;
     Late<FocusManager> m_focus;
     Late<HitTest> m_hitTest;

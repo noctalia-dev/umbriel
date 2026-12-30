@@ -1170,7 +1170,7 @@ namespace umbriel {
     m_server->workspaceInventory().recordFocused(selected);
     m_server->cursor()->constraints().clear();
     m_server->focus().refocus(m_output);
-    m_server->cursor()->refocusAfterSceneChange();
+    m_server->cursor()->hover().refocusAfterSceneChange();
   }
 
   void WorkspaceGroup::deactivate(Workspace* workspace) {

@@ -954,7 +954,7 @@ namespace umbriel {
     // reset below covers any deferred or promoted press.
     m_server->cursor()->forgetView(this);
     if (m_onActiveWorkspace) {
-      m_server->cursor()->refocusAfterSceneChange();
+      m_server->cursor()->hover().refocusAfterSceneChange();
     }
     // Detaching a browser's last tab can unmap the origin while a different
     // toplevel is being carried by that same data drag.

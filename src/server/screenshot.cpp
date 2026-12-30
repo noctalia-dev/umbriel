@@ -253,7 +253,7 @@ namespace umbriel {
   }
 
   void Screenshots::freezePointer(Pending& pending) {
-    if (!m_cursor.visible()) {
+    if (!m_cursor.image().visible()) {
       return;
     }
     const auto& cursor = *m_cursor.wlr();

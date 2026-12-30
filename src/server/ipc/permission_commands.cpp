@@ -49,51 +49,46 @@ namespace umbriel {
 
   } // namespace
 
-  nlohmann::json globalShortcutsList(const GlobalShortcuts* shortcuts) {
+  nlohmann::json globalShortcutsList(const GlobalShortcuts& shortcuts) {
     auto applications = nlohmann::json::array();
-    if (shortcuts != nullptr) {
-      const auto inspected = shortcuts->inspect();
-      if (!inspected) {
-        return ipcError("unable to read global shortcut state");
-      }
-      for (const auto& application : *inspected) {
-        auto entries = nlohmann::json::array();
-        for (const auto& entry : application.shortcuts) {
-          const auto& shortcut = entry.shortcut;
-          entries.push_back(
-              {{"id", shortcut.id},
-               {"description", shortcut.description},
-               {"trigger", shortcutTriggerJson(shortcut.trigger)},
-               {"candidate", shortcutTriggerJson(shortcut.candidate)},
-               {"source", shortcutSourceName(shortcut.source)},
-               {"conflict", shortcutConflictName(shortcut.conflict)},
-               {"session", entry.session ? nlohmann::json(*entry.session) : nlohmann::json(nullptr)},
-               {"pending", entry.pending}}
-          );
-        }
-        applications.push_back(
-            {{"application", application.application}, {"live", application.live}, {"shortcuts", std::move(entries)}}
+    const auto inspected = shortcuts.inspect();
+    if (!inspected) {
+      return ipcError("unable to read global shortcut state");
+    }
+    for (const auto& application : *inspected) {
+      auto entries = nlohmann::json::array();
+      for (const auto& entry : application.shortcuts) {
+        const auto& shortcut = entry.shortcut;
+        entries.push_back(
+            {{"id", shortcut.id},
+             {"description", shortcut.description},
+             {"trigger", shortcutTriggerJson(shortcut.trigger)},
+             {"candidate", shortcutTriggerJson(shortcut.candidate)},
+             {"source", shortcutSourceName(shortcut.source)},
+             {"conflict", shortcutConflictName(shortcut.conflict)},
+             {"session", entry.session ? nlohmann::json(*entry.session) : nlohmann::json(nullptr)},
+             {"pending", entry.pending}}
         );
       }
+      applications.push_back(
+          {{"application", application.application}, {"live", application.live}, {"shortcuts", std::move(entries)}}
+      );
     }
     return ipcOk(std::move(applications));
   }
 
-  nlohmann::json globalShortcutsRevoke(GlobalShortcuts* shortcuts, IpcArgs args) {
+  nlohmann::json globalShortcutsRevoke(GlobalShortcuts& shortcuts, IpcArgs args) {
     if (args.size() != 1 || !validGlobalShortcutId(args.front())) {
       return ipcError("usage: global-shortcuts-revoke <application|all>");
     }
-    if (shortcuts == nullptr) {
-      return ipcError("global shortcuts unavailable");
-    }
-    if (!shortcuts->revoke(args.front())) {
+    if (!shortcuts.revoke(args.front())) {
       return ipcError("unable to save global shortcut revocation; matching live sessions were stopped");
     }
     return ipcOk(true);
   }
 
   nlohmann::json
-  globalShortcutsEdit(GlobalShortcuts* shortcuts, Permissions& permissions, uint32_t modKey, IpcArgs args) {
+  globalShortcutsEdit(GlobalShortcuts& shortcuts, Permissions& permissions, uint32_t modKey, IpcArgs args) {
     if (args.size() < 3 || args.size() % 2 == 0 || (args.size() - 1) / 2 > kMaxGlobalShortcuts) {
       return ipcError("usage: global-shortcuts-edit <application> <id> <chord> [<id> <chord> ...]");
     }
@@ -108,7 +103,7 @@ namespace umbriel {
       }
       assignments.push_back({args[i], {}, trigger});
     }
-    auto edit = shortcuts != nullptr ? shortcuts->prepareEdit(args.front(), assignments) : std::nullopt;
+    auto edit = shortcuts.prepareEdit(args.front(), assignments);
     if (!edit) {
       return ipcError("no editable approved shortcuts match the proposed changes");
     }
@@ -118,26 +113,24 @@ namespace umbriel {
     return ipcOk(true);
   }
 
-  nlohmann::json inputCapturePermissions(InputCapture* capture) {
+  nlohmann::json inputCapturePermissions(InputCapture& capture) {
     auto result = nlohmann::json::array();
-    if (capture != nullptr) {
-      for (const auto& permission : capture->permissions()) {
-        result.push_back(
-            {{"id", permission.id},
-             {"application", permission.application},
-             {"capabilities", permission.capabilities},
-             {"persist_mode", permission.persistMode}}
-        );
-      }
+    for (const auto& permission : capture.permissions()) {
+      result.push_back(
+          {{"id", permission.id},
+           {"application", permission.application},
+           {"capabilities", permission.capabilities},
+           {"persist_mode", permission.persistMode}}
+      );
     }
     return ipcOk(std::move(result));
   }
 
-  nlohmann::json inputCaptureRevoke(InputCapture* capture, IpcArgs args) {
+  nlohmann::json inputCaptureRevoke(InputCapture& capture, IpcArgs args) {
     if (args.size() != 1 || args.front().empty() || args.front().find_first_of(" \t\r\n") != std::string::npos) {
       return ipcError("usage: input-capture-revoke <id|all>");
     }
-    if (capture == nullptr || !capture->revokePermission(args.front())) {
+    if (!capture.revokePermission(args.front())) {
       return ipcError("unable to revoke input capture permission (invalid id or state write failed)");
     }
     return ipcOk(true);

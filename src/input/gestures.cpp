@@ -3,13 +3,17 @@
 #include "config/config.h"
 #include "core/event_time.h"
 #include "core/gesture_physics.h"
+#include "core/seat_focus.h"
+#include "core/session_state.h"
+#include "focus/focus_manager.h"
+#include "input/bindings.h"
 #include "input/cursor.h"
-#include "input/seat.h"
+#include "input/input_activity.h"
 #include "layout/scrolling.h"
 #include "overview/overview.h"
 #include "scene/desktop_output.h"
+#include "scene/desktop_outputs.h"
 #include "scene/screenshot_selection.h"
-#include "server/server.h"
 #include "view/view.h"
 // clang-format off
 #include <algorithm>
@@ -17,6 +21,7 @@
 #include "wlr.h"
 // clang-format on
 #include "workspace/workspace.h"
+#include "workspace/workspace_inventory.h"
 
 namespace umbriel {
 
@@ -38,7 +43,6 @@ namespace umbriel {
 
   } // namespace
 
-  // trampolines (same pattern as Cursor)
   void Gestures::onSwipeBegin(wl_listener* listener, void* data) {
     Gestures* self;
     self = wl_container_of(listener, self, m_swipeBegin);
@@ -80,25 +84,26 @@ namespace umbriel {
     self->handleHoldEnd(data);
   }
 
-  Gestures::Gestures(Server& server) : m_server(&server) {
-    wlr_cursor* cursor = m_server->cursor()->wlr();
+  Gestures::Gestures(Cursor& cursor, SessionContext session, InputTargets targets, InputPath path)
+      : m_cursor(cursor), m_session(session), m_targets(targets), m_path(path), m_client(session.seat.seat()) {
+    auto& events = cursor.wlr()->events;
 
     m_swipeBegin.notify = onSwipeBegin;
-    wl_signal_add(&cursor->events.swipe_begin, &m_swipeBegin);
+    wl_signal_add(&events.swipe_begin, &m_swipeBegin);
     m_swipeUpdate.notify = onSwipeUpdate;
-    wl_signal_add(&cursor->events.swipe_update, &m_swipeUpdate);
+    wl_signal_add(&events.swipe_update, &m_swipeUpdate);
     m_swipeEnd.notify = onSwipeEnd;
-    wl_signal_add(&cursor->events.swipe_end, &m_swipeEnd);
+    wl_signal_add(&events.swipe_end, &m_swipeEnd);
     m_pinchBegin.notify = onPinchBegin;
-    wl_signal_add(&cursor->events.pinch_begin, &m_pinchBegin);
+    wl_signal_add(&events.pinch_begin, &m_pinchBegin);
     m_pinchUpdate.notify = onPinchUpdate;
-    wl_signal_add(&cursor->events.pinch_update, &m_pinchUpdate);
+    wl_signal_add(&events.pinch_update, &m_pinchUpdate);
     m_pinchEnd.notify = onPinchEnd;
-    wl_signal_add(&cursor->events.pinch_end, &m_pinchEnd);
+    wl_signal_add(&events.pinch_end, &m_pinchEnd);
     m_holdBegin.notify = onHoldBegin;
-    wl_signal_add(&cursor->events.hold_begin, &m_holdBegin);
+    wl_signal_add(&events.hold_begin, &m_holdBegin);
     m_holdEnd.notify = onHoldEnd;
-    wl_signal_add(&cursor->events.hold_end, &m_holdEnd);
+    wl_signal_add(&events.hold_end, &m_holdEnd);
   }
 
   Gestures::~Gestures() {
@@ -175,6 +180,7 @@ namespace umbriel {
   }
 
   void Gestures::cancelActive() {
+    m_client.cancel();
     switch (m_state) {
     case State::Scroll:
       finishScroll(true, 0);
@@ -185,17 +191,11 @@ namespace umbriel {
     case State::Overview:
       finishOverview(true, 0);
       break;
-    case State::Forward:
-      // Forward a cancel end so clients see the end.
-      wlr_pointer_gestures_v1_send_swipe_end(m_server->pointerGestures(), m_server->seat()->wlr(), 0, true);
-      m_state = State::Idle;
-      break;
     case State::OverviewSelect:
-      if (Overview* overview = m_server->overview()) {
-        overview->navigation().end(true, 0, NavigationSource::Swipe);
-      }
+      m_targets.desktop.overview.navigation().end(true, 0, NavigationSource::Swipe);
       m_state = State::Idle;
       break;
+    case State::Forward:
     case State::Pending:
     case State::Idle:
       m_state = State::Idle;
@@ -228,7 +228,7 @@ namespace umbriel {
     if (m_state != State::Scroll || m_scrollWorkspace == nullptr) {
       return;
     }
-    WorkspaceGroup* group = m_output != nullptr ? m_server->workspaceInventory().groupOn(m_output) : nullptr;
+    WorkspaceGroup* group = m_output != nullptr ? m_targets.desktop.workspaces.groupOn(m_output) : nullptr;
     const bool overviewPointer = m_scrollSource == ScrollSource::OverviewPointer;
     if (group == nullptr || (!overviewPointer && group->active() != m_scrollWorkspace)) {
       finishScroll(true, timeMsec);
@@ -272,16 +272,16 @@ namespace umbriel {
   }
 
   bool Gestures::beginPointerScroll(double lx, double ly) {
-    if (m_server->sessionState().hidden() || m_server->screenshotSelection().selecting()) {
+    if (m_session.state.hidden() || m_path.selection.selecting()) {
       return false;
     }
     if (m_state != State::Idle) {
       cancelActive();
     }
-    if (Overview* overview = m_server->overview(); overview != nullptr && overview->active()) {
+    if (Overview& overview = m_targets.desktop.overview; overview.active()) {
       // The row under the pointer, not the active one: the overview pans whichever row the drag started over, and the
       // strip it scrolls always runs across the workspace axis.
-      Workspace* workspace = overview->pointerScrollWorkspace(lx, ly);
+      Workspace* workspace = overview.pointerScrollWorkspace(lx, ly);
       WorkspaceGroup* group = workspace != nullptr ? workspace->group() : nullptr;
       m_output = group != nullptr ? group->output() : nullptr;
       // Previews are drawn at the settled zoom, so travel over one covers that much more of the content below it.
@@ -292,13 +292,13 @@ namespace umbriel {
       }
       return true;
     }
-    DesktopOutput* output = m_server->desktopOutputs().preferred();
-    WorkspaceGroup* group = output != nullptr ? m_server->workspaceInventory().groupOn(output) : nullptr;
+    DesktopOutput* output = m_targets.outputs.preferred();
+    WorkspaceGroup* group = output != nullptr ? m_targets.desktop.workspaces.groupOn(output) : nullptr;
     return beginPointerScroll(group != nullptr ? group->active() : nullptr);
   }
 
   bool Gestures::beginPointerScroll(Workspace* workspace) {
-    if (m_server->sessionState().hidden()) {
+    if (m_session.state.hidden()) {
       return false;
     }
     if (m_state != State::Idle) {
@@ -330,9 +330,9 @@ namespace umbriel {
 
   void Gestures::handleSwipeBegin(void* data) {
     auto* event = static_cast<wlr_pointer_swipe_begin_event*>(data);
-    m_server->notifyInputActivity();
-    m_server->bindings().cancelModifierTap();
-    if (m_server->sessionState().hidden() || m_server->screenshotSelection().selecting()) {
+    m_path.activity.noteStarted();
+    m_path.bindings.cancelModifierTap();
+    if (m_session.state.hidden() || m_path.selection.selecting()) {
       return;
     }
     if (pointerScrollActive()) {
@@ -353,15 +353,13 @@ namespace umbriel {
       return;
     }
     m_state = State::Forward;
-    wlr_pointer_gestures_v1_send_swipe_begin(
-        m_server->pointerGestures(), m_server->seat()->wlr(), event->time_msec, event->fingers
-    );
+    m_client.beginSwipe(event->time_msec, event->fingers);
   }
 
   void Gestures::handleSwipeUpdate(void* data) {
     auto* event = static_cast<wlr_pointer_swipe_update_event*>(data);
-    m_server->notifyInputActivity();
-    if (m_server->sessionState().hidden() || m_server->screenshotSelection().selecting()) {
+    m_path.activity.noteStarted();
+    if (m_session.state.hidden() || m_path.selection.selecting()) {
       return;
     }
     if (pointerScrollActive()) {
@@ -370,9 +368,7 @@ namespace umbriel {
 
     switch (m_state) {
     case State::Forward:
-      wlr_pointer_gestures_v1_send_swipe_update(
-          m_server->pointerGestures(), m_server->seat()->wlr(), event->time_msec, event->dx, event->dy
-      );
+      m_client.updateSwipe(event->time_msec, event->dx, event->dy);
       return;
 
     case State::Pending: {
@@ -384,20 +380,20 @@ namespace umbriel {
       }
       const SwipeSlots& slots = *swipeSlots(config().input.touchpad.gestures, m_fingers);
       const SwipeDirection direction = swipeDirection(m_accumX, m_accumY);
-      Overview* overview = m_server->overview();
-      if (overview != nullptr && overview->active()) {
-        if (overview->cardDrag().active()) {
+      Overview& overview = m_targets.desktop.overview;
+      if (overview.active()) {
+        if (overview.cardDrag().active()) {
           m_state = State::Idle;
           return;
         }
-        if (const auto raise = openOverviewDirection(slots, direction, overview->spread())) {
-          beginOverviewGesture(*overview, *raise, false, event->time_msec);
+        if (const auto raise = openOverviewDirection(slots, direction, overview.spread())) {
+          beginOverviewGesture(*raise, false, event->time_msec);
         } else if (swipeAction(slots, direction) == SwipeAction::Workspaces) {
-          const wlr_cursor* cursor = m_server->cursor()->wlr();
-          overview->navigation().begin(event->pointer, NavigationSource::Swipe, cursor->x, cursor->y);
+          const wlr_cursor* cursor = m_cursor.wlr();
+          overview.navigation().begin(event->pointer, NavigationSource::Swipe, cursor->x, cursor->y);
           m_state = State::OverviewSelect;
           // Navigation has seen no travel yet: hand it what decided the direction, as it read every delta before.
-          overview->navigation().update(
+          overview.navigation().update(
               -m_accumX * m_naturalScrollDirection, -m_accumY * m_naturalScrollDirection, event->time_msec
           );
         } else {
@@ -411,32 +407,26 @@ namespace umbriel {
         return;
       case SwipeAction::Overview:
       case SwipeAction::OverviewSpread:
-        if (overview == nullptr) {
-          m_state = State::Idle;
-          return;
-        }
-        beginOverviewGesture(
-            *overview, direction, swipeAction(slots, direction) == SwipeAction::OverviewSpread, event->time_msec
-        );
+        beginOverviewGesture(direction, swipeAction(slots, direction) == SwipeAction::OverviewSpread, event->time_msec);
         return;
       case SwipeAction::Workspaces:
         break;
       }
-      wlr_output* wlrOut = m_server->desktopOutputs().preferredWlr();
+      wlr_output* wlrOut = m_targets.outputs.preferredWlr();
       DesktopOutput* out = DesktopOutput::from(wlrOut);
-      if (out == nullptr || m_server->workspaceInventory().groupOn(out) == nullptr) {
+      if (out == nullptr || m_targets.desktop.workspaces.groupOn(out) == nullptr) {
         m_state = State::Idle;
         return;
       }
       m_output = out;
-      m_workspaceAxis = m_server->workspaceInventory().groupOn(out)->workspaceAxis();
+      m_workspaceAxis = m_targets.desktop.workspaces.groupOn(out)->workspaceAxis();
       // Ties resolve to the vertical component, as they always have.
       const bool horizontalTravel = std::abs(m_accumX) > std::abs(m_accumY);
       const bool alongWorkspaceAxis = horizontalTravel == (m_workspaceAxis == WorkspaceAxis::Horizontal);
 
       if (!alongWorkspaceAxis) {
         // Perpendicular to the workspace axis is the strip axis: scroll it.
-        Workspace* ws = m_server->workspaceInventory().groupOn(out)->active();
+        Workspace* ws = m_targets.desktop.workspaces.groupOn(out)->active();
         ScrollingLayout* scrolling = ws != nullptr ? ws->scrollingLayout() : nullptr;
         if (scrolling == nullptr || scrolling->columns().empty()) {
           m_state = State::Idle;
@@ -449,7 +439,7 @@ namespace umbriel {
         }
       } else {
         // Travel along the workspace axis switches workspaces.
-        WorkspaceGroup* group = m_server->workspaceInventory().groupOn(out);
+        WorkspaceGroup* group = m_targets.desktop.workspaces.groupOn(out);
         if (!group->slideBegin(true, true, config().workspaces.skipEmpty)) {
           m_state = State::Idle;
           return;
@@ -476,9 +466,9 @@ namespace umbriel {
 
     case State::Switch: {
       // slideApply needs a live slide. Another workspace change (a switch, a reorder) can settle it under the fingers.
-      DesktopOutput* out = m_server->desktopOutputs().preferred();
+      DesktopOutput* out = m_targets.outputs.preferred();
       if (out == nullptr
-          || m_server->workspaceInventory().groupOn(out) != m_switchGroup
+          || m_targets.desktop.workspaces.groupOn(out) != m_switchGroup
           || !m_switchGroup->slideActive()) {
         m_switchGroup->slideFinish();
         m_switchGroup = nullptr;
@@ -491,20 +481,18 @@ namespace umbriel {
     }
 
     case State::OverviewSelect: {
-      Overview* overview = m_server->overview();
-      if (overview != nullptr && overview->cardDrag().active()) {
+      Overview& overview = m_targets.desktop.overview;
+      if (overview.cardDrag().active()) {
         m_state = State::Idle;
         return;
       }
-      if (overview == nullptr || !overview->interactive()) {
+      if (!overview.interactive()) {
         // The overview started closing under the fingers; the rest of this swipe belongs to nothing.
-        if (overview != nullptr) {
-          overview->navigation().cancel();
-        }
+        overview.navigation().cancel();
         m_state = State::Idle;
         return;
       }
-      overview->navigation().update(
+      overview.navigation().update(
           -event->dx * m_naturalScrollDirection, -event->dy * m_naturalScrollDirection, event->time_msec
       );
       return;
@@ -521,9 +509,9 @@ namespace umbriel {
 
   void Gestures::handleSwipeEnd(void* data) {
     auto* event = static_cast<wlr_pointer_swipe_end_event*>(data);
-    m_server->notifyIdleActivity();
+    m_path.activity.noteContinued();
 
-    if (m_server->sessionState().hidden() || m_server->screenshotSelection().selecting()) {
+    if (m_session.state.hidden() || m_path.selection.selecting()) {
       return;
     }
     if (pointerScrollActive()) {
@@ -532,9 +520,7 @@ namespace umbriel {
 
     switch (m_state) {
     case State::Forward:
-      wlr_pointer_gestures_v1_send_swipe_end(
-          m_server->pointerGestures(), m_server->seat()->wlr(), event->time_msec, event->cancelled
-      );
+      m_client.endSwipe(event->time_msec, event->cancelled);
       m_state = State::Idle;
       return;
 
@@ -542,9 +528,7 @@ namespace umbriel {
       m_state = State::Idle;
       return;
     case State::OverviewSelect:
-      if (Overview* overview = m_server->overview()) {
-        overview->navigation().end(event->cancelled, event->time_msec, NavigationSource::Swipe);
-      }
+      m_targets.desktop.overview.navigation().end(event->cancelled, event->time_msec, NavigationSource::Swipe);
       m_state = State::Idle;
       return;
 
@@ -567,7 +551,8 @@ namespace umbriel {
 
   // ===== Overview gesture =====
 
-  void Gestures::beginOverviewGesture(Overview& overview, SwipeDirection direction, bool spread, uint32_t timeMsec) {
+  void Gestures::beginOverviewGesture(SwipeDirection direction, bool spread, uint32_t timeMsec) {
+    Overview& overview = m_targets.desktop.overview;
     overview.navigation().cancel();
     m_state = State::Overview;
     m_overviewWasOpen = overview.active();
@@ -579,28 +564,19 @@ namespace umbriel {
   }
 
   void Gestures::updateOverview(double travel, uint32_t timeMsec) {
-    Overview* overview = m_server->overview();
-    if (overview == nullptr) {
-      m_state = State::Idle;
-      return;
-    }
     // Travel along the direction opens, against it closes; base is where the gesture started.
     const double base = m_overviewWasOpen ? 1.0 : 0.0;
     m_overviewTracker.push(travel, timeMsec);
     const double p = GesturePhysics::rubberBand(
         base + m_overviewTracker.pos() / kOverviewDistancePx, 0.0, 1.0, GesturePhysics::kOverscrollLimit
     );
-    overview->gestureUpdate(p, m_overviewSpread);
+    m_targets.desktop.overview.gestureUpdate(p, m_overviewSpread);
   }
 
   // ===== Overview finish =====
 
   void Gestures::finishOverview(bool cancelled, uint32_t timeMsec) {
     m_state = State::Idle;
-    Overview* overview = m_server->overview();
-    if (overview == nullptr) {
-      return;
-    }
     const double base = m_overviewWasOpen ? 1.0 : 0.0;
     bool commitOpen = m_overviewWasOpen;
     double velocity = 0.0;
@@ -611,10 +587,10 @@ namespace umbriel {
       commitOpen = release.target == 1;
       velocity = release.velocity;
     }
-    overview->gestureEnd(commitOpen, velocity);
+    m_targets.desktop.overview.gestureEnd(commitOpen, velocity);
   }
 
-  // ===== Scroll finish (Step 5) =====
+  // ===== Scroll finish =====
 
   void Gestures::finishScroll(bool cancelled, uint32_t timeMsec) {
     Workspace* workspace = m_scrollWorkspace;
@@ -630,7 +606,7 @@ namespace umbriel {
     if (scrolling == nullptr) {
       return;
     }
-    WorkspaceGroup* group = output != nullptr ? m_server->workspaceInventory().groupOn(output) : nullptr;
+    WorkspaceGroup* group = output != nullptr ? m_targets.desktop.workspaces.groupOn(output) : nullptr;
     if (group == nullptr || group->active() != workspace) {
       cancelled = true;
     }
@@ -714,7 +690,7 @@ namespace umbriel {
     } else if (!scrolling->columns()[static_cast<size_t>(best)].views.empty()) {
       // A tab group is entered on the tab it shows, as a directional focus move enters it.
       View* target = columnEntry(scrolling->columns()[static_cast<size_t>(best)]);
-      m_server->focus().focusView(target, FocusReason::Gesture);
+      m_targets.focus.focusView(target, FocusReason::Gesture);
       // The swipe chose the column, so the centering policy says where it rests, as after a focus move.
       scrolling->activateColumn(best, m_viewportPrimary);
       workspace->markArrange(true);
@@ -724,7 +700,7 @@ namespace umbriel {
     }
   }
 
-  // ===== Switch finish (Step 6) =====
+  // ===== Switch finish =====
 
   void Gestures::finishSwitch(bool cancelled, uint32_t timeMsec) {
     if (m_switchGroup == nullptr || !m_switchGroup->slideActive()) {
@@ -742,75 +718,64 @@ namespace umbriel {
     }
     m_switchGroup->slideSettle(delta, velocity);
     if (delta != 0) {
-      m_server->cursor()->constraints().clear();
-      m_server->focus().refocus(m_output);
-      m_server->cursor()->refocusAfterSceneChange();
+      m_cursor.constraints().clear();
+      m_targets.focus.refocus(m_output);
+      m_cursor.hover().refocusAfterSceneChange();
     }
     m_switchGroup = nullptr;
     m_output = nullptr;
     m_state = State::Idle;
   }
 
-  // ===== Pinch handlers (forward unconditionally) =====
+  // ===== Pinches and holds always belong to the client =====
 
   void Gestures::handlePinchBegin(void* data) {
     auto* event = static_cast<wlr_pointer_pinch_begin_event*>(data);
-    m_server->notifyInputActivity();
-    m_server->bindings().cancelModifierTap();
-    if (m_server->sessionState().hidden() || m_server->screenshotSelection().selecting()) {
+    m_path.activity.noteStarted();
+    m_path.bindings.cancelModifierTap();
+    if (m_session.state.hidden() || m_path.selection.selecting()) {
       return;
     }
-    wlr_pointer_gestures_v1_send_pinch_begin(
-        m_server->pointerGestures(), m_server->seat()->wlr(), event->time_msec, event->fingers
-    );
+    m_client.beginPinch(event->time_msec, event->fingers);
   }
 
   void Gestures::handlePinchUpdate(void* data) {
     auto* event = static_cast<wlr_pointer_pinch_update_event*>(data);
-    m_server->notifyInputActivity();
-    if (m_server->sessionState().hidden() || m_server->screenshotSelection().selecting()) {
+    m_path.activity.noteStarted();
+    if (m_session.state.hidden() || m_path.selection.selecting()) {
       return;
     }
-    wlr_pointer_gestures_v1_send_pinch_update(
-        m_server->pointerGestures(), m_server->seat()->wlr(), event->time_msec, event->dx, event->dy, event->scale,
-        event->rotation
+    m_client.updatePinch(
+        event->time_msec, {.dx = event->dx, .dy = event->dy, .scale = event->scale, .rotation = event->rotation}
     );
   }
 
   void Gestures::handlePinchEnd(void* data) {
     auto* event = static_cast<wlr_pointer_pinch_end_event*>(data);
-    m_server->notifyIdleActivity();
-    if (m_server->sessionState().hidden() || m_server->screenshotSelection().selecting()) {
+    m_path.activity.noteContinued();
+    if (m_session.state.hidden() || m_path.selection.selecting()) {
       return;
     }
-    wlr_pointer_gestures_v1_send_pinch_end(
-        m_server->pointerGestures(), m_server->seat()->wlr(), event->time_msec, event->cancelled
-    );
+    m_client.endPinch(event->time_msec, event->cancelled);
   }
-
-  // ===== Hold handlers (forward unconditionally) =====
 
   void Gestures::handleHoldBegin(void* data) {
     auto* event = static_cast<wlr_pointer_hold_begin_event*>(data);
-    m_server->notifyInputActivity();
-    m_server->bindings().cancelModifierTap();
-    if (m_server->sessionState().hidden() || m_server->screenshotSelection().selecting()) {
+    m_path.activity.noteStarted();
+    m_path.bindings.cancelModifierTap();
+    if (m_session.state.hidden() || m_path.selection.selecting()) {
       return;
     }
-    wlr_pointer_gestures_v1_send_hold_begin(
-        m_server->pointerGestures(), m_server->seat()->wlr(), event->time_msec, event->fingers
-    );
+    m_client.beginHold(event->time_msec, event->fingers);
   }
 
   void Gestures::handleHoldEnd(void* data) {
     auto* event = static_cast<wlr_pointer_hold_end_event*>(data);
-    m_server->notifyIdleActivity();
-    if (m_server->sessionState().hidden() || m_server->screenshotSelection().selecting()) {
+    m_path.activity.noteContinued();
+    if (m_session.state.hidden() || m_path.selection.selecting()) {
       return;
     }
-    wlr_pointer_gestures_v1_send_hold_end(
-        m_server->pointerGestures(), m_server->seat()->wlr(), event->time_msec, event->cancelled
-    );
+    m_client.endHold(event->time_msec, event->cancelled);
   }
 
 } // namespace umbriel

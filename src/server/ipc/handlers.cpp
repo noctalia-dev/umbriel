@@ -127,7 +127,7 @@ namespace umbriel {
       if (!bind) {
         return ipcError(error);
       }
-      server.bindings().execute(*bind, &error);
+      server.actions().run(*bind, &error);
       return error.empty() ? ipcOk() : ipcError(error);
     }
 

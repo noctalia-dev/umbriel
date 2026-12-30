@@ -107,6 +107,9 @@ namespace umbriel {
 
     // The view holding the seat's keyboard focus, if any.
     View* seatWindow() const;
+    // The output holding keyboard focus, or nullptr when focus is not on any
+    // output (no surface, or an unmapped workspace).
+    DesktopOutput* output() const;
     // Scratchpad focus follows the seat, not the pointer-selected output. A
     // cursor on another monitor must not expose that monitor's remembered
     // workspace focus to window-relative actions.

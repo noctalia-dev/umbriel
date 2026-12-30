@@ -109,6 +109,10 @@ await_exit() {
 export UMBRIEL_SOCKET=$SOCKET
 
 boot
+# A client that still inhibits shortcuts outlives the owner of that state during teardown.
+INHIBIT_SHORTCUTS=1 XDG_RUNTIME_DIR="$RUNTIME_DIR" WAYLAND_DISPLAY=wayland-0 \
+  "$UMBRIEL_SEAT_LOG_CLIENT" inhibitor > "$RUNTIME_DIR/inhibitor.log" 2>&1 &
+await_lines "$RUNTIME_DIR/inhibitor.log" 'shortcuts-inhibitor active$' 1
 "$UMBRIEL" msg session-quit skip-confirmation > /dev/null 2>&1 || true
 await_exit "session-quit skip-confirmation"
 

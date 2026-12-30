@@ -190,21 +190,6 @@ namespace umbriel {
     }
   }
 
-  DesktopOutput* OutputTopology::focused() const {
-    wlr_surface* surface = m_server.seatFocus().surface();
-    if (surface == nullptr) {
-      return nullptr;
-    }
-    if (View* view = View::fromSurface(surface);
-        view != nullptr && view->workspace() != nullptr && view->workspace()->group() != nullptr) {
-      return view->workspace()->group()->output();
-    }
-    if (LayerSurface* layer = LayerSurface::fromSurface(surface)) {
-      return layer->output();
-    }
-    return nullptr;
-  }
-
   void OutputTopology::remove(Output* output) {
     m_server.screenshotSelection().cancel();
     if (m_server.ipc() != nullptr) {
@@ -217,7 +202,7 @@ namespace umbriel {
       m_server.cursor()->grab().reset();
     }
     m_server.effects().removeOutput(output);
-    m_server.insertHint().forgetOutput(*output);
+    m_server.cursor()->grab().forgetOutput(*output);
     // wlroots 0.20 does not track output lifetime for layer surfaces, so their wlr_output pointer would dangle once the
     // output is freed. Destroy them now while the wlr_output is still valid.
     {
@@ -297,19 +282,15 @@ namespace umbriel {
     if (self->m_server.xwayland() != nullptr) {
       self->m_server.xwayland()->handleOutputLayoutChange();
     }
-    if (self->m_server.eisInput() != nullptr) {
-      self->m_server.eisInput()->updateOutputs();
-    }
-    if (self->m_server.inputCapture() != nullptr) {
-      self->m_server.inputCapture()->updateOutputs();
-    }
+    self->m_server.eisInput().updateOutputs();
+    self->m_server.inputCapture().updateOutputs();
   }
 
   void OutputTopology::publish() {
     // Every output state change that output management publishes also changes the IPC output listing.
     m_server.stateEvents().changed(StateEvent::Outputs);
-    if (m_server.inputCapture() != nullptr && !m_deferPublish) {
-      m_server.inputCapture()->updateOutputs();
+    if (!m_deferPublish) {
+      m_server.inputCapture().updateOutputs();
     }
     if (m_manager == nullptr || m_deferPublish) {
       return;

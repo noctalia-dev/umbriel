@@ -16,15 +16,14 @@ focus -> view
 focus -> workspace
 input -> config
 input -> core
+input -> focus
 input -> layer
 input -> layout
 input -> lock
 input -> output
 input -> overview
 input -> scene
-input -> server
 input -> view
-input -> wlr
 input -> workspace
 input -> xwayland
 layer -> config
@@ -95,21 +94,6 @@ xwayland -> server
 xwayland -> view
 
 [server.h]
-src/input/cursor.cpp
-src/input/cursor_button.cpp
-src/input/cursor_constraint.cpp
-src/input/cursor_grab.cpp
-src/input/cursor_image.cpp
-src/input/cursor_tablet.cpp
-src/input/cursor_touch.cpp
-src/input/eis.cpp
-src/input/gestures.cpp
-src/input/global_shortcuts_controller.cpp
-src/input/input_capture.cpp
-src/input/keyboard.cpp
-src/input/seat.cpp
-src/input/text_input.cpp
-src/input/toplevel_drag.cpp
 src/output/output.cpp
 src/scene/effect_registry.cpp
 src/view/popup.cpp

@@ -1,12 +1,12 @@
 #include "input/cursor.h"
+#include "input/keyboards.h"
 #include "server/actions/handlers.h"
-#include "server/keyboards.h"
 #include "server/server.h"
 
 namespace umbriel::actions {
 
   bool hideCursor(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
-    server.cursor()->hideCursor();
+    server.cursor()->image().hide();
     return true;
   }
 

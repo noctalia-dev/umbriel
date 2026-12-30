@@ -187,9 +187,9 @@ namespace umbriel {
       };
     }
     return ipcOk({
-        {"source", cursor.clientCursor().sourceForTest()},
-        {"name", cursor.clientCursor().shape()},
-        {"xwayland", cursor.clientCursor().xwaylandSurface()},
+        {"source", cursor.image().client().sourceForTest()},
+        {"name", cursor.image().client().shape()},
+        {"xwayland", cursor.image().client().xwaylandSurface()},
         {"image", std::move(image)},
     });
   }

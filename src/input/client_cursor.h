@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -12,14 +13,14 @@ struct wlr_surface;
 
 namespace umbriel {
 
-  class Cursor;
-  class Server;
+  class CursorImage;
 
   // What the focused client last asked the cursor to be, replayed when a compositor override ends. Wayland scopes a
   // cursor to the pointer focus, so this is forgotten when focus moves to another client.
   class ClientCursor {
   public:
-    ClientCursor(Cursor& cursor, Server& server);
+    // `fromXwayland` tells whether a surface belongs to the X server.
+    ClientCursor(CursorImage& image, std::function<bool(const wlr_surface*)> fromXwayland);
     ~ClientCursor();
 
     ClientCursor(const ClientCursor&) = delete;
@@ -53,8 +54,8 @@ namespace umbriel {
     std::optional<std::string> match() const;
     void forget();
 
-    Cursor& m_cursor;
-    Server& m_server;
+    CursorImage& m_image;
+    std::function<bool(const wlr_surface*)> m_isXwayland;
     bool m_known = false;
     wl_client* m_owner = nullptr;
     // Set for a client cursor surface, empty for a cursor-shape name. A known

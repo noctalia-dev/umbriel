@@ -40,6 +40,7 @@ namespace umbriel {
     SceneRoots(const SceneRoots&) = delete;
     SceneRoots& operator=(const SceneRoots&) = delete;
 
+    wlr_scene* scene() const { return m_scene; }
     wlr_scene_tree* tree(SceneRoot root) const { return m_trees[static_cast<size_t>(root)]; }
     // The root for a layer-shell layer; an out-of-range layer maps to the top layer.
     wlr_scene_tree* shellLayer(uint32_t layer) const;

@@ -1,7 +1,11 @@
 #pragma once
 
 #include "core/gesture_physics.h"
+#include "core/session_context.h"
 #include "core/swipe_tracker.h"
+#include "input/client_gesture.h"
+#include "input/input_path.h"
+#include "input/input_targets.h"
 #include "input/swipe_binding.h"
 #include "overview/hooks.h"
 
@@ -11,20 +15,22 @@
 namespace umbriel {
 
   class DesktopOutput;
-  class Overview;
-  class Server;
+  class Cursor;
   class Workspace;
   class WorkspaceGroup;
   enum class WorkspaceAxis;
 
+  // Recognizes touchpad gestures and runs the ones that belong to the compositor: strip scrolls, workspace switches and
+  // the overview. The rest go to the client under the pointer.
   class Gestures {
   public:
-    explicit Gestures(Server& server);
+    Gestures(Cursor& cursor, SessionContext session, InputTargets targets, InputPath path);
     ~Gestures();
 
     Gestures(const Gestures&) = delete;
     Gestures& operator=(const Gestures&) = delete;
 
+    // Settles whatever runs as a cancelled gesture would, a client's included.
     void cancelActive();
     void cancelForOutput(DesktopOutput* output);
     // Settle every compositor-owned gesture before a layout change replaces the
@@ -74,7 +80,7 @@ namespace umbriel {
     void finishOverview(bool cancelled, uint32_t timeMsec);
     // Starts the overview swipe: travel along `direction` raises progress. `spread` picks the mode a closed overview
     // presents.
-    void beginOverviewGesture(Overview& overview, SwipeDirection direction, bool spread, uint32_t timeMsec);
+    void beginOverviewGesture(SwipeDirection direction, bool spread, uint32_t timeMsec);
     void updateOverview(double travel, uint32_t timeMsec);
     [[nodiscard]] bool beginScroll(Workspace* workspace, double scale, ScrollSource source);
     void updateScroll(double delta, uint32_t timeMsec);
@@ -90,7 +96,11 @@ namespace umbriel {
           && (m_scrollSource == ScrollSource::Pointer || m_scrollSource == ScrollSource::OverviewPointer);
     }
 
-    Server* m_server = nullptr;
+    Cursor& m_cursor;
+    SessionContext m_session;
+    InputTargets m_targets;
+    InputPath m_path;
+    ClientGesture m_client;
     State m_state = State::Idle;
     double m_accumX = 0;
     double m_accumY = 0;

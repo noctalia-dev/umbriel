@@ -1,9 +1,8 @@
 #include "input/toplevel_drag.h"
 
 #include "core/listener.h"
+#include "core/session_state.h"
 #include "input/cursor.h"
-#include "input/seat.h"
-#include "server/server.h"
 #include "view/view.h"
 #include "wlr.h"
 #include "xdg-toplevel-drag-v1-server-protocol.h"
@@ -39,8 +38,9 @@ namespace umbriel {
     wl_listener drop{};
   };
 
-  ToplevelDragManager::ToplevelDragManager(Server& server) : m_server(server) {
-    m_global = wl_global_create(server.display(), &xdg_toplevel_drag_manager_v1_interface, 1, this, bind);
+  ToplevelDragManager::ToplevelDragManager(wlr_seat* seat, const SessionState& session, Cursor& cursor)
+      : m_seat(seat), m_session(session), m_cursor(cursor) {
+    m_global = wl_global_create(seat->display, &xdg_toplevel_drag_manager_v1_interface, 1, this, bind);
     if (m_global == nullptr) {
       throw std::runtime_error("failed to create toplevel drag manager");
     }
@@ -77,7 +77,7 @@ namespace umbriel {
 
   void ToplevelDragManager::getDrag(wl_client* client, wl_resource* resource, uint32_t id, wl_resource* source) {
     auto* manager = static_cast<ToplevelDragManager*>(wl_resource_get_user_data(resource));
-    wlr_seat* seat = manager->m_server.seat()->wlr();
+    wlr_seat* seat = manager->m_seat;
     const bool used = dataSource(source) == nullptr
         || seat->selection_source == dataSource(source)
         || (seat->drag != nullptr && seat->drag->source == dataSource(source))
@@ -149,7 +149,7 @@ namespace umbriel {
     // Wayland emits resource destroy listeners before wlroots tears down its
     // source and drag. Place a surviving window before clearing the link.
     if (drag->manager->m_active == drag) {
-      drag->manager->m_server.cursor()->grab().finishToplevelDrag(true);
+      drag->manager->m_cursor.grab().finishToplevelDrag(true);
     }
     drag->manager->detach(*drag);
     drag->source = nullptr;
@@ -165,12 +165,12 @@ namespace umbriel {
   void ToplevelDragManager::dropped(wl_listener* listener, void*) {
     Drag* drag = wl_container_of(listener, drag, drop);
     drag->ended = true;
-    drag->manager->m_server.cursor()->grab().finishToplevelDrag(true);
+    drag->manager->m_cursor.grab().finishToplevelDrag(true);
   }
 
   void ToplevelDragManager::detach(Drag& drag) {
     if (m_active == &drag) {
-      m_server.cursor()->grab().finishToplevelDrag(false);
+      m_cursor.grab().finishToplevelDrag(false);
     }
     removeListener(drag.toplevelDestroy);
     drag.toplevel = nullptr;
@@ -201,21 +201,20 @@ namespace umbriel {
     Drag* drag = m_active;
     drag->ended = true;
     removeListener(drag->drop);
-    m_server.cursor()->grab().finishToplevelDrag(true);
+    m_cursor.grab().finishToplevelDrag(true);
     m_active = nullptr;
   }
 
   void ToplevelDragManager::dropWithoutTarget(uint32_t button) {
-    wlr_seat* seat = m_server.seat()->wlr();
-    wlr_drag* dataDrag = seat->drag;
+    wlr_drag* dataDrag = m_seat->drag;
     if (m_active == nullptr
         || m_active->source == nullptr
         || m_active->toplevel == nullptr
         || dataDrag == nullptr
         || dataDrag->source == nullptr
         || dataDrag->dropped
-        || seat->pointer_state.grab_button != button
-        || m_server.sessionState().hidden()
+        || m_seat->pointer_state.grab_button != button
+        || m_session.hidden()
         || wl_resource_get_version(m_active->source) < WL_DATA_SOURCE_DND_FINISHED_SINCE_VERSION) {
       return;
     }
@@ -231,7 +230,7 @@ namespace umbriel {
     wlr_data_source_dnd_finish(dataDrag->source);
     // Ending the grab destroys the drag without destroying its source; the
     // destroy handler places the window through finish().
-    wlr_seat_pointer_end_grab(seat);
+    wlr_seat_pointer_end_grab(m_seat);
   }
 
   bool ToplevelDragManager::rejectSelection(wlr_data_source* source) {
@@ -254,12 +253,12 @@ namespace umbriel {
   }
 
   void ToplevelDragManager::move(Drag& drag, bool tileOnDrop) {
-    if (m_active != &drag || drag.ended || m_server.sessionState().hidden()) {
+    if (m_active != &drag || drag.ended || m_session.hidden()) {
       return;
     }
     View* view = View::fromSurface(drag.toplevel->base->surface);
     if (view != nullptr && view->mapped() && !view->attached()) {
-      m_server.cursor()->grab().beginToplevelDrag(view, drag.x, drag.y, tileOnDrop);
+      m_cursor.grab().beginToplevelDrag(view, drag.x, drag.y, tileOnDrop);
     }
   }
 

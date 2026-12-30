@@ -564,6 +564,15 @@ namespace umbriel {
 
   View* FocusManager::seatWindow() const { return View::fromSurface(m_session.seat.surface()); }
 
+  DesktopOutput* FocusManager::output() const {
+    if (const View* view = seatWindow();
+        view != nullptr && view->workspace() != nullptr && view->workspace()->group() != nullptr) {
+      return view->workspace()->group()->output();
+    }
+    const LayerSurface* layer = LayerSurface::fromSurface(m_session.seat.surface());
+    return layer != nullptr ? layer->output() : nullptr;
+  }
+
   View* FocusManager::scratchpadWindow() const {
     View* view = seatWindow();
     return view != nullptr && m_desktop.scratchpads.contains(view) ? view : nullptr;

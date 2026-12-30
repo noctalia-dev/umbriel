@@ -489,8 +489,8 @@ namespace umbriel {
       wlr_scene_output_set_cursor_effect(sceneOutput(), cursor, &parameters, cursorPreset->radius);
       // A newly set cursor program draws nothing until the pointer is pushed after it.
       wlr_scene_output_set_effect_time(sceneOutput(), m_server->animations().nowMsec());
-      wlr_scene_output_set_effect_pointer(sceneOutput(), lx, ly, pointer->visible());
-      bind(&m_cursorEffectOwner, cursor, wlr()->enabled && here && pointer->visible());
+      wlr_scene_output_set_effect_pointer(sceneOutput(), lx, ly, pointer->image().visible());
+      bind(&m_cursorEffectOwner, cursor, wlr()->enabled && here && pointer->image().visible());
     } else {
       wlr_scene_output_set_cursor_effect(sceneOutput(), nullptr, nullptr, 0);
       registry.removeInstance(&m_cursorEffectOwner);

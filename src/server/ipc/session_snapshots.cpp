@@ -2,10 +2,10 @@
 
 #include "config/config.h"
 #include "core/color.h"
+#include "input/bindings.h"
+#include "input/keyboards.h"
 #include "overview/overview.h"
 #include "scene/cheatsheet_rows.h"
-#include "server/bindings.h"
-#include "server/keyboards.h"
 #include "server/lock_controller.h"
 #include "server/permissions.h"
 

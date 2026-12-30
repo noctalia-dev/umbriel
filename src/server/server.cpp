@@ -12,14 +12,10 @@
 #include "core/process.h"
 #include "core/tracy.h"
 #include "input/cursor.h"
-#include "input/eis.h"
-#include "input/gestures.h"
 #include "input/global_shortcuts_controller.h"
 #include "input/input_capture.h"
-#include "input/keyboard.h"
-#include "input/keyboard_leds.h"
+#include "input/pointer_warp_protocol.h"
 #include "input/seat.h"
-#include "input/text_input.h"
 #include "layer/layer_surface.h"
 #include "layer/material/shell_material.h"
 #include "lock/locked_hint.h"
@@ -30,8 +26,8 @@
 #include "overview/overview.h"
 #include "scene/background_effect.h"
 #include "scene/effect_registry.h"
-#include "scene/hint_rect.h"
 #include "scene/scene_context.h"
+#include "scene/screenshot_selection.h"
 #include "scene/update_batch.h"
 #include "server/actions/navigation.h"
 #include "server/actions/targets.h"
@@ -43,20 +39,14 @@
 #include "server/dmabuf_implicit_barrier.h"
 #include "server/drm_lease.h"
 #include "server/ipc.h"
-#include "server/keyboards.h"
 #include "server/output_region_capture_protocol.h"
 #include "server/permissions.h"
-#include "server/pointer_devices.h"
-#include "server/pointer_warp_protocol.h"
 #include "server/screenshot.h"
-#include "server/switches.h"
 #include "server/syncobj_acquire_barrier.h"
 #include "server/syncobj_bufferless_commit.h"
 #include "server/syncobj_superseded_release.h"
 #include "server/syncobj_unmap_release.h"
-#include "server/tablet_devices.h"
 #include "server/toplevel_icon_protocol.h"
-#include "server/touch_devices.h"
 #include "view/popup.h"
 #include "view/view.h"
 #include "wlr.h"
@@ -105,37 +95,6 @@ namespace umbriel {
 
   } // namespace
 
-  void Server::inputCaptureStateChanged(bool active) {
-    if (m_sessionState.stopping()) {
-      return;
-    }
-    if (active) {
-      m_permissions->suspendGlobalShortcuts();
-    }
-    const uint32_t capabilities = active ? m_inputCapture->capabilities() : m_inputCaptureCapabilities;
-    m_inputCaptureCapabilities = active ? capabilities : 0;
-    m_bindings.pendingReleases().clearForCapture((capabilities & 1U) != 0, (capabilities & 2U) != 0);
-    if ((capabilities & 1U) != 0) {
-      for (const auto& keyboard : m_keyboards->all()) {
-        keyboard->prepareInputCapture(!active);
-      }
-      if (active) {
-        m_seatFocus.clear();
-        m_seat->notifyPointerModifiers(true);
-      } else if (!m_sessionState.hidden()) {
-        m_focus->refocus();
-        if (m_eisInput != nullptr) {
-          if (wlr_keyboard* keyboard = wlr_seat_get_keyboard(m_seat->wlr()); keyboard != nullptr) {
-            m_eisInput->updateModifiers(keyboard->modifiers);
-          }
-        }
-      }
-    }
-    if ((capabilities & 2U) != 0 && m_cursor != nullptr) {
-      m_cursor->setInputCaptured(active);
-    }
-  }
-
   wlr_allocator* Server::displayGpuAllocator(wlr_backend* outputBackend) {
     return m_displayGpuAllocators.get(outputBackend, m_allocator, m_renderer);
   }
@@ -152,12 +111,6 @@ namespace umbriel {
         .effects = m_effects,
         .closeSnapshots = m_closeSnapshots,
     };
-  }
-
-  bool Server::physicalInputDevice(const wlr_input_device* device) const {
-    return device != nullptr
-        && (m_eisInput == nullptr || !m_eisInput->ownsDevice(device))
-        && (m_pointers == nullptr || !m_pointers->isVirtual(device));
   }
 
   void Server::onSessionActive(wl_listener* listener, void* /*data*/) {
@@ -230,7 +183,7 @@ namespace umbriel {
         m_workspaceInventory(
             m_desktopOutputs,
             {
-                .focusedOutput = [this] { return m_outputs.focused(); },
+                .focusedOutput = [this] { return m_focus->output(); },
                 .createParked =
                     [this](std::string id, ResolvedWorkspace resolved, WorkspaceDeclaration declaration) {
                       wlr_ext_workspace_handle_v1* handle = createWorkspaceHandle(m_workspaceManager, id);
@@ -387,7 +340,6 @@ namespace umbriel {
     applyConfiguredBlur(m_scene);
     m_sceneLayout = wlr_scene_attach_output_layout(m_scene, m_desktopOutputs.layout());
     m_sceneRoots = std::make_unique<SceneRoots>(m_scene);
-    m_insertHint = std::make_unique<HintRect>(m_animations, m_sceneRoots->tree(SceneRoot::Drag));
     m_scratchpadManager.emplace(*this, m_sceneRoots->tree(SceneRoot::Scratchpads));
     m_hitTest.emplace(m_scene, m_sessionState, m_desktopOutputs, *m_scratchpadManager, m_pointerHold);
     m_layers.emplace(
@@ -422,10 +374,10 @@ namespace umbriel {
     m_focus.emplace(
         sessionContext(), m_desktopOutputs, desktop, wl_display_get_event_loop(m_display),
         FocusManager::PointerHooks{
-            .cancelSceneRefocus = [this] { m_cursor->cancelSceneRefocus(); },
-            .invalidateHover = [this] { m_cursor->invalidateHoverFocus(); },
+            .cancelSceneRefocus = [this] { m_cursor->hover().cancelSceneRefocus(); },
+            .invalidateHover = [this] { m_cursor->hover().invalidate(); },
             .releaseRuleConfinement = [this](View& view) { m_cursor->releaseRuleConfinement(view); },
-            .clearFocusOverridingGrab = [this] { m_cursor->clearPointerFocusOverridingGrab(); },
+            .clearFocusOverridingGrab = [this] { m_cursor->focus().clearOverridingGrab(); },
             .hoverTarget = [this] { return m_cursor->hoverRaiseTarget(); },
         }
     );
@@ -446,12 +398,15 @@ namespace umbriel {
         }
     );
     m_chrome.emplace(m_scene, m_desktopOutputs, *m_overlays);
-    m_permissions.emplace(sessionContext(), m_overlays->confirmation(), m_bindings, [this] {
-      m_runtime.requestExit();
-    });
-    m_pointers = std::make_unique<PointerDevices>(*this);
-    m_switches = std::make_unique<Switches>(*this);
-    m_touchDevices = std::make_unique<TouchDevices>(*this);
+    m_permissions.emplace(
+        sessionContext(), m_overlays->confirmation(), m_bindings.ref(),
+        Permissions::Requesters{
+            .emulation = m_eisInput.ref(),
+            .capture = m_inputCapture.ref(),
+            .shortcuts = m_globalShortcuts.ref(),
+        },
+        [this] { m_runtime.requestExit(); }
+    );
     m_effects.syncLightLayer();
 
     m_gammaManager = wlr_gamma_control_manager_v1_create(m_display);
@@ -518,27 +473,10 @@ namespace umbriel {
     m_workspaceCommit.notify = onWorkspaceCommit;
     wl_signal_add(&m_workspaceManager->events.commit, &m_workspaceCommit);
 
-    m_relativePointerManager = wlr_relative_pointer_manager_v1_create(m_display);
-    m_pointerConstraints = wlr_pointer_constraints_v1_create(m_display);
-    m_newPointerConstraint.notify = onNewPointerConstraint;
-    wl_signal_add(&m_pointerConstraints->events.new_constraint, &m_newPointerConstraint);
-    m_pointerWarpProtocol = std::make_unique<PointerWarpProtocol>(*this);
-    m_pointerGestures = wlr_pointer_gestures_v1_create(m_display);
-    m_virtualKeyboardManager = wlr_virtual_keyboard_manager_v1_create(m_display);
-    m_newVirtualKeyboard.notify = onNewVirtualKeyboard;
-    wl_signal_add(&m_virtualKeyboardManager->events.new_virtual_keyboard, &m_newVirtualKeyboard);
-    m_virtualPointerManager = wlr_virtual_pointer_manager_v1_create(m_display);
-    m_newVirtualPointer.notify = onNewVirtualPointer;
-    wl_signal_add(&m_virtualPointerManager->events.new_virtual_pointer, &m_newVirtualPointer);
-    m_tabletManager = wlr_tablet_v2_create(m_display);
-
     m_idleNotifier = wlr_idle_notifier_v1_create(m_display);
     m_idleInhibitManager = wlr_idle_inhibit_v1_create(m_display);
     m_newIdleInhibitor.notify = onNewIdleInhibitor;
     wl_signal_add(&m_idleInhibitManager->events.new_inhibitor, &m_newIdleInhibitor);
-    if (!m_shortcutsInhibitors.connect(m_display)) {
-      throw std::runtime_error("failed to create keyboard-shortcuts-inhibit manager");
-    }
 
     wlr_screencopy_manager_v1_create(m_display);
     wlr_ext_output_image_capture_source_manager_v1_create(m_display, 1);
@@ -552,22 +490,7 @@ namespace umbriel {
     m_activation = std::make_unique<Activation>(*this, m_display);
     m_launcher.emplace(*m_activation, [this] { return m_xwayland != nullptr ? m_xwayland->displayName() : nullptr; });
 
-    m_cursor = std::make_unique<Cursor>(*this);
-    m_desktopOutputs.setPointer(m_cursor->wlr());
-    createScreenshots();
-    m_outputs.watchLayout();
-    m_seat = std::make_unique<Seat>(*this);
-    m_tabletDevices = std::make_unique<TabletDevices>(*this);
-    m_inputMethodRelay = std::make_unique<InputMethodRelay>(*this);
-    m_keyboards = std::make_unique<Keyboards>(*this);
-    m_seatFocus.attach(
-        m_seat->wlr(),
-        {
-            .enter = [this](wlr_surface* surface, SeatFocus::Grab grab) { m_keyboards->enterFocus(surface, grab); },
-            .clear = [this] { m_keyboards->clearFocus(); },
-        }
-    );
-    m_gestures = std::make_unique<Gestures>(*this);
+    createInput(desktop);
     m_overview.emplace(
         sessionContext(), sceneContext(), desktop, *m_focus,
         SurfaceTraits{.colors = m_surfaceColors, .backgroundEffects = *m_backgroundEffect}, overviewHooks()
@@ -609,7 +532,7 @@ namespace umbriel {
             .seat = *m_seat,
             .cursor = *m_cursor,
             .gestures = *m_gestures,
-            .bindings = m_bindings,
+            .bindings = *m_bindings,
         },
         ConfigReload::Rendering{
             .scene = m_scene,
@@ -620,11 +543,8 @@ namespace umbriel {
         },
         configReloadHooks()
     );
-    // Focus drives both the advertised layer list and pointer constraints. Register after the components those
-    // handlers touch so an early focus event cannot observe a half-built server.
     m_keyboardFocusChange.notify = onKeyboardFocusChange;
     wl_signal_add(&m_seat->wlr()->keyboard_state.events.focus_change, &m_keyboardFocusChange);
-    updateSeatCapabilities();
 
     m_newOutput.notify = onNewOutput;
     wl_signal_add(&m_backend->events.new_output, &m_newOutput);
@@ -640,11 +560,11 @@ namespace umbriel {
         .pointer =
             {
                 .cursorChanged = [this] { m_cursor->refreshInteractiveCursor(); },
-                .dropWheelTravel = [this] { m_cursor->resetWheelAccumulation(); },
+                .dropWheelTravel = [this] { m_cursor->wheel().reset(); },
                 .endGrab = [this] { m_cursor->grab().reset(); },
                 .releaseWindows =
                     [this] {
-                      m_cursor->clearPointerFocus();
+                      m_cursor->focus().clear();
                       m_cursor->constraints().clear();
                     },
                 .warpTo = [this](View& view) { m_cursor->warpToView(view); },
@@ -667,7 +587,7 @@ namespace umbriel {
             [this](KeybindAction action) {
               Keybind bind;
               bind.action = action;
-              return m_bindings.execute(bind);
+              return m_actions.run(bind);
             },
     };
   }
@@ -681,7 +601,7 @@ namespace umbriel {
                 [this, scope] {
                   return scope() == ScreenshotScope::Desktop ? m_cursor->selectionInput() : SelectionInput::Blocked;
                 },
-            .modifiers = [this] { return m_bindings.modifiers(); },
+            .modifiers = [this] { return m_bindings->modifiers(); },
             .spaceHeld = [this] { return m_keyboards->holdsKeysym(XKB_KEY_space); },
             .begun = [this] { m_cursor->beginSelection(); },
             .cursorChanged =
@@ -715,22 +635,18 @@ namespace umbriel {
     m_screenshots->cancel();
     m_sessionState.stop();
     updateDrmLeaseState();
-    m_permissions->setGlobalShortcuts(nullptr);
-    if (m_globalShortcuts != nullptr) {
-      m_globalShortcuts.reset();
+    if (m_globalShortcuts->running()) {
+      m_globalShortcuts->stop();
       wl_display_flush_clients(m_display);
     }
-    m_permissions->setInputCapture(nullptr);
-    m_inputCapture.reset();
+    m_inputCapture->stop();
     m_captureScaleProtocol.reset();
     m_outputRegionCaptureProtocol.reset();
     m_pointerWarpProtocol.reset();
     if (m_sessionActive.link.next != nullptr) {
       wl_list_remove(&m_sessionActive.link);
     }
-    if (m_cursor != nullptr) {
-      m_cursor->grab().finishToplevelDrag(false);
-    }
+    m_cursor->grab().finishToplevelDrag(false);
     m_runtime.stopWatchingExit();
     if (m_rendererRecoveryIdle != nullptr) {
       wl_event_source_remove(m_rendererRecoveryIdle);
@@ -752,11 +668,8 @@ namespace umbriel {
     wl_list_remove(&m_newLegacyDecoration.link);
     m_layers->disconnect();
     m_lock->disconnect();
-    wl_list_remove(&m_newPointerConstraint.link);
-    wl_list_remove(&m_newVirtualKeyboard.link);
-    wl_list_remove(&m_newVirtualPointer.link);
     wl_list_remove(&m_newIdleInhibitor.link);
-    m_shortcutsInhibitors.disconnect();
+    m_shortcutsInhibitors->disconnect();
     m_captureSessions.disconnect();
     m_activation.reset();
     wl_list_remove(&m_workspaceCommit.link);
@@ -773,7 +686,6 @@ namespace umbriel {
     m_configWatcher.reset();
     m_stateEvents.setListener({});
     m_ipc.reset();
-    m_insertHint.reset();
     // Each snapshot destroys its own scene tree.
     m_closeSnapshots.clear();
     m_overview.reset();
@@ -784,15 +696,7 @@ namespace umbriel {
     // After the views, which hold listeners on X11 surfaces, and before the seat, which unmanaged X11 windows release
     // keyboard focus through. The Xwayland client itself goes with the other Wayland clients below.
     m_xwayland.reset();
-    m_permissions->setInputEmulation(nullptr);
-    m_eisInput.reset();
-    m_keyboards.reset();
-    m_shortcutsInhibitors.clearManual();
-    // The backend destroys physical input devices below, after the seat and cursor; detach their watchers first.
-    m_pointers.reset();
-    m_touchDevices.reset();
-    m_tabletDevices.reset();
-    m_switches.reset();
+    destroyInput();
     m_outputs.clear();
     m_workspaceInventory.clearParked();
     m_inputMethodRelay.reset();
@@ -803,6 +707,8 @@ namespace umbriel {
     m_gestures.reset();
     m_desktopOutputs.setPointer(nullptr);
     m_cursor.reset();
+    m_bindings.reset();
+    m_shortcutsInhibitors.reset();
 
     if (m_startupRulesTimer != nullptr) {
       wl_event_source_remove(m_startupRulesTimer);
@@ -987,29 +893,24 @@ namespace umbriel {
       setenv("XCURSOR_THEME", cursorCfg.theme.c_str(), 1);
     }
 
-    m_inputCapture = std::make_unique<InputCapture>(*this);
-    m_permissions->setInputCapture(m_inputCapture.get());
-    m_inputCapture->setActiveChanged([this](bool active) { inputCaptureStateChanged(active); });
-    m_globalShortcuts = std::make_unique<GlobalShortcuts>(*this);
-    m_permissions->setGlobalShortcuts(m_globalShortcuts.get());
-    for (const auto& keyboard : m_keyboards->all()) {
-      for (size_t index = 0; index < keyboard->wlr()->num_keycodes; ++index) {
-        m_globalShortcuts->observeKey(keyboard.get(), keyboard->wlr()->keycodes[index], 0, true);
-      }
-      if (!keyboard->virtualDevice()) {
-        m_inputCapture->addKeyboard(keyboard->wlr());
-      }
-    }
+    startInputSharing();
 
     // Create the Xwayland server before session services and autostart so X11
     // applications can connect. It starts lazily: the X display socket exists
     // now, and Xwayland itself spawns when the first X client connects.
     if (config().general.xwayland) {
-      m_eisInput = std::make_unique<EisInput>(*this);
-      m_eisInput->setAuthenticate([this](pid_t peer) {
-        return m_xwayland != nullptr && m_xwayland->authenticateInputPeer(peer);
-      });
-      m_permissions->setInputEmulation(m_eisInput.get());
+      const int inputSocket = m_eisInput->start(
+          loop,
+          {
+              .authenticate =
+                  [this](pid_t peer) { return m_xwayland != nullptr && m_xwayland->authenticateInputPeer(peer); },
+              .authorize =
+                  [this](uint64_t id, std::string_view name) { m_permissions->requestInputEmulation(id, name); },
+              .authorizationCancelled = [this](uint64_t id) { m_permissions->cancelInputEmulation(id); },
+              .promptVisible = [this] { return m_overlays->confirmationVisible(); },
+              .outputs = [this] -> const XwaylandOutputs& { return m_xwayland->outputs(); },
+          }
+      );
       m_xwayland = std::make_unique<Xwayland>(
           m_display, m_compositor, sceneContext(), sessionContext(), *m_layers,
           Xwayland::Hooks{
@@ -1031,8 +932,8 @@ namespace umbriel {
                   },
           }
       );
-      m_xwayland->applyCursor(m_cursor->xcursorManager());
-      if (m_xwayland->available() && m_xwayland->setInputSocket(m_eisInput->socketFd())) {
+      m_xwayland->applyCursor(m_cursor->image().theme());
+      if (m_xwayland->available() && m_xwayland->setInputSocket(inputSocket)) {
         setenv("DISPLAY", m_xwayland->displayName(), 1);
       } else {
         // A creation failure already logged itself in the Xwayland constructor; only this branch is otherwise silent.
@@ -1040,8 +941,7 @@ namespace umbriel {
           kLog.error("Xwayland could not expose its EIS input socket; X11 applications will not work");
         }
         m_xwayland.reset();
-        m_permissions->setInputEmulation(nullptr);
-        m_eisInput.reset();
+        m_eisInput->stop();
       }
     }
 
@@ -1104,12 +1004,7 @@ namespace umbriel {
                 m_ipc->outputPreview().cancel();
               }
             },
-        .shortcutsChanged =
-            [this] {
-              if (m_globalShortcuts != nullptr) {
-                m_globalShortcuts->refreshConfig();
-              }
-            },
+        .shortcutsChanged = [this] { m_globalShortcuts->refreshConfig(); },
         .generalChanged =
             [this] {
               if (m_xwayland != nullptr) {
@@ -1207,15 +1102,6 @@ namespace umbriel {
       m_sceneRoots->setEffectLight(present);
     }
   }
-
-  void Server::addEmulatedKeyboard(wlr_input_device* device) {
-    m_keyboards->add(device);
-    updateSeatCapabilities();
-  }
-
-  void Server::addEmulatedPointer(wlr_input_device* device) { m_pointers->add(device); }
-
-  void Server::updateSeatCapabilities() { m_seat->updateCapabilities(!m_keyboards->empty(), !m_touchDevices->empty()); }
 
   bool Server::settled() const {
     if (m_animations.active()) {

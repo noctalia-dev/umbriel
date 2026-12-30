@@ -130,8 +130,7 @@ namespace {
       } else if (action == "status") {
         std::println(
             "status confirmation={:d} active={:d} x={:.3f} y={:.3f}", m_server.overlays().confirmationVisible(),
-            m_server.inputCapture() != nullptr && m_server.inputCapture()->active(), m_server.cursor()->wlr()->x,
-            m_server.cursor()->wlr()->y
+            m_server.inputCapture().active(), m_server.cursor()->wlr()->x, m_server.cursor()->wlr()->y
         );
       } else if (action == "output-mode") {
         int width = 0;

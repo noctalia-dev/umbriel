@@ -348,7 +348,7 @@ namespace umbriel {
       overview->onViewPresentationChanged(this);
     }
     m_server->stateEvents().changed(StateEvent::Windows);
-    m_server->cursor()->invalidateHoverFocus();
+    m_server->cursor()->hover().invalidate();
     if (!minimized || m_workspace == nullptr) {
       return;
     }
@@ -371,7 +371,7 @@ namespace umbriel {
         m_server->focus().refocus(workspace->group() != nullptr ? workspace->group()->output() : nullptr);
       }
     }
-    m_server->cursor()->refocusAfterSceneChange();
+    m_server->cursor()->hover().refocusAfterSceneChange();
   }
 
   void View::syncMinimizeEligibility() {
@@ -1225,8 +1225,8 @@ namespace umbriel {
       // A client-side fullscreen exit, such as leaving a browser video, bypasses the compositor action that normally
       // invalidates hover focus. The restored scene may put another tile beneath a stationary pointer, so its next
       // eligible motion must re-run focus selection even without crossing a border.
-      m_server->cursor()->invalidateHoverFocus();
-      m_server->cursor()->refocusAfterSceneChange();
+      m_server->cursor()->hover().invalidate();
+      m_server->cursor()->hover().refocusAfterSceneChange();
     }
   }
 } // namespace umbriel

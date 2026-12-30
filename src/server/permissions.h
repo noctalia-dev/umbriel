@@ -31,18 +31,20 @@ namespace umbriel {
   // presses answer it.
   class Permissions {
   public:
+    // Whose requests need the user's approval.
+    struct Requesters {
+      EisInput& emulation;
+      InputCapture& capture;
+      GlobalShortcuts& shortcuts;
+    };
+
     Permissions(
-        SessionContext session, QuitConfirm& dialog, const Bindings& bindings, std::function<void()> endSession
+        SessionContext session, QuitConfirm& dialog, const Bindings& bindings, Requesters requesters,
+        std::function<void()> endSession
     );
 
     Permissions(const Permissions&) = delete;
     Permissions& operator=(const Permissions&) = delete;
-
-    // The endpoints whose clients ask for approval, each null while it does not exist. An endpoint is taken away before
-    // it is destroyed.
-    void setInputEmulation(EisInput* emulation);
-    void setInputCapture(InputCapture* capture);
-    void setGlobalShortcuts(GlobalShortcuts* shortcuts);
 
     const ScreenCastCommand& screenCastCommand() const { return m_screenCastCommand; }
     void setScreenCastActive(bool active);
@@ -57,6 +59,14 @@ namespace umbriel {
     // once. False while the dialog asks something else.
     [[nodiscard]] bool requestSessionQuit(bool skipConfirmation);
     [[nodiscard]] bool requestGlobalShortcutEdit(GlobalShortcutEdit edit);
+
+    // A client asks for approval, which its requester hears about, or takes the request back.
+    void requestInputEmulation(uint64_t id, std::string_view name);
+    void cancelInputEmulation(uint64_t id);
+    void requestInputCapture(uint64_t id, std::string_view name, uint32_t persistMode);
+    void cancelInputCapture(uint64_t id);
+    void requestGlobalShortcuts(uint64_t id, std::string_view application, const GlobalShortcutBind& bind);
+    void cancelGlobalShortcuts(uint64_t id);
 
     // Stops global shortcuts, and the approval of new ones.
     void suspendGlobalShortcuts();
@@ -90,12 +100,6 @@ namespace umbriel {
     // Why a prompt ends without approval: the user said no, or it can no longer be asked.
     enum class Refusal : uint8_t { Denied, Unavailable };
 
-    void requestInputEmulation(uint64_t id, std::string_view name);
-    void cancelInputEmulation(uint64_t id);
-    void requestInputCapture(uint64_t id, std::string_view name, uint32_t persistMode);
-    void cancelInputCapture(uint64_t id);
-    void requestGlobalShortcuts(uint64_t id, std::string_view application, const GlobalShortcutBind& bind);
-    void cancelGlobalShortcuts(uint64_t id);
     bool requestScreenCastCommand(ScreenCastCommandKind kind, std::string value, std::string* error);
     void overrideScreenCast(ScreenCastCommandKind kind);
     void publishScreenCast(ScreenCastCommandKind kind, std::string value);
@@ -126,10 +130,10 @@ namespace umbriel {
     SessionContext m_session;
     QuitConfirm& m_dialog;
     const Bindings& m_bindings;
+    EisInput& m_emulation;
+    InputCapture& m_capture;
+    GlobalShortcuts& m_shortcuts;
     std::function<void()> m_endSession;
-    EisInput* m_emulation = nullptr;
-    InputCapture* m_capture = nullptr;
-    GlobalShortcuts* m_shortcuts = nullptr;
     // Set exactly while the dialog is up.
     std::optional<PermissionPrompt> m_prompt;
     ScreenCastCommand m_screenCastCommand;

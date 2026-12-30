@@ -1,10 +1,12 @@
 #include "input/seat.h"
 
 #include "config/config.h"
+#include "core/session_state.h"
+#include "focus/focus_manager.h"
 #include "input/cursor.h"
 #include "input/input_capture.h"
 #include "input/toplevel_drag.h"
-#include "server/server.h"
+#include "scene/scene_roots.h"
 #include "view/view.h"
 #include "wlr.h"
 
@@ -23,11 +25,15 @@ namespace {
 
 namespace umbriel {
 
-  Seat::Seat(Server& server) : m_server(&server) {
-    m_seat = wlr_seat_create(m_server->display(), "seat0");
-    m_primarySelectionEnabled = config().input.middleClickPaste;
-
-    m_cursorShapeManager = wlr_cursor_shape_manager_v1_create(m_server->display(), 2);
+  Seat::Seat(
+      wl_display* display, const SessionState& session, FocusManager& focus, Cursor& cursor, InputCapture& capture,
+      SceneRoots& roots
+  )
+      : m_session(session), m_focus(focus), m_cursor(cursor), m_capture(capture), m_roots(roots),
+        m_seat(wlr_seat_create(display, "seat0")),
+        m_relativePointerManager(wlr_relative_pointer_manager_v1_create(display)),
+        m_primarySelectionEnabled(config().input.middleClickPaste) {
+    m_cursorShapeManager = wlr_cursor_shape_manager_v1_create(display, 2);
     m_requestSetShape.notify = onRequestSetShape;
     wl_signal_add(&m_cursorShapeManager->events.request_set_shape, &m_requestSetShape);
 
@@ -48,7 +54,7 @@ namespace umbriel {
 
     m_startDrag.notify = onStartDrag;
     wl_signal_add(&m_seat->events.start_drag, &m_startDrag);
-    m_toplevelDrags = std::make_unique<ToplevelDragManager>(server);
+    m_toplevelDrags = std::make_unique<ToplevelDragManager>(m_seat, session, cursor);
   }
 
   Seat::~Seat() {
@@ -99,7 +105,7 @@ namespace umbriel {
     // wlroots emits drop only for an accepted offer; the focus may be a subsurface of the target window. The drop
     // focus, not hover policy, decides which window gets the keyboard.
     if (View* target = View::fromSurface(wlr_surface_get_root_surface(m_seat->drag->focus))) {
-      m_server->focus().focusView(target, FocusReason::DragDrop);
+      m_focus.focusView(target, FocusReason::DragDrop);
     }
   }
 
@@ -133,7 +139,7 @@ namespace umbriel {
 
     m_primarySelectionEnabled = enabled;
     if (!enabled && m_seat->primary_selection_source != nullptr) {
-      wlr_seat_set_primary_selection(m_seat, nullptr, wl_display_next_serial(m_server->display()));
+      wlr_seat_set_primary_selection(m_seat, nullptr, wl_display_next_serial(m_seat->display));
     }
   }
 
@@ -210,7 +216,7 @@ namespace umbriel {
     // Recorded even while the compositor owns the cursor, so ending that
     // override replays the client's cursor instead of making it resend one.
     if (ownsPointerCursor(event->seat_client)) {
-      m_server->cursor()->clientCursor().setSurface(
+      m_cursor.image().client().setSurface(
           event->surface, event->hotspot_x, event->hotspot_y, event->seat_client->client
       );
     }
@@ -241,9 +247,9 @@ namespace umbriel {
       return;
     }
     if (pointer) {
-      m_server->cursor()->clientCursor().setShape(name, event->seat_client->client);
-    } else if (!m_server->cursor()->compositorOwnsCursor()) {
-      m_server->cursor()->setXcursor(name);
+      m_cursor.image().client().setShape(name, event->seat_client->client);
+    } else if (!m_cursor.image().overridden()) {
+      m_cursor.image().setNamed(name);
     }
   }
 
@@ -257,7 +263,7 @@ namespace umbriel {
       }
     }
     notifyPointerModifiers();
-    m_server->cursor()->clientCursor().pointerFocusChanged(event->new_surface);
+    m_cursor.image().client().pointerFocusChanged(event->new_surface);
   }
 
   void Seat::notifyPointerModifiers(bool clear) {
@@ -265,7 +271,7 @@ namespace umbriel {
     // needs modifiers, without receiving keyboard focus or key events.
     const auto* drag = pointerDrag(m_seat);
     wlr_seat_client* client = drag != nullptr ? drag->focus_client : m_seat->pointer_state.focused_client;
-    if (!clear && m_server->sessionState().hidden()) {
+    if (!clear && m_session.hidden()) {
       wlr_surface* surface = drag != nullptr ? drag->focus : m_seat->pointer_state.focused_surface;
       if (surface == nullptr || wlr_session_lock_surface_v1_try_from_wlr_surface(surface) == nullptr) {
         return;
@@ -274,8 +280,19 @@ namespace umbriel {
     sendPointerModifiers(client, clear);
   }
 
+  uint32_t Seat::sendButton(uint32_t timeMsec, uint32_t button, wl_pointer_button_state state) {
+    notifyPointerModifiers();
+    return wlr_seat_pointer_notify_button(m_seat, timeMsec, button, state);
+  }
+
+  void Seat::sendRelativeMotion(uint32_t timeMsec, double dx, double dy, double unaccelDx, double unaccelDy) {
+    wlr_relative_pointer_manager_v1_send_relative_motion(
+        m_relativePointerManager, m_seat, static_cast<uint64_t>(timeMsec) * 1000, dx, dy, unaccelDx, unaccelDy
+    );
+  }
+
   void Seat::sendPointerModifiers(wlr_seat_client* client, bool clear) {
-    const bool capturing = m_server->inputCapture() != nullptr && (m_server->inputCapture()->capabilities() & 1U) != 0;
+    const bool capturing = m_capture.capturesKeyboard();
     if (capturing && !clear) {
       return;
     }
@@ -291,10 +308,7 @@ namespace umbriel {
     // A reset must work after keyboard removal, and a lock-time leave must
     // not expose lock/layout state to the old normal client.
     wlr_keyboard_modifiers modifiers{};
-    if (keyboard != nullptr
-        && keyboard->keymap != nullptr
-        && !capturing
-        && !(clear && m_server->sessionState().hidden())) {
+    if (keyboard != nullptr && keyboard->keymap != nullptr && !capturing && !(clear && m_session.hidden())) {
       modifiers = keyboard->modifiers;
     }
     const uint32_t serial = wlr_seat_client_next_serial(client);
@@ -336,12 +350,12 @@ namespace umbriel {
 
   bool Seat::cancelPointerDrag() {
     wlr_drag* drag = pointerDrag(m_seat);
-    if (drag == nullptr || m_server->sessionState().hidden()) {
+    if (drag == nullptr || m_session.hidden()) {
       return false;
     }
 
     // Stop carrying a window before drag destruction can place it (drag/toplevel_drag_lifecycle).
-    m_server->cursor()->grab().finishToplevelDrag(false);
+    m_cursor.grab().finishToplevelDrag(false);
     if (drag->source != nullptr) {
       // Destroying the source sends cancelled and ends both grabs.
       wlr_data_source_destroy(drag->source);
@@ -371,16 +385,16 @@ namespace umbriel {
     wl_signal_add(&drag->events.drop, &m_dragDrop);
     updateDragModifierClient(pointerDrag(m_seat) != nullptr ? drag->focus_client : nullptr);
     notifyPointerModifiers();
-    m_server->cursor()->handleDataDragStarted();
+    m_cursor.handleDataDragStarted();
     m_toplevelDrags->start(drag);
     if (drag->icon == nullptr) {
       return;
     }
     // Scene node is destroyed with the icon; no extra listener needed.
-    wlr_scene_drag_icon_create(m_server->sceneRoots().tree(SceneRoot::DragIcon), drag->icon);
+    wlr_scene_drag_icon_create(m_roots.tree(SceneRoot::DragIcon), drag->icon);
     wlr_scene_node_set_position(
-        &m_server->sceneRoots().tree(SceneRoot::DragIcon)->node, static_cast<int>(m_server->cursor()->wlr()->x),
-        static_cast<int>(m_server->cursor()->wlr()->y)
+        &m_roots.tree(SceneRoot::DragIcon)->node, static_cast<int>(m_cursor.wlr()->x),
+        static_cast<int>(m_cursor.wlr()->y)
     );
   }
 
@@ -394,8 +408,8 @@ namespace umbriel {
     m_dragDestroy.link.next = nullptr;
     m_dragDestroy.link.prev = nullptr;
     m_toplevelDrags->finish();
-    m_server->cursor()->handleDataDragEnded();
-    m_server->focus().restoreActivatedViewKeyboardFocus();
+    m_cursor.handleDataDragEnded();
+    m_focus.restoreActivatedViewKeyboardFocus();
   }
 
 } // namespace umbriel

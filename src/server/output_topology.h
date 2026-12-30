@@ -41,10 +41,6 @@ namespace umbriel {
     void clear();
 
     const std::vector<std::unique_ptr<Output>>& all() const { return m_outputs; }
-    // The output holding keyboard focus, or nullptr when focus is not on any
-    // output (no surface, or an unmapped workspace).
-    DesktopOutput* focused() const;
-
     void add(wlr_output* output);
     void remove(Output* output);
     // Change logical desktop membership through the same atomic transaction as

@@ -1,6 +1,5 @@
 #include "core/log.h"
 #include "input/cursor.h"
-#include "input/input_capture.h"
 #include "input/seat.h"
 #include "layer/layer_surface.h"
 #include "lock/session_lock.h"
@@ -11,14 +10,9 @@
 #include "server/backend_manager.h"
 #include "server/drm_lease.h"
 #include "server/ipc.h"
-#include "server/keyboards.h"
 #include "server/output_region_capture_protocol.h"
-#include "server/pointer_devices.h"
 #include "server/screenshot.h"
 #include "server/server.h"
-#include "server/switches.h"
-#include "server/tablet_devices.h"
-#include "server/touch_devices.h"
 #include "view/popup.h"
 #include "view/view.h"
 #include "view/view_capture.h"
@@ -269,30 +263,7 @@ namespace umbriel {
   void Server::onNewInput(wl_listener* listener, void* data) {
     Server* self;
     self = wl_container_of(listener, self, m_newInput);
-    auto* device = static_cast<wlr_input_device*>(data);
-    switch (device->type) {
-    case WLR_INPUT_DEVICE_KEYBOARD:
-      self->m_keyboards->add(device);
-      break;
-    case WLR_INPUT_DEVICE_POINTER:
-      self->m_pointers->add(device);
-      break;
-    case WLR_INPUT_DEVICE_TOUCH:
-      self->m_touchDevices->add(device);
-      break;
-    case WLR_INPUT_DEVICE_TABLET:
-      self->m_tabletDevices->addTablet(device);
-      break;
-    case WLR_INPUT_DEVICE_TABLET_PAD:
-      self->m_tabletDevices->addPad(device);
-      break;
-    case WLR_INPUT_DEVICE_SWITCH:
-      self->m_switches->add(device);
-      break;
-    default:
-      break;
-    }
-    self->updateSeatCapabilities();
+    self->addInputDevice(static_cast<wlr_input_device*>(data));
   }
 
   void Server::onNewXdgToplevel(wl_listener* listener, void* data) {
@@ -387,67 +358,6 @@ namespace umbriel {
     watch->destroy.notify = onLegacyDecorationDestroy;
     wl_signal_add(&decoration->events.destroy, &watch->destroy);
     applyLegacyDecorationMode(decoration);
-  }
-
-  void Server::onNewPointerConstraint(wl_listener* listener, void* data) {
-    Server* self;
-    self = wl_container_of(listener, self, m_newPointerConstraint);
-    self->m_cursor->constraints().add(static_cast<wlr_pointer_constraint_v1*>(data));
-  }
-
-  void Server::onNewVirtualKeyboard(wl_listener* listener, void* data) {
-    Server* self;
-    self = wl_container_of(listener, self, m_newVirtualKeyboard);
-    auto* keyboard = static_cast<wlr_virtual_keyboard_v1*>(data);
-    if (keyboard->keyboard.keymap != nullptr) {
-      self->m_keyboards->add(&keyboard->keyboard.base);
-      self->updateSeatCapabilities();
-      return;
-    }
-
-    // Virtual-keyboard creation and keymap upload are separate protocol
-    // requests. Do not expose the device until it has a usable map, otherwise
-    // wlroots broadcasts a transient no-keymap event to every keyboard client.
-    auto* pending = new PendingVirtualKeyboard{
-        .server = self,
-        .keyboard = &keyboard->keyboard,
-    };
-    pending->keymap.notify = onPendingVirtualKeyboardKeymap;
-    wl_signal_add(&keyboard->keyboard.events.keymap, &pending->keymap);
-    pending->destroy.notify = onPendingVirtualKeyboardDestroy;
-    wl_signal_add(&keyboard->keyboard.base.events.destroy, &pending->destroy);
-  }
-
-  void Server::onPendingVirtualKeyboardKeymap(wl_listener* listener, void* /*data*/) {
-    PendingVirtualKeyboard* pending;
-    pending = wl_container_of(listener, pending, keymap);
-    if (pending->keyboard->keymap == nullptr) {
-      return;
-    }
-
-    Server* server = pending->server;
-    wlr_input_device* device = &pending->keyboard->base;
-    destroyPendingVirtualKeyboard(pending);
-    server->m_keyboards->add(device);
-    server->updateSeatCapabilities();
-  }
-
-  void Server::onPendingVirtualKeyboardDestroy(wl_listener* listener, void* /*data*/) {
-    PendingVirtualKeyboard* pending;
-    pending = wl_container_of(listener, pending, destroy);
-    destroyPendingVirtualKeyboard(pending);
-  }
-
-  void Server::destroyPendingVirtualKeyboard(PendingVirtualKeyboard* pending) {
-    wl_list_remove(&pending->keymap.link);
-    wl_list_remove(&pending->destroy.link);
-    delete pending;
-  }
-
-  void Server::onNewVirtualPointer(wl_listener* listener, void* data) {
-    Server* self;
-    self = wl_container_of(listener, self, m_newVirtualPointer);
-    self->m_pointers->addVirtual(*static_cast<wlr_virtual_pointer_v1_new_pointer_event*>(data));
   }
 
   void Server::onNewIdleInhibitor(wl_listener* listener, void* data) {
@@ -582,18 +492,9 @@ namespace umbriel {
     wlr_idle_notifier_v1_set_inhibited(m_idleNotifier, inhibited);
   }
 
-  void Server::notifyIdleActivity() { wlr_idle_notifier_v1_notify_activity(m_idleNotifier, m_seat->wlr()); }
-
-  void Server::notifyInputActivity() {
-    m_outputs.wake();
-    notifyIdleActivity();
-  }
-
   void Server::onKeyboardFocusChange(wl_listener* listener, void* /*data*/) {
     Server* self;
     self = wl_container_of(listener, self, m_keyboardFocusChange);
-    // wlroots updates keyboard_state.focused_surface before emitting focus_change.
-    self->cursor()->constraints().refresh();
     self->stateEvents().changed(StateEvent::Layers);
   }
 

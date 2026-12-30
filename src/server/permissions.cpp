@@ -4,11 +4,11 @@
 #include "core/log.h"
 #include "core/session_state.h"
 #include "core/state_events.h"
+#include "input/bindings.h"
 #include "input/eis.h"
 #include "input/global_shortcuts_controller.h"
 #include "input/input_capture.h"
 #include "scene/desktop_output.h"
-#include "server/bindings.h"
 #include "view/view.h"
 #include "wlr.h"
 
@@ -27,49 +27,19 @@ namespace umbriel {
   } // namespace
 
   Permissions::Permissions(
-      SessionContext session, QuitConfirm& dialog, const Bindings& bindings, std::function<void()> endSession
+      SessionContext session, QuitConfirm& dialog, const Bindings& bindings, Requesters requesters,
+      std::function<void()> endSession
   )
-      : m_session(session), m_dialog(dialog), m_bindings(bindings), m_endSession(std::move(endSession)) {}
+      : m_session(session), m_dialog(dialog), m_bindings(bindings), m_emulation(requesters.emulation),
+        m_capture(requesters.capture), m_shortcuts(requesters.shortcuts), m_endSession(std::move(endSession)) {}
 
-  void Permissions::setInputEmulation(EisInput* emulation) {
-    m_emulation = emulation;
-    if (emulation != nullptr) {
-      emulation->setAuthorize([this](uint64_t id, std::string_view name) { requestInputEmulation(id, name); });
-      emulation->setAuthorizationCancelled([this](uint64_t id) { cancelInputEmulation(id); });
-    }
-  }
-
-  void Permissions::setInputCapture(InputCapture* capture) {
-    m_capture = capture;
-    if (capture != nullptr) {
-      capture->setAuthorize([this](uint64_t id, std::string_view name, uint32_t persistMode) {
-        requestInputCapture(id, name, persistMode);
-      });
-      capture->setAuthorizationCancelled([this](uint64_t id) { cancelInputCapture(id); });
-    }
-  }
-
-  void Permissions::setGlobalShortcuts(GlobalShortcuts* shortcuts) {
-    m_shortcuts = shortcuts;
-    if (shortcuts != nullptr) {
-      shortcuts->setAuthorize([this](auto id, auto application, const auto& bind) {
-        requestGlobalShortcuts(id, application, bind);
-      });
-      shortcuts->setAuthorizationCancelled([this](auto id) { cancelGlobalShortcuts(id); });
-    }
-  }
-
-  bool Permissions::inputPromptAllowed() const {
-    return m_session.state.interactive() && (m_capture == nullptr || !m_capture->active());
-  }
+  bool Permissions::inputPromptAllowed() const { return m_session.state.interactive() && !m_capture.active(); }
 
   void Permissions::takeInputBack() {
     // The answer must reach the prompt, not a client that captured the input.
-    if (m_shortcuts != nullptr) {
-      m_shortcuts->suspend();
-    }
-    if (m_capture != nullptr && m_capture->active()) {
-      m_capture->suspend();
+    m_shortcuts.suspend();
+    if (m_capture.active()) {
+      m_capture.suspend();
     }
   }
 
@@ -121,23 +91,15 @@ namespace umbriel {
                 m_deniedApplications.insert(asked.application);
               }
               kLog.info("input permission denied id={} app='{}'", asked.id, printableApplication(asked.application));
-              if (m_emulation != nullptr) {
-                m_emulation->authorizeClient(asked.id, false);
-              }
+              m_emulation.authorizeClient(asked.id, false);
             },
-            [this](const InputCapturePrompt& asked) {
-              if (m_capture != nullptr) {
-                m_capture->authorizeSession(asked.id, false);
-              }
-            },
+            [this](const InputCapturePrompt& asked) { m_capture.authorizeSession(asked.id, false); },
             [this, refusal](const ShortcutSessionPrompt& asked) {
-              if (m_shortcuts != nullptr) {
-                m_shortcuts->authorizeSession(
-                    asked.id,
-                    refusal == Refusal::Denied ? GlobalShortcutsBridge::Authorization::Cancelled
-                                               : GlobalShortcutsBridge::Authorization::Failed
-                );
-              }
+              m_shortcuts.authorizeSession(
+                  asked.id,
+                  refusal == Refusal::Denied ? GlobalShortcutsBridge::Authorization::Cancelled
+                                             : GlobalShortcutsBridge::Authorization::Failed
+              );
             },
         },
         prompt
@@ -165,16 +127,12 @@ namespace umbriel {
     if (shortcutsPending()) {
       refuse(Refusal::Unavailable);
     }
-    if (m_shortcuts != nullptr) {
-      m_shortcuts->suspend();
-    }
+    m_shortcuts.suspend();
   }
 
   void Permissions::suspendInputSharing() {
     suspendGlobalShortcuts();
-    if (m_capture != nullptr) {
-      m_capture->suspend();
-    }
+    m_capture.suspend();
     if (asks<InputCapturePrompt>()) {
       refuse(Refusal::Denied);
     }
@@ -185,9 +143,7 @@ namespace umbriel {
       refuse(Refusal::Denied);
       suspendInputSharing();
     }
-    if (m_emulation != nullptr) {
-      m_emulation->setSessionLocked(hidden);
-    }
+    m_emulation.setSessionLocked(hidden);
   }
 
   void Permissions::setScreenCastActive(bool active) {
@@ -273,7 +229,7 @@ namespace umbriel {
   void Permissions::requestInputEmulation(uint64_t id, std::string_view name) {
     std::string application(name);
     if ((config().input.x11InputAllow || m_allowedApplications.contains(application)) && !m_session.state.hidden()) {
-      m_emulation->authorizeClient(id, true);
+      m_emulation.authorizeClient(id, true);
       return;
     }
     if (application.empty()
@@ -281,7 +237,7 @@ namespace umbriel {
         || m_session.state.hidden()
         || m_deniedApplications.contains(application)
         || m_dialog.visible()) {
-      m_emulation->authorizeClient(id, false);
+      m_emulation.authorizeClient(id, false);
       return;
     }
     kLog.info("input permission requested id={} app='{}'", id, printableApplication(application));
@@ -289,14 +245,14 @@ namespace umbriel {
   }
 
   void Permissions::confirmInputEmulation() {
-    if (m_emulation == nullptr || m_session.state.hidden()) {
+    if (m_session.state.hidden()) {
       refuse(Refusal::Denied);
       return;
     }
     const auto asked = std::get<InputEmulationPrompt>(closePrompt());
     m_allowedApplications.insert(asked.application);
     kLog.info("input permission granted id={} app='{}'", asked.id, printableApplication(asked.application));
-    m_emulation->authorizeClient(asked.id, true);
+    m_emulation.authorizeClient(asked.id, true);
   }
 
   void Permissions::cancelInputEmulation(uint64_t id) {
@@ -307,19 +263,19 @@ namespace umbriel {
 
   void Permissions::requestInputCapture(uint64_t id, std::string_view name, uint32_t persistMode) {
     if (!inputPromptAllowed() || name.size() > kMaxApplicationName || m_dialog.visible()) {
-      m_capture->authorizeSession(id, false);
+      m_capture.authorizeSession(id, false);
       return;
     }
     ask(InputCapturePrompt{.id = id, .application = std::string(name), .persistMode = persistMode});
   }
 
   void Permissions::confirmInputCapture(bool remember) {
-    if (m_capture == nullptr || !m_session.state.interactive()) {
+    if (!m_session.state.interactive()) {
       refuse(Refusal::Denied);
       return;
     }
     const auto asked = std::get<InputCapturePrompt>(closePrompt());
-    m_capture->authorizeSession(asked.id, true, remember);
+    m_capture.authorizeSession(asked.id, true, remember);
   }
 
   void Permissions::cancelInputCapture(uint64_t id) {
@@ -330,7 +286,7 @@ namespace umbriel {
 
   void Permissions::requestGlobalShortcuts(uint64_t id, std::string_view application, const GlobalShortcutBind& bind) {
     if (!inputPromptAllowed() || m_dialog.visible()) {
-      m_shortcuts->authorizeSession(id, GlobalShortcutsBridge::Authorization::Failed);
+      m_shortcuts.authorizeSession(id, GlobalShortcutsBridge::Authorization::Failed);
       return;
     }
     askShortcuts(ShortcutSessionPrompt{.id = id}, application, bind.shortcuts, false);
@@ -367,12 +323,12 @@ namespace umbriel {
     }
     const PermissionPrompt prompt = closePrompt();
     if (const auto* asked = std::get_if<ShortcutEditPrompt>(&prompt)) {
-      if (!m_shortcuts->approveEdit(asked->edit)) {
+      if (!m_shortcuts.approveEdit(asked->edit)) {
         kLog.warn("global shortcut edit no longer valid or could not be saved");
       }
       return;
     }
-    m_shortcuts->authorizeSession(
+    m_shortcuts.authorizeSession(
         std::get<ShortcutSessionPrompt>(prompt).id, GlobalShortcutsBridge::Authorization::Approved
     );
   }

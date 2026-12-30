@@ -79,7 +79,7 @@ namespace umbriel {
   void Navigation::workspaceArrived(DesktopOutput& output) {
     m_cursor.constraints().clear();
     m_focus.refocus(&output);
-    m_cursor.refocusAfterSceneChange();
+    m_cursor.hover().refocusAfterSceneChange();
   }
 
   bool Navigation::pointerToWindow(View* view) {
@@ -109,8 +109,8 @@ namespace umbriel {
 
   bool Navigation::sceneChanged(bool changed) {
     if (changed && config().input.focus.followsMouseEnabled()) {
-      m_cursor.invalidateHoverFocus();
-      m_cursor.refocusAfterSceneChange();
+      m_cursor.hover().invalidate();
+      m_cursor.hover().refocusAfterSceneChange();
     }
     return changed;
   }
@@ -118,7 +118,7 @@ namespace umbriel {
   void Navigation::stripScrolled(Workspace& workspace) {
     if (config().input.focus.followsMouseEnabled()) {
       workspace.deferScrollHoverFocus();
-      m_cursor.refocusAfterSceneChange();
+      m_cursor.hover().refocusAfterSceneChange();
     }
   }
 
