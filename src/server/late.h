@@ -34,10 +34,22 @@ namespace umbriel {
     // Usable to refer to the object at any time, and to use it while it is alive.
     T& ref() { return m_value; }
     const T& ref() const { return m_value; }
-    T* operator->() { return std::addressof(m_value); }
-    const T* operator->() const { return std::addressof(m_value); }
-    T& operator*() { return m_value; }
-    const T& operator*() const { return m_value; }
+    T* operator->() {
+      assert(m_alive);
+      return std::addressof(m_value);
+    }
+    const T* operator->() const {
+      assert(m_alive);
+      return std::addressof(m_value);
+    }
+    T& operator*() {
+      assert(m_alive);
+      return m_value;
+    }
+    const T& operator*() const {
+      assert(m_alive);
+      return m_value;
+    }
 
   private:
     union {
