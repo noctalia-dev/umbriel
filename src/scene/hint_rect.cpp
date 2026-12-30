@@ -87,6 +87,10 @@ namespace umbriel {
   }
 
   void HintRect::hideImmediate() {
+    // Off every output nothing requests the frames that would finish a morph.
+    for (AnimatedValue* value : {&m_x, &m_y, &m_w, &m_h}) {
+      value->snap(value->target());
+    }
     m_alpha.snap(0.0);
     if (m_tree != nullptr) {
       wlr_scene_node_set_enabled(&m_tree->node, false);
