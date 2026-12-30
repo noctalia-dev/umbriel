@@ -66,10 +66,9 @@ namespace umbriel {
     }
   } // namespace
 
-  ScratchpadManager::ScratchpadManager(WorkspaceContext context, WorkspaceDisplacement& displacement, Hooks hooks)
-      : m_context(std::move(context)), m_displacement(displacement), m_hooks(std::move(hooks)),
-        m_pads(m_context.scene, m_roster),
-        m_returns(m_context.scene.outputs, m_context.desktop.workspaces, displacement) {
+  ScratchpadManager::ScratchpadManager(WorkspaceContext context, Hooks hooks)
+      : m_context(std::move(context)), m_hooks(std::move(hooks)), m_pads(m_context.scene, m_roster),
+        m_returns(m_context.scene.outputs, m_context.desktop.workspaces, m_context.displacement) {
     m_context.scene.clock.add(this);
     m_pads.add(configuredPads());
   }
@@ -747,9 +746,8 @@ namespace umbriel {
     view->setInScratchpad(false);
     const ScratchpadReturns::Destination to = m_returns.take(view, target, padOutput);
     view->moveToWorkspace(to.workspace, false);
-    if (to.displacedFrom && !view->displacedHome()) {
-      view->markDisplaced(DisplacedHome::at(to.displacedFrom));
-      m_displacement.scheduleRestore();
+    if (to.displacedFrom) {
+      m_context.displacement.windowTookRefuge(*view, to.displacedFrom);
     }
     if (to.tiled) {
       view->placement().setFloating(false, false);

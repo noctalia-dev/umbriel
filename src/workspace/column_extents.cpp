@@ -25,11 +25,11 @@ namespace umbriel {
     }
   }
 
-  void ColumnExtents::set(View& view, std::optional<int> px, std::optional<double> fraction) {
+  void ColumnExtents::set(View& view, std::optional<int> px, std::optional<double> fraction, bool animate) {
     const ScrollingLayout* scrolling = m_workspace.scrollingLayout();
     if (const int column = scrolling != nullptr ? scrolling->columnOf(&view) : -1; column >= 0) {
       apply(column, px, fraction);
-      m_workspace.markArrange();
+      m_workspace.markArrange(animate);
     }
   }
 

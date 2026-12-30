@@ -387,6 +387,29 @@ namespace umbriel {
     return keepTitleBarReachable(origin, m_view.chrome().titleBarHeight(), usable);
   }
 
+  std::array<double, 2> FloatingGeometry::outputPosition(const wlr_box& box) const {
+    return {
+        static_cast<double>(m_view.motion().targetX() - box.x) / box.width,
+        static_cast<double>(m_view.motion().targetY() - box.y) / box.height,
+    };
+  }
+
+  void FloatingGeometry::restoreOutputPosition(const std::array<double, 2>& position, const DesktopOutput& output) {
+    const wlr_box box = output.layoutBox();
+    if (box.width <= 0 || box.height <= 0) {
+      return;
+    }
+    m_view.motion().cancel();
+    const FloatingPoint saved{
+        .x = box.x + static_cast<int>(std::lround(position[0] * box.width)),
+        .y = box.y + static_cast<int>(std::lround(position[1] * box.height)),
+    };
+    // The fractions are proportional to the output box; on another size of output the result can resolve outside the
+    // grabbable margin, so the placement is clamped like any other restore.
+    const FloatingPoint origin = grabbableOrigin(saved, output.usableArea());
+    m_view.motion().setPosition(origin.x, origin.y);
+  }
+
   void FloatingGeometry::rememberPosition(FloatingPoint origin) {
     m_memory.rememberPositionFraction(origin, usableArea());
   }

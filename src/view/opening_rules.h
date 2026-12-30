@@ -18,6 +18,7 @@ namespace umbriel {
   class ScratchpadManager;
   class SessionState;
   class View;
+  class WorkspaceDisplacement;
   class WorkspaceInventory;
   struct OpeningDestinations;
 
@@ -84,6 +85,7 @@ namespace umbriel {
     const SessionState& m_session;
     WorkspaceInventory& m_workspaces;
     ScratchpadManager& m_scratchpads;
+    WorkspaceDisplacement& m_displacement;
     const Overview& m_overview;
     FocusManager& m_focus;
     const std::function<bool(const wlr_xdg_toplevel*)>& m_dragCarries;

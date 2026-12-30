@@ -86,7 +86,7 @@ namespace umbriel {
   }
 
   void Server::createViewServices(const Desktop& desktop) {
-    m_captureProtection.emplace(m_registry, m_desktopOutputs, *m_clientFrames, [this] {
+    m_captureProtection.emplace(m_registry, m_desktopOutputs, m_displacement.ref(), *m_clientFrames, [this] {
       if (m_xwayland != nullptr) {
         m_xwayland->refreshCaptureProtection();
       }
@@ -189,7 +189,7 @@ namespace umbriel {
       replacement = workspace->removeView(view, false);
       view->detachWorkspace();
     }
-    const bool restoreAfterRemoval = view->displacedHome().has_value();
+    const bool restoreAfterRemoval = m_displacement->homeOf(*view) != nullptr;
     m_cursor->forgetView(view);
     m_focus->forgetView(view);
     m_registry.remove(view);

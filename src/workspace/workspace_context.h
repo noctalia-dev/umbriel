@@ -11,6 +11,7 @@ namespace umbriel {
   class FocusManager;
   class PointerHold;
   class Workspace;
+  class WorkspaceDisplacement;
 
   // What workspaces tell and ask of the pointer.
   struct WorkspacePointerHooks {
@@ -30,6 +31,7 @@ namespace umbriel {
     Desktop desktop;
     FocusManager& focus;
     const PointerHold& hold;
+    WorkspaceDisplacement& displacement;
     WorkspacePointerHooks pointer;
 
     // Whether the overview presents the desktop. Workspaces outlive it when the compositor is taken apart.

@@ -1,10 +1,14 @@
 #pragma once
 
+#include "workspace/displaced_home.h"
+
 #include <cstddef>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 struct wl_event_loop;
@@ -25,7 +29,7 @@ namespace umbriel {
 
   // Moves an output's windows and workspaces away when it leaves the desktop, and brings them home when it returns.
   // Named workspaces travel whole or park in the inventory; the windows of an anonymous one take a temporary refuge
-  // workspace, and each remembers its home.
+  // workspace, and each keeps its home here until it is back.
   class WorkspaceDisplacement {
   public:
     struct Hooks {
@@ -53,6 +57,18 @@ namespace umbriel {
     // Deferred to idle: outputs come back one at a time, and a returning one has no workspace group until it is fully
     // added.
     void scheduleRestore();
+    // Drops a queued restore and queues no more, for a compositor shutting down.
+    void stop();
+
+    // Where `view` returns to, or null while it is not displaced.
+    const DisplacedHome* homeOf(const View& view) const;
+    // `view` joined a refuge, or came back to one: it goes home when `origin` returns, unless it already waits for a
+    // home.
+    void windowTookRefuge(const View& view, std::shared_ptr<const DisplacedWorkspace> origin);
+    // `view` belongs where it is now, or is gone. Returns whether it was displaced.
+    bool windowSettled(const View& view);
+    // A window rule sized the column `view` founded at home, for when it is back.
+    void columnExtentRuled(const View& view, std::optional<int> px, std::optional<double> fraction);
 
   private:
     // The workspace an output showed when it left. DesktopOutput objects do not survive physical hotplug, so it waits
@@ -97,6 +113,7 @@ namespace umbriel {
     ScratchpadManager& m_scratchpads;
     Hooks m_hooks;
     std::vector<Selection> m_selections;
+    std::unordered_map<const View*, DisplacedHome> m_homes;
     wl_event_source* m_restoreIdle = nullptr;
   };
 

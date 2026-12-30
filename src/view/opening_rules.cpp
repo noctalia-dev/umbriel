@@ -13,6 +13,7 @@
 #include "wlr.h"
 #include "workspace/scratchpad.h"
 #include "workspace/workspace.h"
+#include "workspace/workspace_displacement.h"
 #include "workspace/workspace_group.h"
 #include "workspace/workspace_inventory.h"
 
@@ -70,7 +71,8 @@ namespace umbriel {
       FocusManager& focus, const std::function<bool(const wlr_xdg_toplevel*)>& dragCarries
   )
       : m_view(view), m_outputs(destinations.outputs), m_session(session), m_workspaces(destinations.workspaces),
-        m_scratchpads(destinations.scratchpads), m_overview(overview), m_focus(focus), m_dragCarries(dragCarries) {}
+        m_scratchpads(destinations.scratchpads), m_displacement(destinations.displacement), m_overview(overview),
+        m_focus(focus), m_dragCarries(dragCarries) {}
 
   void OpeningRules::windowUnmapped() {
     m_columnName.reset();
@@ -81,14 +83,11 @@ namespace umbriel {
     if (!m_view.placement().tiled() || (!rule.defaultScrollingExtentPx && !rule.defaultScrollingExtent)) {
       return;
     }
-    if (m_columnName && m_view.displacedHome()) {
-      if (!m_view.displacedHome()->ownsNamedScrollingColumnExtent) {
+    if (const DisplacedHome* home = m_columnName ? m_displacement.homeOf(m_view) : nullptr) {
+      if (!home->ownsNamedScrollingColumnExtent) {
         return;
       }
-      DisplacedHome home = *m_view.displacedHome();
-      home.pendingNamedScrollingColumnExtentPx = rule.defaultScrollingExtentPx;
-      home.pendingNamedScrollingColumnExtent = rule.defaultScrollingExtent;
-      m_view.markDisplaced(std::move(home));
+      m_displacement.columnExtentRuled(m_view, rule.defaultScrollingExtentPx, rule.defaultScrollingExtent);
     }
     if (m_view.ownWorkspace() != nullptr && m_view.ownWorkspace()->extents().speaksFor(&m_view)) {
       m_view.ownWorkspace()->applyTileExtent(m_view, rule.defaultScrollingExtentPx, rule.defaultScrollingExtent);

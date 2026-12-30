@@ -23,7 +23,7 @@ namespace umbriel {
     double defaultFraction() const;
     // Applies a window rule's extent to `view`'s scrolling column and arranges at the next frame. Does nothing when the
     // view has no scrolling column.
-    void set(View& view, std::optional<int> px, std::optional<double> fraction);
+    void set(View& view, std::optional<int> px, std::optional<double> fraction, bool animate);
     // Gives the scrolling column `view` just created back the extent it had before it floated; joining a named column
     // keeps that column's established extent. Returns whether `view` has a scrolling column, which consumes the saved
     // extent either way.

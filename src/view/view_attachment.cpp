@@ -218,10 +218,7 @@ namespace umbriel {
       m_view.placement().dropPinned();
       m_view.fullscreen().forgetPinned();
       m_scratchpads.remove(&m_view);
-      if (m_view.ownWorkspace() != nullptr) {
-        m_view.setWorkspace(nullptr, false);
-      }
-      m_view.clearDisplaced();
+      m_view.moveToWorkspace(nullptr, false);
       if (m_view.placement().tiled()) {
         m_view.placement().setOpening(false);
         m_view.presentation().forgetTiledRequest();

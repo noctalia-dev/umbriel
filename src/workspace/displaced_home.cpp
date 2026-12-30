@@ -1,4 +1,4 @@
-#include "view/displaced_home.h"
+#include "workspace/displaced_home.h"
 
 #include "workspace/displaced_workspace.h"
 

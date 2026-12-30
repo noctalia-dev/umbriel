@@ -70,11 +70,10 @@ namespace umbriel {
   }
 
   WorkspaceInventory::WorkspaceInventory(
-      WorkspaceContext context, const WorkspaceProtocol& protocol, WorkspaceDisplacement& displacement,
-      std::function<DesktopOutput*()> focusedOutput
+      WorkspaceContext context, const WorkspaceProtocol& protocol, std::function<DesktopOutput*()> focusedOutput
   )
       : m_context(std::move(context)), m_outputs(m_context.scene.outputs), m_protocol(protocol),
-        m_displacement(displacement), m_focusedOutput(std::move(focusedOutput)) {}
+        m_focusedOutput(std::move(focusedOutput)) {}
 
   WorkspaceInventory::~WorkspaceInventory() = default;
 
@@ -122,7 +121,7 @@ namespace umbriel {
       return false;
     }
     // The move can have made room where a displaced window belongs.
-    m_displacement.scheduleRestore();
+    m_context.displacement.scheduleRestore();
     return true;
   }
 

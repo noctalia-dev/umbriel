@@ -20,7 +20,6 @@ namespace umbriel {
   class DesktopOutput;
   class DesktopOutputs;
   class Workspace;
-  class WorkspaceDisplacement;
   class WorkspaceGroup;
   class WorkspaceProtocol;
 
@@ -64,8 +63,7 @@ namespace umbriel {
 
     // `focusedOutput` names the output holding keyboard focus, if any.
     WorkspaceInventory(
-        WorkspaceContext context, const WorkspaceProtocol& protocol, WorkspaceDisplacement& displacement,
-        std::function<DesktopOutput*()> focusedOutput
+        WorkspaceContext context, const WorkspaceProtocol& protocol, std::function<DesktopOutput*()> focusedOutput
     );
     ~WorkspaceInventory();
 
@@ -134,7 +132,6 @@ namespace umbriel {
     const WorkspaceContext m_context;
     const DesktopOutputs& m_outputs;
     const WorkspaceProtocol& m_protocol;
-    WorkspaceDisplacement& m_displacement;
     std::function<DesktopOutput*()> m_focusedOutput;
     uint64_t m_nextId = 1;
     std::vector<std::unique_ptr<WorkspaceGroup>> m_groups;

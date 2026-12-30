@@ -17,6 +17,7 @@
 #include "view/view.h"
 #include "workspace/view_constraints.h"
 #include "workspace/workspace_context.h"
+#include "workspace/workspace_displacement.h"
 #include "workspace/workspace_group.h"
 #include "workspace/workspace_inventory.h"
 // clang-format off
@@ -231,7 +232,7 @@ namespace umbriel {
       if (!m_scratchpad) {
         view->floatingGeometry().rememberPosition();
       }
-      view->clearDisplaced();
+      m_context.displacement.windowSettled(*view);
     }
     m_home.setOrigin(nullptr);
     m_transferred = true;

@@ -166,8 +166,8 @@ namespace umbriel {
     const SwitchTransition& transition() const { return m_transition; }
 
     // Gives `view`'s scrolling column the extent a window rule asks for, pixels over a fraction.
-    void applyTileExtent(View& view, std::optional<int> px, std::optional<double> fraction) {
-      m_extents.set(view, px, fraction);
+    void applyTileExtent(View& view, std::optional<int> px, std::optional<double> fraction, bool animate = true) {
+      m_extents.set(view, px, fraction, animate);
     }
     // Gives the scrolling column `view` just created back the extent it had before it floated. Returns whether it has
     // one, which consumes the saved extent.

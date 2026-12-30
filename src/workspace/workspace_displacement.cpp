@@ -15,7 +15,6 @@
 #include "workspace/workspace_inventory.h"
 
 #include <algorithm>
-#include <cmath>
 #include <cstddef>
 #include <iterator>
 #include <optional>
@@ -38,6 +37,16 @@ namespace umbriel {
           ? workspace.scrollingLayout()->captureStateForViewport(workspace.scrollViewportExtent())
           : workspace.layout().captureState();
     }
+
+    // Applies the extent a rule gave the window's named column while it was away.
+    void replayColumnExtent(Workspace& workspace, View& view, const DisplacedHome& home) {
+      if (view.openingRules().columnName()
+          && (home.pendingNamedScrollingColumnExtentPx || home.pendingNamedScrollingColumnExtent)) {
+        workspace.applyTileExtent(
+            view, home.pendingNamedScrollingColumnExtentPx, home.pendingNamedScrollingColumnExtent, false
+        );
+      }
+    }
   } // namespace
 
   WorkspaceDisplacement::WorkspaceDisplacement(
@@ -47,9 +56,35 @@ namespace umbriel {
       : m_loop(loop), m_outputs(outputs), m_views(views), m_inventory(inventory), m_scratchpads(scratchpads),
         m_hooks(std::move(hooks)) {}
 
-  WorkspaceDisplacement::~WorkspaceDisplacement() {
+  WorkspaceDisplacement::~WorkspaceDisplacement() { stop(); }
+
+  void WorkspaceDisplacement::stop() {
+    m_loop = nullptr;
     if (m_restoreIdle != nullptr) {
       wl_event_source_remove(m_restoreIdle);
+      m_restoreIdle = nullptr;
+    }
+  }
+
+  const DisplacedHome* WorkspaceDisplacement::homeOf(const View& view) const {
+    const auto home = m_homes.find(&view);
+    return home != m_homes.end() ? &home->second : nullptr;
+  }
+
+  void WorkspaceDisplacement::windowTookRefuge(const View& view, std::shared_ptr<const DisplacedWorkspace> origin) {
+    if (homeOf(view) == nullptr) {
+      m_homes.emplace(&view, DisplacedHome::at(std::move(origin)));
+      scheduleRestore();
+    }
+  }
+
+  bool WorkspaceDisplacement::windowSettled(const View& view) { return m_homes.erase(&view) != 0; }
+
+  void
+  WorkspaceDisplacement::columnExtentRuled(const View& view, std::optional<int> px, std::optional<double> fraction) {
+    if (const auto home = m_homes.find(&view); home != m_homes.end()) {
+      home->second.pendingNamedScrollingColumnExtentPx = px;
+      home->second.pendingNamedScrollingColumnExtent = fraction;
     }
   }
 
@@ -113,7 +148,7 @@ namespace umbriel {
     const wlr_box outputBox = output.layoutBox();
     const LayoutCapture capture = captureLayout(workspace);
     for (const auto& view : m_views.placementRoots()) {
-      if (view->workspace() != &workspace || view->displacedHome()) {
+      if (view->workspace() != &workspace || homeOf(*view) != nullptr) {
         continue;
       }
       const auto member = std::ranges::find_if(capture.members, [view = view.get()](const LayoutMember& entry) {
@@ -131,16 +166,13 @@ namespace umbriel {
       home.configGeneration = configStore().generation();
       home.layoutProtectionOnly = tiledOnly;
       if (view->placement().floating() && outputBox.width > 0 && outputBox.height > 0) {
-        home.floatingOutputPosition = {{
-            static_cast<double>(view->motion().targetX() - outputBox.x) / outputBox.width,
-            static_cast<double>(view->motion().targetY() - outputBox.y) / outputBox.height,
-        }};
+        home.floatingOutputPosition = view->floatingGeometry().outputPosition(outputBox);
       }
       if (member != capture.members.end()) {
         home.layoutSnapshot = capture.snapshot;
         home.layoutMember = member->id;
       }
-      view->markDisplaced(std::move(home));
+      m_homes.insert_or_assign(view.get(), std::move(home));
     }
     return origin;
   }
@@ -218,10 +250,9 @@ namespace umbriel {
         protectedFallback = true;
       }
       for (View* view : batch.views) {
-        if (view->displacedHome() && view->displacedHome()->layoutProtectionOnly) {
-          DisplacedHome home = *view->displacedHome();
-          home.layoutProtectionOnly = false;
-          view->markDisplaced(std::move(home));
+        // Protected at home until now, and leaving after all.
+        if (const auto home = m_homes.find(view); home != m_homes.end()) {
+          home->second.layoutProtectionOnly = false;
         }
         const bool floating = view->placement().floating();
         Workspace* target = view->placement().pinned() ? targetWorkspace : refuge;
@@ -286,27 +317,25 @@ namespace umbriel {
     // An unmapped peer still needs its slot in the original complete snapshot.
     // Otherwise the live temporary layout is authoritative, including edits
     // and new members made while the original output was absent.
-    if (std::ranges::any_of(m_views.all(), [&belongsToOrigin](const auto& view) {
-          return !view->mapped()
-              && view->displacedHome()
-              && view->displacedHome()->layoutSnapshot
-              && belongsToOrigin(*view->displacedHome());
+    if (std::ranges::any_of(m_views.all(), [this, &belongsToOrigin](const auto& view) {
+          const DisplacedHome* home = homeOf(*view);
+          return !view->mapped() && home != nullptr && home->layoutSnapshot && belongsToOrigin(*home);
         })) {
       return;
     }
     const LayoutCapture capture = captureLayout(workspace);
     for (const LayoutMember& member : capture.members) {
       View* view = member.view;
-      if (view == nullptr || !view->mapped() || !view->displacedHome() || !belongsToOrigin(*view->displacedHome())) {
+      const auto entry = m_homes.find(view);
+      if (view == nullptr || !view->mapped() || entry == m_homes.end() || !belongsToOrigin(entry->second)) {
         continue;
       }
-      DisplacedHome home = *view->displacedHome();
+      DisplacedHome& home = entry->second;
       home.layoutSnapshot = capture.snapshot;
       home.layoutMember = member.id;
       home.layoutModeOverride = workspace.layoutModeOverride();
       home.configGeneration = configStore().generation();
       home.ownsNamedScrollingColumnExtent = workspace.extents().owns(view);
-      view->markDisplaced(std::move(home));
     }
   }
 
@@ -347,7 +376,7 @@ namespace umbriel {
   }
 
   void WorkspaceDisplacement::scheduleRestore() {
-    if (m_restoreIdle != nullptr) {
+    if (m_restoreIdle != nullptr || m_loop == nullptr) {
       return;
     }
     m_restoreIdle = wl_event_loop_add_idle(m_loop, onRestoreIdle, this);
@@ -381,9 +410,9 @@ namespace umbriel {
     const std::vector<View*> displaced = displacedViews();
     for (auto first = displaced.begin(); first != displaced.end();) {
       // By value: restoring the first window clears its home.
-      const DisplacedHome home = *(*first)->displacedHome();
-      const auto last = std::find_if(std::next(first), displaced.end(), [&home](const View* view) {
-        const DisplacedHome& candidate = *view->displacedHome();
+      const DisplacedHome home = *homeOf(**first);
+      const auto last = std::find_if(std::next(first), displaced.end(), [this, &home](const View* view) {
+        const DisplacedHome& candidate = *homeOf(*view);
         return !sameHome(candidate, home) || candidate.layoutProtectionOnly != home.layoutProtectionOnly;
       });
       restored += restoreHome({first, last}, *fallback, viewports);
@@ -423,21 +452,21 @@ namespace umbriel {
   std::vector<View*> WorkspaceDisplacement::displacedViews() const {
     std::vector<View*> displaced;
     for (const auto& entry : m_views.all()) {
-      if (entry->displacedHome()) {
+      if (homeOf(*entry) != nullptr) {
         displaced.push_back(entry.get());
       }
     }
     const auto homeIsAvailable = [this](const View* view) {
-      const DisplacedHome& home = *view->displacedHome();
+      const DisplacedHome& home = *homeOf(*view);
       DesktopOutput* output = m_outputs.named(home.outputName);
       return output != nullptr && m_inventory.groupOn(output) != nullptr;
     };
     // Available homes go first, before refugees can occupy their layouts.
     // Within an output, resolving and populating numbered workspaces in order
     // lets a dynamic group create workspace N+1 before it is requested.
-    std::ranges::sort(displaced, [homeIsAvailable](const View* lhs, const View* rhs) {
-      const DisplacedHome& left = *lhs->displacedHome();
-      const DisplacedHome& right = *rhs->displacedHome();
+    std::ranges::sort(displaced, [this, homeIsAvailable](const View* lhs, const View* rhs) {
+      const DisplacedHome& left = *homeOf(*lhs);
+      const DisplacedHome& right = *homeOf(*rhs);
       const bool leftAvailable = homeIsAvailable(lhs);
       const bool rightAvailable = homeIsAvailable(rhs);
       if (leftAvailable != rightAvailable) {
@@ -458,7 +487,7 @@ namespace umbriel {
   size_t WorkspaceDisplacement::restoreHome(
       std::span<View* const> views, DesktopOutput& fallback, std::vector<RestoredViewport>& viewports
   ) {
-    const DisplacedHome groupHome = *views.front()->displacedHome();
+    const DisplacedHome groupHome = *homeOf(*views.front());
     size_t restored = 0;
     DesktopOutput* target = m_outputs.named(groupHome.outputName);
     WorkspaceGroup* targetGroup = target != nullptr ? m_inventory.groupOn(target) : nullptr;
@@ -531,25 +560,6 @@ namespace umbriel {
     }
     // Restoring a view reconciles the group it leaves, which could prune this destination while it is still empty.
     const std::shared_ptr<WorkspaceLaunchAnchor> destinationHold = workspace->reserveForLaunch();
-    const auto applyPendingNamedScrollingColumnExtent = [workspace](View* view, const DisplacedHome& home) {
-      if ((!home.pendingNamedScrollingColumnExtentPx && !home.pendingNamedScrollingColumnExtent)
-          || !view->openingRules().columnName()) {
-        return;
-      }
-      ScrollingLayout* scrolling = workspace->scrollingLayout();
-      const int column = scrolling != nullptr ? scrolling->columnOf(view) : -1;
-      if (column >= 0) {
-        if (home.pendingNamedScrollingColumnExtentPx) {
-          scrolling->setWidthFromPixels(
-              column, workspace->scrollViewportExtent(), *home.pendingNamedScrollingColumnExtentPx
-          );
-        } else if (home.pendingNamedScrollingColumnExtent) {
-          scrolling->setWidthFraction(column, *home.pendingNamedScrollingColumnExtent);
-        }
-        workspace->markArrange(false);
-      }
-    };
-
     struct SnapshotCandidate {
       std::shared_ptr<const LayoutSnapshot> snapshot;
       std::vector<View*> views;
@@ -558,7 +568,7 @@ namespace umbriel {
     std::vector<SnapshotCandidate> candidates;
     if (selectorMatched) {
       for (View* view : views) {
-        const DisplacedHome& home = *view->displacedHome();
+        const DisplacedHome& home = *homeOf(*view);
         if (!view->placement().tiled() || home.layoutSnapshot == nullptr) {
           continue;
         }
@@ -597,15 +607,15 @@ namespace umbriel {
       exact = nullptr;
     }
     const bool snapshotMemberIsUnmapped =
-        exact != nullptr && std::ranges::any_of(views, [exact](const View* view) {
-          const auto& home = view->displacedHome();
-          return !view->mapped() && home.has_value() && home->layoutSnapshot.get() == exact->snapshot.get();
+        exact != nullptr && std::ranges::any_of(views, [this, exact](const View* view) {
+          const DisplacedHome* home = homeOf(*view);
+          return !view->mapped() && home != nullptr && home->layoutSnapshot.get() == exact->snapshot.get();
         });
 
     std::vector<View*> exactViews;
     if (exact != nullptr) {
       for (View* view : exact->views) {
-        workspace->rejoin(view, view->displacedHome()->ownsNamedScrollingColumnExtent);
+        workspace->rejoin(view, homeOf(*view)->ownsNamedScrollingColumnExtent);
         if (view->workspace() == workspace && view->mapped() && view->placement().tiled()) {
           exactViews.push_back(view);
         }
@@ -630,8 +640,7 @@ namespace umbriel {
       std::vector<LayoutMember> members;
       members.reserve(exactViews.size());
       for (View* view : exactViews) {
-        const DisplacedHome& home = *view->displacedHome();
-        members.push_back({.id = home.layoutMember, .view = view});
+        members.push_back({.id = homeOf(*view)->layoutMember, .view = view});
       }
       const bool restoredState = workspace->layout().restoreState(*exact->snapshot, members);
       for (View* view : previousOrder) {
@@ -656,21 +665,22 @@ namespace umbriel {
         workspace->markArrange(false);
       }
       for (View* view : exactViews) {
-        applyPendingNamedScrollingColumnExtent(view, *view->displacedHome());
+        replayColumnExtent(*workspace, *view, *homeOf(*view));
       }
       restored += exactViews.size();
     }
 
-    const bool foreignRefugeesRemain = std::ranges::any_of(m_views.all(), [&groupHome, workspace](const auto& entry) {
-      const auto& home = entry->displacedHome();
-      return entry->workspace() == workspace && home.has_value() && home->outputName != groupHome.outputName;
-    });
+    const bool foreignRefugeesRemain =
+        std::ranges::any_of(m_views.all(), [this, &groupHome, workspace](const auto& entry) {
+          const DisplacedHome* home = homeOf(*entry);
+          return entry->workspace() == workspace && home != nullptr && home->outputName != groupHome.outputName;
+        });
     const bool retainLayoutProtection =
         exact != nullptr && exact->representative.layoutProtectionOnly && foreignRefugeesRemain;
-    const auto retainHome = [exact, retainLayoutProtection, snapshotMemberIsUnmapped, selectorMatched, workspace,
+    const auto retainHome = [this, exact, retainLayoutProtection, snapshotMemberIsUnmapped, selectorMatched, workspace,
                              homeAvailable](const View* view) {
-      const auto& home = view->displacedHome();
-      if (!home) {
+      const DisplacedHome* home = homeOf(*view);
+      if (home == nullptr) {
         return false;
       }
       return !homeAvailable
@@ -688,34 +698,22 @@ namespace umbriel {
       }
       if (std::ranges::find(exactViews, view) != exactViews.end()) {
         if (!retainHome(view)) {
-          view->clearDisplaced();
+          windowSettled(*view);
         }
         continue;
       }
-      const DisplacedHome home = *view->displacedHome();
+      const DisplacedHome home = *homeOf(*view);
       const bool floating = view->placement().floating();
       if (!retainHome(view)) {
-        view->clearDisplaced();
+        windowSettled(*view);
       }
       const bool moved = view->workspace() != workspace;
       if (moved) {
         view->setWorkspace(workspace);
       }
-      applyPendingNamedScrollingColumnExtent(view, home);
+      replayColumnExtent(*workspace, *view, home);
       if (floating && home.floatingOutputPosition && target != nullptr) {
-        const wlr_box outputBox = target->layoutBox();
-        if (outputBox.width > 0 && outputBox.height > 0) {
-          view->motion().cancel();
-          // The fractions are proportional to the output box; on a smaller output the result can resolve outside
-          // the grabbable margin, so the placement is clamped like any other restore.
-          const FloatingPoint saved{
-              .x = outputBox.x + static_cast<int>(std::lround((*home.floatingOutputPosition)[0] * outputBox.width)),
-              .y = outputBox.y + static_cast<int>(std::lround((*home.floatingOutputPosition)[1] * outputBox.height)),
-          };
-          const FloatingPoint origin =
-              view->floatingGeometry().grabbableOrigin(saved, view->floatingGeometry().usableArea());
-          view->motion().setPosition(origin.x, origin.y);
-        }
+        view->floatingGeometry().restoreOutputPosition(*home.floatingOutputPosition, *target);
       } else if (floating && moved) {
         view->floatingGeometry().restorePosition(true);
       }

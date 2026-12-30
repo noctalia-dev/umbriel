@@ -26,7 +26,6 @@ namespace umbriel {
   class DesktopOutput;
   class View;
   class Workspace;
-  class WorkspaceDisplacement;
 
   // The named scratchpads: which of them shows on which output, over the workspace there, and how windows join and
   // leave them. Each arranges its windows with a workspace of its own.
@@ -39,7 +38,7 @@ namespace umbriel {
       std::function<void()> abandonGrab;
     };
 
-    ScratchpadManager(WorkspaceContext context, WorkspaceDisplacement& displacement, Hooks hooks);
+    ScratchpadManager(WorkspaceContext context, Hooks hooks);
     ~ScratchpadManager() override;
 
     AnimationPhase animationPhase() const override { return AnimationPhase::Overlays; }
@@ -155,7 +154,6 @@ namespace umbriel {
     void syncWorkspace(Scratchpad& pad);
 
     const WorkspaceContext m_context;
-    WorkspaceDisplacement& m_displacement;
     Hooks m_hooks;
     ScratchpadRoster m_roster;
     ScratchpadPads m_pads;

@@ -8,6 +8,7 @@ namespace umbriel {
   class ScratchpadManager;
   class Workspace;
   class WorkspaceGroup;
+  class WorkspaceDisplacement;
   class WorkspaceInventory;
   struct ResolvedWindowRule;
 
@@ -16,6 +17,7 @@ namespace umbriel {
     const DesktopOutputs& outputs;
     WorkspaceInventory& workspaces;
     ScratchpadManager& scratchpads;
+    WorkspaceDisplacement& displacement;
   };
 
   // What to do about a named workspace the rule selects while it is not on any output.

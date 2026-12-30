@@ -308,6 +308,7 @@ namespace umbriel {
         .desktop = desktop,
         .focus = m_focus.ref(),
         .hold = m_pointerHold,
+        .displacement = m_displacement.ref(),
         .pointer = {
             .dropTargetsChanged =
                 [this] {
@@ -325,11 +326,9 @@ namespace umbriel {
             .sceneChanged = [this] { m_cursor->hover().refocusAfterSceneChange(); },
         },
     };
-    m_workspaceInventory.emplace(workspaceContext, m_workspaceProtocol.ref(), m_displacement.ref(), [this] {
-      return m_focus->output();
-    });
+    m_workspaceInventory.emplace(workspaceContext, m_workspaceProtocol.ref(), [this] { return m_focus->output(); });
     m_scratchpadManager.emplace(
-        workspaceContext, m_displacement.ref(),
+        workspaceContext,
         ScratchpadManager::Hooks{
             .launch =
                 [this](const char* command, std::string_view scratchpad) {

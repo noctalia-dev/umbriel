@@ -89,6 +89,10 @@ namespace umbriel {
     // Re-anchor into the (new) workspace output's usable area. Temporary fallback placement can preserve the saved
     // fraction so a displaced view still remembers its real home geometry. No-op when tiled.
     void restorePosition(bool rememberRestored = true);
+    // Where it stands on an output, as fractions of the full `box` of it, which panels do not change.
+    std::array<double, 2> outputPosition(const wlr_box& box) const;
+    // Back to such a place on `output` at once, kept within reach there.
+    void restoreOutputPosition(const std::array<double, 2>& position, const DesktopOutput& output);
     // Center the floating window on its output's usable area. False when not floating.
     bool center();
     // Place the floating window at an anchored position in its output's usable area. False when not floating.

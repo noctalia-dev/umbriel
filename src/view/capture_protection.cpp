@@ -10,6 +10,7 @@
 #include "wlr.h"
 #include "workspace/displaced_workspace.h"
 #include "workspace/workspace.h"
+#include "workspace/workspace_displacement.h"
 
 #include <functional>
 #include <utility>
@@ -17,9 +18,11 @@
 namespace umbriel {
 
   CaptureProtection::CaptureProtection(
-      ViewRegistry& views, const DesktopOutputs& outputs, ClientFrames& frames, std::function<void()> changed
+      ViewRegistry& views, const DesktopOutputs& outputs, const WorkspaceDisplacement& displacement,
+      ClientFrames& frames, std::function<void()> changed
   )
-      : m_views(views), m_outputs(outputs), m_frames(frames), m_changed(std::move(changed)) {}
+      : m_views(views), m_outputs(outputs), m_displacement(displacement), m_frames(frames),
+        m_changed(std::move(changed)) {}
 
   bool CaptureProtection::blocked(const View& view) const {
     bool excluded = false;
@@ -31,7 +34,8 @@ namespace umbriel {
         excluded |= workspace->captureBlocked();
       }
       // At the workspace limit, evacuated windows share a native workspace and retain their own origin.
-      if (const auto& home = owner->displacedHome(); home && !home->layoutProtectionOnly && home->workspaceOrigin) {
+      if (const DisplacedHome* home = m_displacement.homeOf(*owner);
+          home != nullptr && !home->layoutProtectionOnly && home->workspaceOrigin) {
         excluded |= home->workspaceOrigin->captureBlocked(config());
       }
       wlr_surface* parent = owner->role().parentSurface();

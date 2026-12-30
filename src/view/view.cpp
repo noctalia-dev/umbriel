@@ -49,7 +49,12 @@ namespace umbriel {
     constexpr Logger kLog("view");
 
     OpeningDestinations openingDestinations(const ViewServices& services) {
-      return {services.scene.outputs, services.desktop.workspaces, services.desktop.scratchpads};
+      return {
+          .outputs = services.scene.outputs,
+          .workspaces = services.desktop.workspaces,
+          .scratchpads = services.desktop.scratchpads,
+          .displacement = services.displacement,
+      };
     }
   } // namespace
 
@@ -164,6 +169,7 @@ namespace umbriel {
     m_content.clear();
     m_attachment.release();
     setWorkspace(nullptr);
+    m_services.displacement.windowSettled(*this);
     m_role->unlink();
     m_foreign.withdraw();
     m_capture->close();
@@ -214,8 +220,7 @@ namespace umbriel {
   }
 
   void View::moveToWorkspace(Workspace* workspace, bool attachToLayout, LayoutAttachOrigin origin) {
-    const bool wasDisplaced = m_displacedHome.has_value();
-    m_displacedHome.reset();
+    const bool wasDisplaced = m_services.displacement.windowSettled(*this);
     setWorkspace(workspace, attachToLayout, origin);
     if (wasDisplaced) {
       m_services.displacement.scheduleRestore();
@@ -243,9 +248,8 @@ namespace umbriel {
         workspace = active;
       }
     }
-    if (!m_displacedHome && !m_placement.ownPinned() && workspace != nullptr && workspace->home().origin()) {
-      m_displacedHome = DisplacedHome::at(workspace->home().origin());
-      m_services.displacement.scheduleRestore();
+    if (!m_placement.ownPinned() && workspace != nullptr && workspace->home().origin()) {
+      m_services.displacement.windowTookRefuge(*this, workspace->home().origin());
     }
     if (m_workspace == workspace) {
       return;
@@ -710,7 +714,7 @@ namespace umbriel {
     if (DesktopOutput* output = currentOutput()) {
       output->colorChanged();
     }
-    if (m_displacedHome) {
+    if (m_services.displacement.homeOf(*this) != nullptr) {
       // Snapshot peers retain their member ids while this view is unmapped.
       // Replay their shared structure now that this member is visible again.
       m_services.displacement.scheduleRestore();
@@ -879,7 +883,7 @@ namespace umbriel {
     m_floatingGeometry.windowUnmapped();
     m_placement.setSavedScrollingExtent({});
     m_role->windowUnmapped();
-    if (m_displacedHome) {
+    if (m_services.displacement.homeOf(*this) != nullptr) {
       m_services.displacement.scheduleRestore();
     }
     if (m_workspace != nullptr && m_workspace->group() != nullptr) {

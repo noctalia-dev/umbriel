@@ -56,15 +56,7 @@ namespace umbriel {
           || view.placement().tiled()) {
         continue;
       }
-      view.motion().cancel();
-      const FloatingPoint restored{
-          .x = area.x + static_cast<int>(std::lround(position.x * area.width)),
-          .y = area.y + static_cast<int>(std::lround(position.y * area.height)),
-      };
-      // A wider output scales the fraction past the grabbable margin, so the placement is clamped like any other
-      // restore.
-      const FloatingPoint origin = view.floatingGeometry().grabbableOrigin(restored, home.usableArea());
-      view.motion().setPosition(origin.x, origin.y);
+      view.floatingGeometry().restoreOutputPosition({position.x, position.y}, home);
       moved.push_back(&view);
     }
     return moved;

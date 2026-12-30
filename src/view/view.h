@@ -4,7 +4,6 @@
 #include "scene/node.h"
 #include "view/alone_effects.h"
 #include "view/background_tick.h"
-#include "view/displaced_home.h"
 #include "view/drag_presentation.h"
 #include "view/effect_bindings.h"
 #include "view/floating_geometry.h"
@@ -183,10 +182,6 @@ namespace umbriel {
     void setOnActiveWorkspace(bool active);
     // Lays the workspace out again after a fact its placement depends on changed.
     void placementFactsChanged() const;
-    // Set while the output this window belongs to is gone.
-    const std::optional<DisplacedHome>& displacedHome() const { return m_displacedHome; }
-    void markDisplaced(DisplacedHome home) { m_displacedHome = std::move(home); }
-    void clearDisplaced() { m_displacedHome.reset(); }
     // Scratchpad membership: selects the scratchpad border palette and animation event, and matches is_scratchpad.
     bool inScratchpad() const { return m_inScratchpad; }
     void setInScratchpad(bool scratchpad);
@@ -274,7 +269,6 @@ namespace umbriel {
     std::unique_ptr<ViewCapture> m_capture;
 
     Workspace* m_workspace = nullptr;
-    std::optional<DisplacedHome> m_displacedHome;
     std::optional<std::string> m_xdgTag;
     bool m_mapped = false;
     bool m_hasEverMapped = false;
