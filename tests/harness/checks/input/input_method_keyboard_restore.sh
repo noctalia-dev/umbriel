@@ -77,7 +77,8 @@ wait_for_stable_log() {
 coproc IDLE_DRIVER {
   "$POINTER" "$OUTPUT_W" "$OUTPUT_H" keyboard-only mod none mark idle-keyboard-ready hold > "$UMBRIEL_RUNTIME_DIR/idle-keyboard.log" 2>&1
 }
-readonly IDLE_DRIVER_PID
+# Bash clears the PID of a coprocess once it exits.
+readonly IDLE_DRIVER_PROCESS=$IDLE_DRIVER_PID
 readonly IDLE_DRIVER_INPUT=${IDLE_DRIVER[1]}
 wait_for_log_count "$UMBRIEL_RUNTIME_DIR/idle-keyboard.log" '^idle-keyboard-ready$' 1
 
@@ -92,7 +93,7 @@ coproc DRIVER {
     key-press 125 mod logo tap "$KEY_2" mark final-switch hold \
     mod none key-release 125 mark physical-super-released hold > "$DRIVER_LOG" 2>&1
 }
-readonly DRIVER_PID
+readonly DRIVER_PROCESS=$DRIVER_PID
 readonly DRIVER_INPUT=${DRIVER[1]}
 wait_for_log_count "$DRIVER_LOG" '^keyboard-ready$' 1
 
@@ -136,8 +137,8 @@ if ! awk '/^keyboard-modifiers/ { last = $0 } END { exit(last ~ /depressed=0 / ?
 fi
 
 printf '\n' >&"$DRIVER_INPUT"
-wait "$DRIVER_PID"
+wait "$DRIVER_PROCESS"
 
 printf '\n' >&"$IDLE_DRIVER_INPUT"
-wait "$IDLE_DRIVER_PID"
+wait "$IDLE_DRIVER_PROCESS"
 echo "IME teardown restores the active keyboard until its physical modifier release"
