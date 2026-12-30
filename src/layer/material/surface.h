@@ -8,7 +8,8 @@
 
 namespace umbriel::shellMaterial {
 
-  enum class Role : uint8_t { None, Bar, Frame, Panel, Detached, Popup, AlphaBlur };
+  // Cleared is the client's own request for no backdrop. None is a surface it has said nothing about.
+  enum class Role : uint8_t { None, Cleared, Bar, Frame, Panel, Detached, Popup, AlphaBlur };
   enum class Corners : uint8_t { Explicit, Convex, Automatic };
 
   constexpr bool drawsMaterial(Role role) {
