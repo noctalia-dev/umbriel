@@ -26,7 +26,6 @@ namespace umbriel {
     static_assert(static_cast<unsigned>(AnimationEvent::WindowsIn) == FX_SLOT_WINDOWS_IN);
     static_assert(static_cast<unsigned>(AnimationEvent::WindowsOut) == FX_SLOT_WINDOWS_OUT);
     constexpr Logger kLog("effects");
-    EffectRegistry* s_registry = nullptr;
 
     // Entering transitions fade in with progress and leaving ones fade out. Only alpha changes, uniformly, so the
     // window's shape and its analytic shadow are unaffected.
@@ -131,8 +130,8 @@ vec4 animation(vec2 uv) {
 
     template <typename Value>
     void bind(
-        wlr_scene_node* node, AnimationEvent event, const Value& value, float progress, float direction,
-        const std::string* effectOverride, bool builtinFade
+        const EffectRegistry& registry, wlr_scene_node* node, AnimationEvent event, const Value& value, float progress,
+        float direction, const std::string* effectOverride, bool builtinFade
     ) {
       if (node == nullptr) {
         return;
@@ -143,7 +142,6 @@ vec4 animation(vec2 uv) {
       parameters.direction = direction;
       parameters.transition_id = value.transitionId();
       std::ranges::copy(value.shaderSeed(), parameters.random_seed);
-      EffectRegistry& registry = effectRegistry();
       fx_effect_shader* shader =
           value.animating() ? registry.lifecycleEffect(event, effectOverride, builtinFade) : nullptr;
       // A preset bound to this event gets the shared uniforms too: umbriel_time (when it reads it) and, for
@@ -157,16 +155,9 @@ vec4 animation(vec2 uv) {
     }
   } // namespace
 
-  EffectRegistry& effectRegistry() { return *s_registry; }
+  EffectRegistry::EffectRegistry(Server& server) : m_server(&server) {}
 
-  EffectRegistry::EffectRegistry(Server& server) : m_server(&server) { s_registry = this; }
-
-  EffectRegistry::~EffectRegistry() {
-    clear();
-    if (s_registry == this) {
-      s_registry = nullptr;
-    }
-  }
+  EffectRegistry::~EffectRegistry() { clear(); }
 
   void EffectRegistry::clear() {
     m_programs.clear();
@@ -643,26 +634,26 @@ vec4 animation(vec2 uv) {
     }
   }
 
-  void bindAnimationEffect(
+  void EffectRegistry::bindAnimation(
       wlr_scene_node* node, AnimationEvent event, const AnimatedValue& value, float direction,
       const std::string* effectOverride, bool builtinFade
-  ) {
+  ) const {
     const double distance = value.target() - value.from();
     const auto progress = static_cast<float>(
         distance != 0.0 ? (value.current() - value.from()) / distance : evaluateCurve(value.curve(), value.progress())
     );
     bind(
-        node, event, value, progress, direction != 0.0F ? direction : (distance < 0.0 ? -1.0F : 1.0F), effectOverride,
-        builtinFade
+        *this, node, event, value, progress, direction != 0.0F ? direction : (distance < 0.0 ? -1.0F : 1.0F),
+        effectOverride, builtinFade
     );
   }
 
-  void bindAnimationEffect(
+  void EffectRegistry::bindAnimation(
       wlr_scene_node* node, AnimationEvent event, const AnimatedColor& value, float direction,
       const std::string* effectOverride, bool builtinFade
-  ) {
+  ) const {
     bind(
-        node, event, value, static_cast<float>(evaluateCurve(value.curve(), value.progress())), direction,
+        *this, node, event, value, static_cast<float>(evaluateCurve(value.curve(), value.progress())), direction,
         effectOverride, builtinFade
     );
   }

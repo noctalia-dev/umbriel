@@ -288,7 +288,7 @@ namespace umbriel {
 
     // Both ends follow the same clock, so reversing a moving window retraces the bend. Without a shader
     // both ends move together and the window still fits the target.
-    const bool taper = effectRegistry().minimizeTaperShader() != nullptr;
+    const bool taper = m_server->effects().minimizeTaperShader() != nullptr;
     const double lead = taper ? progress * progress * progress : progress;
     const double trail = taper ? progress * (2.0 - progress) : progress;
     const bool below = y + height / 2.0 >= box.y + box.height / 2.0;
@@ -696,7 +696,7 @@ namespace umbriel {
 
   bool View::beginDragPhysics(double localX, double localY) {
     // Null while animations or physics are off, or when the program failed to compile: the window stays rigid.
-    if (effectRegistry().deformationShader() == nullptr || !config().animation.windowsDrag.physics) {
+    if (m_server->effects().deformationShader() == nullptr || !config().animation.windowsDrag.physics) {
       return false;
     }
     m_dragResizeAxes = {};
@@ -716,7 +716,7 @@ namespace umbriel {
   }
 
   void View::beginResizePhysics(uint32_t edges) {
-    if (effectRegistry().deformationShader() == nullptr || !config().animation.windowsResize.physics) {
+    if (m_server->effects().deformationShader() == nullptr || !config().animation.windowsResize.physics) {
       return;
     }
     const DragPhysics::ResizeAxes axes = toResizeAxes(edges);
@@ -817,7 +817,7 @@ namespace umbriel {
   int View::dragPhysicsExpand() const { return static_cast<int>(std::ceil(m_dragPhysics.displacementBound())) + 2; }
 
   bool View::dragPhysicsEnabled() const {
-    if (effectRegistry().deformationShader() == nullptr) {
+    if (m_server->effects().deformationShader() == nullptr) {
       return false;
     }
     switch (m_dragPhysicsMode) {
@@ -1019,7 +1019,7 @@ namespace umbriel {
     const auto& animation = config().animation;
     const auto& open = windowsInAnimation();
     const std::string* inEffect = animationEffectOverride(AnimationEvent::WindowsIn);
-    const bool customShader = effectRegistry().animationEffect(AnimationEvent::WindowsIn, inEffect) != nullptr;
+    const bool customShader = m_server->effects().animationEffect(AnimationEvent::WindowsIn, inEffect) != nullptr;
     m_customFade = animation.enabled && open.enabled && customShader;
     m_windowsInBuiltinFade = animation.enabled && open.enabled && !customShader && !open.isSlide();
     m_windowsInSlide = open.isSlide();
@@ -1051,7 +1051,7 @@ namespace umbriel {
 
   void View::beginResizeCrossfade() {
     m_resizeCrossfadeStartMsec.reset();
-    if (effectRegistry().resizeCrossfadeShader() == nullptr) {
+    if (m_server->effects().resizeCrossfadeShader() == nullptr) {
       m_resizeCrossfadeTransitionId = 0;
       return;
     }
@@ -1150,7 +1150,7 @@ namespace umbriel {
 
   void View::animateFadeTo(float toAlpha, int durationMs, const AnimationCurve& curve) {
     m_scratchpadRestoreFade = false;
-    m_customFade = m_inScratchpad && effectRegistry().animationEffect(AnimationEvent::Scratchpad) != nullptr;
+    m_customFade = m_inScratchpad && m_server->effects().animationEffect(AnimationEvent::Scratchpad) != nullptr;
     m_fade.snap(m_fadeAlpha);
     m_fade.retarget(toAlpha, durationMs, curve);
     scheduleFrame();
@@ -1160,7 +1160,7 @@ namespace umbriel {
     // The view has already left the pad, so `m_inScratchpad` can no longer choose the event: the restore is the second
     // half of the pad's fade and keeps its slot, its effect and its curve.
     m_scratchpadRestoreFade = true;
-    m_customFade = effectRegistry().animationEffect(AnimationEvent::Scratchpad) != nullptr;
+    m_customFade = m_server->effects().animationEffect(AnimationEvent::Scratchpad) != nullptr;
     setFadeAlpha(0.0F);
     m_fade.snap(0.0);
     m_fade.retarget(1.0, durationMs, curve);
@@ -1270,15 +1270,19 @@ namespace umbriel {
     const bool inBuiltinFade = fadeEvent() != AnimationEvent::Scratchpad && m_windowsInBuiltinFade;
     if (m_posX.animating() || m_posY.animating() || m_presentation.animating()) {
       const auto& movement = m_posX.animating() ? m_posX : (m_posY.animating() ? m_posY : m_presentation.animation());
-      bindAnimationEffect(&target->node, AnimationEvent::WindowsMove, movement, 0.0F, moveEffect);
+      m_server->effects().bindAnimation(&target->node, AnimationEvent::WindowsMove, movement, 0.0F, moveEffect);
     } else if (
         const AnimatedValue* motion =
             m_layoutMotion && m_workspace != nullptr ? m_workspace->layoutMotionValue() : nullptr;
         motion != nullptr
     ) {
-      bindAnimationEffect(&target->node, AnimationEvent::WindowsMove, *motion, m_layoutMotionDirection, moveEffect);
+      m_server->effects().bindAnimation(
+          &target->node, AnimationEvent::WindowsMove, *motion, m_layoutMotionDirection, moveEffect
+      );
     } else {
-      bindAnimationEffect(&target->node, AnimationEvent::WindowsMove, m_presentation.animation(), 0.0F, moveEffect);
+      m_server->effects().bindAnimation(
+          &target->node, AnimationEvent::WindowsMove, m_presentation.animation(), 0.0F, moveEffect
+      );
     }
     // Crossfade the frozen pre-resize client surface into the resized live surface over a fixed short duration,
     // independent of the resize curve or duration so slow animations never ghost. Attaching to the surface tree
@@ -1286,7 +1290,7 @@ namespace umbriel {
     if (ownTrees) {
       constexpr int kResizeCrossfadeMs = 60;
       wlr_scene_node* surfaceNode = toplevelSurfaceTreeNode(m_contentTree, rootSurface());
-      fx_effect_shader* resizeShader = effectRegistry().resizeCrossfadeShader();
+      fx_effect_shader* resizeShader = m_server->effects().resizeCrossfadeShader();
       const bool layoutWaiting = m_layoutMotion && m_workspace != nullptr && m_workspace->layoutMotionWaiting();
       const bool layoutResizeActive =
           m_layoutMotion && m_workspace != nullptr && (layoutWaiting || m_workspace->layoutSizeAnimating());
@@ -1353,17 +1357,17 @@ namespace umbriel {
           sheet->floats[i * 2 + 1] = coefficients[i][1];
         }
       }
-      wlr_scene_node_set_animation(&target->node, FX_SLOT_DRAG, effectRegistry().deformationShader(), &parameters);
+      wlr_scene_node_set_animation(&target->node, FX_SLOT_DRAG, m_server->effects().deformationShader(), &parameters);
       m_dragSlotBound = true;
     } else if (ownTrees && m_dragSlotBound) {
       wlr_scene_node_set_animation(&target->node, FX_SLOT_DRAG, nullptr, nullptr);
       m_dragSlotBound = false;
     }
-    bindAnimationEffect(&target->node, AnimationEvent::DimUnfocused, m_focusDim, 0.0F, dimEffect);
+    m_server->effects().bindAnimation(&target->node, AnimationEvent::DimUnfocused, m_focusDim, 0.0F, dimEffect);
     const AnimationEvent fade = fadeEvent();
     if (m_minimizeFade) {
       // Minimize owns the lifecycle slot until the window reaches its destination.
-      fx_effect_shader* shader = ownTrees && usesMinimizeTarget() ? effectRegistry().minimizeTaperShader() : nullptr;
+      fx_effect_shader* shader = ownTrees && usesMinimizeTarget() ? m_server->effects().minimizeTaperShader() : nullptr;
       fx_animation_parameters parameters{};
       if (shader != nullptr) {
         parameters.transition_id = m_fade.transitionId();
@@ -1374,7 +1378,7 @@ namespace umbriel {
       }
       wlr_scene_node_set_animation(&target->node, static_cast<unsigned>(fade), shader, shader ? &parameters : nullptr);
     } else {
-      bindAnimationEffect(&target->node, fade, m_fade, 0.0F, inEffect, inBuiltinFade);
+      m_server->effects().bindAnimation(&target->node, fade, m_fade, 0.0F, inEffect, inBuiltinFade);
     }
     wlr_scene_node_set_animation(
         &target->node,
@@ -1383,7 +1387,7 @@ namespace umbriel {
         ),
         nullptr, nullptr
     );
-    bindAnimationEffect(
+    m_server->effects().bindAnimation(
         border, AnimationEvent::Border, m_borderColorAnim, m_borderFocusedState ? 1.0F : -1.0F, borderEffectOverride
     );
     // Persistent effects. With none configured this costs one string check per slot and never reads the clock.
@@ -1591,7 +1595,7 @@ namespace umbriel {
     if (m_fade.tick(nowMsec)) {
       m_customFade = m_customFade
           && m_fade.animating()
-          && effectRegistry().animationEffect(
+          && m_server->effects().animationEffect(
                  fadeEvent(),
                  fadeEvent() == AnimationEvent::Scratchpad ? nullptr
                                                            : animationEffectOverride(AnimationEvent::WindowsIn)
@@ -1664,7 +1668,7 @@ namespace umbriel {
           && m_fade.target() > m_fade.from();
     }
     if (m_focusDim.tick(nowMsec)) {
-      if (effectRegistry().animationPreset(
+      if (m_server->effects().animationPreset(
               AnimationEvent::DimUnfocused, animationEffectOverride(AnimationEvent::DimUnfocused)
           )
           == nullptr) {

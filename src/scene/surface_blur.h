@@ -41,10 +41,15 @@ namespace umbriel {
     wlr_box source{};
   };
 
+  class EffectRegistry;
+
   // Owns the desired-state logic for one SceneFX backdrop-blur node. The node itself is a child of the owner's scene
   // tree and is freed by scene-tree teardown, never by this class (no destructor).
   class SurfaceBlur {
   public:
+    // `effects` supplies the backdrop programs; null suits only an owner that never sets
+    // SurfaceBlurOptions::backdropEffect.
+    explicit SurfaceBlur(EffectRegistry* effects) : m_effects(effects) {}
     struct Target {
       wlr_box node{};    // content box in the parent's coordinates: the node's position and size
       wlr_box surface{}; // the same box in surface-local coordinates, for the opaque-region test
@@ -72,6 +77,7 @@ namespace umbriel {
     bool hasBackdrop() const { return m_backdrop != nullptr; }
 
   private:
+    EffectRegistry* m_effects;
     wlr_scene_blur* m_node = nullptr;
     fx_effect_shader* m_backdrop = nullptr;
     bool m_optimized = false;

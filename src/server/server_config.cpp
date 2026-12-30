@@ -66,7 +66,7 @@ namespace umbriel {
       m_effectSelections.reconcile();
     }
     if (effects.animation || effects.effects) {
-      effectRegistry().prepare(m_renderer);
+      m_effects.prepare(m_renderer);
     }
     if (effects.effects) {
       // The next frame re-arms the effect timer from the new max_fps.

@@ -61,7 +61,8 @@ namespace umbriel {
   }
 
   LayerSurface::LayerSurface(Server& server, wlr_layer_surface_v1* layerSurface)
-      : SceneNode(SceneNodeKind::LayerSurface), m_server(&server), m_layerSurface(layerSurface) {
+      : SceneNode(SceneNodeKind::LayerSurface), m_server(&server), m_layerSurface(layerSurface),
+        m_blur(&server.effects()) {
     if (m_layerSurface->output == nullptr) {
       m_layerSurface->output = m_server->outputs().preferredWlr();
     }
@@ -155,12 +156,12 @@ namespace umbriel {
 
   bool LayerSurface::tickAnimations(double nowMsec) {
     const bool ticked = m_fade.tick(nowMsec);
-    if (ticked && effectRegistry().animationPreset(AnimationEvent::Layers) == nullptr) {
+    if (ticked && m_server->effects().animationPreset(AnimationEvent::Layers) == nullptr) {
       m_fade.finishQuantizedSpringTail(AnimatedValue::kAlphaQuantizationSteps);
     }
     if (m_scene != nullptr) {
-      bindAnimationEffect(&m_scene->tree->node, AnimationEvent::Layers, m_fade);
-      bindAnimationEffect(&m_popupTree->node, AnimationEvent::Layers, m_fade);
+      m_server->effects().bindAnimation(&m_scene->tree->node, AnimationEvent::Layers, m_fade);
+      m_server->effects().bindAnimation(&m_popupTree->node, AnimationEvent::Layers, m_fade);
     }
     if (!ticked) {
       return false;
@@ -181,7 +182,7 @@ namespace umbriel {
       return;
     }
     // Overshooting curves can push this out of range; wlr_scene_buffer_set_opacity asserts opacity is in [0, 1].
-    float alpha = m_fade.animating() && effectRegistry().animationEffect(AnimationEvent::Layers) != nullptr
+    float alpha = m_fade.animating() && m_server->effects().animationEffect(AnimationEvent::Layers) != nullptr
         ? 1.0F
         : std::clamp(static_cast<float>(m_fade.current()), 0.0F, 1.0F);
     if (m_blur.hasBackdrop()) {
@@ -467,7 +468,7 @@ namespace umbriel {
 
   void LayerSurface::stopBackdropClock() {
     if (m_backdropTimed) {
-      effectRegistry().removeInstance(this);
+      m_server->effects().removeInstance(this);
       m_backdropTimed = false;
     }
   }
@@ -511,7 +512,7 @@ namespace umbriel {
     if (!refreshShape && !m_backdropTimed) {
       return;
     }
-    auto& registry = effectRegistry();
+    auto& registry = m_server->effects();
     auto* blur = m_blur.node();
     Output* out = output();
     auto* shader = m_rule.backdropEffect ? registry.preset(*m_rule.backdropEffect, EffectKind::Backdrop) : nullptr;

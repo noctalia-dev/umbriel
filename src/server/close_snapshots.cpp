@@ -127,7 +127,7 @@ namespace umbriel {
     }
     m_alpha.retarget(0.0, overrides.durationMs, overrides.curve);
 
-    if (effectRegistry().animationEffect(m_event, m_effect ? &*m_effect : nullptr) == nullptr) {
+    if (m_server->effects().animationEffect(m_event, m_effect ? &*m_effect : nullptr) == nullptr) {
       if (overrides.style == WindowAnimationStyle::Slide) {
         m_slide.snap(0.0);
         m_slide.retarget(80.0, overrides.durationMs, overrides.curve);
@@ -385,7 +385,7 @@ namespace umbriel {
     const float rawAlpha = std::clamp(static_cast<float>(m_alpha.current()), 0.0F, 1.0F);
     // A lifecycle shader fades the whole snapshot at once, so its buffers and borders stay opaque under it.
     const bool composited =
-        effectRegistry().lifecycleEffect(m_event, m_effect ? &*m_effect : nullptr, m_builtinFade) != nullptr;
+        m_server->effects().lifecycleEffect(m_event, m_effect ? &*m_effect : nullptr, m_builtinFade) != nullptr;
     const bool builtInSlide = !composited && m_slide.target() != m_slide.from();
     // Keep the moving snapshot visible long enough for slide to read as motion. Fade keeps the configured timeline.
     const float lifecycle = composited ? 1.0F : (builtInSlide ? std::sqrt(rawAlpha) : rawAlpha);
@@ -430,7 +430,9 @@ namespace umbriel {
     }
     const bool movedAlpha = m_alpha.tick(nowMsec);
     const bool movedSlide = m_slide.tick(nowMsec);
-    bindAnimationEffect(&m_tree->node, m_event, m_alpha, -1.0F, m_effect ? &*m_effect : nullptr, m_builtinFade);
+    m_server->effects().bindAnimation(
+        &m_tree->node, m_event, m_alpha, -1.0F, m_effect ? &*m_effect : nullptr, m_builtinFade
+    );
 
     if (!movedAlpha && !movedSlide) {
       return false;

@@ -29,7 +29,7 @@ namespace umbriel {
 
     wlr_scene_blur* blurNode() const { return m_blur.node(); }
     // Drops the blur node without touching it, for a parent whose scene is already gone.
-    void forgetBlur() { m_blur = {}; }
+    void forgetBlur();
     void updateBlur();
 
   private:

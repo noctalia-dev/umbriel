@@ -199,7 +199,8 @@ namespace umbriel {
   using view_detail::windowRuleWorkspaceGroup;
 
   View::View(Server& server, wlr_xdg_toplevel* toplevel)
-      : SceneNode(SceneNodeKind::View), m_server(&server), m_toplevel(toplevel) {
+      : SceneNode(SceneNodeKind::View), m_server(&server), m_toplevel(toplevel), m_decoration(&server.effects()),
+        m_effects(server.effects()) {
     if (const wlr_security_context_v1_state* context =
             server.clientSecurityContext(wl_resource_get_client(toplevel->resource));
         context != nullptr) {
@@ -210,7 +211,8 @@ namespace umbriel {
 
   View::View(Server& server, wlr_xwayland_surface* xsurface)
       : SceneNode(SceneNodeKind::View), m_server(&server), m_xsurface(xsurface),
-        m_xRequested{.width = xsurface->width, .height = xsurface->height} {
+        m_xRequested{.width = xsurface->width, .height = xsurface->height}, m_decoration(&server.effects()),
+        m_effects(server.effects()) {
     initCommon();
   }
 

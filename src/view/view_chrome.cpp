@@ -154,7 +154,8 @@ namespace umbriel {
       m_server->scheduleIpcWindowsEvent();
     }
     if ((titleBarHeight() > 0 || !m_tiled) && m_ssdFrame == nullptr) {
-      m_ssdFrame = std::make_unique<SsdFrame>(chromeParent(), TabLabelCache::shared(), m_sceneTree);
+      m_ssdFrame =
+          std::make_unique<SsdFrame>(m_server->effects(), chromeParent(), TabLabelCache::shared(), m_sceneTree);
       // The backdrop node outlives the frame across remaps and mode changes; the new title fill belongs above it.
       if (wlr_scene_blur* backdrop = m_decoration.blurNode(); backdrop != nullptr) {
         wlr_scene_node_lower_to_bottom(&backdrop->node);
@@ -286,7 +287,7 @@ namespace umbriel {
     // A preset on the event plays on every focus change, even one that leaves the shade where it is. A rule's own
     // selection counts too, so `dim = 0` with a rule-selected shader still runs.
     const std::string* dimEffect = animationEffectOverride(AnimationEvent::DimUnfocused);
-    const bool resolvedPreset = effectRegistry().animationEffect(AnimationEvent::DimUnfocused, dimEffect) != nullptr;
+    const bool resolvedPreset = m_server->effects().animationEffect(AnimationEvent::DimUnfocused, dimEffect) != nullptr;
     const bool moves = target != m_focusDim.current() || resolvedPreset;
     if (focusChanged && fades && moves) {
       m_focusDim.retarget(target, dim.durationMs, dim.curve);
@@ -507,8 +508,8 @@ namespace umbriel {
     auto options = m_decoration.blurOptions();
     // A disabled target must keep drawing until its focus transition reaches zero.
     options.enabled = m_ruleBlur.current() > 0.0 || m_ruleBlur.target() > 0.0;
-    const auto* backdrop = effectRegistry().preset(options.backdropEffect, EffectKind::Backdrop);
-    const auto* preset = effectRegistry().presetConfig(options.backdropEffect);
+    const auto* backdrop = m_server->effects().preset(options.backdropEffect, EffectKind::Backdrop);
+    const auto* preset = m_server->effects().presetConfig(options.backdropEffect);
     const bool sharedGlass = preset != nullptr && preset->backdropInput.includeTitleBar && backdrop != nullptr;
     const auto& blur = config().appearance.blur;
     const bool clientRequested = options.clientRequests.value_or(blur.clientRequests)
@@ -534,7 +535,7 @@ namespace umbriel {
 
   float View::blurAlpha() const {
     const bool backdrop = !m_effects.backdropName().empty()
-        && effectRegistry().preset(m_effects.backdropName(), EffectKind::Backdrop) != nullptr;
+        && m_server->effects().preset(m_effects.backdropName(), EffectKind::Backdrop) != nullptr;
     return m_fadeAlpha
         * m_overviewOpacity
         * (backdrop ? 1.0F : static_cast<float>(std::clamp(m_ruleBlur.current(), 0.0, 1.0)));

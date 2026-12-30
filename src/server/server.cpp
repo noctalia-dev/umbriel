@@ -410,7 +410,7 @@ namespace umbriel {
     }
 
     m_effectSelections.resolveCursor();
-    effectRegistry().prepare(m_renderer);
+    m_effects.prepare(m_renderer);
     m_compositor = wlr_compositor_create(m_display, 6, m_renderer);
     if (explicitSync) {
       // First, so later surface hooks see the commit without its sync points.
@@ -754,7 +754,7 @@ namespace umbriel {
     wlr_scene_node_destroy(&m_scene->tree.node);
     m_displayGpuAllocators.destroyAll();
     wlr_allocator_destroy(m_allocator);
-    effectRegistry().clear();
+    m_effects.clear();
     wlr_renderer_destroy(m_renderer);
     m_backendManager.reset();
     m_backend = nullptr;

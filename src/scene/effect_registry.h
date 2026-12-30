@@ -89,6 +89,16 @@ namespace umbriel {
     const EffectAudio& audio() const { return m_audio; }
     void setLiveUniforms(Output& output, const std::optional<LiveEffectUniforms>& snapshot);
     const LiveEffectUniforms* liveUniforms(const Output& output) const;
+    // Binds `event`'s slot on `node` to its lifecycle effect while `value` animates, and clears it otherwise. For an
+    // AnimatedValue, a zero `direction` follows the sign of the value's travel.
+    void bindAnimation(
+        wlr_scene_node* node, AnimationEvent event, const AnimatedValue& value, float direction = 0.0F,
+        const std::string* effectOverride = nullptr, bool builtinFade = false
+    ) const;
+    void bindAnimation(
+        wlr_scene_node* node, AnimationEvent event, const AnimatedColor& value, float direction,
+        const std::string* effectOverride = nullptr, bool builtinFade = false
+    ) const;
     // Records an instance; schedules its output's effect frame when that output gains its first eligible instance.
     void updateInstance(const void* owner, const EffectInstanceState& state);
     void removeInstance(const void* owner);
@@ -152,20 +162,6 @@ namespace umbriel {
     mutable uint64_t m_clockEpochMsec = 0;
     mutable bool m_clockEpochSet = false;
   };
-
-  // The Server's registry. Set in Server's constructor before any view exists.
-  EffectRegistry& effectRegistry();
-
-  // Binds `event`'s slot on `node` to its lifecycle effect while `value` animates, and clears it otherwise. For an
-  // AnimatedValue, a zero `direction` follows the sign of the value's travel.
-  void bindAnimationEffect(
-      wlr_scene_node* node, AnimationEvent event, const AnimatedValue& value, float direction = 0.0F,
-      const std::string* effectOverride = nullptr, bool builtinFade = false
-  );
-  void bindAnimationEffect(
-      wlr_scene_node* node, AnimationEvent event, const AnimatedColor& value, float direction,
-      const std::string* effectOverride = nullptr, bool builtinFade = false
-  );
 
   // Seconds elapsed from `epochMsec` to `nowMsec`, computed in double precision so the result keeps
   // sub-millisecond resolution long after the raw millisecond count exceeds a float's exact range.

@@ -23,6 +23,7 @@ namespace umbriel {
   // state (content size, corner radius, fade alpha, focus) arrives as arguments.
   class ViewDecoration {
   public:
+    explicit ViewDecoration(EffectRegistry* effects) : m_blur(effects) {}
     // The single node resolves inner and outer colors from one shared curve.
     void ensureBorders(wlr_scene_tree* parent);
     // True while the ring exists and is showing. Fullscreen disables the tree

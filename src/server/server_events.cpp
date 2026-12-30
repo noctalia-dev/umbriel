@@ -196,7 +196,7 @@ namespace umbriel {
     m_screenshots.cancel();
     m_renderer = newRenderer;
     m_allocator = newAllocator;
-    effectRegistry().prepare(m_renderer);
+    m_effects.prepare(m_renderer);
     for (const auto& layer : m_layerSurfaces) {
       if (layer->mapped()) {
         layer->applyConfig();

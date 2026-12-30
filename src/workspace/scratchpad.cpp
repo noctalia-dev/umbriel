@@ -101,10 +101,10 @@ namespace umbriel {
           // happened to tick: a non-modal pad has no backdrop even while it animates.
           if (const Scratchpad* owner = backdropOwner(scratchpad.output); owner != nullptr) {
             if (const auto rect = m_dimRects.find(scratchpad.output); rect != m_dimRects.end()) {
-              bindAnimationEffect(&rect->second->node, AnimationEvent::Scratchpad, owner->fade);
+              m_server->effects().bindAnimation(&rect->second->node, AnimationEvent::Scratchpad, owner->fade);
             }
             if (const auto blur = m_blurNodes.find(scratchpad.output); blur != m_blurNodes.end()) {
-              bindAnimationEffect(&blur->second->node, AnimationEvent::Scratchpad, owner->fade);
+              m_server->effects().bindAnimation(&blur->second->node, AnimationEvent::Scratchpad, owner->fade);
             }
           }
         }

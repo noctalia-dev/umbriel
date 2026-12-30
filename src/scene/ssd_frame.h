@@ -22,11 +22,15 @@ struct wlr_buffer;
 struct clipped_region;
 
 namespace umbriel {
+  class EffectRegistry;
   class TabLabelCache;
 
   class SsdFrame final : public ViewChromeAttachment {
   public:
-    SsdFrame(wlr_scene_tree* parent, std::shared_ptr<TabLabelCache> labels, wlr_scene_tree* inputParent = nullptr);
+    SsdFrame(
+        EffectRegistry& effects, wlr_scene_tree* parent, std::shared_ptr<TabLabelCache> labels,
+        wlr_scene_tree* inputParent = nullptr
+    );
     ~SsdFrame() override;
     void layout(const ViewChromeGeometry& geometry) override;
     void setFocused(bool focused) override;
@@ -69,6 +73,7 @@ namespace umbriel {
     clipped_region frameClip(int x, int y, int outset = 0) const;
     void clipBuffer(wlr_scene_buffer* buffer) const;
     int zoomed(int value) const;
+    EffectRegistry& m_effects;
     wlr_scene_tree* m_backgroundTree = nullptr;
     wlr_scene_tree* m_tree = nullptr;
     // Invisible resize bands stay outside the window's animation capture bounds.

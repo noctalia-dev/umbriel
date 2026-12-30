@@ -1498,6 +1498,9 @@ namespace umbriel {
     }
   }
 
+  Overview::Card::Card(EffectRegistry* effects) : blur(effects) {}
+  Overview::Card::~Card() = default;
+
   Overview::Card* Overview::createCard(OutputState& state, View* view, size_t workspaceIndex) {
     // An attached dialog shows over its parent's card instead of on one of its own.
     if (view == nullptr || !view->mapped() || (view->pinned() && !m_spread) || view->attached()) {
@@ -1507,7 +1510,7 @@ namespace umbriel {
     if (surface == nullptr) {
       return nullptr;
     }
-    auto card = std::make_unique<Card>();
+    auto card = std::make_unique<Card>(&m_server->effects());
     card->owner = &state;
     card->view = view;
     card->workspaceIndex = workspaceIndex;
@@ -2569,7 +2572,7 @@ namespace umbriel {
       syncCardEffects();
     }
     for (const auto& state : m_outputs) {
-      bindAnimationEffect(
+      m_server->effects().bindAnimation(
           &state->tree->node, AnimationEvent::Overview, m_zoomAnim.animating() ? m_zoomAnim : state->rowScroll,
           m_closing ? -1.0F : 1.0F
       );

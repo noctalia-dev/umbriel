@@ -35,7 +35,7 @@ UMBRIEL_TEST(windowRuleOpacityDoesNotAttenuateBlur) {
 
   umbriel::ResolvedWindowRule rule;
   rule.blur = true;
-  umbriel::ViewDecoration decoration;
+  umbriel::ViewDecoration decoration{nullptr};
   decoration.applyRule(rule, {});
 
   const wlr_box box{0, 0, 100, 100};
@@ -64,7 +64,7 @@ UMBRIEL_TEST(transitionOpacityStillAttenuatesBlur) {
 
   umbriel::ResolvedWindowRule rule;
   rule.blur = true;
-  umbriel::ViewDecoration decoration;
+  umbriel::ViewDecoration decoration{nullptr};
   decoration.applyRule(rule, {});
 
   const wlr_box box{0, 0, 100, 100};

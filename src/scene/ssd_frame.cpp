@@ -22,8 +22,11 @@ namespace umbriel {
     bool rejectInput(wlr_scene_buffer*, double*, double*) { return false; }
   } // namespace
 
-  SsdFrame::SsdFrame(wlr_scene_tree* parent, std::shared_ptr<TabLabelCache> labels, wlr_scene_tree* inputParent)
-      : m_backgroundTree(wlr_scene_tree_create(parent)), m_tree(wlr_scene_tree_create(parent)),
+  SsdFrame::SsdFrame(
+      EffectRegistry& effects, wlr_scene_tree* parent, std::shared_ptr<TabLabelCache> labels,
+      wlr_scene_tree* inputParent
+  )
+      : m_effects(effects), m_backgroundTree(wlr_scene_tree_create(parent)), m_tree(wlr_scene_tree_create(parent)),
         m_gripTree(wlr_scene_tree_create(inputParent != nullptr ? inputParent : parent)), m_labels(std::move(labels)) {
     if (inputParent != nullptr && parent->node.parent == inputParent) {
       // Client surfaces and popups keep input priority over invisible resize grips.
@@ -46,7 +49,7 @@ namespace umbriel {
 
   SsdFrame::~SsdFrame() {
     if (m_backdrop != nullptr) {
-      effectRegistry().removeInstance(m_blur);
+      m_effects.removeInstance(m_blur);
     }
     if (m_blur != nullptr) {
       wlr_scene_node_destroy(&m_blur->node);
@@ -187,7 +190,7 @@ namespace umbriel {
     const float backgroundAlpha = (m_focused ? colors.background : colors.backgroundUnfocused)[3];
     fx_effect_shader* backdrop = m_blurOptions.backdropEffect.empty()
         ? nullptr
-        : effectRegistry().preset(m_blurOptions.backdropEffect, EffectKind::Backdrop);
+        : m_effects.preset(m_blurOptions.backdropEffect, EffectKind::Backdrop);
     // The title bar has its own transparency, independent of the client's opaque region or alpha mask.
     const bool enabled = m_tree->node.enabled
         && m_blurOptions.frameTop == 0
@@ -196,7 +199,7 @@ namespace umbriel {
         && backgroundAlpha >= m_blurOptions.ignoreAlpha;
     if (m_backdrop != nullptr && (!enabled || backdrop == nullptr)) {
       wlr_scene_node_set_animation(&m_blur->node, FX_SLOT_WINDOW, nullptr, nullptr);
-      effectRegistry().removeInstance(m_blur);
+      m_effects.removeInstance(m_blur);
       m_backdrop = nullptr;
     }
     if (!enabled) {
@@ -517,8 +520,8 @@ namespace umbriel {
     // Close snapshots copy client buffers, not the live combined blur node.
     // Retain the existing title-only snapshot blur even when its live SSD node
     // was suppressed by the shared frame path.
-    const bool sharedNative = m_blurOptions.frameTop > 0
-        && effectRegistry().preset(m_blurOptions.backdropEffect, EffectKind::Backdrop) == nullptr;
+    const bool sharedNative =
+        m_blurOptions.frameTop > 0 && m_effects.preset(m_blurOptions.backdropEffect, EffectKind::Backdrop) == nullptr;
     if (sharedNative || (m_blur != nullptr && m_blur->node.enabled && m_backdrop == nullptr)) {
       auto* copy = wlr_scene_blur_create(backgroundTree, m_background->width, m_background->height);
       if (copy != nullptr) {
@@ -556,7 +559,7 @@ namespace umbriel {
     }
   }
   std::unique_ptr<ViewChromeAttachment> SsdFrame::makePreview(wlr_scene_tree* parent) const {
-    auto preview = std::make_unique<SsdFrame>(parent, m_labels);
+    auto preview = std::make_unique<SsdFrame>(m_effects, parent, m_labels);
     preview->m_preview = true;
     preview->m_configGeneration = configStore().generation();
     syncPreview(*preview);

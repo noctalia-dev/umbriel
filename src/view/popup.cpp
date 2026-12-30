@@ -14,7 +14,7 @@
 namespace umbriel {
 
   Popup::Popup(wlr_xdg_popup* popup, wlr_scene_tree* parentTree, wlr_scene_tree* captureTree, Server* server)
-      : m_popup(popup), m_server(server) {
+      : m_popup(popup), m_server(server), m_blur(&server->effects()) {
     if (parentTree == nullptr) {
       wlr_xdg_surface* parent = wlr_xdg_surface_try_from_wlr_surface(m_popup->parent);
       assert(parent != nullptr);
@@ -39,6 +39,8 @@ namespace umbriel {
     wl_signal_add(&m_popup->events.destroy, &m_destroy);
     livePopups().push_back(this);
   }
+
+  void Popup::forgetBlur() { m_blur = SurfaceBlur(&m_server->effects()); }
 
   Popup::~Popup() {
     std::erase(livePopups(), this);

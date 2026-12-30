@@ -800,7 +800,7 @@ namespace umbriel {
     if (config().animation.workspaces.style != WorkspaceAnimationStyle::Reveal) {
       return;
     }
-    auto& registry = effectRegistry();
+    auto& registry = m_server->effects();
     if (auto* shader = registry.lifecycleEffect(AnimationEvent::Workspaces)) {
       m_slide.reveal = fx_effect_shader_ref(shader);
       m_slide.transition = beginAnimationTransition();
@@ -846,7 +846,7 @@ namespace umbriel {
         parameters.transition_id = m_slide.transition.id;
         std::ranges::copy(m_slide.transition.seed, parameters.random_seed);
         if (m_slide.revealPreset) {
-          auto& registry = effectRegistry();
+          auto& registry = m_server->effects();
           registry.fillTimeUniforms(parameters, registry.clockSeconds(), *m_slide.revealPreset, m_slide.reveal);
         }
         if (auto* direction = fx_parameters_add_uniform(&parameters, "umbriel_workspace_axis", FX_UNIFORM_VEC2, 1)) {
@@ -1047,7 +1047,7 @@ namespace umbriel {
       static_cast<void>(m_slideAnim.finishSpringTail(m_slide.extent * m_output->wlr()->scale));
     }
     if (config().animation.workspaces.style == WorkspaceAnimationStyle::Slide) {
-      bindAnimationEffect(&m_output->viewRoot()->node, AnimationEvent::Workspaces, m_slideAnim);
+      m_server->effects().bindAnimation(&m_output->viewRoot()->node, AnimationEvent::Workspaces, m_slideAnim);
     } else {
       wlr_scene_node_set_animation(&m_output->viewRoot()->node, FX_SLOT_WORKSPACES, nullptr, nullptr);
     }

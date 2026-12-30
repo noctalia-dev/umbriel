@@ -60,15 +60,14 @@ namespace umbriel {
     // A compositor opacity below 1 makes even a client-declared opaque surface
     // reveal the backdrop, so it also requires a blur node. Its opacity does
     // not attenuate the blur itself: client-provided alpha does not either.
-    fx_effect_shader* backdrop = options.backdropEffect.empty()
-        ? nullptr
-        : effectRegistry().preset(options.backdropEffect, EffectKind::Backdrop);
+    fx_effect_shader* backdrop =
+        options.backdropEffect.empty() ? nullptr : m_effects->preset(options.backdropEffect, EffectKind::Backdrop);
     const int frameTop = std::max(0, options.frameTop);
     drawBox.y -= frameTop;
     drawBox.height += frameTop;
     if (m_backdrop != nullptr && backdrop == nullptr) {
       wlr_scene_node_set_animation(&m_node->node, FX_SLOT_WINDOW, nullptr, nullptr);
-      effectRegistry().removeInstance(m_node);
+      m_effects->removeInstance(m_node);
       m_backdrop = nullptr;
     }
     // A client request stands in for the rule: the client knows what its own
@@ -215,7 +214,7 @@ namespace umbriel {
   void SurfaceBlur::hide() {
     if (m_backdrop != nullptr) {
       wlr_scene_node_set_animation(&m_node->node, FX_SLOT_WINDOW, nullptr, nullptr);
-      effectRegistry().removeInstance(m_node);
+      m_effects->removeInstance(m_node);
       m_backdrop = nullptr;
     }
     if (m_node != nullptr) {

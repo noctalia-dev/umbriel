@@ -628,7 +628,7 @@ namespace umbriel {
       const auto& animation = config().animation;
       const auto& open = windowsInAnimation();
       const std::string* inEffect = animationEffectOverride(AnimationEvent::WindowsIn);
-      const bool customShader = effectRegistry().animationEffect(AnimationEvent::WindowsIn, inEffect) != nullptr;
+      const bool customShader = m_server->effects().animationEffect(AnimationEvent::WindowsIn, inEffect) != nullptr;
       m_customFade = animation.enabled && open.enabled && customShader;
       m_windowsInBuiltinFade = animation.enabled && open.enabled && !customShader && !open.isSlide();
       m_windowsInSlide = open.isSlide();

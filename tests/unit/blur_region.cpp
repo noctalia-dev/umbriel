@@ -48,7 +48,7 @@ UMBRIEL_TEST(clientBlurRegionKeepsTheWholeSurfaceNode) {
     return;
   }
 
-  umbriel::SurfaceBlur blur;
+  umbriel::SurfaceBlur blur{nullptr};
   const wlr_box box{0, 0, 200, 100};
   pixman_region32_t region = rect(0, 0, 100, 100);
   blur.update(
@@ -78,7 +78,7 @@ UMBRIEL_TEST(clientBlurRegionRestrictsRuleBlur) {
     return;
   }
 
-  umbriel::SurfaceBlur blur;
+  umbriel::SurfaceBlur blur{nullptr};
   const wlr_box box{0, 0, 200, 100};
   umbriel::SurfaceBlurOptions options;
   options.enabled = true;
@@ -116,7 +116,7 @@ UMBRIEL_TEST(blurClipKeepsTheTitleAboveShapedContent) {
   }
   pixman_region32_t shape = rect(10, 0, 90, 60);
   wlr_scene_node_set_clip_region(&mask->node, &shape);
-  umbriel::SurfaceBlur blur;
+  umbriel::SurfaceBlur blur{nullptr};
   const wlr_box box{0, 0, 100, 60};
   umbriel::SurfaceBlurOptions options;
   options.enabled = true;
@@ -160,7 +160,7 @@ UMBRIEL_TEST(emptyClientRegionSuppressesBlur) {
     return;
   }
 
-  umbriel::SurfaceBlur blur;
+  umbriel::SurfaceBlur blur{nullptr};
   const wlr_box box{0, 0, 200, 100};
   umbriel::SurfaceBlurOptions options;
   options.enabled = true;
@@ -187,7 +187,7 @@ UMBRIEL_TEST(noRequestAndNoRuleSkipsBlur) {
     return;
   }
 
-  umbriel::SurfaceBlur blur;
+  umbriel::SurfaceBlur blur{nullptr};
   const wlr_box box{0, 0, 200, 100};
   blur.update(
       &scene->tree, nullptr, {.node = box, .surface = box, .corners = corner_radii_none(), .surfaceOpacity = 0.5F}
@@ -206,7 +206,7 @@ UMBRIEL_TEST(clearedClientRegionRemovesBlur) {
     return;
   }
 
-  umbriel::SurfaceBlur blur;
+  umbriel::SurfaceBlur blur{nullptr};
   const wlr_box box{0, 0, 200, 100};
   pixman_region32_t region = rect(0, 0, 100, 100);
   blur.update(

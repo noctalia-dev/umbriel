@@ -283,6 +283,9 @@ namespace umbriel {
     };
 
     struct Card {
+      explicit Card(EffectRegistry* effects);
+      ~Card();
+
       OutputState* owner = nullptr;
       View* view = nullptr;
       size_t workspaceIndex = 0; // workspace index inside the output's group
