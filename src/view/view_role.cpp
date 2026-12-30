@@ -206,7 +206,7 @@ namespace umbriel {
     }
   }
 
-  void View::setMaximizedState(bool maximized) {
+  void View::setMaximizedState(bool maximized, bool present) {
     m_server->scheduleIpcWindowsEvent();
     if (m_toplevel != nullptr) {
       wlr_xdg_toplevel_set_maximized(m_toplevel, maximized);
@@ -215,7 +215,7 @@ namespace umbriel {
       wlr_xwayland_surface_set_maximized(m_xsurface, maximized, maximized);
     }
     syncSsdFrame();
-    refreshStateRuleEffects();
+    refreshStateRuleEffects(present);
   }
 
   void View::requestClose() {
@@ -253,11 +253,13 @@ namespace umbriel {
     if (surface == nullptr) {
       return {};
     }
+    const XwaylandBox content =
+        contentBoxFromSurface(surface->current.width, surface->current.height, xwaylandFrameExtents());
     return {
-        .x = 0,
-        .y = 0,
-        .width = xToLayoutLength(surface->current.width),
-        .height = xToLayoutLength(surface->current.height)
+        .x = xToLayoutLength(content.x),
+        .y = xToLayoutLength(content.y),
+        .width = xToLayoutLength(content.width),
+        .height = xToLayoutLength(content.height),
     };
   }
 
@@ -266,10 +268,16 @@ namespace umbriel {
       return xdgSizeHints(m_toplevel);
     }
     SizeHints hints = x11SizeHints(m_xsurface->size_hints);
-    hints.minWidth = std::max(1, xToLayoutLength(hints.minWidth));
-    hints.minHeight = std::max(1, xToLayoutLength(hints.minHeight));
-    hints.maxWidth = xToLayoutLength(hints.maxWidth);
-    hints.maxHeight = xToLayoutLength(hints.maxHeight);
+    const XwaylandFrameExtents extents = xwaylandFrameExtents();
+    const auto contentHint = [this](int hint, int margin) {
+      return hint == 0 ? 0 : std::max(1, xToLayoutLength(hint - margin));
+    };
+    const int horizontal = extents.left + extents.right;
+    const int vertical = extents.top + extents.bottom;
+    hints.minWidth = contentHint(hints.minWidth, horizontal);
+    hints.minHeight = contentHint(hints.minHeight, vertical);
+    hints.maxWidth = contentHint(hints.maxWidth, horizontal);
+    hints.maxHeight = contentHint(hints.maxHeight, vertical);
     return hints;
   }
 
@@ -284,11 +292,8 @@ namespace umbriel {
     if (m_toplevel != nullptr) {
       return {.width = m_toplevel->current.width, .height = m_toplevel->current.height};
     }
-    const wlr_surface* surface = m_xsurface->surface;
-    if (surface == nullptr) {
-      return {};
-    }
-    return {.width = xToLayoutLength(surface->current.width), .height = xToLayoutLength(surface->current.height)};
+    const wlr_box geometry = geometryBox();
+    return {.width = geometry.width, .height = geometry.height};
   }
 
   void View::forEachSurface(SurfaceIterator iterator, void* data) const {
@@ -368,8 +373,12 @@ namespace umbriel {
     }
     const bool settled = m_floating.retireSizeRequestIfSettled(sent.serial);
     if (settled) {
+      const bool pointerResizeSettled = m_pointerResizeSettling;
       m_floatingSizeConfigure.reset();
       m_pointerResizeSettling = false;
+      if (pointerResizeSettled) {
+        endResizePhysics();
+      }
       resetPresentedSurface();
     }
     return settled;
@@ -452,25 +461,30 @@ namespace umbriel {
     m_xwaylandResizeConfigurePending = false;
     const XwaylandRegion region = xwaylandRegion();
     applyXwaylandScale(region.scale);
+    const XwaylandFrameExtents extents = xwaylandFrameExtents();
     // The frame's position is its place in layout coordinates: a workspace slide moves the workspace tree around it
     // and does not change it. Its own animated motion is not published frame by frame either, because X clients, games
     // in particular, react to every move; the last tick of the animation publishes where the window came to rest.
-    int lx = region.toX(layoutX());
-    int ly = region.toY(layoutY());
+    int baseX = region.toX(layoutX());
+    int baseY = region.toY(layoutY());
     if (attachedUtility()) {
       // Publish the tool at the parent's last X position. Only the scene follows intermediate animation frames.
       const auto& parent = m_attachedTo->m_xConfigured;
       if (parent.x != INT_MIN) {
-        lx = parent.x + region.toXWidth(m_sceneTree->node.x);
-        ly = parent.y + region.toXHeight(m_sceneTree->node.y);
+        const XwaylandFrameExtents owner = m_attachedTo->xwaylandFrameExtents();
+        baseX = parent.x + owner.left + region.toXWidth(m_sceneTree->node.x);
+        baseY = parent.y + owner.top + region.toXHeight(m_sceneTree->node.y);
       }
     }
+    const XwaylandBox inflated = inflateConfigureForExtents(
+        baseX, baseY, region.toXWidth(m_xScheduled.width), region.toXHeight(m_xScheduled.height), extents
+    );
     // X11 geometry is 16-bit: coordinates are signed, sizes unsigned and nonzero.
     constexpr int kMinCoordinate = std::numeric_limits<int16_t>::min();
     constexpr int kMaxCoordinate = std::numeric_limits<int16_t>::max();
     constexpr int kMaxSize = std::numeric_limits<uint16_t>::max();
-    lx = std::clamp(lx, kMinCoordinate, kMaxCoordinate);
-    ly = std::clamp(ly, kMinCoordinate, kMaxCoordinate);
+    int lx = std::clamp(inflated.x, kMinCoordinate, kMaxCoordinate);
+    int ly = std::clamp(inflated.y, kMinCoordinate, kMaxCoordinate);
     const bool moving = m_posX.animating() || m_posY.animating() || m_layoutMotion || openingInsetActive();
     if (scheduledFullscreen()) {
       // A fullscreen window is configured where its motion comes to rest, which is its column in a scrolling strip.
@@ -494,15 +508,16 @@ namespace umbriel {
       // The client's own pixels stand while they mean the scheduled layout size: a fractional scale does not always
       // convert back to them, and a client that insists on its size would ask forever. A whole output stays exact.
       // Covered by protocol/xwayland_scaled_size.
+      const XwaylandBox requested = contentBoxFromSurface(m_xRequested.width, m_xRequested.height, extents);
       if (m_xScheduled.width > 0) {
         const bool own =
-            m_xScheduled.width != region.layout.width && xToLayoutLength(m_xRequested.width) == m_xScheduled.width;
-        size.width = own ? m_xRequested.width : region.toXWidth(m_xScheduled.width);
+            m_xScheduled.width != region.layout.width && xToLayoutLength(requested.width) == m_xScheduled.width;
+        size.width = own ? m_xRequested.width : inflated.width;
       }
       if (m_xScheduled.height > 0) {
         const bool own =
-            m_xScheduled.height != region.layout.height && xToLayoutLength(m_xRequested.height) == m_xScheduled.height;
-        size.height = own ? m_xRequested.height : region.toXHeight(m_xScheduled.height);
+            m_xScheduled.height != region.layout.height && xToLayoutLength(requested.height) == m_xScheduled.height;
+        size.height = own ? m_xRequested.height : inflated.height;
       }
     }
     const int width = std::clamp(size.width, 1, kMaxSize);
@@ -527,6 +542,23 @@ namespace umbriel {
   XwaylandRegion View::xwaylandRegion() const {
     const Output* output = currentOutput();
     return m_server->xwayland()->outputs().region(output != nullptr ? output->wlr() : nullptr, layoutX(), layoutY());
+  }
+
+  XwaylandFrameExtents View::xwaylandFrameExtents() const {
+    if (scheduledFullscreen() || m_windowedFullscreen) {
+      return {};
+    }
+    const wlr_surface* surface = m_xsurface->surface;
+    const bool committed = surface != nullptr && surface->current.width > 0 && surface->current.height > 0;
+    const int width = committed ? surface->current.width : m_xsurface->width;
+    const int height = committed ? surface->current.height : m_xsurface->height;
+    return frameExtentsForSurface(width, height, m_server->xwayland()->frameExtents(m_xsurface));
+  }
+
+  void View::placeAtXwaylandPosition() {
+    const XwaylandRegion region = m_server->xwayland()->outputs().regionAtX(m_xsurface->x, m_xsurface->y);
+    const XwaylandFrameExtents extents = xwaylandFrameExtents();
+    setPosition(region.toLayoutX(m_xsurface->x + extents.left), region.toLayoutY(m_xsurface->y + extents.top));
   }
 
   void View::applyXwaylandScale(double scale) {
@@ -563,6 +595,27 @@ namespace umbriel {
     self->updateBlur();
     if (Overview* overview = self->m_server->overview()) {
       overview->onViewPresentationChanged(self);
+    }
+  }
+
+  void View::onXwaylandFrameExtentsChanged(wl_listener* listener, void* data) {
+    View* self = wl_container_of(listener, self, m_xFrameExtentsChanged); // NOLINT(modernize-use-auto)
+    if (data != self->rootSurface()) {
+      return;
+    }
+    self->handleXwaylandFrameExtentsChanged();
+  }
+
+  void View::handleXwaylandFrameExtentsChanged() {
+    if (!m_mapped) {
+      return;
+    }
+    resyncXwaylandGeometry();
+    syncCaptureClip();
+    applyPresentedSize();
+    updateBlur();
+    if (Overview* overview = m_server->overview()) {
+      overview->onViewPresentationChanged(this);
     }
   }
 
@@ -679,7 +732,8 @@ namespace umbriel {
         && height > 0
         && (width != m_xConfigured.width || height != m_xConfigured.height)) {
       // A floating window's size is the client's to choose; its position stays compositor-owned.
-      requestFloatingSize(xToLayoutLength(width), xToLayoutLength(height));
+      const XwaylandBox content = contentBoxFromSurface(width, height, xwaylandFrameExtents());
+      requestFloatingSize(xToLayoutLength(content.width), xToLayoutLength(content.height));
     }
     // ICCCM expects a ConfigureNotify in reply even when the request is denied.
     if (m_floatingSizeConfigure && m_floatingSizeConfigure->throttled) {

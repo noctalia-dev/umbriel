@@ -47,9 +47,14 @@ struct render_data {
   bool has_optimized_blur_consumer;
   // This frame tracks live blur levels kept from earlier frames (see live_blur_cache.h).
   bool live_blur_cache;
+  // What kept blurs hide of the entries after `covered_marker`, in output buffer coordinates. NULL hides nothing.
+  const pixman_region32_t* covered;
+  const struct render_list_entry* covered_marker;
 };
 
 void transform_output_box(struct wlr_box* box, const struct render_data* data);
+
+void scale_output_box(struct wlr_box* box, const struct render_data* data);
 
 struct render_list_entry {
   struct wlr_scene_node* node;
@@ -77,7 +82,7 @@ void render_background(
 );
 
 void logical_to_buffer_pixel_centers(
-    pixman_region32_t* region, const struct render_data* data, const struct wlr_box* surface
+    pixman_region32_t* region, const struct render_data* data, const struct wlr_box* surface, bool independent
 );
 
 struct wlr_texture* scene_buffer_get_texture(struct wlr_scene_buffer* scene_buffer, struct wlr_renderer* renderer);

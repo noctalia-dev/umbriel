@@ -37,6 +37,9 @@
 
 extern "C" {
 #include <umbrielfx/render/effect.h>
+#if UMBRIEL_HAS_DRM_BACKEND
+#include <wlr/backend/drm.h>
+#endif
 #include <wlr/util/transform.h>
 }
 
@@ -293,7 +296,7 @@ namespace umbriel {
       : m_server(&server), m_output(output), m_defaultScale(output->scale),
         m_hdrStaticMetadata(hdrStaticMetadataForOutput(output)), m_scanoutSurface(output) {
     m_output->data = this;
-    wlr_output_init_render(m_output, m_server->allocator(), m_server->renderer());
+    initRender();
     // Create the scene output before the initial configuration so startup and
     // resume modesets carry rendered content instead of wlroots' empty buffer.
     m_sceneOutput = wlr_scene_output_create(m_server->scene(), m_output);
@@ -1536,7 +1539,7 @@ namespace umbriel {
         && box.width > 0
         && box.height > 0
         && std::ranges::any_of(workspace->allViews(), [&box](const View* view) {
-             const wlr_box& fullscreen = view->presentedBox();
+             const wlr_fbox fullscreen = view->fractionalPresentedBox();
              return view->mapped()
                  && (view->layoutFullscreen() || view->currentFullscreen())
                  && view->presented()
@@ -1910,6 +1913,26 @@ namespace umbriel {
     }
     wlr_fractional_scale_v1_notify_scale(surface, self->m_output->scale);
     wlr_surface_set_preferred_buffer_scale(surface, static_cast<int32_t>(std::ceil(self->m_output->scale)));
+  }
+
+  void Output::initRender() {
+    wlr_allocator* allocator = m_server->allocator();
+    wlr_renderer* renderer = m_server->renderer();
+#if UMBRIEL_HAS_DRM_BACKEND
+    // The display GPU may not be able to import a readback target allocated on the renderer's GPU.
+    // Decided per GPU, not per output: a disabled output may have no CRTC to report its formats yet,
+    // and the routing allocator sends only readback targets to the display GPU.
+    if (wlr_output_is_drm(m_output) && wlr_drm_backend_get_parent(m_output->backend) != nullptr) {
+      allocator = m_server->displayGpuAllocator(m_output->backend);
+      if (allocator == nullptr) {
+        kLog.error("output '{}': failed to create its readback allocator", m_output->name);
+        return;
+      }
+    }
+#endif
+    if (!wlr_output_init_render(m_output, allocator, renderer)) {
+      kLog.error("output '{}': failed to initialize rendering", m_output->name);
+    }
   }
 
   Output::~Output() {
@@ -2672,6 +2695,8 @@ namespace umbriel {
       if (Cursor* cursor = m_server->cursor()) {
         cursor->refreshPointerContents(this);
       }
+      // Scrolling or covering a window, unlocking, and powering on can each leave a window that no output draws.
+      m_server->armBackgroundFrameTimer();
     }
     // HDR transitions and page-flip-deferred applies both run at the frame boundary
     // after the previous flip has completed.

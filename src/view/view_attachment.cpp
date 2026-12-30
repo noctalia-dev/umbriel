@@ -2,16 +2,19 @@
 #include "input/seat.h"
 #include "output/output.h"
 #include "overview/overview.h"
+#include "scene/presentation_coords.h"
 #include "server/server.h"
 #include "view/view.h"
 // clang-format off
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <vector>
 #include "wlr.h"
 // clang-format on
 #include "workspace/scratchpad.h"
 #include "workspace/workspace.h"
+#include "xwayland/xwayland_extents.h"
 
 namespace umbriel {
 
@@ -127,6 +130,7 @@ namespace umbriel {
   }
 
   void View::attach(View* parent) {
+    resetResizePhysics();
     const View* focused = fromSurface(m_server->seat()->wlr()->keyboard_state.focused_surface);
     const bool takesInput = !xwayland()
         && focused != nullptr
@@ -213,14 +217,22 @@ namespace umbriel {
     }
   }
 
-  View* View::unlinkAttachment() {
+  View* View::unlinkAttachment(UnlinkCoords coords) {
     View* parent = m_attachedTo;
-    const int x = layoutX();
-    const int y = layoutY();
+    double x = 0.0;
+    double y = 0.0;
+    static_cast<void>(sceneNodePresentationCoords(&m_sceneTree->node, &x, &y));
+    if (coords == UnlinkCoords::WorkspaceLocal) {
+      if (const View* root = placementRoot(); root->m_workspace != nullptr && !root->pinned()) {
+        x -= root->m_workspace->slideX();
+        y -= root->m_workspace->slideY();
+      }
+    }
     std::erase(parent->m_attachments, this);
     m_attachedTo = nullptr;
     wlr_scene_node_reparent(&m_sceneTree->node, m_server->sceneRoots().tree(SceneRoot::Windows));
-    setPosition(x, y);
+    setLayoutTarget(static_cast<int>(std::lround(x)), static_cast<int>(std::lround(y)));
+    setScenePosition(x, y);
     parent->layoutAttachments();
     parent->retargetModalShade();
     if (Overview* overview = m_server->overview()) {
@@ -290,9 +302,18 @@ namespace umbriel {
         // A side tool can still intersect the output after its owning column has scrolled completely away.
         const wlr_box box = output->layoutBox();
         wlr_box overlap{};
+        const wlr_fbox fpresented = fractionalPresentedBox();
+        const int left = static_cast<int>(std::floor(fpresented.x));
+        const int top = static_cast<int>(std::floor(fpresented.y));
+        const wlr_box presented{
+            .x = left,
+            .y = top,
+            .width = static_cast<int>(std::ceil(fpresented.x + fpresented.width)) - left,
+            .height = static_cast<int>(std::ceil(fpresented.y + fpresented.height)) - top,
+        };
         wlr_scene_node_set_enabled(
             &m_attachmentTree->node,
-            dragPresentationOwnsVisibility() || wlr_box_intersection(&overlap, &m_presentedBox, &box)
+            dragPresentationOwnsVisibility() || wlr_box_intersection(&overlap, &presented, &box)
         );
       }
     }
@@ -306,13 +327,22 @@ namespace umbriel {
       const auto [width, height] = attachment->floatingSize();
       const wlr_box sized{.x = 0, .y = 0, .width = width, .height = height};
       const int inset = attachment->borderInset();
+      FloatingPoint offset;
+      if (utility) {
+        const XwaylandFrameExtents owner = xwaylandFrameExtents();
+        const XwaylandFrameExtents tool = attachment->xwaylandFrameExtents();
+        offset = {
+            attachment->m_xUtilityOffset.x + xToLayoutLength(tool.left - owner.left),
+            attachment->m_xUtilityOffset.y + xToLayoutLength(tool.top - owner.top),
+        };
+      }
       const int x = attachmentOffset(
           restX, m_presentedBox.width, utility ? width : attachment->presentedWidth(sized), area.x, area.width, inset,
-          utility ? std::optional(attachment->m_xUtilityOffset.x) : std::nullopt
+          utility ? std::optional(offset.x) : std::nullopt
       );
       const int y = attachmentOffset(
           restY, m_presentedBox.height, utility ? height : attachment->presentedHeight(sized), area.y, area.height,
-          inset, utility ? std::optional(attachment->m_xUtilityOffset.y) : std::nullopt
+          inset, utility ? std::optional(offset.y) : std::nullopt
       );
       wlr_scene_node_set_position(&attachment->m_sceneTree->node, x, y);
       if (utility) {

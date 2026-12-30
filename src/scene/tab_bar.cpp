@@ -2,6 +2,7 @@
 
 #include "core/color.h"
 #include "scene/border_ring.h"
+#include "scene/presentation_coords.h"
 #include "scene/tab_label_cache.h"
 #include "wlr.h"
 
@@ -209,15 +210,20 @@ namespace umbriel {
   }
 
   wlr_box TabBar::layoutBox() const {
-    int frameX = 0;
-    int frameY = 0;
+    double frameX = 0;
+    double frameY = 0;
     if (!drawn() || m_tree->node.parent == nullptr) {
       return {};
     }
     // The position holds while the window tree is hidden under the overview.
-    wlr_scene_node_coords(&m_tree->node.parent->node, &frameX, &frameY);
+    sceneNodePresentationCoords(&m_tree->node.parent->node, &frameX, &frameY);
     const wlr_box local = localBox();
-    return {.x = frameX + local.x, .y = frameY + local.y, .width = local.width, .height = local.height};
+    return {
+        .x = static_cast<int>(std::lround(frameX)) + local.x,
+        .y = static_cast<int>(std::lround(frameY)) + local.y,
+        .width = local.width,
+        .height = local.height,
+    };
   }
 
   void TabBar::redraw() {

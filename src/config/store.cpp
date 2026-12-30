@@ -67,7 +67,7 @@ namespace umbriel {
       };
     }
 
-    std::vector<std::filesystem::path> defaultConfigCandidates() {
+    std::vector<std::filesystem::path> defaultConfigCandidates(const char* dataDir) {
       std::vector<std::filesystem::path> candidates{userConfigPath()};
       const char* configuredDirs = std::getenv("XDG_CONFIG_DIRS");
       const std::string_view configDirs = configuredDirs != nullptr && configuredDirs[0] != '\0'
@@ -91,7 +91,7 @@ namespace umbriel {
           candidates.emplace_back(profile);
         }
       }
-      candidates.push_back(std::filesystem::path(kDataDir) / "umbriel/config.toml");
+      candidates.push_back(std::filesystem::path(dataDir != nullptr ? dataDir : kDataDir) / "umbriel/config.toml");
       return candidates;
     }
 
@@ -360,7 +360,7 @@ namespace umbriel {
 
   bool configHasMissingIncludes() { return configStore().missingIncludes(); }
 
-  void ConfigStore::load(const char* explicitPath, const char* overridesPath) {
+  void ConfigStore::load(const char* explicitPath, const char* overridesPath, const char* dataDir) {
     m_overrides.clear();
     m_persistedOverrides.clear();
     if (overridesPath != nullptr && overridesPath[0] != '\0') {
@@ -374,7 +374,7 @@ namespace umbriel {
       selection.root = std::filesystem::path(explicitPath);
       selection.watchPaths.push_back(selection.root);
     } else {
-      m_implicitCandidates = defaultConfigCandidates();
+      m_implicitCandidates = defaultConfigCandidates(dataDir);
       selection = selectDefaultConfig(m_implicitCandidates);
     }
     setRootPath(selection.root, explicitPath != nullptr);

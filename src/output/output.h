@@ -66,6 +66,8 @@ namespace umbriel {
     Output& operator=(const Output&) = delete;
 
     wlr_output* wlr() const { return m_output; }
+    // Binds the output to the server's renderer and the allocator its GPU needs.
+    void initRender();
     OutputIdentity identity() const;
     // Drive all outputs together under a single shutdown deadline.
     [[nodiscard]] bool advanceHandoff();

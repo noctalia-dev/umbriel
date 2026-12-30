@@ -142,6 +142,10 @@ namespace umbriel {
     // Tiled view box used for presentation. Maximize-to-edges maps the
     // scrolling strip position back into the unstrutted usable area.
     wlr_box presentedTiledBox(const View* view, const Layout* layout = nullptr) const;
+    // Resting tiled or fullscreen slot shifted by the live scrolling presentation offset.
+    wlr_box scrolledTargetBox(const View* view, const Layout* layout = nullptr) const;
+    // Tile box (including tab bar reserve) shifted by the live scrolling presentation offset.
+    wlr_box scrolledTileBox(const View* view) const;
     // Output box a fullscreen view rests in. A member of the scrolling strip keeps its column's position, so scrolling
     // still carries it off-screen.
     wlr_box fullscreenTargetBox(const View* view, const Layout* layout = nullptr) const;
@@ -235,10 +239,9 @@ namespace umbriel {
     // keeps that column's established extent, so `ownsExtent` is false there. Returns whether `view` has a scrolling
     // column, which consumes the saved extent either way.
     bool restoreTileExtent(View& view, std::optional<int> extentPx, std::optional<double> extent, bool ownsExtent);
-    // A tiled view changed the size it presents (fullscreen, maximize to edges): scroll it into view unless `reveal` is
-    // false (an opener that leaves focus elsewhere), and arrange.
-    // `Now` arranges on this stack, for transitions whose client configure is already scheduled or must carry the new
-    // size before the client commits again; `NextFrame` records the arrange for the next frame.
+    void rememberStripRest(const View& view);
+    // Arrange after fullscreen or maximize and reveal the tile unless it opened without taking focus.
+    // Use `Now` when the client's next configure must already carry the new size.
     enum class ArrangeTiming : uint8_t { Now, NextFrame };
     void presentTileChange(View& view, ArrangeTiming timing, bool animate, bool reveal = true);
     // Maximizes a tiled window: its scrolling column spans the viewport, or in Dwindle and Master the tile fills the
@@ -355,13 +358,14 @@ namespace umbriel {
     // A removal hands focus to a survivor while the column focus came from is leaving, so the reveal that follows can
     // only fit: the removal itself is what judges the pair.
     void noteRemovalOfFocusedColumn(int columnIndex);
-    void snapAcrossViewportFill(const View* view);
     double scrollFractionToReveal(const View* view) const;
     void applyVisibility();
     void beginSwitchTransition();
     void showSwitchViews();
     void endSwitchTransition();
     void setSlideOffset(double x, double y);
+    double slideX() const noexcept { return m_slideX; }
+    double slideY() const noexcept { return m_slideY; }
     void applyLayoutConfig(ResolvedLayoutConfig layoutConfig);
     void rename(std::string name, size_t index, bool named);
 
@@ -441,12 +445,13 @@ namespace umbriel {
     // the move entered (target column, or crossed dwindle subtree). Moves that
     // stay inside one group keep `target`.
     View* preferRecentPeer(View* target) const;
+    View* floatingFocusTarget(bool horizontal, int direction);
     bool moveLaneAlongStrip(int direction);
     bool moveWithinLane(int direction);
     // Take `view` out of the layout while holding visible lanes still.
     void detachFromLayout(View* view);
     // Snap or animate every tiled member of the layout into its slot from wherever it is presented now.
-    void applyTiledMotion(const wlr_box& usable, bool animate);
+    void applyTiledMotion(const wlr_box& usable, bool animate, double releasedScrollOffset);
     void startLayoutTimelines(double positionSpeed, double sizeSpeed);
     // Advances a motion held for its clients' redraw; true while it still holds.
     bool tickLayoutMotionWait(double nowMsec);
@@ -522,10 +527,8 @@ namespace umbriel {
     size_t m_lastOnlyWindowCount = 0;
     View* m_lastOnlyWindowView = nullptr;
     uint64_t m_lastAloneGeneration = 0;
-    int m_slideOffsetX = 0;
-    int m_slideOffsetY = 0;
-    double m_slideFractionX = 0.0;
-    double m_slideFractionY = 0.0;
+    double m_slideX = 0.0;
+    double m_slideY = 0.0;
     std::vector<View*> m_switchViews;
     wlr_scene_tree* m_tree = nullptr;
     wlr_scene_tree* m_tileShadowLayer = nullptr;
@@ -566,14 +569,17 @@ namespace umbriel {
       std::vector<Opener> openers;
       std::vector<const View*> frozen;
       std::vector<ViewEntry> views;
+
+      // Every member keeps its size along the axis, so they all move by whole displacements.
+      bool pureMove(bool vertical) const;
     };
     LayoutMotion m_motion;
     struct TrackedCloseSnapshot {
       CloseSnapshotId id = kInvalidCloseSnapshot;
       wlr_box canvas{};
       bool inTree = false; // under m_tree, so it already follows the workspace slide
-      double capturedSlideFractionX = 0.0;
-      double capturedSlideFractionY = 0.0;
+      double capturedSlideX = 0.0;
+      double capturedSlideY = 0.0;
     };
     std::vector<TrackedCloseSnapshot> m_trackedCloseSnapshots;
     TabPresenter m_tabs{*this};

@@ -144,6 +144,10 @@ struct fx_render_texture_options {
   struct wlr_render_texture_options base;
   const struct wlr_box* clip_box; // Used to clip csd. Ignored if NULL
   struct fx_corner_fradii corners;
+  // Multiplies the draw by this texture's alpha, placed at region_mask_box in render-buffer pixels. Ignored if NULL
+  struct wlr_texture* region_mask;
+  struct wlr_fbox region_mask_box;
+  enum wl_output_transform region_mask_transform;
   float discard_transparent; // discard pixels with alpha < this; 0.0 discards nothing
   struct clipped_fregion clipped_region;
   // Texels the draw may sample, in buffer coordinates. Duplicates edge texels
@@ -165,6 +169,9 @@ struct fx_render_texture_options {
   // Unrounded destination in render-buffer pixels, for texture coordinates and
   // filter footprint. Empty uses base.dst_box for both sampling and rasterization.
   struct wlr_fbox sampling_box;
+  // Unrounded clip rectangle in render-buffer pixels for continuous corner_alpha()
+  // edges (both rounded and straight) matching wlr_scene_border's sampling_hole.
+  struct wlr_fbox sampling_clip_box;
 };
 
 struct fx_render_rect_options {
@@ -187,6 +194,7 @@ struct fx_render_border_options {
   struct wlr_box box;
   const pixman_region32_t* clip;
   struct clipped_fregion clipped_region;
+  struct wlr_fbox sampling_hole;
   struct fx_corner_fradii seam_corners;
   struct fx_corner_fradii outer_corners;
   float inner_width;

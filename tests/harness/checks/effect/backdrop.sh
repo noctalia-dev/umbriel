@@ -7,6 +7,9 @@ readonly IMAGE="$UMBRIEL_RUNTIME_DIR/backdrop.png"
 cat > "$UMBRIEL_RUNTIME_DIR/backdrop.glsl" <<'GLSL'
 vec4 backdrop(vec2 uv) { return umbriel_sample(uv).brga; }
 GLSL
+cat > "$UMBRIEL_RUNTIME_DIR/white.glsl" <<'GLSL'
+vec4 backdrop(vec2 uv) { return vec4(1.0); }
+GLSL
 cat >> "$UMBRIEL_CONFIG" <<'CONFIG'
 
 [animation]
@@ -33,6 +36,14 @@ in_capture = true
 [effects.preset.glass]
 kind = "backdrop"
 shader = "backdrop.glsl"
+[effects.preset.white]
+kind = "backdrop"
+passes = [{shader = "white.glsl"}, {shader = "backdrop.glsl"}]
+[effects.pool.materials]
+kind = "backdrop"
+choose = ["glass", "white"]
+[keybinds]
+"Alt+W" = { action = "effect-backdrop-cycle materials", repeat = false }
 [[window_rule]]
 match.title = "^backdrop-"
 default_floating = true
@@ -80,6 +91,34 @@ for native in disabled enabled; do
   fi
 done
 "$UMBRIEL" effect-frames --json | jq -e '[.outputs[].eligible] | add == 0' > /dev/null
+
+# Cycle from a plain rule into a pool. The half-red client must stay above the white material.
+id=$("$UMBRIEL" windows --json | jq -r '.[] | select(.title == "backdrop-translucent").id')
+"$UMBRIEL" msg window-focus "$id" > /dev/null
+"$UMBRIEL_POINTER_CLIENT" 1280 720 keyboard-only mod alt tap 17 mod none # Alt+W
+"$UMBRIEL" settle > /dev/null
+grim "$IMAGE"
+assert_region_rgb "$IMAGE" "3x3+$x+$y" 255 127 127 "pooled backdrop under client"
+"$UMBRIEL" windows --json | jq -e --arg id "$id" '
+  .[] | select(.id == $id) | .window_effect.name == "" and
+  .backdrop_effect == {name:"white", pool:"materials", source:"runtime", suppressed:false}' > /dev/null
+"$UMBRIEL" effects --json | jq -e --arg id "$id" '
+  (.owners[] | select(.id == $id).slots.backdrop.name) == "white" and
+  (.pools[] | select(.name == "materials").members | map(.held)) == [0,1]' > /dev/null
+# Drop the keybind so only the runtime pool keeps white compiled through the reload.
+sed -i '/^"Alt+W" =/d' "$UMBRIEL_CONFIG"
+"$UMBRIEL" msg config-reload > /dev/null
+"$UMBRIEL" effects --json | jq -e '.presets[] | select(.name == "white").state == "compiled"' > /dev/null
+"$UMBRIEL" msg effect-backdrop-toggle "$id" > /dev/null
+"$UMBRIEL" effects --json | jq -e '.pools[] | select(.name == "materials").members | map(.held) == [0,0]' > /dev/null
+"$UMBRIEL" msg effect-backdrop-cycle --window "$id" > /dev/null
+"$UMBRIEL" settle > /dev/null
+grim "$IMAGE"
+assert_region_rgb "$IMAGE" "3x3+$x+$y" 128 0 127 "backdrop cycle wraps and unsuppresses"
+"$UMBRIEL" msg effect-backdrop-set white --window "$id" > /dev/null
+"$UMBRIEL" msg effect-backdrop-reset "$id" > /dev/null
+"$UMBRIEL" windows --json | jq -e --arg id "$id" '
+  .[] | select(.id == $id).backdrop_effect | .source == "rule" and .name == "glass" and .pool == ""' > /dev/null
 
 sed -i 's/^in_capture = true$/in_capture = false/; s/^blur = true$/blur = false/' "$UMBRIEL_CONFIG"
 "$UMBRIEL" msg config-reload > /dev/null

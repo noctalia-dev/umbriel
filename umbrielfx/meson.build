@@ -232,6 +232,7 @@ if build_tests
   )
   foreach case_name : [
     'blur-region-alignment',
+    'blur-region-coverage',
     'shadow-fractional-alignment',
     'implicit-srgb-target',
     'scene-unset-primaries',
@@ -278,6 +279,8 @@ if build_tests
       'color-' + case_name,
       umbrielfx_color_test,
       args: case_name,
+      # radeonsi's color compression intermittently drops small pixel blocks from this case's reference frame on RDNA3.
+      env: case_name == 'blur-region-coverage' ? ['AMD_DEBUG=nodcc'] : [],
       suite: 'umbrielfx',
     )
   endforeach
@@ -291,7 +294,7 @@ if build_tests
     link_with: umbrielfx_lib,
     build_by_default: false,
   )
-  foreach case_name : ['linear-target', 'linear-shm-capture', 'full-format-avoids-readback']
+  foreach case_name : ['linear-target', 'linear-xrgb-target', 'linear-shm-capture', 'full-format-avoids-readback']
     test('readback-' + case_name, umbrielfx_readback_test, args: case_name, suite: 'umbrielfx')
   endforeach
 
@@ -360,6 +363,8 @@ if build_tests
     'fractional-occlusion',
     'fractional-viewport',
     'continuous-sampling',
+    'composite-window-slide',
+    'continuous-border',
     'damage-confinement',
     'whole-box-invalidation',
     'kept-border-effect',
@@ -370,6 +375,7 @@ if build_tests
     'offscreen-margin',
     'effect-bounds',
     'border-color-damage',
+    'blur-covered-bottom',
     'border-geometry',
     'blur-bounds',
     'blur-mask-damage',

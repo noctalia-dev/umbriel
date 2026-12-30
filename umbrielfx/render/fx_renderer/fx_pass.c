@@ -502,7 +502,7 @@ struct fx_framebuffer* fx_render_pass_blur_saved_pixels_buffer(struct fx_gles_re
 
 static const struct wlr_render_pass_impl render_pass_impl;
 
-static void render(const struct wlr_box* box, const pixman_region32_t* clip, GLint attrib);
+static uint64_t render(const struct wlr_box* box, const pixman_region32_t* clip, GLint attrib);
 static void
 render_pass_mark_updated(struct fx_gles_render_pass* pass, const struct wlr_box* box, const pixman_region32_t* clip);
 static void set_proj_matrix(GLint loc, const float proj[9], const struct wlr_box* box);
@@ -845,7 +845,8 @@ static void stencil_mask_close(bool draw_inside_mask) {
 // Finish stenciling. The next mask clears the pixels it tests itself.
 static void stencil_mask_fini(void) { glDisable(GL_STENCIL_TEST); }
 
-static void render(const struct wlr_box* box, const pixman_region32_t* clip, GLint attrib) {
+// Returns the number of pixels drawn.
+static uint64_t render(const struct wlr_box* box, const pixman_region32_t* clip, GLint attrib) {
   pixman_region32_t region;
   pixman_region32_init_rect(&region, box->x, box->y, box->width, box->height);
 
@@ -857,9 +858,10 @@ static void render(const struct wlr_box* box, const pixman_region32_t* clip, GLi
   const pixman_box32_t* rects = pixman_region32_rectangles(&region, &rects_len);
   if (rects_len == 0) {
     pixman_region32_fini(&region);
-    return;
+    return 0;
   }
 
+  uint64_t area = 0;
   glEnableVertexAttribArray(attrib);
 
   for (int i = 0; i < rects_len;) {
@@ -870,6 +872,7 @@ static void render(const struct wlr_box* box, const pixman_region32_t* clip, GLi
     GLfloat verts[MAX_QUADS * 6 * 2];
     for (; i < batch_end; i++) {
       const pixman_box32_t* rect = &rects[i];
+      area += (uint64_t)(rect->x2 - rect->x1) * (uint64_t)(rect->y2 - rect->y1);
 
       verts[vert_index++] = (GLfloat)(rect->x1 - box->x) / box->width;
       verts[vert_index++] = (GLfloat)(rect->y1 - box->y) / box->height;
@@ -892,6 +895,7 @@ static void render(const struct wlr_box* box, const pixman_region32_t* clip, GLi
   glDisableVertexAttribArray(attrib);
 
   pixman_region32_fini(&region);
+  return area;
 }
 
 static void set_proj_matrix(GLint loc, const float proj[9], const struct wlr_box* box) {
@@ -923,6 +927,36 @@ static void set_tex_matrix(GLint loc, enum wl_output_transform trans, const stru
   float tex_matrix[9];
   make_tex_matrix(tex_matrix, trans, box);
   glUniformMatrix3fv(loc, 1, GL_FALSE, tex_matrix);
+}
+
+static void
+bind_region_mask(const struct fx_render_texture_options* options, GLint enabled, GLint sampler, GLint matrix) {
+  glUniform1i(enabled, options->region_mask != NULL);
+  glUniform1i(sampler, 3);
+  if (options->region_mask == NULL) {
+    return;
+  }
+  struct fx_texture* texture = fx_get_texture(options->region_mask);
+  glActiveTexture(GL_TEXTURE3);
+  glBindTexture(texture->target, texture->tex);
+  glTexParameteri(texture->target, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+  glTexParameteri(texture->target, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+  const struct wlr_fbox* box = &options->region_mask_box;
+  float transform[9];
+  make_tex_matrix(transform, options->region_mask_transform, &(struct wlr_fbox){.width = 1, .height = 1});
+  wlr_matrix_scale(transform, 1.0 / box->width, 1.0 / box->height);
+  wlr_matrix_translate(transform, -box->x, -box->y);
+  glUniformMatrix3fv(matrix, 1, GL_FALSE, transform);
+  glActiveTexture(GL_TEXTURE0);
+}
+
+static void unbind_region_mask(const struct fx_render_texture_options* options) {
+  if (options->region_mask == NULL) {
+    return;
+  }
+  glActiveTexture(GL_TEXTURE3);
+  glBindTexture(GL_TEXTURE_2D, 0);
+  glActiveTexture(GL_TEXTURE0);
 }
 
 static bool push_capture(struct fx_gles_render_pass* pass, const struct wlr_box* box, bool group) {
@@ -2603,8 +2637,10 @@ static void draw_texture(
 
   struct tex_shader* shader = NULL;
 
-  bool use_effects =
-      !fx_corner_fradii_is_empty(&fx_options->corners) || clipped_fregion_is_valid(&fx_options->clipped_region);
+  const bool has_sampling_clip = !wlr_fbox_empty(&fx_options->sampling_clip_box);
+  bool use_effects = has_sampling_clip
+      || !fx_corner_fradii_is_empty(&fx_options->corners)
+      || clipped_fregion_is_valid(&fx_options->clipped_region);
   // A non-empty sample box selects the clamp variant. Everything else runs
   // the same fetch as before the clamp existed, so a driver only ever sees
   // the extra uniform on fractionally cropped surfaces. Clamping in every
@@ -2672,7 +2708,7 @@ static void draw_texture(
   );
   push_fx_debug(renderer);
 
-  bool has_alpha = texture->has_alpha || alpha < 1.0 || use_effects;
+  bool has_alpha = texture->has_alpha || alpha < 1.0 || use_effects || fx_options->region_mask != NULL;
   TRACY_ZONE_TEXT_f("Has Alpha: %d", has_alpha);
   setup_blending(!has_alpha ? WLR_RENDER_BLEND_MODE_NONE : options->blend_mode);
 
@@ -2762,6 +2798,7 @@ static void draw_texture(
   glUniform1i(shader->target_tf, color_passthrough ? 0 : target_tf);
   glUniform1i(shader->map_hdr_to_sdr, fx_options->map_hdr_to_sdr);
 
+  bind_region_mask(fx_options, shader->has_region_mask, shader->region_mask, shader->region_mask_matrix);
   glUniform1f(shader->discard_transparent, fx_options->discard_transparent);
   if (use_clamp) {
     glUniform4f(shader->sample_bounds, sample_bounds[0], sample_bounds[1], sample_bounds[2], sample_bounds[3]);
@@ -2772,8 +2809,13 @@ static void draw_texture(
     const struct wlr_box clipped_region_box = fx_options->clipped_region.area;
     struct fx_corner_fradii clipped_region_corners = fx_options->clipped_region.corners;
 
-    glUniform2f(shader->effects.size, clip_box->width, clip_box->height);
-    glUniform2f(shader->effects.position, clip_box->x, clip_box->y);
+    if (has_sampling_clip) {
+      glUniform2f(shader->effects.size, fx_options->sampling_clip_box.width, fx_options->sampling_clip_box.height);
+      glUniform2f(shader->effects.position, fx_options->sampling_clip_box.x, fx_options->sampling_clip_box.y);
+    } else {
+      glUniform2f(shader->effects.size, clip_box->width, clip_box->height);
+      glUniform2f(shader->effects.position, clip_box->x, clip_box->y);
+    }
     uniform_corner_radii_set(&shader->effects.radius, &corners);
 
     glUniform2f(shader->effects.clip_size, clipped_region_box.width, clipped_region_box.height);
@@ -2805,6 +2847,7 @@ static void draw_texture(
   render(&dst_box, clip_region, shader->pos_attrib);
 
   glBindTexture(texture->target, 0);
+  unbind_region_mask(fx_options);
   if (source_lut != NULL) {
     glActiveTexture(GL_TEXTURE2);
     glBindTexture(GL_TEXTURE_2D, 0);
@@ -2871,18 +2914,38 @@ void fx_render_pass_add_texture(struct fx_gles_render_pass* pass, const struct f
   } else {
     pixman_region32_init_rect(&region, dst_box.x, dst_box.y, dst_box.width, dst_box.height);
   }
-  if (!fx_corner_fradii_is_empty(&fx_options->corners)) {
+  const struct wlr_fbox* sampling_clip = &fx_options->sampling_clip_box;
+  const bool has_sampling_clip = !wlr_fbox_empty(sampling_clip);
+  // Pixels the clip covers in full. A fractional clip only partly covers those along its edges.
+  struct wlr_box covered_box = *clip_box;
+  if (has_sampling_clip) {
+    const int left = (int)floor(sampling_clip->x);
+    const int top = (int)floor(sampling_clip->y);
+    const int right = (int)ceil(sampling_clip->x + sampling_clip->width);
+    const int bottom = (int)ceil(sampling_clip->y + sampling_clip->height);
+    pixman_region32_intersect_rect(&region, &region, left, top, right - left, bottom - top);
+    covered_box.x = (int)ceil(sampling_clip->x);
+    covered_box.y = (int)ceil(sampling_clip->y);
+    covered_box.width = MAX(0, (int)floor(sampling_clip->x + sampling_clip->width) - covered_box.x);
+    covered_box.height = MAX(0, (int)floor(sampling_clip->y + sampling_clip->height) - covered_box.y);
+  } else if (!fx_corner_fradii_is_empty(&fx_options->corners)) {
     // Corner antialiasing extends outside the rounding rectangle. A corner
     // box inside a larger texture must still confine content to its raster edges.
     pixman_region32_intersect_rect(&region, &region, clip_box->x, clip_box->y, clip_box->width, clip_box->height);
   }
   apply_clip_region(&region, &clipped_region->area, &clipped_region->corners, clipped_region->inside);
 
-  // Only the corners need the rounding shader. The rest is fully covered, so
+  // Only the corners and fractional edges need the rounding shader. The rest is fully covered, so
   // it draws with the plain one, unblended when the texture is opaque.
   pixman_region32_t corner_region;
   pixman_region32_init(&corner_region);
-  collect_corners(&corner_region, &region, clip_box, &fx_options->corners);
+  if (has_sampling_clip) {
+    pixman_region32_t covered;
+    pixman_region32_init_rect(&covered, covered_box.x, covered_box.y, covered_box.width, covered_box.height);
+    pixman_region32_subtract(&corner_region, &region, &covered);
+    pixman_region32_fini(&covered);
+  }
+  collect_corners(&corner_region, &region, &covered_box, &fx_options->corners);
   collect_corners(&corner_region, &region, &clipped_region->area, &clipped_region->corners);
   pixman_region32_subtract(&region, &region, &corner_region);
 
@@ -2890,6 +2953,7 @@ void fx_render_pass_add_texture(struct fx_gles_render_pass* pass, const struct f
     struct fx_render_texture_options plain_options = *fx_options;
     plain_options.corners = (struct fx_corner_fradii){0};
     plain_options.clipped_region = (struct clipped_fregion){0};
+    plain_options.sampling_clip_box = (struct wlr_fbox){0};
     draw_texture(pass, &plain_options, &region);
   }
   if (!pixman_region32_empty(&corner_region)) {
@@ -3040,6 +3104,7 @@ void fx_render_pass_add_rect(struct fx_gles_render_pass* pass, const struct fx_r
     render_pass_mark_updated(pass, &box, NULL);
     glClearColor(color->r, color->g, color->b, color->a);
     glClear(GL_COLOR_BUFFER_BIT);
+    renderer->stats.rect_pixels += (uint64_t)box.width * (uint64_t)box.height;
   } else {
     const struct wlr_box* clipped_region_box = &fx_options->clipped_region.area;
     const struct fx_corner_fradii* clipped_region_corners = &fx_options->clipped_region.corners;
@@ -3076,7 +3141,7 @@ void fx_render_pass_add_rect(struct fx_gles_render_pass* pass, const struct fx_r
       uniform_corner_radii_set(&shader->effects.clip_radius, clipped_region_corners);
       glUniform1i(shader->effects.corner_shape, renderer->corner_shape);
     }
-    render(&box, &clip_region, shader->pos_attrib);
+    renderer->stats.rect_pixels += render(&box, &clip_region, shader->pos_attrib);
 
     pixman_region32_fini(&clip_region);
   }
@@ -3239,8 +3304,29 @@ void fx_render_pass_add_border(struct fx_gles_render_pass* pass, const struct fx
   } else {
     pixman_region32_init_rect(&clip_region, options->box.x, options->box.y, options->box.width, options->box.height);
   }
+  const bool has_sampling_hole = !wlr_fbox_empty(&options->sampling_hole);
+  const struct wlr_fbox hole = has_sampling_hole ? options->sampling_hole
+                                                 : (struct wlr_fbox){
+                                                       .x = options->clipped_region.area.x,
+                                                       .y = options->clipped_region.area.y,
+                                                       .width = options->clipped_region.area.width,
+                                                       .height = options->clipped_region.area.height,
+                                                   };
+  struct wlr_box cpu_clip = options->clipped_region.area;
+  if (has_sampling_hole) {
+    const int left = (int)ceil(hole.x);
+    const int top = (int)ceil(hole.y);
+    const int right = (int)floor(hole.x + hole.width);
+    const int bottom = (int)floor(hole.y + hole.height);
+    cpu_clip = (struct wlr_box){
+        .x = left,
+        .y = top,
+        .width = right > left ? right - left : 0,
+        .height = bottom > top ? bottom - top : 0,
+    };
+  }
   // border_color_interior relies on both bars of this cross staying unpainted.
-  apply_clip_region(&clip_region, &options->clipped_region.area, &options->clipped_region.corners, false);
+  apply_clip_region(&clip_region, &cpu_clip, &options->clipped_region.corners, false);
   render_pass_mark_updated(pass, &options->box, &clip_region);
 
   TRACY_BOTH_ZONES_START(renderer);
@@ -3252,8 +3338,8 @@ void fx_render_pass_add_border(struct fx_gles_render_pass* pass, const struct fx
   set_proj_matrix(shader.proj, pass->projection_matrix, &options->box);
   glUniform4f(shader.color, outer_color.r, outer_color.g, outer_color.b, outer_color.a);
   glUniform4f(shader.inner_color, inner_color.r, inner_color.g, inner_color.b, inner_color.a);
-  glUniform2f(shader.clip_size, options->clipped_region.area.width, options->clipped_region.area.height);
-  glUniform2f(shader.clip_position, options->clipped_region.area.x, options->clipped_region.area.y);
+  glUniform2f(shader.clip_size, hole.width, hole.height);
+  glUniform2f(shader.clip_position, hole.x, hole.y);
   uniform_corner_radii_set(&shader.inner_radius, &options->clipped_region.corners);
   uniform_corner_radii_set(&shader.seam_radius, &options->seam_corners);
   uniform_corner_radii_set(&shader.outer_radius, &options->outer_corners);
@@ -4004,6 +4090,7 @@ static void render_blur_composite(
     glUniform1i(shader->blur.linear, linear_sdr_tf(pass));
   }
 
+  bind_region_mask(tex_options, shader->has_region_mask, shader->region_mask, shader->region_mask_matrix);
   glUniform1f(shader->alpha, wlr_render_texture_options_get_alpha(options));
   // The full-resolution level would share the half-resolution level's format.
   glUniform1i(shader->clamp_level, level->drm_format != DRM_FORMAT_ABGR16161616F);
@@ -4036,6 +4123,7 @@ static void render_blur_composite(
   } else {
     render(&dst_box, &clip_region, blur->pos_attrib);
   }
+  unbind_region_mask(tex_options);
   pixman_region32_fini(&clip_region);
 
   glBindTexture(texture->target, 0);
@@ -4320,7 +4408,14 @@ void fx_render_pass_add_blur(struct fx_gles_render_pass* pass, struct fx_render_
   pixman_region32_t plain_draw;
   pixman_region32_init(&mask_draw);
   pixman_region32_init(&plain_draw);
-  if (fx_options->ignore_alpha > 0.0F && has_mask) {
+  struct wlr_texture* region_mask = tex_options->region_mask;
+  const struct wlr_box* title = &fx_options->unmasked_box;
+  const bool shared_title = region_mask != NULL && !wlr_box_empty(title);
+  if (shared_title) {
+    // The title shares the same backdrop and UVs, but the client's mask only applies below it.
+    pixman_region32_intersect_rect(&plain_draw, &composite_clip, title->x, title->y, title->width, title->height);
+    pixman_region32_subtract(&mask_draw, &composite_clip, &plain_draw);
+  } else if (fx_options->ignore_alpha > 0.0F && has_mask) {
     pixman_region32_t clear;
     if (fx_options->mask_pass_region != NULL) {
       pixman_region32_subtract(&mask_draw, &composite_clip, fx_options->mask_pass_region);
@@ -4375,16 +4470,22 @@ void fx_render_pass_add_blur(struct fx_gles_render_pass* pass, struct fx_render_
   }
 
   const bool sampled_optimized = use_optimized && !has_strength;
-  // A masked composite draws its masked pixels under the stencil test first,
-  // then the pixels known to pass the mask without it.
+  const bool split = masked || shared_title;
+  // Draw masked pixels first, then pixels that bypass the stencil or the client region.
   for (int part = 0; part < 2; part++) {
     if (part == 1) {
-      if (!masked || !pixman_region32_not_empty(&plain_draw)) {
+      if (!split || pixman_region32_empty(&plain_draw)) {
         break;
       }
-      glDisable(GL_STENCIL_TEST);
+      if (masked) {
+        glDisable(GL_STENCIL_TEST);
+      }
+      tex_options->region_mask = NULL;
     }
-    tex_options->base.clip = !masked ? &composite_clip : part == 0 ? &mask_draw : &plain_draw;
+    tex_options->base.clip = !split ? &composite_clip : part == 0 ? &mask_draw : &plain_draw;
+    if (pixman_region32_empty(tex_options->base.clip)) {
+      continue;
+    }
     if (fuse) {
       render_blur_composite(
           pass, fx_options, buffer, blur_texture, &final_upsample,
@@ -4423,6 +4524,7 @@ void fx_render_pass_add_blur(struct fx_gles_render_pass* pass, struct fx_render_
     }
   }
 
+  tex_options->region_mask = region_mask;
   tex_options->base.clip = original_clip;
   pixman_region32_fini(&mask_draw);
   pixman_region32_fini(&plain_draw);

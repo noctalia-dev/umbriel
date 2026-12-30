@@ -282,7 +282,7 @@ namespace umbriel {
       }
       // Over the middle half of the group's tabs the drop goes where new tabs go, and the whole bar lights up. The
       // quarters at either end are left to the drop beside the group.
-      const wlr_box tabs = layout.targetBox(column.views[group.active]);
+      const wlr_box tabs = m_workspace.scrolledTargetBox(column.views[group.active]);
       const int start = stackAlongX ? tabs.x : tabs.y;
       const int extent = stackAlongX ? tabs.width : tabs.height;
       const double along = stackAlongX ? lx : ly;
