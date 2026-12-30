@@ -7,7 +7,6 @@
 
 #include <math.h>
 #include <string.h>
-#include <wlr/util/region.h>
 #include <wlr/util/transform.h>
 
 #define MAX_QUADS 86 // 4kb

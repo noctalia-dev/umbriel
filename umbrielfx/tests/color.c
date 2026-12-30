@@ -1,5 +1,6 @@
 #include "render/fx_renderer/effect.h"
 #include "render_fixture.h"
+#include "types/wlr_scene.h"
 
 #include <wlr/interfaces/wlr_buffer.h>
 #include <wlr/util/transform.h>
@@ -2807,7 +2808,7 @@ static void acknowledge_scene_damage(struct wlr_scene_output* output) {
   struct wlr_output_state state;
   wlr_output_state_init(&state);
   wlr_output_state_set_damage(&state, &output->pending_commit_damage);
-  wlr_scene_output_acknowledge_damage_for_test(output, &state);
+  scene_output_acknowledge_damage(output, &state);
   wlr_output_state_finish(&state);
 }
 
@@ -3544,7 +3545,7 @@ static bool test_sdr_composition_selection(struct fixture* fixture) {
         ok = check(codes_close(pixels[half], expected, 1), "partial frame draws the cache and preserves its neighbor")
             && ok;
       }
-      wlr_scene_output_acknowledge_damage_for_test(output, &state);
+      scene_output_acknowledge_damage(output, &state);
     }
     wlr_output_state_finish(&state);
   }
@@ -3632,7 +3633,7 @@ static bool test_sdr_composition_10bit_selection(struct fixture* fixture) {
     fbos = fx_offscreen_buffers_try_get(fixture->output);
     ok = check(fbos != NULL && fbos->sdr_composition_valid && !optimized->dirty, frames[frame]) && ok;
     if (built) {
-      wlr_scene_output_acknowledge_damage_for_test(output, &state);
+      scene_output_acknowledge_damage(output, &state);
     }
     wlr_output_state_finish(&state);
   }

@@ -4,7 +4,6 @@
 #include "types/wlr_scene.h"
 #include "umbrielfx/types/scene_capture.h"
 #include "umbrielfx/types/wlr_scene.h"
-#include "util/array.h"
 
 #include <assert.h>
 #include <pixman.h>

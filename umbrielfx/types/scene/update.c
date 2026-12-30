@@ -3,7 +3,6 @@
 #include "types/scene/effects.h"
 #include "types/wlr_scene.h"
 #include "umbrielfx/types/wlr_scene.h"
-#include "util/array.h"
 
 #include <assert.h>
 #include <pixman.h>

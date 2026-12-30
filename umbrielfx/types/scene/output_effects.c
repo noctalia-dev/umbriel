@@ -6,7 +6,6 @@
 #include "types/wlr_scene.h"
 #include "umbrielfx/render/pass.h"
 #include "umbrielfx/types/wlr_scene.h"
-#include "util/array.h"
 
 #include <math.h>
 #include <pixman.h>
@@ -380,6 +379,42 @@ bool output_effects_active(const struct scene_output_effects* effects) {
       && (effects->screen != NULL
           || effects->zoom_factor > 1.0
           || (effects->cursor != NULL && effects->pointer_visible));
+}
+
+bool scene_entries_classify_effects(
+    struct render_data* data, const struct scene_output_effects* output_effects, bool capture_pending
+) {
+  const bool persistent_effects = data->effects != NULL && data->effects->persistent > 0;
+  const bool bounded_effects = data->effects != NULL && data->effects->bounded > 0;
+  bool in_place_visible = false;
+  data->persistent_visible = false;
+  if (persistent_effects) {
+    for (int i = 0; i < data->entry_count; i++) {
+      struct scene_animation* animation = effect_over_node(data->entries[i].node);
+      if (animation == NULL || !animation->persistent) {
+        continue;
+      }
+      data->persistent_visible = true;
+      in_place_visible = animation->in_place;
+      if (in_place_visible || !capture_pending) {
+        break;
+      }
+    }
+  }
+  if (output_effects_active(output_effects)) {
+    data->persistent_visible = true;
+    in_place_visible = true;
+  }
+  if (bounded_effects && !data->transient_effects) {
+    for (int i = 0; i < data->entry_count; i++) {
+      const struct scene_animation* animation = effect_over_node(data->entries[i].node);
+      if (animation != NULL && animation->bounded) {
+        data->transient_effects = true;
+        break;
+      }
+    }
+  }
+  return in_place_visible;
 }
 
 // Runs one output slot in place over `logical_box` of what the target holds.

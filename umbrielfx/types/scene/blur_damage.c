@@ -9,6 +9,7 @@
 #include "types/scene/effects.h"
 #include "types/scene/presentation.h"
 #include "types/scene/render_fx_nodes.h"
+#include "types/wlr_scene.h"
 #include "umbrielfx/render/pass.h"
 #include "umbrielfx/types/wlr_scene.h"
 
@@ -16,6 +17,25 @@
 #include <pixman.h>
 #include <sys/param.h>
 #include <wlr/util/region.h>
+
+bool scene_blur_node_effective(
+    struct wlr_scene* scene, const struct wlr_scene_blur* blur, struct blur_data* effective
+) {
+  if (blur->alpha <= 0.0f
+      || blur->strength <= 0.0f
+      || (blur->has_shell_material && (!blur->shell.blur || blur->shell.tint[3] >= 1.0f))) {
+    return false;
+  }
+  struct blur_data data =
+      blur->strength < 1.0f ? blur_data_apply_strength(&scene->blur_data, blur->strength) : scene->blur_data;
+  if (!is_scene_blur_enabled(&data)) {
+    return false;
+  }
+  if (effective != NULL) {
+    *effective = data;
+  }
+  return true;
+}
 
 struct scene_blur_usage scene_entries_classify_blur(
     struct wlr_scene* scene, const struct scene_effects* effects, const struct render_list_entry* entries, int count
@@ -197,11 +217,12 @@ static bool scene_blur_is_live(
 // Grows the frame damage for blur: a full repaint the pass needs, a rebuilt optimized blur, and the padding around
 // live blur nodes whose samples reach damaged pixels. Returns whether the padding pixels must be saved and restored.
 bool scene_output_prepare_blur_damage(
-    struct wlr_scene_output* scene_output, struct wlr_output_state* state, struct wlr_buffer* buffer,
-    struct fx_gles_render_pass* fx_pass, struct render_data* data, const struct scene_blur_usage* blur_usage,
-    struct fx_offscreen_buffers* fbos, bool rebuild_optimized_blur, const struct wlr_box* rebuild_box,
-    bool blur_composition
+    struct render_data* data, struct wlr_output_state* state, const struct scene_blur_usage* blur_usage,
+    struct fx_offscreen_buffers* fbos, const struct wlr_box* rebuild_box
 ) {
+  struct wlr_scene_output* scene_output = data->output;
+  struct fx_gles_render_pass* fx_pass = fx_get_render_pass(data->render_pass);
+  const struct wlr_buffer* buffer = fx_pass->output_buffer->buffer;
   struct wlr_output* output = scene_output->output;
   const bool track_blur_damage = blur_usage->has_consumer;
   pixman_region32_t original_damage;
@@ -218,7 +239,7 @@ bool scene_output_prepare_blur_damage(
     }
     wlr_output_state_set_damage(state, &full_damage);
     pixman_region32_fini(&full_damage);
-  } else if (rebuild_optimized_blur) {
+  } else if (rebuild_box != NULL) {
     pixman_region32_t opt_damage;
     pixman_region32_init_rect(
         &opt_damage, rebuild_box->x - scene_output->x, rebuild_box->y - scene_output->y, rebuild_box->width,
@@ -273,7 +294,7 @@ bool scene_output_prepare_blur_damage(
         bool opt_touched = full_damage;
         if (!opt_touched) {
           opt_touched = apply_blur_region(node, blur_data_calc_size(&blur_data), data, state, &original_damage, NULL);
-          opt_touched |= rebuild_optimized_blur;
+          opt_touched |= rebuild_box != NULL;
         }
         if (opt_touched) {
           fx_pass->has_blur = true;
@@ -286,7 +307,7 @@ bool scene_output_prepare_blur_damage(
       if (backdrop != NULL) {
         fx_pass->has_blur = true;
         const int support = fx_effect_shader_backdrop_support(backdrop->shaders[FX_SLOT_WINDOW], data->scale);
-        if (!full_damage && support > 0 && blur_composition) {
+        if (!full_damage && support > 0 && blur_usage->samples_composition) {
           should_compensate_blur |=
               apply_blur_region(node, support, data, state, &original_damage, &blur_padding_region);
         }
@@ -301,7 +322,7 @@ bool scene_output_prepare_blur_damage(
         continue;
       }
 
-      if (!blur_composition) {
+      if (!blur_usage->samples_composition) {
         fx_pass->has_blur = true;
         continue;
       }
@@ -379,6 +400,34 @@ bool scene_output_mark_optimized_blur_dirty(
     }
   }
   return marked;
+}
+
+bool scene_output_revive_optimized_blur(
+    const struct render_data* data, const struct fx_offscreen_buffers* fbos, const struct scene_blur_usage* usage,
+    struct wlr_box* rebuild_box
+) {
+  *rebuild_box = (struct wlr_box){0};
+  const bool has_blur = fbos != NULL && fbos->optimized_blur_buffer != NULL && fbos->optimized_blur_valid;
+  const bool has_no_blur = fbos != NULL && fbos->optimized_no_blur_buffer != NULL;
+  struct wlr_scene* scene = data->output->scene;
+  if (!usage->has_optimized_consumer
+      || (has_blur && (!usage->has_partial_optimized || has_no_blur))
+      || !scene_output_mark_optimized_blur_dirty(&data->logical, &scene->tree.node, false, rebuild_box)) {
+    return false;
+  }
+  const int pad = data->scale > 0.0f ? (int)ceilf((float)blur_data_calc_size(&scene->blur_data) / data->scale) : 0;
+  rebuild_box->x -= pad;
+  rebuild_box->y -= pad;
+  rebuild_box->width += 2 * pad;
+  rebuild_box->height += 2 * pad;
+  if (!wlr_box_intersection(rebuild_box, rebuild_box, &data->logical)) {
+    *rebuild_box = data->logical;
+  }
+  pixman_region32_t logical_region;
+  pixman_region32_init_rect(&logical_region, rebuild_box->x, rebuild_box->y, rebuild_box->width, rebuild_box->height);
+  scene_update_region_collect(scene, &logical_region, NULL);
+  pixman_region32_fini(&logical_region);
+  return true;
 }
 
 // Whether the blur replaces every pixel well inside its box, whatever its window looks like.

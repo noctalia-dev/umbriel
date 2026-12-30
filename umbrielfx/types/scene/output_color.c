@@ -7,6 +7,8 @@
 
 #include <assert.h>
 #include <math.h>
+#include <string.h>
+#include <wlr/types/wlr_output.h>
 
 bool scene_output_hdr_white_point_active(
     const struct wlr_scene_output* scene_output, const struct wlr_output_image_description* description

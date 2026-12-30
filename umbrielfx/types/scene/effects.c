@@ -1,6 +1,6 @@
 #include "types/scene/effects.h"
 
-#include "render/fx_renderer/fx_renderer.h"
+#include "render/tracy.h"
 #include "types/scene/clip.h"
 #include "types/scene/output_effects.h"
 #include "types/scene/render.h"
@@ -8,7 +8,6 @@
 #include "types/wlr_scene.h"
 #include "umbrielfx/types/scene_capture.h"
 #include "umbrielfx/types/wlr_scene.h"
-#include "util/array.h"
 
 #include <assert.h>
 #include <math.h>
@@ -335,6 +334,16 @@ struct scene_animation* effect_over_node(struct wlr_scene_node* node) {
   }
   return NULL;
 }
+bool node_in_drag_animation(struct wlr_scene_node* node) {
+  for (; node != NULL; node = node->parent != NULL ? &node->parent->node : NULL) {
+    const struct scene_animation* animation = scene_animation_get(node);
+    if (animation != NULL && animation->shaders[FX_SLOT_DRAG] != NULL) {
+      return true;
+    }
+  }
+  return false;
+}
+
 bool wlr_scene_node_effect_bounds(struct wlr_scene_node* node, struct wlr_box* box) {
   pixman_region32_t bounds;
   pixman_region32_init(&bounds);

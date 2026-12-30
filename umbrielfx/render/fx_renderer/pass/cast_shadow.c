@@ -5,8 +5,8 @@
 #include "render/fx_renderer/pass/capture.h"
 #include "render/fx_renderer/pass/color.h"
 #include "render/fx_renderer/pass/effect_draw.h"
-#include "render/pass.h"
 #include "umbrielfx/render/fx_renderer/fx_offscreen_buffers.h"
+#include "umbrielfx/render/pass.h"
 
 #include <assert.h>
 #include <math.h>

@@ -2,6 +2,7 @@
 
 #include "render/fx_renderer/effect.h"
 #include "render/fx_renderer/fx_renderer.h"
+#include "types/scene/background.h"
 #include "types/scene/border_effect.h"
 #include "types/scene/capture_box.h"
 #include "types/scene/cast_shadow.h"

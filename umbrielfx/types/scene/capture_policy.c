@@ -6,7 +6,6 @@
 #include "types/wlr_scene.h"
 #include "umbrielfx/types/scene_capture.h"
 #include "umbrielfx/types/wlr_scene.h"
-#include "util/array.h"
 
 #include <assert.h>
 #include <stdlib.h>
@@ -18,6 +17,18 @@ struct capture_policy {
 
 bool umbrielfx_scene_has_capture_exclusion(struct wlr_scene* scene) {
   return scene->capture_policy_failed || scene->capture_protected_nodes > 0;
+}
+
+void capture_policy_forget_output(struct wlr_scene_output* scene_output) {
+  if (scene_output->output->renderer == NULL || !wlr_renderer_is_fx(scene_output->output->renderer)) {
+    return;
+  }
+  struct fx_framebuffer* buffer;
+  wl_list_for_each(buffer, &fx_get_renderer(scene_output->output->renderer)->buffers, link) {
+    if (buffer->capture_policy_owner == scene_output) {
+      buffer->capture_policy_owner = NULL;
+    }
+  }
 }
 
 static void capture_policy_invalidate(struct wlr_scene* scene) {

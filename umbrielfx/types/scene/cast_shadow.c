@@ -191,7 +191,7 @@ bool render_animation_shadow(
       .offset_x = offset.x,
       .offset_y = offset.y,
       .color = {shadow->color[0], shadow->color[1], shadow->color[2], shadow->color[3]},
-      .outline = shadow_clip_shape(node, data, entry->x - data->logical.x, entry->y - data->logical.y, data->transform),
+      .outline = shadow_clip_shape(node, data, entry->x - data->logical.x, entry->y - data->logical.y),
       .outline_outset = node->clip_outset * data->scale,
       .clip = &clip,
   };

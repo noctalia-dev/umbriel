@@ -2,6 +2,7 @@
 
 #include "render/fx_renderer/effect.h"
 #include "render/fx_renderer/fx_renderer.h"
+#include "types/scene/background.h"
 #include "types/scene/effects.h"
 #include "types/scene/render_animation.h"
 #include "umbrielfx/render/pass.h"
