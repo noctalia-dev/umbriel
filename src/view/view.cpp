@@ -410,6 +410,12 @@ namespace umbriel {
     return false;
   }
 
+  void View::cancelCenterResize() {
+    if (m_floatingSize.sizeRequest().resizeMode() == FloatingResizeMode::Center && m_services.hold.resizes(this)) {
+      m_services.pointer.cancelGrab();
+    }
+  }
+
   void View::setNodeEnabled(bool enabled) {
     // A minimize fade keeps the node drawn until it lands.
     enabled = enabled && (!presentationSuppressed() || m_fade.minimizeFading());

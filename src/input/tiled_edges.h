@@ -22,6 +22,8 @@ namespace umbriel {
   uint32_t tiledResizeEdges(View* view, double lx, double ly);
   uint32_t floatResizeEdges(View* view, double lx, double ly);
   uint32_t resizeEdgesAt(View* view, double lx, double ly);
+  // A press that takes no edge of a plain float resizes it around its center.
+  bool resizesFromCenter(const View* view);
   // The pointer does not resize a maximized tile.
   bool maximizedTile(const View* view);
   // A Mod+right click that resized nothing still reveals the focused tile, since a grab focus skips the reveal.

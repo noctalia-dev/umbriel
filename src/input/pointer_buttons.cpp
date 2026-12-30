@@ -376,16 +376,13 @@ namespace umbriel {
     m_targets.focus.focusView(view, FocusReason::Grab);
     const double x = m_cursor.wlr()->x;
     const double y = m_cursor.wlr()->y;
-    if (config().input.modRightDoubleClick == ModRightDoubleClick::None) {
-      grab.beginResize(view, view->placement().tiled() ? 0 : floatResizeEdges(view, x, y), button);
-      return true;
-    }
+    const bool doubleClick = config().input.modRightDoubleClick != ModRightDoubleClick::None;
     // A second Mod+right-click on the same window within the double-click
     // window applies the opposite maximize state with a titlebar
     // double-click's semantics. The direction is read at this press: the
     // first press only holds a deferred grab (below), so no grab has
     // perturbed the maximize state in between.
-    if (grab.modRightClick(timeMsec, view)) {
+    if (doubleClick && grab.modRightClick(timeMsec, view)) {
       // No grab owns this press, so its release would reach the
       // client unmatched; swallow both like the tab-bar path does.
       swallow(button);
@@ -394,16 +391,21 @@ namespace umbriel {
       view->maximize().setLikeClientRequest(!wasMaximized);
       return true;
     }
+    const uint32_t edges = resizeEdgesAt(view, x, y);
+    if (edges == 0 && !resizesFromCenter(view)) {
+      // A press proposing no resize is a plain click.
+      revealClickedTile(view);
+      return true;
+    }
+    if (edges != 0 && !doubleClick) {
+      grab.beginResize(view, view->placement().tiled() ? 0 : edges, button);
+      return true;
+    }
     // Defer the grab until the pointer leaves the slop: a grab would drop the
     // maximize state the second click reads. Edges are snapshotted at the
-    // press point; a press proposing none is a plain click.
-    const uint32_t edges = resizeEdgesAt(view, x, y);
-    if (edges != 0) {
-      grab.beginPendingResize(view, edges, button);
-      m_cursor.refreshInteractiveCursor();
-    } else if (view->placement().tiled()) {
-      revealClickedTile(view);
-    }
+    // press point. A center press always waits for motion, so a click keeps a region placement.
+    grab.beginPendingResize(view, edges, button);
+    m_cursor.refreshInteractiveCursor();
     return true;
   }
 

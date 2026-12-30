@@ -1,9 +1,11 @@
 #include "input/pointer_grab.h"
 
+#include "config/config.h"
 #include "core/event_time.h"
 #include "core/seat_focus.h"
 #include "core/session_state.h"
 #include "input/cursor.h"
+#include "input/tiled_edges.h"
 #include "scene/scene_context.h"
 #include "scene/scene_roots.h"
 #include "view/pointer_hold.h"
@@ -80,14 +82,14 @@ namespace umbriel {
     return true;
   }
 
-  bool PointerGrab::beginResize(View* view, uint32_t edges, uint32_t button, bool edgeDrag) {
+  bool PointerGrab::beginResize(View* view, uint32_t edges, uint32_t button, bool edgeDrag, FloatingResizeMode mode) {
     if (view == nullptr || !view->mapped() || button == 0) {
       return false;
     }
     if (!isPassthrough()) {
       reset();
     }
-    const bool begun = m_resize.begin(*view, edges, edgeDrag);
+    const bool begun = m_resize.begin(*view, edges, edgeDrag, mode);
     if (begun) {
       run(Operation::Resize, button);
       m_resize.present();
@@ -198,13 +200,23 @@ namespace umbriel {
       reset();
       return;
     }
-    if (std::abs(nextX - awaited->startX) <= kDoubleClickSlop
-        && std::abs(nextY - awaited->startY) <= kDoubleClickSlop) {
+    const bool center = awaited->edges == 0;
+    // Without double-clicks to tell apart, a center press resizes on the first motion.
+    const double slop =
+        center && config().input.modRightDoubleClick == ModRightDoubleClick::None ? 0.0 : kDoubleClickSlop;
+    if (std::abs(nextX - awaited->startX) <= slop && std::abs(nextY - awaited->startY) <= slop) {
+      return;
+    }
+    if (center && !resizesFromCenter(awaited->view)) {
+      reset();
       return;
     }
     // A drag is not a double-click's first press.
     m_lastModRightClick = {};
-    beginResize(awaited->view, awaited->edges, m_button, awaited->edgeDrag);
+    beginResize(
+        awaited->view, awaited->edges, m_button, awaited->edgeDrag,
+        center ? FloatingResizeMode::Center : FloatingResizeMode::Edges
+    );
   }
 
   bool PointerGrab::scrollMotion(uint32_t timeMsec) {

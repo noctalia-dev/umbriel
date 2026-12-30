@@ -109,6 +109,9 @@ namespace umbriel {
     if (maximized || m_floatingMaximized || m_view.role().scheduledMaximized()) {
       m_view.drag().resetResizePhysics();
     }
+    if (maximized) {
+      m_view.cancelCenterResize();
+    }
     // Record the target before cancelSizeAnimation synchronizes the current presentation back through the workspace.
     m_floatingMaximized = maximized;
     m_remaximizeOnTile = maximized;

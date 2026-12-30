@@ -63,9 +63,13 @@ namespace umbriel {
     return press != nullptr ? std::optional{press->press} : std::nullopt;
   }
 
-  bool WindowResize::begin(View& view, uint32_t edges, bool edgeDrag) {
+  bool WindowResize::begin(View& view, uint32_t edges, bool edgeDrag, FloatingResizeMode mode) {
     if (view.placement().tiled()) {
       return beginTiled(view, edges, edgeDrag);
+    }
+    if (mode == FloatingResizeMode::Center) {
+      beginCenter(view);
+      return true;
     }
     if (edges == 0) {
       return false;
@@ -138,11 +142,24 @@ namespace umbriel {
     };
   }
 
+  void WindowResize::beginCenter(View& view) {
+    m_cursor.constraints().clear();
+    const wlr_box content = view.presentation().contentBox();
+    // The size grows from the one FloatingSize::beginResize() anchors.
+    m_state = Floating{
+        .view = &view,
+        .offsetX = m_cursor.wlr()->x,
+        .offsetY = m_cursor.wlr()->y,
+        .geometry = {.x = 0, .y = 0, .width = content.width, .height = content.height},
+        .mode = FloatingResizeMode::Center,
+    };
+  }
+
   void WindowResize::present() {
     if (const auto* grab = std::get_if<Floating>(&m_state)) {
       View* view = grab->view;
       const uint32_t edges = grab->edges;
-      view->floatingSize().beginResize(edges);
+      view->floatingSize().beginResize(edges, grab->mode);
       view->drag().beginResizePhysics(edges);
     }
   }
@@ -161,6 +178,13 @@ namespace umbriel {
     const double borderX = m_cursor.wlr()->x - grab.offsetX;
     const double borderY = m_cursor.wlr()->y - grab.offsetY;
     const SizeHints hints = grab.view->role().sizeHints();
+    if (grab.mode == FloatingResizeMode::Center) {
+      grab.view->floatingSize().resize(
+          clampWidth(centeredResizeExtent(grab.geometry.width, borderX), hints),
+          clampHeight(centeredResizeExtent(grab.geometry.height, borderY), hints)
+      );
+      return;
+    }
     Span horizontal{.low = grab.geometry.x, .high = grab.geometry.x + grab.geometry.width};
     Span vertical{.low = grab.geometry.y, .high = grab.geometry.y + grab.geometry.height};
     if ((grab.edges & WLR_EDGE_TOP) != 0) {
@@ -253,6 +277,11 @@ namespace umbriel {
     }
     const auto* grab = std::get_if<Tiled>(&m_state);
     return grab != nullptr ? grab->edges : 0;
+  }
+
+  bool WindowResize::aroundCenter() const {
+    const auto* grab = std::get_if<Floating>(&m_state);
+    return grab != nullptr && grab->mode == FloatingResizeMode::Center;
   }
 
   PointerHold::State WindowResize::hold() const {

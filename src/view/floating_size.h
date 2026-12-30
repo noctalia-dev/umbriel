@@ -30,7 +30,7 @@ namespace umbriel {
     // The size a float episode lands on: the remembered floating size, else the
     // last size the client acked, was configured with, or was assigned.
     std::array<int, 2> restoreSize() const;
-    void beginResize(uint32_t edges);
+    void beginResize(uint32_t edges, FloatingResizeMode mode);
     void resize(int width, int height);
     void finishResize();
     // Take the size the client chose once it has answered the last request.

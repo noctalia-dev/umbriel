@@ -231,6 +231,9 @@ namespace umbriel {
     if (fullscreen || m_view.role().scheduledFullscreen() || m_view.role().currentFullscreen()) {
       m_view.drag().resetResizePhysics();
     }
+    if (fullscreen) {
+      m_view.cancelCenterResize();
+    }
     m_deferredExit.clear();
     const bool refreshHoverFocus = !fullscreen
         && m_view.mapped()

@@ -748,6 +748,10 @@ namespace umbriel {
       return;
     }
 
+    if (m_grab.resizesAroundCenter()) {
+      m_image.setOverride("all-scroll");
+      return;
+    }
     if (const uint32_t edges = m_grab.resizeEdges(); edges != 0) {
       showResizeCursor(edges);
       return;

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "view/floating.h"
 #include "view/pointer_hold.h"
 
 #include <cstdint>
@@ -19,8 +20,8 @@ namespace umbriel {
   class Workspace;
   struct ResizeGrab;
 
-  // Resizing a window by its edges with a held button: a floating window directly, a tile through its layout. A press
-  // can wait to become one.
+  // Resizing a window by its edges with a held button: a floating window directly, or around its center, and a tile
+  // through its layout. A press can wait to become one.
   class WindowResize {
   public:
     explicit WindowResize(Cursor& cursor);
@@ -42,7 +43,7 @@ namespace umbriel {
     std::optional<Awaited> awaited() const;
 
     // False when nothing at the pointer can be resized. A tile's edges are resolved from the pointer unless given.
-    bool begin(View& view, uint32_t edges, bool edgeDrag);
+    bool begin(View& view, uint32_t edges, bool edgeDrag, FloatingResizeMode mode);
     // The resize was announced: lets the window follow it.
     void present();
     // Follows the pointer. False when the resize lost its layout.
@@ -55,6 +56,7 @@ namespace umbriel {
 
     View* view() const;
     uint32_t edges() const;
+    bool aroundCenter() const;
     PointerHold::State hold() const;
     // Its edges mean something in a layout, not just on the window.
     bool dependsOnLayout() const;
@@ -81,6 +83,7 @@ namespace umbriel {
       double offsetY = 0;
       wlr_box geometry{};
       uint32_t edges = 0;
+      FloatingResizeMode mode = FloatingResizeMode::Edges;
     };
     struct Tiled {
       View* view = nullptr;
@@ -96,6 +99,7 @@ namespace umbriel {
 
     bool beginTiled(View& view, uint32_t edges, bool edgeDrag);
     void beginFloating(View& view, uint32_t edges);
+    void beginCenter(View& view);
     void resizeFloating(const Floating& grab) const;
     [[nodiscard]] bool resizeTiled(const Tiled& grab) const;
 

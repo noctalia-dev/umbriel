@@ -137,7 +137,7 @@ namespace umbriel {
     return {width, height};
   }
 
-  void FloatingSize::beginResize(uint32_t edges) {
+  void FloatingSize::beginResize(uint32_t edges, FloatingResizeMode mode) {
     m_view.fade().releaseOpening(false, true);
     m_view.region().forget(true);
     m_view.motion().cancel();
@@ -145,7 +145,7 @@ namespace umbriel {
     const wlr_box content = m_view.presentation().contentBox();
     m_view.presentation().size().setRegion(content.width, content.height);
     const wlr_box box{m_view.motion().layoutX(), m_view.motion().layoutY(), content.width, content.height};
-    m_request.beginResize(box, edges);
+    m_request.beginResize(box, edges, mode);
     resize(box.width, box.height);
     m_view.presentation().sync();
   }
@@ -213,10 +213,11 @@ namespace umbriel {
       // Client commits cannot reposition a move grab or retarget an animated trajectory.
       return;
     }
-    // A pointer resize holds the opposite edges against the size the client drew.
+    // Anchor the size the client drew, even when it differs from the request.
     const wlr_box drawn = m_view.presentation().contentBox();
     const auto [width, height] = committed ? std::array{drawn.width, drawn.height} : current();
-    const FloatingPoint content = anchoredContentOrigin(*m_request.anchor(), m_request.edges(), {0, 0, width, height});
+    const FloatingPoint content =
+        anchoredContentOrigin(*m_request.anchor(), m_request.edges(), {0, 0, width, height}, m_request.resizeMode());
     m_view.motion().setPosition(content.x, content.y);
   }
 
@@ -232,6 +233,7 @@ namespace umbriel {
     const auto requested = m_request.pendingSize();
     const auto anchor = m_request.anchor();
     const uint32_t edges = m_request.edges();
+    const FloatingResizeMode mode = m_request.resizeMode();
     if (!retireRequest()) {
       return;
     }
@@ -243,7 +245,7 @@ namespace umbriel {
     if (!m_view.fade().opening() && requested && (geo.width != (*requested)[0] || geo.height != (*requested)[1])) {
       m_view.presentation().beginResizeAnimation(geo.width, geo.height);
       if (anchor && !m_view.attachment().attached()) {
-        const FloatingPoint origin = anchoredContentOrigin(*anchor, edges, geo);
+        const FloatingPoint origin = anchoredContentOrigin(*anchor, edges, geo, mode);
         m_view.motion().animateTo(origin.x, origin.y);
       }
     }

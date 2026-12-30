@@ -6,6 +6,7 @@
 #include "input/window_move.h"
 #include "input/window_resize.h"
 #include "scene/hint_rect.h"
+#include "view/floating.h"
 
 #include <cstdint>
 #include <optional>
@@ -66,12 +67,17 @@ namespace umbriel {
     bool isDraggingIntoLayout() const { return isMove() && m_move.landsInLayout(); }
     // The edges a resize, or a press waiting to become one, takes. 0 for anything else.
     uint32_t resizeEdges() const { return m_running == Operation::Resize ? m_resize.edges() : 0; }
+    bool resizesAroundCenter() const { return m_running == Operation::Resize && m_resize.aroundCenter(); }
 
     // A `block_move` window refuses the move here, or at the drag threshold with `deferUntilThreshold`.
     bool beginMove(View* view, uint32_t button, WindowMove::Options options);
     // An edge drag takes `edges` as Cursor::tiledEdge resolved them.
-    bool beginResize(View* view, uint32_t edges, uint32_t button, bool edgeDrag = false);
-    // Holds a press that becomes a resize of `edges` once the pointer leaves the click's slop.
+    bool beginResize(
+        View* view, uint32_t edges, uint32_t button, bool edgeDrag = false,
+        FloatingResizeMode mode = FloatingResizeMode::Edges
+    );
+    // Holds a press that becomes a resize of `edges`, or around a float's center without any, once the pointer leaves
+    // the click's slop.
     void beginPendingResize(View* view, uint32_t edges, uint32_t button, bool edgeDrag = false);
     // Pan a scrolling strip while `button` stays held: `workspace`'s, or the one under the pointer when it is null.
     bool beginScroll(uint32_t button, Workspace* workspace = nullptr);

@@ -75,6 +75,17 @@ namespace umbriel {
     return view->placement().tiled() ? tiledResizeEdges(view, lx, ly) : floatResizeEdges(view, lx, ly);
   }
 
+  bool resizesFromCenter(const View* view) {
+    return view->mapped()
+        && view->placement().floating()
+        && !view->role().scheduledFullscreen()
+        && !view->role().currentFullscreen()
+        && !view->role().scheduledMaximized()
+        && !view->role().currentMaximized()
+        && !view->maximize().floatingMaximized()
+        && !view->maximize().toEdges();
+  }
+
   void revealClickedTile(View* view) {
     Workspace* workspace = view->workspace();
     if (view->placement().tiled() && workspace != nullptr && workspace->focusedView() == view) {

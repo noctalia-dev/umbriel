@@ -249,6 +249,7 @@ namespace umbriel {
     }
     m_floatedByStacking = false;
     if (!floating) {
+      m_view.cancelCenterResize();
       m_view.region().forget();
     }
     if (m_view.maximize().toEdges()) {
