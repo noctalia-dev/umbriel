@@ -2369,11 +2369,11 @@ namespace umbriel {
 
     bool actionWindowSwitcher(Server& server, const Keybind& bind, std::string* /*error*/) {
       if (bind.action == KeybindAction::WindowSwitcherClose) {
-        server.overview()->cancelSwitcher();
+        server.overview()->switcher().cancel();
         return true;
       }
       const auto* arg = payloadIf<WindowSwitcherArg>(bind);
-      server.overview()->cycleSwitcher(
+      server.overview()->switcher().cycle(
           arg != nullptr && arg->reverse, bind.action == KeybindAction::WindowSwitcherHold,
           server.bindings().modifiers(), arg == nullptr ? std::string_view{} : std::string_view{arg->scope},
           bind.action == KeybindAction::WindowSwitcherOpen

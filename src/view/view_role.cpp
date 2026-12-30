@@ -573,12 +573,16 @@ namespace umbriel {
     syncXwaylandShape();
   }
 
+  const pixman_region32_t* View::surfaceShape(wlr_surface* surface) const {
+    return m_xsurface != nullptr ? m_server->xwayland()->surfaceShape(surface) : nullptr;
+  }
+
   void View::syncXwaylandShape() {
     if (m_xsurface == nullptr || m_xsurface->surface == nullptr) {
       return;
     }
     wlr_surface* surface = m_xsurface->surface;
-    const pixman_region32_t* shape = m_server->xwayland()->surfaceShape(surface);
+    const pixman_region32_t* shape = surfaceShape(surface);
     applySurfaceTreeShape(&m_contentTree->node, surface, shape);
     if (m_captureScene != nullptr) {
       applySurfaceTreeShape(&m_captureScene->tree.node, surface, shape);

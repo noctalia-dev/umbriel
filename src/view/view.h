@@ -81,6 +81,8 @@ namespace umbriel {
     // physical resolution, else 1.
     double xwaylandScale() const { return m_xScale; }
     wlr_surface* rootSurface() const;
+    // The bounding shape of an X11 window, or null when `surface` has none.
+    const pixman_region32_t* surfaceShape(wlr_surface* surface) const;
     // Null when the client has not set one. X11 windows report their WM_CLASS class as the app id.
     const char* title() const;
     const char* appId() const;

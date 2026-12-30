@@ -2,6 +2,7 @@
 #include "layer/layer_surface.h"
 #include "output/output.h"
 #include "overview/overview.h"
+#include "overview/window_mirror.h"
 #include "server/color_manager.h"
 #include "server/server.h"
 #include "view/view.h"
@@ -13,38 +14,6 @@
 // clang-format on
 
 namespace umbriel {
-
-  namespace {
-    wlr_scene_buffer* sourceBufferForSurface(wlr_scene_node* node, wlr_surface* surface) {
-      if (node->type == WLR_SCENE_NODE_BUFFER) {
-        wlr_scene_buffer* buffer = wlr_scene_buffer_from_node(node);
-        wlr_scene_surface* sceneSurface = wlr_scene_surface_try_from_buffer(buffer);
-        return sceneSurface != nullptr && sceneSurface->surface == surface ? buffer : nullptr;
-      }
-      if (node->type != WLR_SCENE_NODE_TREE) {
-        return nullptr;
-      }
-      wlr_scene_tree* tree = wlr_scene_tree_from_node(node);
-      wlr_scene_node* child = nullptr;
-      wl_list_for_each(child, &tree->children, link) {
-        if (wlr_scene_buffer* buffer = sourceBufferForSurface(child, surface)) {
-          return buffer;
-        }
-      }
-      return nullptr;
-    }
-  } // namespace
-
-  // The size `surface` is shown at in its view, through the view's scene buffer `source`. It differs from the surface
-  // size when the view draws the surface scaled.
-  void Overview::viewSurfaceSize(wlr_scene_buffer* source, const wlr_surface* surface, int* width, int* height) {
-    if (wlr_scene_surface* sceneSurface = source != nullptr ? wlr_scene_surface_try_from_buffer(source) : nullptr) {
-      wlr_scene_surface_get_size(sceneSurface, width, height);
-      return;
-    }
-    *width = surface->current.width;
-    *height = surface->current.height;
-  }
 
   // -: background mirrors
 
@@ -156,7 +125,7 @@ namespace umbriel {
   }
 
   wlr_scene_buffer* Overview::desktopSourceBuffer(const DesktopSurface& source) {
-    return sourceBufferForSurface(&source.tree->node, source.surface);
+    return sceneBufferFor(&source.tree->node, source.surface);
   }
 
   void Overview::onDesktopSurfaceCommit(void* data) {
@@ -181,127 +150,6 @@ namespace umbriel {
       return candidate.get() == source;
     });
     wlr_output_schedule_frame(state->output->wlr());
-  }
-
-  // -: card surfaces
-
-  void Overview::syncCardBuffer(CardSurface& entry) {
-    wlr_surface* surface = entry.surface;
-    if (surface == nullptr || entry.mirror == nullptr || entry.buffer == nullptr) {
-      return;
-    }
-    // Protocol-derived display properties (alpha-modifier, color management) are clip-independent, so the view's
-    // scene buffer is a safe color source. layoutCard then re-crops the root surface and re-scales every entry for
-    // the thumbnail.
-    entry.mirror->sync(entry.sourceBuffer, entry.card->overview->m_server->colorManager());
-    int width = 0;
-    int height = 0;
-    viewSurfaceSize(entry.sourceBuffer, surface, &width, &height);
-    wlr_scene_buffer_set_dest_size(entry.buffer, width, height);
-    wlr_scene_buffer_set_opaque_region(entry.buffer, &surface->opaque_region);
-    if (const wlr_scene_buffer* source = entry.sourceBuffer) {
-      wlr_scene_buffer_set_opacity(entry.buffer, source->opacity);
-    }
-  }
-
-  void Overview::forEachCardSurface(Card* card, void (*visit)(wlr_surface*, int, int, void*)) {
-    View* view = card->view;
-    wlr_surface* root = view->rootSurface();
-    if (root == nullptr) {
-      return;
-    }
-    CardWalk own{.card = card, .view = view};
-    wlr_surface_for_each_surface(root, visit, &own);
-    if (view->attachments().empty()) {
-      return;
-    }
-    // A dialog hangs in the window's frame, so the scene holds both at their real offset.
-    wlr_scene_buffer* rootBuffer = sourceBufferForSurface(&view->sceneTree()->node, root);
-    if (rootBuffer == nullptr) {
-      return;
-    }
-    int rootX = 0;
-    int rootY = 0;
-    wlr_scene_node_coords(&rootBuffer->node, &rootX, &rootY);
-    const auto walk = [&](const auto& self, const View* parent) -> void {
-      for (View* dialog : parent->attachments()) {
-        wlr_surface* surface = dialog->rootSurface();
-        wlr_scene_buffer* buffer =
-            surface != nullptr ? sourceBufferForSurface(&dialog->sceneTree()->node, surface) : nullptr;
-        if (buffer != nullptr) {
-          int x = 0;
-          int y = 0;
-          wlr_scene_node_coords(&buffer->node, &x, &y);
-          CardWalk offset{.card = card, .view = dialog, .dx = x - rootX, .dy = y - rootY};
-          wlr_surface_for_each_surface(surface, visit, &offset);
-        }
-        self(self, dialog);
-      }
-    };
-    walk(walk, view);
-  }
-
-  void Overview::addCardSurface(wlr_surface* surface, int sx, int sy, void* data) {
-    const auto* walk = static_cast<const CardWalk*>(data);
-    Card* card = walk->card;
-    wlr_scene_buffer* source = sourceBufferForSurface(&walk->view->sceneTree()->node, surface);
-    if (source == nullptr) {
-      return;
-    }
-    auto entry = std::make_unique<CardSurface>();
-    entry->card = card;
-    entry->view = walk->view;
-    entry->surface = surface;
-    entry->sourceBuffer = source;
-    entry->sx = sx + walk->dx;
-    entry->sy = sy + walk->dy;
-    entry->isRoot = surface == card->view->rootSurface();
-    entry->mirror = std::make_unique<SurfaceMirror>(
-        surface, SurfaceMirrorOwner{onCardSurfaceCommit, onCardSurfaceDestroy, entry.get()}
-    );
-    entry->buffer = entry->mirror->addCopy(card->surfaceTree);
-    if (entry->buffer == nullptr) {
-      return;
-    }
-    if (card->miniContent != nullptr) {
-      entry->miniBuffer = entry->mirror->addCopy(card->miniContent);
-    }
-    syncCardBuffer(*entry);
-    card->surfaces.push_back(std::move(entry));
-  }
-
-  void Overview::syncCardSurface(wlr_surface* surface, int sx, int sy, void* data) {
-    const auto* walk = static_cast<const CardWalk*>(data);
-    for (const auto& entry : walk->card->surfaces) {
-      if (entry->surface == surface) {
-        // A surface given a new subsurface role has a new scene node; the old one went with the old role.
-        entry->sourceBuffer = sourceBufferForSurface(&walk->view->sceneTree()->node, surface);
-        if (entry->sourceBuffer == nullptr) {
-          return;
-        }
-        entry->inTree = true;
-        entry->sx = sx + walk->dx;
-        entry->sy = sy + walk->dy;
-        syncCardBuffer(*entry);
-        return;
-      }
-    }
-    addCardSurface(surface, sx, sy, data);
-  }
-
-  void Overview::syncCardSurfaces(Card* card) {
-    for (const auto& entry : card->surfaces) {
-      entry->inTree = false;
-    }
-    forEachCardSurface(card, syncCardSurface);
-  }
-
-  void Overview::onCardSurfaceDestroy(void* data) {
-    auto* entry = static_cast<CardSurface*>(data);
-    // Deletes the entry's mirror, and with it the card's copy.
-    std::erase_if(entry->card->surfaces, [entry](const std::unique_ptr<CardSurface>& candidate) {
-      return candidate.get() == entry;
-    });
   }
 
 } // namespace umbriel

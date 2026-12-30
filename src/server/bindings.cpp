@@ -246,7 +246,7 @@ namespace umbriel {
 
   const Keybind* Bindings::matchKey(uint32_t keysym, uint32_t rawKeysym, uint32_t modifiers, bool onRelease) const {
     const std::string_view currentSubmap = m_submaps.empty() ? std::string_view{} : m_submaps.back();
-    uint32_t held = m_server.overview() != nullptr ? modifiers & m_server.overview()->switcherHeldModifiers() : 0;
+    uint32_t held = m_server.overview() != nullptr ? modifiers & m_server.overview()->switcher().heldModifiers() : 0;
     if (m_server.cursor() && !m_server.cursor()->isPassthrough()) {
       held |= modifiers & m_server.modKey();
     }

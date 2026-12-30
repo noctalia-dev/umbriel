@@ -1,6 +1,5 @@
 #include "overview/overview.h"
 
-#include "overview/app_icons.h"
 #include "overview/preview_geometry.h"
 extern "C" {
 #include <umbrielfx/render/effect.h>
@@ -22,6 +21,7 @@ extern "C" {
 #include "layout/scrolling.h"
 #include "output/output.h"
 #include "overview/shortcut_labels.h"
+#include "overview/window_mirror.h"
 #include "scene/border_rect.h"
 #include "scene/effect_registry.h"
 #include "scene/hint_rect.h"
@@ -123,43 +123,6 @@ namespace umbriel {
       return x >= box.x && y >= box.y && x < box.x + box.width && y < box.y + box.height;
     }
 
-    void setDesktopSamplingReference(
-        wlr_scene_buffer* mirror, wlr_scene_buffer* source, const wlr_box& outputBox, double scale,
-        int outputPixelWidth, int outputPixelHeight
-    ) {
-      if (source == nullptr) {
-        wlr_scene_buffer_set_sampling_reference_size(mirror, 0, 0);
-        return;
-      }
-      wlr_box logical{};
-      wlr_scene_node_coords(&source->node, &logical.x, &logical.y);
-      if (source->dst_width > 0 && source->dst_height > 0) {
-        logical.width = source->dst_width;
-        logical.height = source->dst_height;
-      } else {
-        if (source->buffer == nullptr) {
-          wlr_scene_buffer_set_sampling_reference_size(mirror, 0, 0);
-          return;
-        }
-        logical.width = source->buffer->width;
-        logical.height = source->buffer->height;
-        wlr_output_transform_coords(source->transform, &logical.width, &logical.height);
-      }
-      wlr_fbox presented{};
-      wlr_scene_node_get_presentation_box(&source->node, &logical, &presented);
-      const auto edge = [scale](double value, int origin, int extent, int pixels) {
-        return value == origin + extent ? static_cast<double>(pixels) : std::round((value - origin) * scale);
-      };
-      const double left = std::round((presented.x - outputBox.x) * scale);
-      const double top = std::round((presented.y - outputBox.y) * scale);
-      const double right = edge(presented.x + presented.width, outputBox.x, outputBox.width, outputPixelWidth);
-      const double bottom = edge(presented.y + presented.height, outputBox.y, outputBox.height, outputPixelHeight);
-      int width = std::max(0, static_cast<int>(right - left));
-      int height = std::max(0, static_cast<int>(bottom - top));
-      wlr_output_transform_coords(source->transform, &width, &height);
-      wlr_scene_buffer_set_sampling_reference_size(mirror, width, height);
-    }
-
     // wlr_scene_rect colors are premultiplied; straight alpha renders as an
     // over-bright wash (core/color.h).
     std::array<float, 4> tint(const std::array<float, 4>& base, double opacity) {
@@ -248,13 +211,13 @@ namespace umbriel {
   } // namespace
 
   Overview::Overview(Server& server)
-      : m_server(&server), m_search(server.display(), server.seat()->wlr()->keyboard_state.events.focus_change) {
+      : m_server(&server), m_search(server.display(), server.seat()->wlr()->keyboard_state.events.focus_change),
+        m_appIcons(*this, wl_display_get_event_loop(server.display())), m_switcher(server, m_appIcons) {
     m_server->animations().add(this);
   }
 
   Overview::~Overview() {
     m_server->animations().remove(this);
-    m_switcher.reset();
     m_zoomAnim.snap(0.0);
     teardown();
   }
@@ -335,23 +298,6 @@ namespace umbriel {
       const PreviewMetrics& metrics, const wlr_fbox& world, double workspaceScroll, size_t workspaceIndex
   ) {
     return projectPreviewPresentationBox(previewProjection(metrics), world, workspaceScroll, workspaceIndex);
-  }
-
-  wlr_box Overview::roundedPreviewBox(const wlr_fbox& box) {
-    return {
-        static_cast<int>(std::lround(box.x)),
-        static_cast<int>(std::lround(box.y)),
-        std::max(1, static_cast<int>(std::lround(box.width))),
-        std::max(1, static_cast<int>(std::lround(box.height))),
-    };
-  }
-
-  void Overview::presentPreviewNode(wlr_scene_node* node, const wlr_box& box, const wlr_fbox& presented) {
-    if (!wlr_scene_node_set_fractional_transform(
-            node, presented.x - box.x, presented.y - box.y, presented.width / box.width, presented.height / box.height
-        )) {
-      kLog.error("failed to store fractional overview presentation");
-    }
   }
 
   PreviewProjection Overview::previewProjection(const PreviewMetrics& metrics) {
@@ -577,148 +523,44 @@ namespace umbriel {
 
     // Tuck the surface arc slightly under an opaque border, matching live windows.
     const int cardSurfaceRadius = surfaceRadius > 0 ? std::max(1, surfaceRadius - std::min(opaqueBorderWidth, 2)) : 0;
-    const bool hasRootBuffer = layoutCardSurfaces(
-        card, metrics, geometry, cardFrame, surfaceRadius, cardSurfaceRadius, titleBarH, cardOpacity
+    const auto* root = card.mirror->layout(
+        previewProjection(metrics),
+        {.geometry = geometry,
+         .width = contentW,
+         .height = contentH,
+         .frame = cardFrame,
+         .cornerRadius = cardSurfaceRadius,
+         .bordered = card.border != nullptr && card.border->node.enabled,
+         .opacity = cardOpacity}
     );
+    if (root != nullptr) {
+      // The card draws the committed geometry over the card box, so a client-requested region maps with that source.
+      const pixman_region32_t* clientRegion =
+          m_server->backgroundEffect() != nullptr ? m_server->backgroundEffect()->region(root->surface) : nullptr;
+      card.blur.setAlpha(1.0F);
+      auto blurOptions = card.view->blurOptions();
+      blurOptions.frameTop = blurOptions.frameTop > 0 ? titleBarH : 0;
+      const auto blurCorners = blurOptions.frameTop > 0 ? corner_radii_all(cardSurfaceRadius)
+                                                        : seamCorners(surfaceRadius, cardFrame.extension);
+      card.blur.update(
+          card.tree, root->surface, {0, 0, contentW, contentH}, geometry, blurCorners, nullptr, blurOptions,
+          root->buffer->opacity, root->buffer, ClientBlurRegion{.region = clientRegion, .source = geometry}
+      );
+    } else {
+      card.blur.hide();
+    }
     const float dim =
         cardIsFocused(card, liveTarget) ? 0.0F : static_cast<float>(card.view->dimUnfocusedAnimation().dim);
     updateCardShade(
         card.surfaceTree, card.shade, contentW, contentH, seamCorners(cardSurfaceRadius, cardFrame.extension),
-        hasRootBuffer ? dim * presentedOpacity : 0.0F
+        root != nullptr ? dim * presentedOpacity : 0.0F
     );
     layoutCardControls(card, metrics, controlRadius, titleBarH);
   }
 
-  bool Overview::layoutCardSurfaces(
-      Card& card, const PreviewMetrics& metrics, const wlr_box& geometry, const ChromeFrame& cardFrame,
-      int surfaceRadius, int cardSurfaceRadius, int titleBarHeight, float cardOpacity
-  ) {
-    View* view = card.view;
-    const int contentW = card.box.width;
-    const int contentH = card.box.height;
-    // Every subsurface rounds against the same content box.
-    const fx_corner_radii contentCorners = seamCorners(surfaceRadius, cardFrame.extension);
-    const FrameExtension wrapped = cardFrame.borderExtension();
-    const auto roundToCardBox = [&](wlr_scene_buffer* buffer) {
-      const wlr_box cornerBox{
-          -buffer->node.x - wrapped.left,
-          -buffer->node.y - wrapped.top,
-          contentW + wrapped.left + wrapped.right,
-          contentH + wrapped.top + wrapped.bottom,
-      };
-      wlr_scene_buffer_set_corner_radii(buffer, borderCorners(cardSurfaceRadius, cardFrame));
-      wlr_scene_buffer_set_corner_box(
-          buffer,
-          (cardSurfaceRadius > 0 || (card.border != nullptr && card.border->node.enabled)) ? &cornerBox : nullptr
-      );
-    };
-    const double fx = static_cast<double>(contentW) / geometry.width;
-    const double fy = static_cast<double>(contentH) / geometry.height;
-    bool hasRootBuffer = false;
-    for (const auto& entry : card.surfaces) {
-      wlr_surface* surface = entry->surface;
-      if (entry->buffer == nullptr) {
-        continue;
-      }
-      // A client retires a subsurface with a null buffer, or by destroying its subsurface role. Either drops the
-      // surface out of the commit walk; skipping its mirror would leave the last frame at the zoom it was laid out at.
-      // A destroyed role emits no commit, so `mapped` catches it before the next walk does.
-      if (!entry->inTree || !surface->mapped || surface->current.width <= 0 || surface->current.height <= 0) {
-        wlr_scene_node_set_enabled(&entry->buffer->node, false);
-        continue;
-      }
-      const float surfaceOpacity =
-          entry->sourceBuffer != nullptr ? entry->sourceBuffer->opacity * cardOpacity : cardOpacity;
-      setDesktopSamplingReference(
-          entry->buffer, entry->sourceBuffer, metrics.outputBox, metrics.outputScale, metrics.outputPixelWidth,
-          metrics.outputPixelHeight
-      );
-      wlr_scene_buffer_set_opacity(entry->buffer, surfaceOpacity);
-      const pixman_region32_t* shape = entry->view->xwayland() ? m_server->xwayland()->surfaceShape(surface) : nullptr;
-      int width = 0;
-      int height = 0;
-      viewSurfaceSize(entry->sourceBuffer, surface, &width, &height);
-      if (!entry->isRoot) {
-        wlr_box sub{
-            card.box.x + static_cast<int>(std::lround((entry->sx - geometry.x) * fx)),
-            card.box.y + static_cast<int>(std::lround((entry->sy - geometry.y) * fy)),
-            std::max(1, static_cast<int>(std::lround(width * fx))),
-            std::max(1, static_cast<int>(std::lround(height * fy))),
-        };
-        wlr_scene_node_set_enabled(&entry->buffer->node, true);
-        wlr_scene_node_set_position(&entry->buffer->node, sub.x - card.box.x, sub.y - card.box.y);
-        wlr_scene_buffer_set_dest_size(entry->buffer, sub.width, sub.height);
-        applySurfaceShape(entry->buffer, surface, shape);
-        roundToCardBox(entry->buffer);
-        continue;
-      }
-      // Root surface: crop to the committed content box so CSD shadow padding never leaks into the thumbnail, then
-      // scale the visible part of that region onto the card.
-      wlr_fbox base{};
-      wlr_surface_get_buffer_source_box(surface, &base);
-      const double bx = base.width / width;
-      const double by = base.height / height;
-      wlr_fbox src{base.x + geometry.x * bx, base.y + geometry.y * by, geometry.width * bx, geometry.height * by};
-      if (src.x < base.x) {
-        src.width -= base.x - src.x;
-        src.x = base.x;
-      }
-      if (src.y < base.y) {
-        src.height -= base.y - src.y;
-        src.y = base.y;
-      }
-      src.width = std::min(src.width, base.x + base.width - src.x);
-      src.height = std::min(src.height, base.y + base.height - src.y);
-      if (src.width <= 0 || src.height <= 0) {
-        wlr_scene_node_set_enabled(&entry->buffer->node, false);
-        continue;
-      }
-      wlr_scene_node_set_enabled(&entry->buffer->node, true);
-      wlr_scene_node_set_position(&entry->buffer->node, 0, 0);
-      wlr_scene_buffer_set_source_box(entry->buffer, &src);
-      wlr_scene_buffer_set_dest_size(entry->buffer, contentW, contentH);
-      applySurfaceShape(entry->buffer, surface, shape);
-      roundToCardBox(entry->buffer);
-      const wlr_box blurBox{0, 0, contentW, contentH};
-      if (switching()) {
-        hasRootBuffer = true;
-        continue;
-      }
-      // The card draws the committed geometry over the card box, so a client-requested region maps with that source.
-      const pixman_region32_t* clientRegion = m_server->backgroundEffect() != nullptr && entry->isRoot
-          ? m_server->backgroundEffect()->region(surface)
-          : nullptr;
-      card.blur.setAlpha(1.0F);
-      auto blurOptions = view->blurOptions();
-      blurOptions.frameTop = blurOptions.frameTop > 0 ? titleBarHeight : 0;
-      const auto blurCorners = blurOptions.frameTop > 0 ? corner_radii_all(cardSurfaceRadius) : contentCorners;
-      card.blur.update(
-          card.tree, surface, blurBox, geometry, blurCorners, nullptr, blurOptions, entry->buffer->opacity,
-          entry->buffer, ClientBlurRegion{.region = clientRegion, .source = geometry}
-      );
-      hasRootBuffer = true;
-    }
-    if (!hasRootBuffer) {
-      card.blur.hide();
-    }
-    return hasRootBuffer;
-  }
-
-  AppIcons& Overview::appIcons() {
-    if (!m_appIcons) {
-      m_appIcons = std::make_unique<AppIcons>(*this, wl_display_get_event_loop(m_server->display()));
-    }
-    return *m_appIcons;
-  }
-
   void Overview::refreshAppIcons(const View* changed) {
     if (switching()) {
-      const SceneUpdateBatch batch(m_server->scene());
-      for (const auto& tile : m_switcher->tiles) {
-        if (!changed || tile->card.view == changed) {
-          updateSwitchTile(*tile);
-        }
-      }
+      m_switcher.refreshIcons(changed);
     } else if (m_spread) {
       // Hidden cards and a closing spread too: both can be shown again without another lookup.
       const SceneUpdateBatch batch(m_server->scene());
@@ -734,7 +576,7 @@ namespace umbriel {
 
   void Overview::updateSpreadIcon(Card& card) {
     auto& controls = card.controls;
-    auto* image = appIcons().get(*card.view, controls.appIconPixels, false);
+    auto* image = m_appIcons.get(*card.view, controls.appIconPixels, false);
     if (!image || controls.appIcon->buffer != image) {
       wlr_scene_buffer_set_buffer(controls.appIcon, image);
     }
@@ -1366,7 +1208,7 @@ namespace umbriel {
     presentPreviewNode(&card.miniContent->node, local, miniBox);
     const auto alpha = static_cast<float>(std::clamp(m_progress, 0.0, 1.0));
     bool hasRootBuffer = false;
-    for (const auto& entry : card.surfaces) {
+    for (const auto& entry : card.mirror->surfaces()) {
       wlr_scene_buffer* mini = entry->miniBuffer;
       if (mini == nullptr) {
         continue;
@@ -1458,10 +1300,7 @@ namespace umbriel {
       if (!visible) {
         continue;
       }
-      setDesktopSamplingReference(
-          mirror->buffer, desktopSourceBuffer(*mirror->source), metrics.outputBox, metrics.outputScale,
-          metrics.outputPixelWidth, metrics.outputPixelHeight
-      );
+      setDesktopSamplingReference(mirror->buffer, desktopSourceBuffer(*mirror->source), previewProjection(metrics));
       const wlr_fbox mirrorBox{
           box.x * fx + wallpaper.x, box.y * fy + wallpaper.y, std::max(1.0, box.width * fx),
           std::max(1.0, box.height * fy)
@@ -1632,37 +1471,23 @@ namespace umbriel {
 
   // -: cards
 
-  void Overview::onCardSurfaceCommit(void* data) {
-    auto* entry = static_cast<CardSurface*>(data);
-    Card* card = entry->card;
-    Overview* self = card->overview;
-    if (self->switching()) {
-      const SceneUpdateBatch batch(self->m_server->scene());
-      syncCardSurfaces(card);
-      for (const auto& tile : self->m_switcher->tiles) {
-        if (tile && &tile->card == card) {
-          self->layoutSwitchPreview(*tile);
-          break;
-        }
-      }
-      return;
-    }
-    if (!self->m_active || card->owner == nullptr) {
+  void Overview::onCardCommit(Card& card) {
+    if (!m_active) {
       return;
     }
     // The source scene surface reconfigures on every commit. Refresh the
     // passive buffer mirrors, then re-derive their overview crop and scale.
-    const SceneUpdateBatch batch(self->m_server->scene());
-    syncCardSurfaces(card);
+    const SceneUpdateBatch batch(m_server->scene());
+    card.mirror->sync();
     PreviewMetrics metrics{};
-    if (previewMetrics(*card->owner, *self->m_server, self->zoom(), metrics)) {
-      const View* liveTarget = self->liveTargetView();
-      self->layoutCard(*card, metrics, card->owner->rowScroll.current(), liveTarget);
-      if (self->m_spread) {
-        self->layoutCardMini(*card, liveTarget);
-        self->scheduleFrames();
+    if (previewMetrics(*card.owner, *m_server, zoom(), metrics)) {
+      const View* liveTarget = liveTargetView();
+      layoutCard(card, metrics, card.owner->rowScroll.current(), liveTarget);
+      if (m_spread) {
+        layoutCardMini(card, liveTarget);
+        scheduleFrames();
       } else {
-        wlr_output_schedule_frame(card->owner->output->wlr());
+        wlr_output_schedule_frame(card.owner->output->wlr());
       }
     }
   }
@@ -1677,7 +1502,6 @@ namespace umbriel {
       return nullptr;
     }
     auto card = std::make_unique<Card>();
-    card->overview = this;
     card->owner = &state;
     card->view = view;
     card->workspaceIndex = workspaceIndex;
@@ -1720,7 +1544,9 @@ namespace umbriel {
     m_shortcutsDirty = true;
     m_spreadLayoutDirty = true;
 
-    forEachCardSurface(raw, addCardSurface);
+    raw->mirror = std::make_unique<WindowMirror>(
+        m_server->colorManager(), *view, raw->surfaceTree, raw->miniContent, [this, raw] { onCardCommit(*raw); }
+    );
 
     // Animation schedules the first output frame. The passive card buffers then
     // pace clients from frames where their content was actually sampled.
@@ -1838,7 +1664,7 @@ namespace umbriel {
     }
     wlr_scene_node_set_position(&surfaces->node, card.surfaceTree->node.x, card.surfaceTree->node.y);
     int buffersCopied = 0;
-    for (const auto& entry : card.surfaces) {
+    for (const auto& entry : card.mirror->surfaces()) {
       wlr_scene_buffer* source = entry->buffer;
       if (source == nullptr || source->buffer == nullptr || !source->node.enabled) {
         continue;
@@ -1970,8 +1796,8 @@ namespace umbriel {
         card->blur.node() != nullptr ? &card->blur.node()->node : nullptr,
         frame != nullptr && frame->blurNode() != nullptr ? &frame->blurNode()->node : nullptr
     );
-    // Each entry's mirror destroys its copy with it.
-    card->surfaces.clear();
+    // The mirror destroys its copies, so it goes before their trees do.
+    card->mirror.reset();
     if (card->miniTree != nullptr) {
       wlr_scene_node_destroy(&card->miniTree->node);
       card->miniTree = nullptr;
@@ -2048,10 +1874,7 @@ namespace umbriel {
 
   bool Overview::presentsLive(const View* view) const {
     if (switching()) {
-      return config().overview.switcher.style != SwitcherStyle::Icons
-          && std::ranges::any_of(m_switcher->tiles, [view](const auto& tile) {
-               return tile->card.view == view->placementRoot();
-             });
+      return m_switcher.presentsLive(view);
     }
     if (!m_active || (view->presentationSuppressed() && !m_spread)) {
       return false;
@@ -2493,7 +2316,7 @@ namespace umbriel {
 
   void Overview::open(bool spread) {
     UMBRIEL_ZONE("Overview::open");
-    cancelSwitcher();
+    m_switcher.cancel();
     if (m_active && m_spread != spread) {
       forceClose();
     }
@@ -2519,7 +2342,7 @@ namespace umbriel {
   }
 
   void Overview::toggle(bool spread) {
-    if (m_active && !m_closing) {
+    if (interactive()) {
       close();
     } else {
       open(spread);
@@ -2530,7 +2353,7 @@ namespace umbriel {
 
   void Overview::dismiss(double releaseVelocity) {
     if (switching()) {
-      cancelSwitcher();
+      m_switcher.cancel();
       return;
     }
     // The spread works like a switcher: a close that is not a cancel activates the highlighted window. One that already
@@ -2550,7 +2373,7 @@ namespace umbriel {
 
   void Overview::closeToWorkspace(Workspace* workspace, View* focus, bool warpCursor, double releaseVelocity) {
     if (switching()) {
-      finishSwitcher(focus);
+      m_switcher.finish(focus);
       return;
     }
     if (!m_active || m_closing) {
@@ -2612,7 +2435,7 @@ namespace umbriel {
 
   void Overview::forceClose() {
     if (switching()) {
-      cancelSwitcher();
+      m_switcher.cancel();
       return;
     }
     if (!m_active) {
@@ -2696,16 +2519,6 @@ namespace umbriel {
   }
 
   bool Overview::tickAnimations(double nowMsec) {
-    if (switching()) {
-      if (std::exchange(m_switcher->pendingLayout, false)) {
-        layoutSwitcher();
-      }
-      if (m_switcher->motion.tick(nowMsec)) {
-        m_switcher->motion.finishQuantizedSpringTail(std::ceil(m_switcher->motionPixels));
-        presentSwitcher();
-      }
-      return m_switcher->motion.animating();
-    }
     bool active = m_dropHint != nullptr && m_dropHint->tickAnimations(nowMsec);
     const bool spreadTicked = m_spreadReflow.tick(nowMsec);
     const bool zoomTicked = m_zoomAnim.tick(nowMsec);
@@ -2762,9 +2575,6 @@ namespace umbriel {
   }
 
   bool Overview::hasActiveAnimations() const {
-    if (switching()) {
-      return m_switcher->pendingLayout || m_switcher->motion.animating();
-    }
     return m_zoomAnim.animating()
         || m_spreadReflow.animating()
         || std::ranges::any_of(m_outputs, [](const auto& state) { return state->rowScroll.animating(); })
@@ -2967,7 +2777,7 @@ namespace umbriel {
 
   void Overview::onViewMapped(View* view) {
     if (switching()) {
-      refreshSwitcher();
+      m_switcher.refresh();
       return;
     }
     if (!m_active || view == nullptr || !view->mapped() || (view->pinned() && !m_spread)) {
@@ -2991,7 +2801,7 @@ namespace umbriel {
 
   void Overview::onViewAttachmentsChanged(View* parent) {
     if (switching()) {
-      refreshSwitcher();
+      m_switcher.refresh();
       return;
     }
     if (!m_active || parent == nullptr) {
@@ -3002,18 +2812,14 @@ namespace umbriel {
       return;
     }
     // The card's own surfaces stay; the dialogs' are mirrored again from the current attachments.
-    // Erasing an entry destroys its mirror and copy.
-    std::erase_if(card->surfaces, [card](const std::unique_ptr<CardSurface>& entry) {
-      return entry->view != card->view;
-    });
-    syncCardSurfaces(card);
+    card->mirror->rebuildDialogs();
     layoutOutput(*card->owner);
     wlr_output_schedule_frame(card->owner->output->wlr());
   }
 
   void Overview::onViewPinnedChanged(View* view) {
     if (switching()) {
-      refreshSwitcher();
+      m_switcher.refresh();
       return;
     }
     if (!m_active || view == nullptr || !view->mapped()) {
@@ -3076,7 +2882,7 @@ namespace umbriel {
 
   void Overview::onViewFloatingChanged(View* view) {
     if (switching()) {
-      refreshSwitcher();
+      m_switcher.refresh();
       return;
     }
     if (!m_active || view == nullptr || !view->mapped() || (view->pinned() && !m_spread)) {
@@ -3089,7 +2895,7 @@ namespace umbriel {
 
   void Overview::onViewUnmapped(View* view, bool animateClose) {
     if (switching()) {
-      refreshSwitcher(view);
+      m_switcher.refresh(view);
       return;
     }
     if (!m_active || view == nullptr) {
@@ -3174,7 +2980,7 @@ namespace umbriel {
 
   void Overview::onViewWorkspaceChanged(View* view) {
     if (switching()) {
-      refreshSwitcher();
+      m_switcher.refresh();
       return;
     }
     if (!m_active || view == nullptr || !view->mapped()) {
@@ -3258,7 +3064,7 @@ namespace umbriel {
 
   void Overview::onWorkspaceActivated(WorkspaceGroup* group) {
     if (switching()) {
-      refreshSwitcher();
+      m_switcher.refresh();
       return;
     }
     if (!m_active || group == nullptr || group->active() == nullptr) {
@@ -3345,13 +3151,7 @@ namespace umbriel {
 
   void Overview::onViewPresentationChanged(View* view) {
     if (switching()) {
-      for (const auto& tile : m_switcher->tiles) {
-        if (tile->card.view == view
-            && view->minimized() != (tile->minimized != nullptr && tile->minimized->node.enabled)) {
-          updateSwitchTile(*tile);
-          break;
-        }
-      }
+      m_switcher.onPresentationChanged(view);
       return;
     }
     if (!m_active || view == nullptr || stateForWorkspace(view->workspace()) == nullptr) {
@@ -3373,7 +3173,7 @@ namespace umbriel {
 
   void Overview::onOutputRemoved(Output* output) {
     if (switching()) {
-      cancelSwitcher();
+      m_switcher.cancel();
       return;
     }
     if (m_spread && m_active) {
@@ -3707,7 +3507,7 @@ namespace umbriel {
 
   bool Overview::handleButton(uint32_t button, bool pressed, double lx, double ly, uint32_t timeMsec) {
     if (switching()) {
-      switcherButton(button, pressed, lx, ly);
+      m_switcher.handleButton(button, pressed, lx, ly);
       return true;
     }
     if (m_spread) {
@@ -3809,7 +3609,7 @@ namespace umbriel {
 
   void Overview::handleMotion(double lx, double ly, uint32_t timeMsec, bool positionChanged) {
     if (switching()) {
-      hoverSwitcher(switchTileAt(lx, ly));
+      m_switcher.handleMotion(lx, ly);
       return;
     }
     if (!interactive()) {
@@ -3956,9 +3756,7 @@ namespace umbriel {
 
   bool Overview::handleAxisNotch(bool vertical, double direction, double lx, double ly) {
     if (switching()) {
-      if (vertical || config().overview.switcher.style != SwitcherStyle::Grid) {
-        selectSwitcher(direction > 0 ? 1 : -1);
-      }
+      m_switcher.handleAxisNotch(vertical, direction);
       return true;
     }
     if (m_spread) {
@@ -4357,14 +4155,7 @@ namespace umbriel {
       wlr_pointer* pointer, bool vertical, double delta, uint32_t timeMsec, double lx, double ly
   ) {
     if (switching()) {
-      if (vertical || config().overview.switcher.style != SwitcherStyle::Grid) {
-        double& scroll = m_switcher->scroll;
-        scroll = delta == 0 ? 0 : scroll + delta;
-        if (std::abs(scroll) >= 24) {
-          selectSwitcher(scroll > 0 ? 1 : -1);
-          scroll = 0;
-        }
-      }
+      m_switcher.handleTouchpadAxis(vertical, delta);
       return;
     }
     // A three-finger swipe owns the overview until it ends; finger scrolling cannot arrive during one anyway.
@@ -4494,22 +4285,22 @@ namespace umbriel {
       switch (action) {
       case KeybindAction::WindowFocusLeft:
       case KeybindAction::WindowFocusOrOutputLeft:
-        return switching() ? switcherKey(XKB_KEY_Left) : handleSpreadKey(XKB_KEY_Left);
+        return switching() ? m_switcher.handleKey(XKB_KEY_Left) : handleSpreadKey(XKB_KEY_Left);
       case KeybindAction::WindowFocusRight:
       case KeybindAction::WindowFocusOrOutputRight:
-        return switching() ? switcherKey(XKB_KEY_Right) : handleSpreadKey(XKB_KEY_Right);
+        return switching() ? m_switcher.handleKey(XKB_KEY_Right) : handleSpreadKey(XKB_KEY_Right);
       case KeybindAction::WindowFocusUp:
       case KeybindAction::WindowFocusOrOutputUp:
       case KeybindAction::WindowFocusOrWorkspaceUp:
-        return switching() ? switcherKey(XKB_KEY_Up) : handleSpreadKey(XKB_KEY_Up);
+        return switching() ? m_switcher.handleKey(XKB_KEY_Up) : handleSpreadKey(XKB_KEY_Up);
       case KeybindAction::WindowFocusDown:
       case KeybindAction::WindowFocusOrOutputDown:
       case KeybindAction::WindowFocusOrWorkspaceDown:
-        return switching() ? switcherKey(XKB_KEY_Down) : handleSpreadKey(XKB_KEY_Down);
+        return switching() ? m_switcher.handleKey(XKB_KEY_Down) : handleSpreadKey(XKB_KEY_Down);
       case KeybindAction::WindowFocusNext:
-        return switching() ? switcherKey(XKB_KEY_Tab) : handleSpreadKey(XKB_KEY_Tab);
+        return switching() ? m_switcher.handleKey(XKB_KEY_Tab) : handleSpreadKey(XKB_KEY_Tab);
       case KeybindAction::WindowClose:
-        return switching() ? switcherKey(XKB_KEY_Delete) : handleSpreadKey(XKB_KEY_Delete);
+        return switching() ? m_switcher.handleKey(XKB_KEY_Delete) : handleSpreadKey(XKB_KEY_Delete);
       default:
         break;
       }
@@ -4541,7 +4332,7 @@ namespace umbriel {
 
   bool Overview::handleFallbackKey(uint32_t keysym, uint32_t modifiers) {
     if (switching()) {
-      return switcherKey(keysym);
+      return m_switcher.handleKey(keysym);
     }
     const uint32_t mods = modifiers & ~(WLR_MODIFIER_CAPS | WLR_MODIFIER_MOD2);
     if (!interactive() || (mods & ~(WLR_MODIFIER_SHIFT | WLR_MODIFIER_MOD5)) != 0) {

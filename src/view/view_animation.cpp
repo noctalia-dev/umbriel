@@ -85,12 +85,10 @@ namespace umbriel {
 
   bool View::fullscreenOpaque() const {
     wlr_surface* surface = rootSurface();
-    if (m_xsurface != nullptr) {
-      if (const pixman_region32_t* shape = m_server->xwayland()->surfaceShape(surface)) {
-        const pixman_box32_t bounds{0, 0, surface->current.width, surface->current.height};
-        if (pixman_region32_contains_rectangle(shape, &bounds) != PIXMAN_REGION_IN) {
-          return false;
-        }
+    if (const pixman_region32_t* shape = surfaceShape(surface)) {
+      const pixman_box32_t bounds{0, 0, surface->current.width, surface->current.height};
+      if (pixman_region32_contains_rectangle(shape, &bounds) != PIXMAN_REGION_IN) {
+        return false;
       }
     }
     if (config().appearance.opaqueFullscreen) {

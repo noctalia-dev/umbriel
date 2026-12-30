@@ -108,6 +108,15 @@ namespace umbriel {
     };
   }
 
+  inline wlr_box roundedPreviewBox(const wlr_fbox& box) {
+    return {
+        static_cast<int>(std::lround(box.x)),
+        static_cast<int>(std::lround(box.y)),
+        std::max(1, static_cast<int>(std::lround(box.width))),
+        std::max(1, static_cast<int>(std::lround(box.height))),
+    };
+  }
+
   // Interpolation moves opposing edges independently. A resize can move the
   // far edge farther than either the origin or the size changes on its own.
   inline double previewEdgeTravel(const wlr_fbox& from, const wlr_fbox& to, double scale) {

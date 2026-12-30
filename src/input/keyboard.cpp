@@ -303,8 +303,8 @@ namespace umbriel {
     if (wlr_seat_get_keyboard(seat) == m_keyboard) {
       m_server->seat()->notifyPointerModifiers();
     }
-    if (Overview* overview = m_server->overview(); overview != nullptr && overview->switching()) {
-      overview->switcherModifiers(m_server->bindings().modifiers());
+    if (Overview* overview = m_server->overview(); overview != nullptr) {
+      overview->switcher().modifiersChanged(m_server->bindings().modifiers());
     }
     if (m_server->screenshots().selecting()) {
       m_server->cursor()->updateRegionCursor();
@@ -609,8 +609,8 @@ namespace umbriel {
     }
     Server* server = m_server;
     server->keyboards().remove(this);
-    if (Overview* overview = server->overview(); overview != nullptr && overview->switching()) {
-      overview->switcherModifiers(server->bindings().modifiers());
+    if (Overview* overview = server->overview(); overview != nullptr) {
+      overview->switcher().modifiersChanged(server->bindings().modifiers());
     }
   }
 
