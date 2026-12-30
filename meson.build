@@ -403,6 +403,13 @@ toplevel_drag_c = custom_target(
   command: [wayland_scanner, 'private-code', '@INPUT@', '@OUTPUT@'],
 )
 
+pointer_gestures_server_h = custom_target(
+  'pointer-gestures-unstable-v1-server-protocol.h',
+  input: wayland_protocols_dep.get_variable(pkgconfig: 'pkgdatadir') / 'unstable/pointer-gestures/pointer-gestures-unstable-v1.xml',
+  output: 'pointer-gestures-unstable-v1-server-protocol.h',
+  command: [wayland_scanner, 'server-header', '@INPUT@', '@OUTPUT@'],
+)
+
 pointer_warp_xml = wayland_protocols_dep.get_variable(pkgconfig: 'pkgdatadir') / 'staging/pointer-warp/pointer-warp-v1.xml'
 pointer_warp_server_h = custom_target(
   'pointer-warp-v1-server-protocol.h',
@@ -1332,6 +1339,7 @@ umbriel_core = static_library(
     ext_foreign_toplevel_list_protocol_c,
     toplevel_drag_server_h,
     toplevel_drag_c,
+    pointer_gestures_server_h,
     pointer_warp_server_h,
     pointer_warp_protocol_c,
     xdg_shell_client_c,

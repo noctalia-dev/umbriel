@@ -237,7 +237,8 @@ namespace {
   constexpr zwp_pointer_gesture_swipe_v1_listener kSwipeListener = {
       .begin = [](void*, zwp_pointer_gesture_swipe_v1*, uint32_t, uint32_t, wl_surface*,
                   uint32_t fingers) { std::println("swipe-begin fingers={}", fingers); },
-      .update = [](void*, zwp_pointer_gesture_swipe_v1*, uint32_t, wl_fixed_t, wl_fixed_t) {},
+      .update = [](void*, zwp_pointer_gesture_swipe_v1*, uint32_t, wl_fixed_t,
+                   wl_fixed_t) { std::println("swipe-update"); },
       .end = [](void*, zwp_pointer_gesture_swipe_v1*, uint32_t, uint32_t,
                 int32_t cancelled) { std::println("swipe-end cancelled={}", cancelled); },
   };
