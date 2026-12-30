@@ -351,6 +351,10 @@ struct fx_lut_texture {
   float dim;
 };
 
+// The texture sampling a LUT or ICC transform, uploaded once per renderer and freed with the transform. `decode`
+// samples an ICC transform on encoded input. Null when it cannot be uploaded.
+struct fx_lut_texture*
+fx_lut_texture_get(struct fx_renderer* renderer, struct wlr_color_transform* transform, bool decode);
 void fx_lut_texture_destroy(struct fx_lut_texture* lut);
 
 #endif

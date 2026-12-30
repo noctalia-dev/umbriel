@@ -212,279 +212,6 @@ acquire_scratch_buffer(struct fx_gles_render_pass* pass, bool alpha, int width, 
   return fb;
 }
 
-struct fx_animation_output_history {
-  struct wl_list link;
-  struct wlr_output* output;
-  unsigned role;
-  struct fx_renderer* renderer;
-  struct wl_listener output_destroy;
-  struct wl_listener renderer_destroy;
-  struct fx_framebuffer* buffers[2];
-  unsigned previous;
-  bool valid;
-  bool allocation_failed;
-  uint32_t format;
-  enum wl_output_transform transform;
-  // The last result of a cacheable composite (fx_effect_composite.cache),
-  // valid once the pass that drew it submitted.
-  struct fx_framebuffer* result;
-  struct fx_effect_cache_key result_key;
-  enum wlr_color_transfer_function result_sdr_tf;
-  bool result_linear;
-  bool result_valid;
-  // The key of the last cacheable composite; a result is kept only when the
-  // next one repeats it.
-  struct fx_effect_cache_key last_key;
-  bool has_last_key;
-};
-
-struct fx_animation_history_update {
-  struct wl_list link;
-  struct fx_animation_output_history* history;
-  unsigned previous;
-  // Commits `result_key` instead of promoting `previous`.
-  bool result;
-  struct fx_effect_cache_key result_key;
-  enum wlr_color_transfer_function result_sdr_tf;
-  bool result_linear;
-};
-
-static void animation_history_drop_buffer(struct fx_framebuffer** buffer) {
-  if (*buffer == NULL) {
-    return;
-  }
-  wlr_buffer_drop((*buffer)->buffer);
-  *buffer = NULL;
-}
-
-static void animation_output_history_drop_buffers(struct fx_animation_output_history* output_history) {
-  animation_history_drop_buffer(&output_history->buffers[0]);
-  animation_history_drop_buffer(&output_history->buffers[1]);
-  animation_history_drop_buffer(&output_history->result);
-  output_history->valid = false;
-  output_history->result_valid = false;
-  output_history->has_last_key = false;
-  output_history->allocation_failed = false;
-}
-
-static void animation_output_history_destroy(struct fx_animation_output_history* output_history) {
-  if (output_history->renderer != NULL) {
-    animation_output_history_drop_buffers(output_history);
-    wl_list_remove(&output_history->renderer_destroy.link);
-  }
-  if (output_history->output != NULL) {
-    wl_list_remove(&output_history->output_destroy.link);
-  }
-  wl_list_remove(&output_history->link);
-  free(output_history);
-}
-
-static void animation_history_handle_output_destroy(struct wl_listener* listener, void* data) {
-  struct fx_animation_output_history* output_history = wl_container_of(listener, output_history, output_destroy);
-  output_history->output = NULL;
-  wl_list_remove(&output_history->output_destroy.link);
-  animation_output_history_destroy(output_history);
-}
-
-static void animation_history_handle_renderer_destroy(struct wl_listener* listener, void* data) {
-  struct fx_animation_output_history* output_history = wl_container_of(listener, output_history, renderer_destroy);
-  output_history->renderer = NULL;
-  output_history->buffers[0] = NULL;
-  output_history->buffers[1] = NULL;
-  output_history->result = NULL;
-  output_history->valid = false;
-  output_history->result_valid = false;
-  output_history->has_last_key = false;
-  output_history->allocation_failed = false;
-  wl_list_remove(&output_history->renderer_destroy.link);
-}
-
-void fx_animation_history_init(struct fx_animation_history* history) {
-  *history = (struct fx_animation_history){0};
-  wl_list_init(&history->outputs);
-}
-
-void fx_animation_history_finish(struct fx_animation_history* history) {
-  for (unsigned i = 0; i < history->pass_count; ++i) {
-    fx_animation_history_finish(&history->passes[i]);
-  }
-  free(history->passes);
-  history->passes = NULL;
-  history->pass_count = 0;
-  struct fx_animation_output_history *output_history, *tmp;
-  wl_list_for_each_safe(output_history, tmp, &history->outputs, link) {
-    animation_output_history_destroy(output_history);
-  }
-  wl_list_init(&history->outputs);
-}
-
-void fx_animation_history_reset(struct fx_animation_history* history) { fx_animation_history_finish(history); }
-
-void fx_animation_history_reset_role(struct fx_animation_history* history, struct wlr_output* output, unsigned role) {
-  for (unsigned i = 0; i < history->pass_count; ++i) {
-    fx_animation_history_reset_role(&history->passes[i], output, role);
-  }
-  struct fx_animation_output_history *output_history, *tmp;
-  wl_list_for_each_safe(output_history, tmp, &history->outputs, link) {
-    if (output_history->role == role && (output == NULL || output_history->output == output)) {
-      animation_output_history_destroy(output_history);
-    }
-  }
-}
-
-static void animation_output_history_drop_result(struct fx_animation_output_history* output_history) {
-  animation_history_drop_buffer(&output_history->result);
-  output_history->result_valid = false;
-  output_history->has_last_key = false;
-}
-
-void fx_animation_history_move(struct fx_animation_history* destination, struct fx_animation_history* source) {
-  fx_animation_history_finish(destination);
-  destination->passes = source->passes;
-  destination->pass_count = source->pass_count;
-  source->passes = NULL;
-  source->pass_count = 0;
-  while (!wl_list_empty(&source->outputs)) {
-    struct fx_animation_output_history* output_history = wl_container_of(source->outputs.next, output_history, link);
-    wl_list_remove(&output_history->link);
-    wl_list_insert(destination->outputs.prev, &output_history->link);
-    // A kept result is keyed by its node's inputs, which the destination does not share.
-    animation_output_history_drop_result(output_history);
-  }
-}
-
-void fx_animation_history_drop_results(struct fx_animation_history* history, struct wlr_output* output) {
-  struct fx_animation_output_history* output_history;
-  wl_list_for_each(output_history, &history->outputs, link) {
-    if (output_history->output == output) {
-      animation_output_history_drop_result(output_history);
-    }
-  }
-}
-
-bool fx_animation_history_has_results(const struct fx_animation_history* history, const struct wlr_output* output) {
-  const struct fx_animation_output_history* output_history;
-  wl_list_for_each(output_history, &history->outputs, link) {
-    if (output_history->output == output && output_history->result != NULL) {
-      return true;
-    }
-  }
-  return false;
-}
-
-static struct fx_animation_output_history* animation_history_get_output(
-    struct fx_animation_history* history, struct wlr_output* output, struct fx_renderer* renderer, unsigned role,
-    bool create
-) {
-  struct fx_animation_output_history* output_history;
-  wl_list_for_each(output_history, &history->outputs, link) {
-    if (output_history->output == output && output_history->role == role) {
-      if (output_history->renderer == renderer) {
-        return output_history;
-      }
-      if (output_history->renderer != NULL) {
-        animation_output_history_drop_buffers(output_history);
-        wl_list_remove(&output_history->renderer_destroy.link);
-      }
-      output_history->renderer = renderer;
-      output_history->allocation_failed = false;
-      output_history->renderer_destroy.notify = animation_history_handle_renderer_destroy;
-      wl_signal_add(&renderer->wlr_renderer.events.destroy, &output_history->renderer_destroy);
-      return output_history;
-    }
-  }
-  if (!create) {
-    return NULL;
-  }
-  output_history = calloc(1, sizeof(*output_history));
-  if (output_history == NULL) {
-    return NULL;
-  }
-  output_history->output = output;
-  output_history->role = role;
-  output_history->renderer = renderer;
-  output_history->output_destroy.notify = animation_history_handle_output_destroy;
-  output_history->renderer_destroy.notify = animation_history_handle_renderer_destroy;
-  wl_signal_add(&output->events.destroy, &output_history->output_destroy);
-  wl_signal_add(&renderer->wlr_renderer.events.destroy, &output_history->renderer_destroy);
-  wl_list_insert(&history->outputs, &output_history->link);
-  return output_history;
-}
-
-static bool animation_history_matches(
-    const struct fx_animation_output_history* output_history, uint32_t format, enum wl_output_transform transform
-) {
-  return output_history->format == format && output_history->transform == transform;
-}
-
-static void animation_history_set_format(
-    struct fx_animation_output_history* output_history, uint32_t format, enum wl_output_transform transform
-) {
-  animation_output_history_drop_buffers(output_history);
-  output_history->format = format;
-  output_history->transform = transform;
-}
-
-static struct fx_animation_history_update*
-animation_history_get_update(struct fx_gles_render_pass* pass, struct fx_animation_output_history* output_history) {
-  struct fx_animation_history_update* update;
-  wl_list_for_each(update, &pass->animation_history_updates, link) {
-    if (update->history == output_history) {
-      return update;
-    }
-  }
-  update = calloc(1, sizeof(*update));
-  if (update == NULL) {
-    return NULL;
-  }
-  update->history = output_history;
-  wl_list_insert(pass->animation_history_updates.prev, &update->link);
-  return update;
-}
-
-static bool animation_history_queue_update(
-    struct fx_gles_render_pass* pass, struct fx_animation_output_history* output_history, unsigned previous
-) {
-  struct fx_animation_history_update* update = animation_history_get_update(pass, output_history);
-  if (update == NULL) {
-    return false;
-  }
-  update->previous = previous;
-  return true;
-}
-
-static bool animation_history_queue_result(
-    struct fx_gles_render_pass* pass, struct fx_animation_output_history* output_history,
-    const struct fx_effect_cache_key* key, enum wlr_color_transfer_function sdr_tf, bool linear
-) {
-  struct fx_animation_history_update* update = animation_history_get_update(pass, output_history);
-  if (update == NULL) {
-    return false;
-  }
-  update->result = true;
-  update->result_key = *key;
-  update->result_sdr_tf = sdr_tf;
-  update->result_linear = linear;
-  return true;
-}
-
-static void animation_history_commit_updates(struct fx_gles_render_pass* pass, bool success) {
-  struct fx_animation_history_update *update, *tmp;
-  wl_list_for_each_safe(update, tmp, &pass->animation_history_updates, link) {
-    if (success && update->result) {
-      update->history->result_key = update->result_key;
-      update->history->result_sdr_tf = update->result_sdr_tf;
-      update->history->result_linear = update->result_linear;
-      update->history->result_valid = true;
-    } else if (success) {
-      update->history->previous = update->previous;
-      update->history->valid = true;
-    }
-    wl_list_remove(&update->link);
-    free(update);
-  }
-}
-
 struct fx_framebuffer* fx_render_pass_blur_saved_pixels_buffer(struct fx_gles_render_pass* pass) {
   if (pass->fx_offscreen_buffers == NULL) {
     return NULL;
@@ -704,7 +431,7 @@ static bool render_pass_submit(struct wlr_render_pass* wlr_pass) {
   ok = !pass->capture_blocked;
 
 out:
-  animation_history_commit_updates(pass, ok);
+  fx_animation_history_commit_updates(pass, ok);
   pass->output_buffer->effect_capture_valid = ok && pass->effect_capture_saved;
   if (!pass->effect_capture_saved) {
     fx_framebuffer_release_effect_capture(pass->output_buffer);
@@ -1670,17 +1397,18 @@ static void effect_composite(
   const bool cacheable = composite->cache != NULL && update_history && !fx_effect_shader_uses_history(shader);
   bool cache_result = false;
   if ((shader->previous_tex >= 0 || cacheable) && composite->history != NULL && composite->output != NULL) {
-    output_history =
-        animation_history_get_output(composite->history, composite->output, renderer, composite->role, update_history);
-    if (output_history != NULL && update_history && !animation_history_matches(output_history, format, transform)) {
-      animation_history_set_format(output_history, format, transform);
+    output_history = fx_animation_history_get_output(
+        composite->history, composite->output, renderer, composite->role, update_history
+    );
+    if (output_history != NULL && update_history && !fx_animation_history_matches(output_history, format, transform)) {
+      fx_animation_history_set_format(output_history, format, transform);
     }
     if (output_history != NULL && cacheable) {
       const bool repeated =
           output_history->has_last_key && effect_cache_key_equal(&output_history->last_key, composite->cache);
       if (!repeated) {
         // The kept result belongs to inputs that are gone.
-        animation_output_history_drop_result(output_history);
+        fx_animation_output_history_drop_result(output_history);
         output_history->last_key = *composite->cache;
         output_history->has_last_key = true;
       }
@@ -1689,7 +1417,7 @@ static void effect_composite(
     if (shader->previous_tex >= 0
         && output_history != NULL
         && output_history->valid
-        && animation_history_matches(output_history, format, transform)) {
+        && fx_animation_history_matches(output_history, format, transform)) {
       struct fx_framebuffer* previous = output_history->buffers[output_history->previous];
       previous_texture = fx_texture_from_buffer(&renderer->wlr_renderer, previous->buffer);
       if (previous_texture != NULL && fx_get_texture(previous_texture)->target == GL_TEXTURE_2D) {
@@ -1731,10 +1459,10 @@ static void effect_composite(
         !failed && result != NULL ? fx_texture_from_buffer(&renderer->wlr_renderer, result->buffer) : NULL;
     if (result_texture != NULL && fx_get_texture(result_texture)->target == GL_TEXTURE_2D) {
       const bool queued = cache_result
-          ? animation_history_queue_result(
+          ? fx_animation_history_queue_result(
                 pass, output_history, composite->cache, linear_sdr_tf(pass), pass->has_color_transform
             )
-          : animation_history_queue_update(pass, output_history, write);
+          : fx_animation_history_queue_update(pass, output_history, write);
       if (!queued) {
         pass->animation_failed = true;
         wlr_texture_destroy(result_texture);
@@ -1878,7 +1606,7 @@ bool fx_render_pass_draw_effect_cache(struct fx_gles_render_pass* pass, const st
       wlr_texture_destroy(texture);
     }
     // Recompute on the next frame instead of failing again.
-    animation_output_history_drop_result(output_history);
+    fx_animation_output_history_drop_result(output_history);
     return false;
   }
   struct wlr_box box = composite->box;
@@ -2460,173 +2188,6 @@ static void log_unsupported_output_transform(void) {
   wlr_log(WLR_ERROR, "Unsupported output color transform");
 }
 
-static bool
-upload_color_table(size_t width, size_t height, GLenum format, GLint filter, const uint8_t* data, GLuint* texture) {
-  GLint max_size;
-  glGetIntegerv(GL_MAX_TEXTURE_SIZE, &max_size);
-  if (width > (size_t)max_size || height > (size_t)max_size) {
-    return false;
-  }
-
-  while (glGetError() != GL_NO_ERROR) {
-  }
-  glGenTextures(1, texture);
-  glBindTexture(GL_TEXTURE_2D, *texture);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-  GLint alignment;
-  glGetIntegerv(GL_UNPACK_ALIGNMENT, &alignment);
-  glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-  glTexImage2D(GL_TEXTURE_2D, 0, format, width, height, 0, format, GL_UNSIGNED_BYTE, data);
-  glPixelStorei(GL_UNPACK_ALIGNMENT, alignment);
-  glBindTexture(GL_TEXTURE_2D, 0);
-  bool upload_failed = false;
-  while (glGetError() != GL_NO_ERROR) {
-    upload_failed = true;
-  }
-  if (upload_failed || *texture == 0) {
-    glDeleteTextures(1, texture);
-    *texture = 0;
-    return false;
-  }
-  return true;
-}
-
-static bool upload_lut_texture(const struct wlr_color_transform_lut_3x1d* lut, GLuint* texture) {
-  if (lut->dim > INT32_MAX / 6) {
-    return false;
-  }
-  uint8_t* data = malloc(lut->dim * 3 * 2);
-  if (data == NULL) {
-    return false;
-  }
-  for (size_t i = 0; i < lut->dim * 3; i++) {
-    data[i * 2] = lut->lut_3x1d[i] >> 8;
-    data[i * 2 + 1] = lut->lut_3x1d[i] & 0xFF;
-  }
-  const bool uploaded = upload_color_table(lut->dim, 3, GL_LUMINANCE_ALPHA, GL_NEAREST, data, texture);
-  free(data);
-  return uploaded;
-}
-
-enum { ICC_LUT_DIM = 65, ICC_LUT_TILES_PER_ROW = 8 };
-
-static float icc_input_coordinate(size_t index, bool decode) {
-  const float value = (float)index / (ICC_LUT_DIM - 1);
-  // Sample the output transform on a grid uniform in sRGB code values so
-  // small steps in linear light near black still have enough samples.
-  if (decode) {
-    return value;
-  }
-  return value <= 0.04045f ? value / 12.92f : powf((value + 0.055f) / 1.055f, 2.4f);
-}
-
-static bool upload_icc_lut_texture(struct wlr_color_transform* transform, bool decode, GLuint* texture) {
-  const size_t dim = ICC_LUT_DIM;
-  const size_t columns = ICC_LUT_TILES_PER_ROW;
-  // Each B slice contains two adjacent RGB tiles for the high and low bytes.
-  // Bilinear filtering on each tile and interpolation between B slices give
-  // trilinear RGB16 sampling on GLES2 without requiring a 3D texture extension.
-  const size_t width = 2 * columns * dim;
-  const size_t height = ((dim + columns - 1) / columns) * dim;
-  uint8_t* data = calloc(width * height, 3);
-  if (data == NULL) {
-    return false;
-  }
-  float coordinates[ICC_LUT_DIM];
-  for (size_t i = 0; i < dim; i++) {
-    coordinates[i] = icc_input_coordinate(i, decode);
-  }
-  for (size_t b = 0; b < dim; b++) {
-    const size_t tile_x = 2 * (b % columns) * dim;
-    const size_t tile_y = (b / columns) * dim;
-    for (size_t g = 0; g < dim; g++) {
-      for (size_t r = 0; r < dim; r++) {
-        const float in[3] = {coordinates[r], coordinates[g], coordinates[b]};
-        float out[3];
-        wlr_color_transform_eval(transform, out, in);
-        uint8_t* high = &data[3 * ((tile_y + g) * width + tile_x + r)];
-        uint8_t* low = high + 3 * dim;
-        for (size_t channel = 0; channel < 3; channel++) {
-          if (!isfinite(out[channel])) {
-            free(data);
-            return false;
-          }
-          // The inverse returns extended linear sRGB; reserve [-1, 2] to
-          // keep typical wide-gamut display coordinates through composition.
-          const float value = decode ? (out[channel] + 1.0f) / 3.0f : out[channel];
-          const uint16_t code = lroundf(fminf(fmaxf(value, 0.0f), 1.0f) * UINT16_MAX);
-          high[channel] = code >> 8;
-          low[channel] = code & 0xff;
-        }
-      }
-    }
-  }
-  const bool uploaded = upload_color_table(width, height, GL_RGB, GL_LINEAR, data, texture);
-  free(data);
-  return uploaded;
-}
-
-void fx_lut_texture_destroy(struct fx_lut_texture* lut) {
-  wl_list_remove(&lut->link);
-  wlr_addon_finish(&lut->addon);
-
-  struct wlr_egl_context prev_ctx;
-  if (wlr_egl_make_current(lut->renderer->egl, &prev_ctx)) {
-    push_fx_debug(lut->renderer);
-    glDeleteTextures(1, &lut->texture);
-    pop_fx_debug(lut->renderer);
-    wlr_egl_restore_context(&prev_ctx);
-  } else {
-    wlr_log(WLR_ERROR, "Failed to activate EGL context while destroying an LUT texture");
-  }
-  free(lut);
-}
-
-static void lut_texture_handle_destroy(struct wlr_addon* addon) {
-  struct fx_lut_texture* lut = wl_container_of(addon, lut, addon);
-  fx_lut_texture_destroy(lut);
-}
-
-static const struct wlr_addon_interface lut_texture_addon_impl = {
-    .name = "fx_lut_texture",
-    .destroy = lut_texture_handle_destroy,
-};
-
-static struct fx_lut_texture*
-get_or_create_lut_texture(struct fx_renderer* renderer, struct wlr_color_transform* transform, bool decode) {
-  struct wlr_addon* addon = wlr_addon_find(&transform->addons, renderer, &lut_texture_addon_impl);
-  if (addon != NULL) {
-    struct fx_lut_texture* lut = NULL;
-    return wl_container_of(addon, lut, addon);
-  }
-
-  struct fx_lut_texture* lut = calloc(1, sizeof(*lut));
-  if (lut == NULL) {
-    return NULL;
-  }
-  lut->renderer = renderer;
-  bool uploaded;
-  if (transform->type == COLOR_TRANSFORM_LCMS2) {
-    lut->dim = ICC_LUT_DIM;
-    uploaded = upload_icc_lut_texture(transform, decode, &lut->texture);
-  } else {
-    struct wlr_color_transform_lut_3x1d* table = color_transform_lut_3x1d_from_base(transform);
-    lut->dim = table->dim;
-    uploaded = upload_lut_texture(table, &lut->texture);
-  }
-  if (!uploaded) {
-    free(lut);
-    return NULL;
-  }
-
-  wlr_addon_init(&lut->addon, &transform->addons, renderer, &lut_texture_addon_impl);
-  wl_list_insert(&renderer->lut_textures, &lut->link);
-  return lut;
-}
-
 static void draw_texture(
     struct fx_gles_render_pass* pass, const struct fx_render_texture_options* fx_options,
     const pixman_region32_t* clip_region
@@ -2724,7 +2285,7 @@ static void draw_texture(
   const bool source_icc = decode != NULL && decode->type == COLOR_TRANSFORM_LCMS2;
   struct fx_lut_texture* source_lut = NULL;
   if (source_icc || (decode != NULL && decode->type == COLOR_TRANSFORM_LUT_3X1D)) {
-    source_lut = get_or_create_lut_texture(renderer, decode, true);
+    source_lut = fx_lut_texture_get(renderer, decode, true);
   }
   if (fx_options->decode_transform != NULL && source_lut == NULL && !renderer->content_decode_fallback_logged) {
     renderer->content_decode_fallback_logged = true;
@@ -4854,7 +4415,7 @@ struct fx_gles_render_pass* fx_begin_buffer_pass(
     memcpy(pass->output_matrix, state.matrix, sizeof(pass->output_matrix));
     pass->output_tf = state.tf;
     if (state.icc != NULL) {
-      struct fx_lut_texture* lut = get_or_create_lut_texture(renderer, state.icc, false);
+      struct fx_lut_texture* lut = fx_lut_texture_get(renderer, state.icc, false);
       if (lut == NULL) {
         free(pass);
         return NULL;
@@ -4863,7 +4424,7 @@ struct fx_gles_render_pass* fx_begin_buffer_pass(
       pass->output_icc_lut_dim = lut->dim;
     }
     if (state.lut != NULL) {
-      struct fx_lut_texture* lut = get_or_create_lut_texture(renderer, &state.lut->base, false);
+      struct fx_lut_texture* lut = fx_lut_texture_get(renderer, &state.lut->base, false);
       if (lut == NULL) {
         free(pass);
         return NULL;
