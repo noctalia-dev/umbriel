@@ -186,6 +186,17 @@ namespace {
       wl_registry_destroy(state.registry);
     }
   }
+
+  // "<width>x<height>"
+  bool parseMode(std::string_view text, Head& head) {
+    const char* const end = text.data() + text.size();
+    const auto width = std::from_chars(text.data(), end, head.requestedWidth);
+    if (width.ec != std::errc{} || width.ptr == end || *width.ptr != 'x') {
+      return false;
+    }
+    const auto height = std::from_chars(width.ptr + 1, end, head.requestedHeight);
+    return height.ec == std::errc{} && height.ptr == end;
+  }
 } // namespace
 
 int main(int argc, char** argv) {
@@ -258,8 +269,7 @@ int main(int argc, char** argv) {
 
   for (size_t i = 0; i < modes.size(); i += 3) {
     const auto head = std::ranges::find(state.heads, std::string_view(modes[i + 1]), &Head::name);
-    if (head == state.heads.end()
-        || std::sscanf(modes[i + 2], "%dx%d", &head->requestedWidth, &head->requestedHeight) != 2) {
+    if (head == state.heads.end() || !parseMode(modes[i + 2], *head)) {
       std::println(stderr, "output-management-client: invalid mode for {}: {}", modes[i + 1], modes[i + 2]);
       destroyState(state);
       wl_display_disconnect(display);
