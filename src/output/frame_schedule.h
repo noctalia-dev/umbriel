@@ -43,6 +43,9 @@ namespace umbriel {
   // Keep the recovery stage active until the output has presented normally for this long. A KMS reset that succeeds
   // once and stalls again shortly afterward should escalate instead of repeating the same recovery forever.
   inline constexpr uint64_t kRecoveryStabilizesAfterMs = 5'000;
+  // A restore that failed may be caused by a transient KMS state. Keep trying slowly without waiting for another
+  // frame event, which a disabled output cannot produce.
+  inline constexpr int kRecoveryRetryDelayMs = 2'000;
 
   enum class OutputRecoveryAction : uint8_t {
     None,
@@ -57,41 +60,44 @@ namespace umbriel {
   public:
     OutputRecoveryAction actionOnStall(uint64_t nowMsec) {
       if (m_phase != OutputRecoveryAction::None
-          && m_recoveredAtMsec != 0
-          && nowMsec >= m_recoveredAtMsec + kRecoveryStabilizesAfterMs) {
+          && m_stageAtMsec != 0
+          && nowMsec >= m_stageAtMsec + kRecoveryStabilizesAfterMs) {
         reset();
       }
       if (m_phase == OutputRecoveryAction::None) {
         m_phase = OutputRecoveryAction::ResetOutput;
+        m_stageAtMsec = nowMsec;
         return m_phase;
       }
       if (m_phase == OutputRecoveryAction::ResetOutput) {
         m_phase = OutputRecoveryAction::RecreateRenderer;
+        m_stageAtMsec = nowMsec;
         return m_phase;
       }
       return OutputRecoveryAction::None;
     }
 
-    OutputRecoveryAction escalateFailedReset() {
+    OutputRecoveryAction escalateFailedReset(uint64_t nowMsec) {
       if (m_phase == OutputRecoveryAction::ResetOutput) {
         m_phase = OutputRecoveryAction::RecreateRenderer;
+        m_stageAtMsec = nowMsec;
       }
       return m_phase;
     }
 
     // A recovery commit proves the backend accepted a frame, but only time without another stall ends the episode.
-    void recordRecoveryCommit(uint64_t nowMsec) { m_recoveredAtMsec = nowMsec; }
+    void recordRecoveryCommit(uint64_t nowMsec) { m_stageAtMsec = nowMsec; }
 
     void reset() {
       m_phase = OutputRecoveryAction::None;
-      m_recoveredAtMsec = 0;
+      m_stageAtMsec = 0;
     }
 
     OutputRecoveryAction phase() const { return m_phase; }
 
   private:
     OutputRecoveryAction m_phase = OutputRecoveryAction::None;
-    uint64_t m_recoveredAtMsec = 0;
+    uint64_t m_stageAtMsec = 0;
   };
 
   // Delay before the next effect-only frame. 0 follows the output's refresh (schedule immediately); otherwise the

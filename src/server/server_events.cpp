@@ -326,6 +326,7 @@ namespace umbriel {
   void Server::onRendererLost(wl_listener* listener, void* /*data*/) {
     Server* self;
     self = wl_container_of(listener, self, m_rendererLost);
+    self->m_rendererLostPending = true;
     self->requestRendererRecovery(false);
   }
 
@@ -443,6 +444,7 @@ namespace umbriel {
     wlr_allocator_destroy(oldAllocator);
     wlr_renderer_destroy(oldRenderer);
 
+    m_rendererLostPending = false;
     kLog.info("renderer recreated");
     return true;
   }
@@ -460,13 +462,16 @@ namespace umbriel {
       (void)output->disableForRecovery();
     }
 
-    if (!recreateRenderer()) {
+    const bool recreated = recreateRenderer();
+    if (!recreated) {
+      if (m_rendererLostPending) {
+        kLog.error("renderer recreation failed after GPU context loss");
+        stop();
+        return false;
+      }
       // Output disabling does not invalidate the existing renderer. If creating its replacement failed, put the
       // outputs back on the old one instead of leaving every display dark.
-      for (Output* output : restore) {
-        (void)output->restoreAfterRecovery();
-      }
-      return false;
+      kLog.warn("renderer recreation failed; restoring outputs with the existing renderer");
     }
 
     bool recovered = true;
@@ -475,7 +480,7 @@ namespace umbriel {
         recovered = false;
       }
     }
-    if (recovered) {
+    if (recovered && recreated) {
       kLog.info("recreated renderer and restored {} output(s)", restore.size());
     }
     return recovered;
@@ -938,13 +943,13 @@ namespace umbriel {
 
   void Server::wakeDpmsOutputs() {
     const bool anyPowered = std::ranges::any_of(m_outputs, [](const std::unique_ptr<Output>& output) {
-      return output->desktopEnabled() && !output->dpmsOff();
+      return output->desktopEnabled() && !output->dpmsOff() && output->wlr() != nullptr && output->wlr()->enabled;
     });
     if (anyPowered) {
       return;
     }
     for (const auto& output : m_outputs) {
-      if (output->dpmsOff()) {
+      if (output->wlr() != nullptr && output->desktopEnabled() && (output->dpmsOff() || !output->wlr()->enabled)) {
         (void)output->setPowered(true);
       }
     }

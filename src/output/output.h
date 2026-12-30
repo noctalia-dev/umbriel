@@ -138,6 +138,7 @@ namespace umbriel {
     // the configured state once KMS or the renderer is usable again.
     [[nodiscard]] bool disableForRecovery();
     [[nodiscard]] bool restoreAfterRecovery();
+    void retryRecoveryOnSessionActive();
     void stagePreview(const Config& candidate);
     void stageRollback();
     void finishPreview();
@@ -235,6 +236,7 @@ namespace umbriel {
         double x, double y, bool visible, std::uintptr_t image, int width, int height, int hotspotX, int hotspotY
     );
     void failNextFramesForTest(unsigned count);
+    void failNextRestoresForTest(unsigned count);
 #endif
     // True only for sessions needing separate cursor metadata
     bool needsCursorCapturePacing() const;
@@ -273,11 +275,14 @@ namespace umbriel {
     static int onStartupFrameTimeout(void* data);
     static int onFrameRetryTimer(void* data);
     static void onRecoveryIdle(void* data);
+    static int onRecoveryRetryTimer(void* data);
     static int onEffectFrameTimer(void* data);
     static int onDirectScanoutTimer(void* data);
 
     void requestRecovery();
     bool recoverOutputBackend();
+    void scheduleRecoveryRetry();
+    void cancelRecoveryRetry();
     void clearStartupFrame();
     void handleFrame();
     // Damage transitions needed by cursor-metadata capture. Return true only for deferrable motion.
@@ -404,8 +409,11 @@ namespace umbriel {
     OutputRecoveryPolicy m_recovery;
     OutputRecoveryAction m_pendingRecovery = OutputRecoveryAction::None;
     wl_event_source* m_recoveryIdle = nullptr;
+    wl_event_source* m_recoveryRetryTimer = nullptr;
+    bool m_recoveryRetryPending = false;
 #ifdef UMBRIEL_HARNESS
     unsigned m_simulatedFrameFailures = 0;
+    unsigned m_simulatedRestoreFailures = 0;
 #endif
     wl_event_source* m_effectFrameTimer = nullptr;
     wl_event_source* m_directScanoutTimer = nullptr;

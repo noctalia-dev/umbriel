@@ -69,6 +69,7 @@ namespace umbriel {
     static nlohmann::json clockResume(Server& server, IpcArgs args);
     static nlohmann::json rendererRecover(Server& server, IpcArgs args);
     static nlohmann::json outputFrameFail(Server& server, IpcArgs args);
+    static nlohmann::json outputRestoreFail(Server& server, IpcArgs args);
     static nlohmann::json swipeForTest(Server& server, IpcArgs args);
     static nlohmann::json animationCaptureFail(Server& server, IpcArgs args);
     static nlohmann::json blurCompositeSplit(Server& server, IpcArgs args);

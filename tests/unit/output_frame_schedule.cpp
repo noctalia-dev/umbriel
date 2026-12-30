@@ -51,14 +51,17 @@ UMBRIEL_TEST(outputRecoveryCyclesTheOutputBeforeRecreatingTheRenderer) {
   CHECK_EQ(policy.actionOnStall(2'000), OutputRecoveryAction::RecreateRenderer);
   CHECK_EQ(policy.phase(), OutputRecoveryAction::RecreateRenderer);
   CHECK_EQ(policy.actionOnStall(3'000), OutputRecoveryAction::None);
+  CHECK_EQ(policy.actionOnStall(2'000 + kRecoveryStabilizesAfterMs), OutputRecoveryAction::ResetOutput);
 }
 
 UMBRIEL_TEST(failedOutputResetEscalatesImmediately) {
   OutputRecoveryPolicy policy;
 
   CHECK_EQ(policy.actionOnStall(1'000), OutputRecoveryAction::ResetOutput);
-  CHECK_EQ(policy.escalateFailedReset(), OutputRecoveryAction::RecreateRenderer);
+  CHECK_EQ(policy.escalateFailedReset(2'000), OutputRecoveryAction::RecreateRenderer);
   CHECK_EQ(policy.phase(), OutputRecoveryAction::RecreateRenderer);
+  CHECK_EQ(policy.actionOnStall(3'000), OutputRecoveryAction::None);
+  CHECK_EQ(policy.actionOnStall(2'000 + kRecoveryStabilizesAfterMs), OutputRecoveryAction::ResetOutput);
 }
 
 UMBRIEL_TEST(outputRecoveryStartsOverAfterAStableIdlePeriod) {

@@ -329,6 +329,8 @@ namespace umbriel {
 
     m_frameRetryTimer =
         wl_event_loop_add_timer(wl_display_get_event_loop(m_server->display()), onFrameRetryTimer, this);
+    m_recoveryRetryTimer =
+        wl_event_loop_add_timer(wl_display_get_event_loop(m_server->display()), onRecoveryRetryTimer, this);
     m_directScanoutTimer =
         wl_event_loop_add_timer(wl_display_get_event_loop(m_server->display()), onDirectScanoutTimer, this);
 
@@ -1793,13 +1795,13 @@ namespace umbriel {
       return false;
     }
     const bool dpmsOff = !powered;
-    if (m_dpmsOff == dpmsOff) {
+    if (m_dpmsOff == dpmsOff && (dpmsOff || m_output->enabled)) {
       return true;
     }
 
     const bool previous = m_dpmsOff;
     m_dpmsOff = dpmsOff;
-    bool restored = applyConfiguredState();
+    bool restored = powered && !m_output->enabled ? restoreAfterRecovery() : applyConfiguredState();
 #ifdef UMBRIEL_HARNESS
     if (restored && powered && m_simulatedFrameFailures > 0) {
       --m_simulatedFrameFailures;
@@ -1812,13 +1814,19 @@ namespace umbriel {
         // hardware in an unusable state, but the desktop membership and its workspaces remain untouched.
         m_dpmsOff = false;
         kLog.warn("output '{}': failed to restore power; scheduling output recovery", m_output->name);
-        requestRecovery();
+        if (m_output->enabled) {
+          requestRecovery();
+        } else {
+          scheduleRecoveryRetry();
+        }
       } else {
         m_dpmsOff = previous;
       }
       return false;
     }
     m_recovery.reset();
+    m_pendingRecovery = OutputRecoveryAction::None;
+    cancelRecoveryRetry();
     applyOutputEffects();
 
     if (powered) {
@@ -1842,6 +1850,8 @@ namespace umbriel {
     m_simulatedFrameFailures = count;
     scheduleFullFrame();
   }
+
+  void Output::failNextRestoresForTest(unsigned count) { m_simulatedRestoreFailures = count; }
 
   void Output::setSyntheticPlaneCursorForTest(
       double x, double y, bool visible, std::uintptr_t image, int width, int height, int hotspotX, int hotspotY
@@ -1984,6 +1994,10 @@ namespace umbriel {
     if (m_recoveryIdle != nullptr) {
       wl_event_source_remove(m_recoveryIdle);
       m_recoveryIdle = nullptr;
+    }
+    if (m_recoveryRetryTimer != nullptr) {
+      wl_event_source_remove(m_recoveryRetryTimer);
+      m_recoveryRetryTimer = nullptr;
     }
     if (m_effectFrameTimer != nullptr) {
       wl_event_source_remove(m_effectFrameTimer);
@@ -2359,10 +2373,12 @@ namespace umbriel {
       ++m_failedFrameCommits;
       if (m_failedFrameCommits == kModesetAfterFailedFrames) {
         m_pageFlipRetry.defer(false);
-      } else if (m_failedFrameCommits == kStalledAfterFailedFrames) {
-        kLog.warn("output '{}': still cannot show frames after allowing a modeset", m_output->name);
-        if (SessionLock* lock = m_server->sessionLock(); lock != nullptr && m_server->loginSession()) {
-          lock->handleOutputStateChanged(*this);
+      } else if (m_failedFrameCommits >= kStalledAfterFailedFrames) {
+        if (m_failedFrameCommits == kStalledAfterFailedFrames) {
+          kLog.warn("output '{}': still cannot show frames after allowing a modeset", m_output->name);
+          if (SessionLock* lock = m_server->sessionLock(); lock != nullptr && m_server->loginSession()) {
+            lock->handleOutputStateChanged(*this);
+          }
         }
         requestRecovery();
       }
@@ -2373,13 +2389,16 @@ namespace umbriel {
     if (m_server->stopping() || !desktopEnabled() || m_dpmsOff) {
       return;
     }
-    if (m_recoveryIdle != nullptr) {
+    if (m_recoveryIdle != nullptr || m_pendingRecovery != OutputRecoveryAction::None || m_recoveryRetryPending) {
       return;
     }
     const OutputRecoveryAction action = m_recovery.actionOnStall(monotonicNowMsec());
     if (action == OutputRecoveryAction::None) {
       return;
     }
+#ifdef UMBRIEL_HARNESS
+    m_simulatedFrameFailures = 0;
+#endif
     m_pendingRecovery = action;
     if (m_frameRetryTimer != nullptr) {
       wl_event_source_timer_update(m_frameRetryTimer, 0);
@@ -2395,19 +2414,33 @@ namespace umbriel {
   void Output::onRecoveryIdle(void* data) {
     auto* self = static_cast<Output*>(data);
     self->m_recoveryIdle = nullptr;
-    const OutputRecoveryAction action = std::exchange(self->m_pendingRecovery, OutputRecoveryAction::None);
-    if (!outputFrameAllowed(self->m_server->stopping(), self->m_server->session())
-        || !self->desktopEnabled()
-        || self->m_dpmsOff) {
+    if (self->m_server->stopping()) {
+      self->m_pendingRecovery = OutputRecoveryAction::None;
+      return;
+    }
+    if (!self->desktopEnabled() || self->m_dpmsOff) {
+      self->m_pendingRecovery = OutputRecoveryAction::None;
+      self->m_recovery.reset();
+      self->cancelRecoveryRetry();
+      return;
+    }
+    if (!outputFrameAllowed(false, self->m_server->session())) {
+      self->scheduleRecoveryRetry();
       return;
     }
 
+    const OutputRecoveryAction action = std::exchange(self->m_pendingRecovery, OutputRecoveryAction::None);
     if (action == OutputRecoveryAction::ResetOutput) {
       kLog.warn("output '{}': cycling the stalled output", self->m_output->name);
       if (self->recoverOutputBackend()) {
         return;
       }
-      if (self->m_recovery.escalateFailedReset() == OutputRecoveryAction::RecreateRenderer) {
+      if (!outputFrameAllowed(false, self->m_server->session())) {
+        self->m_pendingRecovery = OutputRecoveryAction::ResetOutput;
+        self->scheduleRecoveryRetry();
+        return;
+      }
+      if (self->m_recovery.escalateFailedReset(monotonicNowMsec()) == OutputRecoveryAction::RecreateRenderer) {
         kLog.warn("output '{}': output cycle failed; recreating renderer and allocator", self->m_output->name);
         self->m_server->requestOutputRendererRecovery();
       }
@@ -2417,6 +2450,68 @@ namespace umbriel {
       kLog.warn("output '{}': cycling was not sufficient; recreating renderer and allocator", self->m_output->name);
       self->m_server->requestOutputRendererRecovery();
     }
+  }
+
+  void Output::retryRecoveryOnSessionActive() {
+    if (m_server->stopping() || !desktopEnabled() || m_dpmsOff) {
+      return;
+    }
+    if (m_recoveryIdle != nullptr) {
+      return;
+    }
+    if (m_pendingRecovery != OutputRecoveryAction::None || m_recoveryRetryPending) {
+      m_recoveryRetryPending = false;
+      if (m_recoveryRetryTimer != nullptr) {
+        wl_event_source_timer_update(m_recoveryRetryTimer, 0);
+      }
+    }
+  }
+
+  void Output::scheduleRecoveryRetry() {
+    if (m_server->stopping() || m_recoveryRetryTimer == nullptr) {
+      return;
+    }
+    m_recoveryRetryPending = true;
+    wl_event_source_timer_update(m_recoveryRetryTimer, kRecoveryRetryDelayMs);
+  }
+
+  void Output::cancelRecoveryRetry() {
+    m_recoveryRetryPending = false;
+    if (m_recoveryRetryTimer != nullptr) {
+      wl_event_source_timer_update(m_recoveryRetryTimer, 0);
+    }
+  }
+
+  int Output::onRecoveryRetryTimer(void* data) {
+    auto* self = static_cast<Output*>(data);
+    self->m_recoveryRetryPending = false;
+    if (self->m_server->stopping()) {
+      return 0;
+    }
+    if (!self->desktopEnabled() || self->m_dpmsOff) {
+      self->m_pendingRecovery = OutputRecoveryAction::None;
+      self->m_recovery.reset();
+      return 0;
+    }
+    if (!outputFrameAllowed(false, self->m_server->session())) {
+      self->scheduleRecoveryRetry();
+      return 0;
+    }
+    if (self->m_pendingRecovery != OutputRecoveryAction::None) {
+      if (self->m_recoveryIdle == nullptr) {
+        self->m_recoveryIdle =
+            wl_event_loop_add_idle(wl_display_get_event_loop(self->m_server->display()), onRecoveryIdle, self);
+      }
+      if (self->m_recoveryIdle == nullptr) {
+        self->m_pendingRecovery = OutputRecoveryAction::None;
+        self->m_server->requestOutputRendererRecovery();
+      }
+      return 0;
+    }
+
+    kLog.warn("output '{}': retrying failed output restore", self->m_output->name);
+    (void)self->restoreAfterRecovery();
+    return 0;
   }
 
   bool Output::disableForRecovery() {
@@ -2438,12 +2533,22 @@ namespace umbriel {
     m_pageFlipRetry.reset();
     m_vrrTransition.reset();
     resetTearingState();
-    if (!applyConfiguredState(true, true)) {
+    bool simulated = false;
+#ifdef UMBRIEL_HARNESS
+    if (m_simulatedRestoreFailures > 0) {
+      --m_simulatedRestoreFailures;
+      simulated = true;
+    }
+#endif
+    if (simulated || !applyConfiguredState(true, true)) {
       kLog.error("output '{}': failed to restore output after recovery", m_output->name);
+      scheduleRecoveryRetry();
       return false;
     }
     m_failedFrameCommits = 0;
     m_recovery.recordRecoveryCommit(monotonicNowMsec());
+    m_pendingRecovery = OutputRecoveryAction::None;
+    cancelRecoveryRetry();
     applyOutputEffects();
     if (m_server->sessionLocked()) {
       m_server->updateLockBlank();

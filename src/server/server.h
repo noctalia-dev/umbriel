@@ -916,6 +916,7 @@ namespace umbriel {
     // active render calls have unwound.
     wl_event_source* m_rendererRecoveryIdle = nullptr;
     bool m_resetOutputsForRendererRecovery = false;
+    bool m_rendererLostPending = false;
     struct DisplacedWorkspaceSelection {
       std::string outputName;
       std::string workspaceName;

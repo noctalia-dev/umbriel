@@ -404,6 +404,10 @@ namespace umbriel {
       if (self->m_permissions->captureApprovalPending()) {
         self->m_permissions->dismissConfirmation();
       }
+      return;
+    }
+    for (const auto& output : self->m_outputs) {
+      output->retryRecoveryOnSessionActive();
     }
   }
 
