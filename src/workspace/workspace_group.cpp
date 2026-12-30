@@ -24,7 +24,6 @@
 // clang-format off
 #include <algorithm>
 #include <cassert>
-#include <cmath>
 #include <cstddef>
 #include <format>
 #include <iterator>
@@ -47,7 +46,8 @@ namespace umbriel {
   WorkspaceGroup::WorkspaceGroup(
       const WorkspaceContext& context, const WorkspaceProtocol& protocol, DesktopOutput& output
   )
-      : m_context(context), m_output(&output), m_handle(protocol.manager(), *this) {
+      : m_context(context), m_output(&output), m_handle(protocol.manager(), *this),
+        m_slide(*this, context.scene.outputs, context.scene.effects, context.desktop.scratchpads) {
     m_context.scene.clock.add(this);
     m_handle.enter(m_output->wlr());
 

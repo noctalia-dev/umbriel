@@ -11,15 +11,20 @@ struct wlr_scene_node;
 
 namespace umbriel {
 
+  class DesktopOutputs;
+  class EffectRegistry;
+  class ScratchpadManager;
   class Workspace;
   class WorkspaceGroup;
-  struct WorkspaceContext;
 
   // The passage between neighbouring workspaces of one output, sliding or revealing, carried by a gesture or by its
   // own animation.
   class WorkspaceSlide {
   public:
-    WorkspaceSlide(WorkspaceGroup& group, const WorkspaceContext& context) : m_group(group), m_context(context) {}
+    WorkspaceSlide(
+        WorkspaceGroup& group, const DesktopOutputs& outputs, EffectRegistry& effects, ScratchpadManager& scratchpads
+    )
+        : m_group(group), m_outputs(outputs), m_effects(effects), m_scratchpads(scratchpads) {}
 
     WorkspaceSlide(const WorkspaceSlide&) = delete;
     WorkspaceSlide& operator=(const WorkspaceSlide&) = delete;
@@ -60,7 +65,9 @@ namespace umbriel {
     double stepExtent() const;
 
     WorkspaceGroup& m_group;
-    const WorkspaceContext& m_context;
+    const DesktopOutputs& m_outputs;
+    EffectRegistry& m_effects;
+    ScratchpadManager& m_scratchpads;
     AnimatedValue m_animation;
     Workspace* m_base = nullptr;
     Workspace* m_previous = nullptr;

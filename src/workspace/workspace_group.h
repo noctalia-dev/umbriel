@@ -150,7 +150,7 @@ namespace umbriel {
     WorkspaceAxis m_workspaceAxis = WorkspaceAxis::Vertical;
     std::vector<std::unique_ptr<Workspace>> m_workspaces;
     std::vector<std::unique_ptr<Workspace>> m_reservedWorkspaces;
-    WorkspaceSlide m_slide{*this, m_context};
+    WorkspaceSlide m_slide;
   };
 
 } // namespace umbriel

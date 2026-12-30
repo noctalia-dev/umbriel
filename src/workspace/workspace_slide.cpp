@@ -10,7 +10,6 @@
 #include "wlr.h"
 #include "workspace/scratchpad.h"
 #include "workspace/workspace.h"
-#include "workspace/workspace_context.h"
 #include "workspace/workspace_group.h"
 
 #include <algorithm>
@@ -31,11 +30,10 @@ namespace umbriel {
     if (config().animation.workspaces.style != WorkspaceAnimationStyle::Reveal) {
       return;
     }
-    auto& registry = m_context.scene.effects;
-    if (auto* shader = registry.lifecycleEffect(AnimationEvent::Workspaces)) {
+    if (auto* shader = m_effects.lifecycleEffect(AnimationEvent::Workspaces)) {
       m_reveal = fx_effect_shader_ref(shader);
       m_transition = beginAnimationTransition();
-      if (const auto* preset = registry.animationPreset(AnimationEvent::Workspaces)) {
+      if (const auto* preset = m_effects.animationPreset(AnimationEvent::Workspaces)) {
         m_revealPreset = *preset;
       }
     }
@@ -77,8 +75,7 @@ namespace umbriel {
         parameters.transition_id = m_transition.id;
         std::ranges::copy(m_transition.seed, parameters.random_seed);
         if (m_revealPreset) {
-          auto& registry = m_context.scene.effects;
-          registry.fillTimeUniforms(parameters, registry.clockSeconds(), *m_revealPreset, m_reveal);
+          m_effects.fillTimeUniforms(parameters, m_effects.clockSeconds(), *m_revealPreset, m_reveal);
         }
         if (auto* direction = fx_parameters_add_uniform(&parameters, "umbriel_workspace_axis", FX_UNIFORM_VEC2, 1)) {
           direction->floats[0] = m_group.workspaceAxis() == WorkspaceAxis::Horizontal ? axis : 0.0F;
@@ -142,7 +139,7 @@ namespace umbriel {
 
   double WorkspaceSlide::stepExtent() const {
     wlr_box box{};
-    wlr_output_layout_get_box(m_context.scene.outputs.layout(), m_group.output()->wlr(), &box);
+    wlr_output_layout_get_box(m_outputs.layout(), m_group.output()->wlr(), &box);
     return m_group.workspaceAxis() == WorkspaceAxis::Horizontal ? box.width : box.height;
   }
 
@@ -155,9 +152,8 @@ namespace umbriel {
       return false;
     }
     // A workspace swipe on a scratchpad's output takes the scratchpad away, as a workspace switch does.
-    if (ScratchpadManager& scratchpads = m_context.desktop.scratchpads;
-        !scratchpads.pads().stickyOn(m_group.output())) {
-      scratchpads.dismissOn(m_group.output());
+    if (!m_scratchpads.pads().stickyOn(m_group.output())) {
+      m_scratchpads.dismissOn(m_group.output());
     }
     const auto neighbour = [&](int step) -> Workspace* {
       Workspace* candidate = m_group.active();
@@ -288,7 +284,7 @@ namespace umbriel {
       static_cast<void>(m_animation.finishSpringTail(m_extent * output->wlr()->scale));
     }
     if (config().animation.workspaces.style == WorkspaceAnimationStyle::Slide) {
-      m_context.scene.effects.bindAnimation(&output->viewRoot()->node, AnimationEvent::Workspaces, m_animation);
+      m_effects.bindAnimation(&output->viewRoot()->node, AnimationEvent::Workspaces, m_animation);
     } else {
       wlr_scene_node_set_animation(&output->viewRoot()->node, FX_SLOT_WORKSPACES, nullptr, nullptr);
     }
