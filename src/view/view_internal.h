@@ -14,8 +14,6 @@ namespace umbriel {
 
   // Helpers shared by the View implementation files.
   namespace view_detail {
-    // Remove a listener that may never have been added, or was already removed.
-    void removeListener(wl_listener& listener);
     // Direct child of the xdg scene tree that holds the toplevel subsurface tree.
     wlr_scene_node* toplevelSurfaceTreeNode(wlr_scene_tree* xdgTree, wlr_surface* mainSurface);
     // What to do about a named workspace the rule selects while it is not on any output.

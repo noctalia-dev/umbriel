@@ -684,7 +684,7 @@ UMBRIEL_TEST(incompleteIccLutProfilesAreRejected) {
     return;
   }
   writeU32Be(bytes, tag->entryOffset + 8, 52);
-  CHECK(!umbriel::color_detail::iccStructureError(bytes).empty());
+  CHECK(!umbriel::iccStructureError(bytes).empty());
 #endif
 }
 

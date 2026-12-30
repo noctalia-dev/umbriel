@@ -1,10 +1,10 @@
 #include "input/toplevel_drag.h"
 
+#include "core/listener.h"
 #include "input/cursor.h"
 #include "input/seat.h"
 #include "server/server.h"
 #include "view/view.h"
-#include "view/view_internal.h"
 #include "wlr.h"
 #include "xdg-toplevel-drag-v1-server-protocol.h"
 
@@ -119,8 +119,8 @@ namespace umbriel {
     if (drag->manager->m_active == drag) {
       drag->manager->m_active = nullptr;
     }
-    view_detail::removeListener(drag->sourceDestroy);
-    view_detail::removeListener(drag->drop);
+    removeListener(drag->sourceDestroy);
+    removeListener(drag->drop);
     std::erase(drag->manager->m_drags, drag);
     delete drag;
   }
@@ -154,7 +154,7 @@ namespace umbriel {
     drag->manager->detach(*drag);
     drag->source = nullptr;
     drag->ended = true;
-    view_detail::removeListener(drag->sourceDestroy);
+    removeListener(drag->sourceDestroy);
   }
 
   void ToplevelDragManager::toplevelDestroyed(wl_listener* listener, void*) {
@@ -172,7 +172,7 @@ namespace umbriel {
     if (m_active == &drag) {
       m_server.cursor()->finishToplevelDrag(false);
     }
-    view_detail::removeListener(drag.toplevelDestroy);
+    removeListener(drag.toplevelDestroy);
     drag.toplevel = nullptr;
   }
 
@@ -200,7 +200,7 @@ namespace umbriel {
     }
     Drag* drag = m_active;
     drag->ended = true;
-    view_detail::removeListener(drag->drop);
+    removeListener(drag->drop);
     m_server.cursor()->finishToplevelDrag(true);
     m_active = nullptr;
   }

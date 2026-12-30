@@ -1,6 +1,6 @@
 #include "server/color_description.h"
 
-#include "output/colorimetry_internal.h"
+#include "output/colorimetry.h"
 
 #include <cmath>
 #include <utility>
@@ -221,7 +221,7 @@ namespace umbriel {
     }
     // The bytes are client-supplied up to 32 MB: structural bounds are
     // re-checked at this untrusted boundary before any parser sees them.
-    if (const std::string structureError = color_detail::iccStructureError(iccBytes); !structureError.empty()) {
+    if (const std::string structureError = iccStructureError(iccBytes); !structureError.empty()) {
       return {.description = std::nullopt, .error = structureError};
     }
     const IccParse parsed = parseIccProfile(iccBytes, IccClassScope::DisplayOrColorSpace);

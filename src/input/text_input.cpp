@@ -1,5 +1,6 @@
 #include "input/text_input.h"
 
+#include "core/listener.h"
 #include "input/input_capture.h"
 #include "input/seat.h"
 #include "layer/layer_surface.h"
@@ -11,17 +12,6 @@
 #include <cmath>
 
 namespace umbriel {
-
-  namespace {
-    void removeListener(wl_listener& listener) {
-      if (listener.link.next == nullptr) {
-        return;
-      }
-      wl_list_remove(&listener.link);
-      listener.link.next = nullptr;
-      listener.link.prev = nullptr;
-    }
-  } // namespace
 
   InputMethodRelay::TextInput::~TextInput() {
     removeListener(enable);

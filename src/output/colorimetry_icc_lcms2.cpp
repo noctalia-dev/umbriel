@@ -316,7 +316,7 @@ namespace umbriel {
       result.error = "profile is too large";
       return result;
     }
-    if (const std::string structureError = color_detail::iccStructureError(data); !structureError.empty()) {
+    if (const std::string structureError = iccStructureError(data); !structureError.empty()) {
       result.error = structureError;
       return result;
     }

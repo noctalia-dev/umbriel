@@ -1,5 +1,6 @@
 #include "config/config.h"
 #include "config/resolve.h"
+#include "core/listener.h"
 #include "core/log.h"
 #include "core/tracy.h"
 #include "input/cursor.h"
@@ -72,7 +73,6 @@ namespace umbriel {
     }
   } // namespace
 
-  using view_detail::removeListener;
   using view_detail::RuleWorkspace;
   using view_detail::toplevelSurfaceTreeNode;
   using view_detail::windowRuleWorkspace;

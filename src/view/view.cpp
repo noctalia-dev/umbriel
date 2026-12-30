@@ -114,13 +114,6 @@ namespace umbriel {
   } // namespace
 
   namespace view_detail {
-    void removeListener(wl_listener& listener) {
-      if (listener.link.next != nullptr) {
-        wl_list_remove(&listener.link);
-        listener.link = {};
-      }
-    }
-
     wlr_scene_node* toplevelSurfaceTreeNode(wlr_scene_tree* xdgTree, wlr_surface* mainSurface) {
       wlr_scene_node* child = nullptr;
       wl_list_for_each(child, &xdgTree->children, link) {
@@ -202,7 +195,6 @@ namespace umbriel {
     }
   } // namespace view_detail
 
-  using view_detail::removeListener;
   using view_detail::windowRuleWorkspace;
   using view_detail::windowRuleWorkspaceGroup;
 
