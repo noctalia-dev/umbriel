@@ -45,6 +45,23 @@ class ScanTest(unittest.TestCase):
         self.assertEqual(includers, set())
 
 
+class LayerTest(unittest.TestCase):
+    def test_reports_upward_includes_only(self) -> None:
+        edges = {
+            ("view", "server"): "src/view/a.cpp:1",
+            ("server", "view"): "src/server/a.cpp:1",
+            ("view", "focus"): "src/view/a.cpp:2",
+        }
+        messages = check_dependencies.layer_violations(edges)
+        self.assertEqual(len(messages), 1)
+        self.assertTrue(messages[0].startswith("view -> server points to a higher layer (first at src/view/a.cpp:1)"))
+
+    def test_reports_directories_without_a_layer(self) -> None:
+        messages = check_dependencies.layer_violations({("widgets", "core"): "src/widgets/a.cpp:1"})
+        self.assertEqual(len(messages), 1)
+        self.assertTrue(messages[0].startswith("src/widgets has no layer"))
+
+
 class BaselineTest(unittest.TestCase):
     def test_compare_reports_new_and_stale(self) -> None:
         messages = check_dependencies.compare({("a", "b"): "src/a/x.cpp:3"}, {"src/a/y.cpp"}, {("a", "c")}, {"src/a/z.cpp"})

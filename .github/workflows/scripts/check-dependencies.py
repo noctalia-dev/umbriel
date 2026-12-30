@@ -20,6 +20,20 @@ RULES = 'see "Architecture and ownership" in CONTRIBUTING.md'
 
 Edge = tuple[str, str]
 
+# Lowest first; see "Architecture and ownership" in CONTRIBUTING.md. A directory includes its own layer and lower ones.
+LAYERS = (
+    {"core"},
+    {"config"},
+    {"scene"},
+    {"layout"},
+    {"layer", "lock", "xwayland"},
+    {"view", "workspace", "overview", "focus"},
+    {"output", "input"},
+    {"server"},
+    {"cli"},
+)
+RANK = {module: rank for rank, layer in enumerate(LAYERS) for module in layer}
+
 
 def scan(src: Path) -> tuple[dict[Edge, str], set[str]]:
     """Module edges mapped to their first `path:line`, and files outside src/server including server/server.h."""
@@ -94,8 +108,26 @@ def compare(
     return sorted(messages)
 
 
+def layer_violations(edges: dict[Edge, str]) -> list[str]:
+    """Includes that point to a higher layer, and directories no layer lists. No baseline entry permits either."""
+    messages = [
+        f"{a} -> {b} points to a higher layer (first at {shown}); {RULES}"
+        for (a, b), shown in edges.items()
+        if a in RANK and b in RANK and RANK[b] > RANK[a]
+    ]
+    messages += [
+        f"src/{module} has no layer: add it to LAYERS and to CONTRIBUTING.md"
+        for module in {a for a, _ in edges} - RANK.keys()
+    ]
+    return sorted(messages)
+
+
 def main(argv: list[str]) -> int:
     edges, includers = scan(ROOT / "src")
+    violations = layer_violations(edges)
+    if violations:
+        print("\n".join(violations), file=sys.stderr)
+        return 1
     if argv == ["--update"]:
         BASELINE_PATH.write_text(format_baseline(edges, includers))
         return 0

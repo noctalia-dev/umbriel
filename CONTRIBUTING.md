@@ -46,7 +46,7 @@ The README covers routine builds and running Umbriel. Contributor checks and spe
 | `just check-names`               | List every harness check name. Builds nothing                                                                                                              |
 | `just lint [file ...]`           | Build the compositor, unit tests, and harness clients, then run clang-tidy on everything or only the given files                                           |
 | `just warnings`                  | Optimized build of everything, tests included, with warnings as errors; catches GCC warnings that `-O0` debug builds never report                          |
-| `just check-deps [--update]`     | Check dependencies between source directories against the recorded baseline; `--update` rewrites the baseline                                              |
+| `just check-deps [--update]`     | Check dependencies between source directories against the layers and the recorded baseline; `--update` rewrites it                                         |
 | `just format`                    | Format code (`just format-code`: the C++ and umbrielfx C sources, tests, and GLSL shaders, including `examples/effects`) and Markdown (`just format-docs`) |
 | `just format-docs-check`         | Report tracked Markdown and MDX files that `just format-docs` would change                                                                                 |
 | `just install`                   | Build a release binary and install it with `meson install`                                                                                                 |
@@ -156,7 +156,7 @@ Each `src/` directory owns one domain, and each piece of state has exactly one o
 - Do not add a `Server` accessor that exposes a component so callers can apply policy to it. Add a method to the owning component, or create the owner when none exists.
 - A view reads its workspace's state, but placement changes (layout membership, column extent, when to arrange) go through `Workspace`. Changes to the view's own facts that the arrangement reads are reported through `View::placementFactsChanged`.
 - A pattern that exists nearby is not evidence that it is right. Check it against these rules before copying it.
-- `just check-deps` fails on a new dependency between `src/` directories or a new file outside `src/server/` that includes `server/server.h`. Remove dependencies freely and run `just check-deps --update`. Adding one requires updating `.github/workflows/scripts/dependency-baseline.txt` in the same pull request and explaining in its description why the dependency belongs there.
+- `just check-deps` fails on an include of a higher layer, on a new dependency between `src/` directories, and on a file outside `src/server/` that includes `server/server.h`. The baseline cannot allow the first. Remove dependencies freely and run `just check-deps --update`. Adding one requires updating `.github/workflows/scripts/dependency-baseline.txt` in the same pull request and explaining in its description why the dependency belongs there.
 
 ### Configuration changes are clean cutovers
 
