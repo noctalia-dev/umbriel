@@ -121,7 +121,7 @@ namespace umbriel {
       return movedBackdrop;
     }
     std::erase_if(m_hidingViews, [](View* view) {
-      if (view->presentedOpacity() > kFadedOutOpacity) {
+      if (view->opacity().effective() > kFadedOutOpacity) {
         return false;
       }
       view->setNodeEnabled(false);
@@ -235,21 +235,21 @@ namespace umbriel {
     // A dialog shows with the window it belongs to.
     const View* candidate = view;
     for (int depth = 0; depth < kMaxParentDepth && candidate != nullptr && candidate != scratchpad.solo; ++depth) {
-      candidate = candidate->shellParent();
+      candidate = candidate->attachment().shellParent();
     }
     return candidate == scratchpad.solo;
   }
 
   bool ScratchpadManager::ridesWithParent(const View* view, std::string_view name) const {
     // An attached dialog belongs to no scratchpad of its own: it shows inside its parent.
-    const View* parent = view != nullptr && !view->attached() ? view->shellParent() : nullptr;
+    const View* parent = view != nullptr && !view->attachment().attached() ? view->attachment().shellParent() : nullptr;
     const Entry* entry = parent != nullptr ? findEntry(parent) : nullptr;
     return entry != nullptr && entry->scratchpad == name;
   }
 
   View* ScratchpadManager::memberFor(View* view, std::string_view name) const {
     for (int depth = 0; depth < kMaxParentDepth && ridesWithParent(view, name); ++depth) {
-      view = view->shellParent();
+      view = view->attachment().shellParent();
     }
     return view;
   }
@@ -299,20 +299,20 @@ namespace umbriel {
       return;
     }
     scratchpad.lastFocused = nullptr;
-    View* owner = view->shellParent();
+    View* owner = view->attachment().shellParent();
     for (int depth = 0; owner != nullptr && owner != view && depth < kMaxParentDepth; ++depth) {
       if (const Entry* entry = findEntry(owner); entry != nullptr && entry->scratchpad == name) {
         scratchpad.lastFocused = owner;
         return;
       }
-      owner = owner->shellParent();
+      owner = owner->attachment().shellParent();
     }
     scratchpad.resumeAt = memberBeside(name, view, 1);
   }
 
   // An attached dialog has no entry of its own; the queries answer for the window it lives in.
   bool ScratchpadManager::contains(const View* view) const {
-    return view != nullptr && findEntry(view->placementRoot()) != nullptr;
+    return view != nullptr && findEntry(view->attachment().root()) != nullptr;
   }
 
   DesktopOutput* ScratchpadManager::outputFor(const View* view) const {
@@ -326,7 +326,7 @@ namespace umbriel {
   }
 
   const ScratchpadManager::Entry* ScratchpadManager::entryFor(const View* view) const {
-    return view != nullptr ? findEntry(view->placementRoot()) : nullptr;
+    return view != nullptr ? findEntry(view->attachment().root()) : nullptr;
   }
 
   const ScratchpadManager::Scratchpad* ScratchpadManager::scratchpadFor(const View* view) const {
@@ -400,7 +400,7 @@ namespace umbriel {
           continue;
         }
         entry.view->setWorkspace(nullptr, false);
-        entry.view->setSceneParent(m_root);
+        entry.view->stacking().setParent(m_root);
         entry.view->setOnActiveWorkspace(false);
         entry.view->setNodeEnabled(false);
       }
@@ -415,7 +415,7 @@ namespace umbriel {
   }
 
   DesktopOutput* ScratchpadManager::restoreOutputFor(const View* view) const {
-    const Entry* entry = view != nullptr ? findEntry(view->placementRoot()) : nullptr;
+    const Entry* entry = view != nullptr ? findEntry(view->attachment().root()) : nullptr;
     return entry != nullptr ? m_server->desktopOutputs().named(entry->returnOutput) : nullptr;
   }
 
@@ -435,7 +435,7 @@ namespace umbriel {
     if (view == nullptr
         || parent == nullptr
         || view == parent
-        || view->attached()
+        || view->attachment().attached()
         || !parent->mapped()
         || !parent->onActiveWorkspace()
         || scratchpad == nullptr
@@ -451,7 +451,7 @@ namespace umbriel {
       View* view, std::string_view name, DesktopOutput* invokingOutput, Admission admission,
       const AutomaticAdmission& options
   ) {
-    assert(!view->attached());
+    assert(!view->attachment().attached());
     Scratchpad* scratchpad = findScratchpad(name);
     if (scratchpad == nullptr || invokingOutput == nullptr || m_server == nullptr || m_root == nullptr) {
       return false;
@@ -467,7 +467,7 @@ namespace umbriel {
 
     const bool transferring = existing != nullptr;
     const bool sameScratchpad = existing != nullptr && existing->scratchpad == name;
-    const bool wasActivated = view->activated();
+    const bool wasActivated = view->activation().activated();
     DesktopOutput* sourceOutput = options.focusOrigin != nullptr ? options.focusOrigin : view->currentOutput();
     // Read before the member joins the pad, whose output then resolves the window's own.
     DesktopOutput* arrivalOutput = view->currentOutput();
@@ -548,34 +548,34 @@ namespace umbriel {
           .returnWorkspaceNamed = false,
           .returnWorkspaceAnchor = {},
           .returnDisplacedWorkspace = nullptr,
-          .returnTiled = options.restoreTiled.value_or(view->tiled()),
+          .returnTiled = options.restoreTiled.value_or(view->placement().tiled()),
       };
       Workspace* previous = options.restoreWorkspace != nullptr ? options.restoreWorkspace : view->workspace();
       setReturnLocation(*newEntry, options.restoreOutput, previous);
     }
-    if (view->scheduledFullscreen() || view->currentFullscreen()) {
-      view->toggleFullscreen();
+    if (view->role().scheduledFullscreen() || view->role().currentFullscreen()) {
+      view->fullscreen().toggle();
     }
-    if (view->pinned()) {
-      view->togglePinned();
+    if (view->placement().pinned()) {
+      view->placement().togglePinned();
     }
-    if (view->maximizedToEdges()) {
-      view->setMaximizedToEdges(false, false);
+    if (view->maximize().toEdges()) {
+      view->maximize().setToEdges(false, false);
     }
     // A tile floats while its layout still holds it, so the column's width and maximize state survive for its return.
-    if (view->tiled() && padWorkspace->layoutMode() == LayoutMode::Stacking) {
-      view->floatForStackingLayout();
+    if (view->placement().tiled() && padWorkspace->layoutMode() == LayoutMode::Stacking) {
+      view->placement().floatForStacking();
     }
     if (newEntry) {
       m_entries.push_back(std::move(*newEntry));
     }
     view->moveToWorkspace(padWorkspace);
-    if (!view->tiled()) {
+    if (!view->placement().tiled()) {
       // Settle at the float target, not wherever the float animation started.
-      const int settledX = view->layoutTargetX();
-      const int settledY = view->layoutTargetY();
-      view->cancelPositionAnimation();
-      view->setPosition(settledX, settledY);
+      const int settledX = view->motion().targetX();
+      const int settledY = view->motion().targetY();
+      view->motion().cancel();
+      view->motion().setPosition(settledX, settledY);
     }
     // An interactive admission is the only shape that needs this: a window still opening is placed afterwards by
     // View::handleMap against the pad's output, and a rule admission is followed by its own summon back to the rule's
@@ -658,17 +658,17 @@ namespace umbriel {
       View* view = entry.view;
       if (presents(*state, view)) {
         view->setOnActiveWorkspace(true);
-        view->enterForeignOutput(output);
+        view->foreign().setOutput(output);
         std::erase(m_hidingViews, view);
-        view->cancelPositionAnimation();
+        view->motion().cancel();
         view->setNodeEnabled(true);
         // A show never reframes a member: the floating margin keeps a window grabbable wherever it was left, and a pad
         // that changes output remaps its members in moveScratchpad().
         if (animate) {
-          view->animateFadeTo(1.0F, scratchpad.durationMs, scratchpad.curve);
+          view->fade().animateTo(1.0F, scratchpad.durationMs, scratchpad.curve);
         } else {
-          view->cancelFadeAnimation();
-          view->setFadeAlpha(1.0F);
+          view->fade().cancel();
+          view->opacity().setFadeAlpha(1.0F);
         }
         if (state->workspace != nullptr) {
           state->workspace->syncViewPresentation(view);
@@ -679,20 +679,20 @@ namespace umbriel {
         // foreign-toplevel consumers, just like windows on inactive
         // workspaces. Moving the pad to no output still clears that
         // membership through moveScratchpad().
-        view->enterForeignOutput(output);
+        view->foreign().setOutput(output);
         // A member already faded out, such as one a single-window pad was not showing, has nothing left to fade.
-        const bool alreadyHidden = view->presentedOpacity() <= kFadedOutOpacity
+        const bool alreadyHidden = view->opacity().effective() <= kFadedOutOpacity
             && std::ranges::find(m_hidingViews, view) == m_hidingViews.end();
         if (animate && !alreadyHidden) {
           view->setNodeEnabled(true);
-          view->animateFadeTo(0.0F, scratchpad.durationMs, scratchpad.curve);
+          view->fade().animateTo(0.0F, scratchpad.durationMs, scratchpad.curve);
           if (std::ranges::find(m_hidingViews, view) == m_hidingViews.end()) {
             m_hidingViews.push_back(view);
           }
         } else {
           std::erase(m_hidingViews, view);
-          view->cancelFadeAnimation();
-          view->setFadeAlpha(0.0F);
+          view->fade().cancel();
+          view->opacity().setFadeAlpha(0.0F);
           view->setNodeEnabled(false);
         }
       }
@@ -775,22 +775,22 @@ namespace umbriel {
         view->setOnActiveWorkspace(true);
         std::erase(m_hidingViews, view);
         // A member a single-window scratchpad was not showing is still faded out; showing it here fades it back in.
-        view->cancelFadeAnimation();
+        view->fade().cancel();
         view->setNodeEnabled(true);
         if (view != alreadyPositioned && state->workspace != nullptr) {
           state->workspace->syncViewPresentation(view);
         }
       } else if (state->visible) {
         std::erase(m_hidingViews, view);
-        view->cancelFadeAnimation();
-        view->setFadeAlpha(0.0F);
+        view->fade().cancel();
+        view->opacity().setFadeAlpha(0.0F);
         view->setOnActiveWorkspace(false);
         view->setNodeEnabled(false);
       }
       // setOnActiveWorkspace() resolves workspace-less views through the
       // preferred output, which need not be this pad's destination during
       // hotplug restoration. Apply the manager-owned assignment last.
-      view->enterForeignOutput(output);
+      view->foreign().setOutput(output);
       if (view->mapped()) {
         view->notifyOutputScale();
       }
@@ -824,14 +824,14 @@ namespace umbriel {
       View* view, const wlr_box& previousArea, const wlr_box& targetArea, bool proportionalSize, bool reposition
   ) {
     if (view == nullptr
-        || view->tiled()
+        || view->placement().tiled()
         || previousArea.width <= 0
         || previousArea.height <= 0
         || targetArea.width <= 0
         || targetArea.height <= 0) {
       return;
     }
-    const SizeHints hints = view->sizeHints();
+    const SizeHints hints = view->role().sizeHints();
     const auto proportionalExtent = [](int size, int previous, int target) {
       const long scaled = std::lround(static_cast<double>(size) * target / previous);
       return static_cast<int>(std::clamp(scaled, 1L, static_cast<long>(std::numeric_limits<int>::max())));
@@ -851,28 +851,28 @@ namespace umbriel {
       box.x = std::clamp(newX, targetArea.x, targetArea.x + std::max(0, targetArea.width - box.width));
       box.y = std::clamp(newY, targetArea.y, targetArea.y + std::max(0, targetArea.height - box.height));
     };
-    view->mapRestoreBoxes(remap);
+    view->floatingGeometry().mapRestoreBoxes(remap);
 
-    const bool managedSize = view->scheduledFullscreen()
-        || view->currentFullscreen()
-        || view->maximizedToEdges()
-        || view->floatingMaximized();
+    const bool managedSize = view->role().scheduledFullscreen()
+        || view->role().currentFullscreen()
+        || view->maximize().toEdges()
+        || view->maximize().floatingMaximized();
     const auto [width, height] = proportionalSize && !managedSize
-        ? view->floatingSize()
-        : std::array{view->currentSize().width, view->currentSize().height};
-    wlr_box box{view->layoutX(), view->layoutY(), width, height};
+        ? view->floatingSize().current()
+        : std::array{view->role().currentSize().width, view->role().currentSize().height};
+    wlr_box box{view->motion().layoutX(), view->motion().layoutY(), width, height};
     if (reposition) {
       remap(box);
     } else {
       resize(box);
     }
     if (reposition) {
-      view->cancelPositionAnimation();
-      view->setPosition(box.x, box.y);
+      view->motion().cancel();
+      view->motion().setPosition(box.x, box.y);
     }
     if (proportionalSize && !managedSize && (box.width != width || box.height != height)) {
-      view->requestFloatingSize(box.width, box.height);
-      view->beginResizeAnimation(box.width, box.height);
+      view->floatingSize().request(box.width, box.height);
+      view->presentation().beginResizeAnimation(box.width, box.height);
     }
   }
 
@@ -1015,7 +1015,7 @@ namespace umbriel {
           return std::ranges::any_of(m_entries, [&](const Entry& entry) {
             return entry.scratchpad == name
                 && entry.view != nullptr
-                && (entry.view->scheduledFullscreen() || entry.view->currentFullscreen())
+                && (entry.view->role().scheduledFullscreen() || entry.view->role().currentFullscreen())
                 && (!presentedOnly || presents(scratchpad, entry.view));
           });
         };
@@ -1067,8 +1067,8 @@ namespace umbriel {
         }
         const Scratchpad* scratchpad = findScratchpad(entry.scratchpad);
         const bool visible = scratchpad != nullptr && presents(*scratchpad, entry.view);
-        entry.view->cancelFadeAnimation();
-        entry.view->setFadeAlpha(visible ? 1.0F : 0.0F);
+        entry.view->fade().cancel();
+        entry.view->opacity().setFadeAlpha(visible ? 1.0F : 0.0F);
         entry.view->setNodeEnabled(visible);
       }
       m_hidingViews.clear();
@@ -1215,7 +1215,7 @@ namespace umbriel {
       return true;
     }
     if (View* view = focused(name)) {
-      if (!view->inputDelegate()->acceptsKeyboardFocus()) {
+      if (!view->attachment().inputDelegate()->role().acceptsKeyboardFocus()) {
         return false;
       }
       m_server->focus().focusView(view, FocusReason::Refocus);
@@ -1293,7 +1293,7 @@ namespace umbriel {
     if (output == nullptr
         || m_focusedView == nullptr
         || !m_focusedView->mapped()
-        || !m_focusedView->inputDelegate()->acceptsKeyboardFocus()
+        || !m_focusedView->attachment().inputDelegate()->role().acceptsKeyboardFocus()
         || !m_focusedView->onActiveWorkspace()) {
       return nullptr;
     }
@@ -1306,7 +1306,7 @@ namespace umbriel {
     if (entry == nullptr) {
       if (view != nullptr) {
         // Focus that leaves for a window behind a modal scratchpad takes the scratchpad away with it.
-        if (!view->pinned() && modalOn(view->currentOutput())) {
+        if (!view->placement().pinned() && modalOn(view->currentOutput())) {
           dismissOn(view->currentOutput());
         }
         deactivateOn(view->currentOutput());
@@ -1335,7 +1335,7 @@ namespace umbriel {
     if (output != nullptr && scratchpad->output != output) {
       moveScratchpad(name, output, view);
     }
-    view->restoreHomePresentation();
+    view->drag().restoreHome();
   }
 
   bool ScratchpadManager::focusNext(std::string_view name) {
@@ -1349,7 +1349,7 @@ namespace umbriel {
       if (entry.scratchpad == name
           && entry.view != nullptr
           && entry.view->mapped()
-          && entry.view->inputDelegate()->acceptsKeyboardFocus()
+          && entry.view->attachment().inputDelegate()->role().acceptsKeyboardFocus()
           && presents(*scratchpad, entry.view)) {
         views.push_back(entry.view);
       }
@@ -1471,7 +1471,7 @@ namespace umbriel {
     std::erase(m_hidingViews, view);
 
     // A hidden pad leaves its windows transparent even after the fade ends (scratchpad/named).
-    view->cancelFadeAnimation();
+    view->fade().cancel();
     view->setInScratchpad(false);
     DesktopOutput* restoreOutput = target != nullptr && target->attached()
         ? target->group()->output()
@@ -1568,25 +1568,25 @@ namespace umbriel {
     }
     view->moveToWorkspace(workspace, false);
     if (origin && !homeAvailable && !view->displacedHome()) {
-      view->markDisplaced(View::DisplacedHome::at(origin));
+      view->markDisplaced(DisplacedHome::at(origin));
       m_server->workspaceDisplacement().scheduleRestore();
     }
     if (entry.returnTiled) {
-      view->setFloating(false, false);
+      view->placement().setFloating(false, false);
       // A tiling scratchpad can return a view that is already tiled, so setFloating need not attach it.
       if (workspace != nullptr) {
         workspace->layoutAttach(view);
       }
     } else {
-      view->setFloating(true, false);
+      view->placement().setFloating(true, false);
       if (restoreOutput != nullptr && restoreOutput != scratchpadOutput) {
         const wlr_box area = restoreOutput->usableArea();
         if (area.width > 0 && area.height > 0) {
-          const int width = view->currentSize().width;
-          const int height = view->currentSize().height;
-          view->setPosition(
-              std::clamp(view->layoutX(), area.x, area.x + std::max(0, area.width - width)),
-              std::clamp(view->layoutY(), area.y, area.y + std::max(0, area.height - height))
+          const int width = view->role().currentSize().width;
+          const int height = view->role().currentSize().height;
+          view->motion().setPosition(
+              std::clamp(view->motion().layoutX(), area.x, area.x + std::max(0, area.width - width)),
+              std::clamp(view->motion().layoutY(), area.y, area.y + std::max(0, area.height - height))
           );
         }
       }
@@ -1615,14 +1615,14 @@ namespace umbriel {
         && view.mapped()
         && view.onActiveWorkspace()
         && !view.tabHidden()
-        && !view.minimized()
+        && !view.minimize().minimized()
         && !overviewOpen(*m_server)
         && animation.enabled
         && animation.scratchpad.enabled;
     if (animateRestore) {
-      view.beginScratchpadRestoreFade(animation.scratchpad.durationMs, animation.scratchpad.curve);
+      view.fade().beginScratchpadRestore(animation.scratchpad.durationMs, animation.scratchpad.curve);
     } else {
-      view.cancelFadeAnimation();
+      view.fade().cancel();
     }
   }
 
@@ -1708,8 +1708,8 @@ namespace umbriel {
             continue;
           }
           entry.displacedPosition = {{
-              static_cast<double>(entry.view->layoutX() - homeArea.x) / homeArea.width,
-              static_cast<double>(entry.view->layoutY() - homeArea.y) / homeArea.height,
+              static_cast<double>(entry.view->motion().layoutX() - homeArea.x) / homeArea.width,
+              static_cast<double>(entry.view->motion().layoutY() - homeArea.y) / homeArea.height,
           }};
         }
       }
@@ -1818,21 +1818,21 @@ namespace umbriel {
           if (entry.scratchpad != name || entry.view == nullptr) {
             continue;
           }
-          const bool managerOwnedGeometry = entry.view->scheduledFullscreen()
-              || entry.view->currentFullscreen()
-              || entry.view->maximizedToEdges()
-              || entry.view->floatingMaximized()
-              || entry.view->tiled();
+          const bool managerOwnedGeometry = entry.view->role().scheduledFullscreen()
+              || entry.view->role().currentFullscreen()
+              || entry.view->maximize().toEdges()
+              || entry.view->maximize().floatingMaximized()
+              || entry.view->placement().tiled();
           if (entry.displacedPosition && !managerOwnedGeometry && homeArea.width > 0 && homeArea.height > 0) {
-            entry.view->cancelPositionAnimation();
+            entry.view->motion().cancel();
             const FloatingPoint restored{
                 .x = homeArea.x + static_cast<int>(std::lround((*entry.displacedPosition)[0] * homeArea.width)),
                 .y = homeArea.y + static_cast<int>(std::lround((*entry.displacedPosition)[1] * homeArea.height)),
             };
             // A wider output scales the fraction past the grabbable margin, so the placement is clamped like any other
             // restore.
-            const FloatingPoint origin = entry.view->grabbableOrigin(restored, home->usableArea());
-            entry.view->setPosition(origin.x, origin.y);
+            const FloatingPoint origin = entry.view->floatingGeometry().grabbableOrigin(restored, home->usableArea());
+            entry.view->motion().setPosition(origin.x, origin.y);
             if (scratchpad->visible && scratchpad->workspace != nullptr) {
               scratchpad->workspace->syncViewPresentation(entry.view);
             }

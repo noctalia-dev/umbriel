@@ -168,9 +168,9 @@ namespace umbriel {
     const DesktopOutput* output = nullptr;
     if (configured.mapToFocusedWindow) {
       if (const View* view = m_targets.focus.seatWindow()) {
-        const wlr_box geo = view->geometryBox();
+        const wlr_box geo = view->role().geometry();
         if (geo.width > 0 && geo.height > 0) {
-          region = {view->layoutTargetX(), view->layoutTargetY(), geo.width, geo.height};
+          region = {view->motion().targetX(), view->motion().targetY(), geo.width, geo.height};
         }
       }
     }

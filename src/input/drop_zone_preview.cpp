@@ -90,11 +90,11 @@ namespace umbriel {
     if (action == DropZoneAction::None) {
       return m_zone;
     }
-    const int bar = view.titleBarHeight();
+    const int bar = view.chrome().titleBarHeight();
     // A zone that maximizes shows the box the window will take, not the region.
     std::optional<wlr_box> content = action == DropZoneAction::Region
-        ? view.floatingRegionBox(*hit, output.usableArea(), &layout)
-        : view.floatingMaximizedBox(output.usableArea(), action == DropZoneAction::Edges, bar, &layout);
+        ? view.region().boxFor(*hit, output.usableArea(), &layout)
+        : view.floatingGeometry().maximizedBox(output.usableArea(), action == DropZoneAction::Edges, bar, &layout);
     if (content && content->width > 0 && content->height > 0) {
       content->y -= bar;
       content->height += bar;

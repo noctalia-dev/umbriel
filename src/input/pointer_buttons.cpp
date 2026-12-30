@@ -204,7 +204,7 @@ namespace umbriel {
     }
     m_cursor.focus().clear();
     m_targets.focus.focusView(hit->view, FocusReason::Grab);
-    if (hit->view->scheduledMaximized()) {
+    if (hit->view->role().scheduledMaximized()) {
       // Only a drag ends the maximize, not a click or double-click.
       m_cursor.grab().beginPendingResize(hit->view, hit->edges, button, true);
       return true;
@@ -358,7 +358,7 @@ namespace umbriel {
     } else if (
         button == BTN_MIDDLE && !drag && keyboardFree && home != nullptr && home->layoutConfig().tabs.middleClickCloses
     ) {
-      hit->tab->requestClose();
+      hit->tab->role().close();
     }
     swallow(button);
     return true;
@@ -370,14 +370,14 @@ namespace umbriel {
       m_targets.focus.focusView(view, FocusReason::Grab);
       return grab.beginMove(view, button, {.carryTabGroup = true});
     }
-    if (view->attachedUtility()) {
-      view = view->placementRoot();
+    if (view->attachment().utility()) {
+      view = view->attachment().root();
     }
     m_targets.focus.focusView(view, FocusReason::Grab);
     const double x = m_cursor.wlr()->x;
     const double y = m_cursor.wlr()->y;
     if (config().input.modRightDoubleClick == ModRightDoubleClick::None) {
-      grab.beginResize(view, view->tiled() ? 0 : floatResizeEdges(view, x, y), button);
+      grab.beginResize(view, view->placement().tiled() ? 0 : floatResizeEdges(view, x, y), button);
       return true;
     }
     // A second Mod+right-click on the same window within the double-click
@@ -389,8 +389,9 @@ namespace umbriel {
       // No grab owns this press, so its release would reach the
       // client unmatched; swallow both like the tab-bar path does.
       swallow(button);
-      const bool wasMaximized = view->maximizedToEdges() || view->scheduledMaximized() || view->floatingMaximized();
-      view->setMaximizedLikeClientRequest(!wasMaximized);
+      const bool wasMaximized =
+          view->maximize().toEdges() || view->role().scheduledMaximized() || view->maximize().floatingMaximized();
+      view->maximize().setLikeClientRequest(!wasMaximized);
       return true;
     }
     // Defer the grab until the pointer leaves the slop: a grab would drop the
@@ -400,7 +401,7 @@ namespace umbriel {
     if (edges != 0) {
       grab.beginPendingResize(view, edges, button);
       m_cursor.refreshInteractiveCursor();
-    } else if (view->tiled()) {
+    } else if (view->placement().tiled()) {
       revealClickedTile(view);
     }
     return true;

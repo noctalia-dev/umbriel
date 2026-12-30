@@ -77,7 +77,7 @@ namespace umbriel::actions {
         return reject(error, window.error());
       }
       view = *window;
-      slot = &view->effectSlot(kind);
+      slot = &view->effectBindings().slot(kind);
     } else if (kind == EffectKind::Screen) {
       const auto output = server.targets().outputOrFocused(request->target);
       if (!output) {
@@ -93,7 +93,7 @@ namespace umbriel::actions {
       // Preparation rebinds and schedules outputs, including static-effect removal.
       server.effects().prepare(server.renderer());
       if (view != nullptr) {
-        view->refreshEffectSelection();
+        view->ruleEffects().refreshEffectSelection();
       }
     }
     return true;

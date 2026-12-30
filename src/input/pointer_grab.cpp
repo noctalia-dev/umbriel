@@ -66,8 +66,8 @@ namespace umbriel {
       return false;
     }
     // An attached dialog's place is its parent's, so dragging it drags the window it lives in.
-    view = view->placementRoot();
-    if (!options.deferUntilThreshold && view->resolvedRules().blockMove.value_or(false)) {
+    view = view->attachment().root();
+    if (!options.deferUntilThreshold && view->rules().resolved().blockMove.value_or(false)) {
       return false;
     }
     if (!isPassthrough()) {
@@ -127,13 +127,13 @@ namespace umbriel {
     if (seat->drag != nullptr
         || wlr_seat_pointer_has_grab(seat)
         || focused == nullptr
-        || wlr_surface_get_root_surface(focused) != view->rootSurface()
+        || wlr_surface_get_root_surface(focused) != view->role().surface()
         || seat->pointer_state.button_count != 1) {
       return std::nullopt;
     }
     // X11 requests carry no seat client or serial; the pressed pointer on the window is their only credential.
     if (seatClient == nullptr) {
-      return view->xwayland() ? std::optional(seat->pointer_state.grab_button) : std::nullopt;
+      return view->role().xwayland() ? std::optional(seat->pointer_state.grab_button) : std::nullopt;
     }
     if (seatClient->seat != seat || !wlr_seat_validate_pointer_grab_serial(seat, focused, serial)) {
       return std::nullopt;
@@ -313,7 +313,7 @@ namespace umbriel {
     run(Operation::None, 0);
     m_move.restore();
     if (view != nullptr) {
-      view->closeReleaseRehomeWindow();
+      view->drag().closeReleaseWindow();
     }
     m_resize.restorePresentation();
     m_cursor.refreshInteractiveCursor();

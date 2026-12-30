@@ -1,20 +1,15 @@
+#include "view/foreign_toplevel.h"
+
 #include "config/config.h"
-#include "config/resolve_rules.h"
 #include "core/log.h"
-#include "core/state_events.h"
 #include "focus/focus_manager.h"
 #include "layer/layer_surface.h"
 #include "overview/overview.h"
 #include "scene/desktop_output.h"
 #include "scene/desktop_outputs.h"
-#include "view/client_frames.h"
-#include "view/foreign_toplevel.h"
-#include "view/registry.h"
 #include "view/view.h"
-#include "view/view_capture.h"
 #include "view/view_services.h"
 #include "wlr.h"
-#include "workspace/displaced_workspace.h"
 #include "workspace/workspace.h"
 
 #include <optional>
@@ -25,10 +20,13 @@ namespace umbriel {
     constexpr Logger kLog("view");
   } // namespace
 
-  ForeignToplevel::ForeignToplevel(const ViewServices& services, View& view)
-      : m_view(view), m_focus(services.focus), m_overview(services.desktop.overview),
-        m_warpPointer(services.pointer.warpTo) {
-    if (wlr_foreign_toplevel_manager_v1* manager = services.protocols.foreignToplevels) {
+  ForeignToplevel::ForeignToplevel(View& view, const ViewServices& services)
+      : m_view(view), m_outputs(services.scene.outputs), m_focus(services.focus), m_overview(services.desktop.overview),
+        m_warpPointer(services.pointer.warpTo), m_manager(services.protocols.foreignToplevels),
+        m_extList(services.protocols.extForeignToplevels) {}
+
+  void ForeignToplevel::announce() {
+    if (wlr_foreign_toplevel_manager_v1* manager = m_manager) {
       m_handle = wlr_foreign_toplevel_handle_v1_create(manager);
     }
     if (m_handle != nullptr) {
@@ -46,8 +44,10 @@ namespace umbriel {
       syncIdentity();
       syncState();
     }
-    if (wlr_ext_foreign_toplevel_list_v1* list = services.protocols.extForeignToplevels) {
-      const wlr_ext_foreign_toplevel_handle_v1_state state = {.title = m_view.title(), .app_id = m_view.appId()};
+    if (wlr_ext_foreign_toplevel_list_v1* list = m_extList) {
+      const wlr_ext_foreign_toplevel_handle_v1_state state = {
+          .title = m_view.role().title(), .app_id = m_view.role().appId()
+      };
       m_ext = wlr_ext_foreign_toplevel_handle_v1_create(list, &state);
     }
     if (m_ext != nullptr) {
@@ -57,17 +57,28 @@ namespace umbriel {
     }
   }
 
-  ForeignToplevel::~ForeignToplevel() {
+  void ForeignToplevel::withdraw() {
     setOutput(nullptr);
     clearRectangle();
     if (m_handle != nullptr) {
       removeListeners();
       wlr_foreign_toplevel_handle_v1_destroy(m_handle);
+      m_handle = nullptr;
     }
     if (m_ext != nullptr) {
       wl_list_remove(&m_extDestroy.link);
       wlr_ext_foreign_toplevel_handle_v1_destroy(m_ext);
+      m_ext = nullptr;
     }
+  }
+
+  const char* ForeignToplevel::identifier() const { return m_ext != nullptr ? m_ext->identifier : nullptr; }
+
+  void ForeignToplevel::enterOutput() {
+    const Workspace* workspace = m_view.ownWorkspace();
+    DesktopOutput* output =
+        workspace != nullptr && workspace->group() != nullptr ? workspace->group()->output() : nullptr;
+    setOutput(output != nullptr ? output : m_outputs.preferred());
   }
 
   void ForeignToplevel::removeListeners() {
@@ -77,8 +88,8 @@ namespace umbriel {
   }
 
   void ForeignToplevel::syncIdentity() {
-    const char* title = m_view.title();
-    const char* appId = m_view.appId();
+    const char* title = m_view.role().title();
+    const char* appId = m_view.role().appId();
     if (m_handle != nullptr) {
       wlr_foreign_toplevel_handle_v1_set_title(m_handle, title != nullptr ? title : "");
       wlr_foreign_toplevel_handle_v1_set_app_id(m_handle, appId != nullptr ? appId : "");
@@ -91,8 +102,8 @@ namespace umbriel {
 
   void ForeignToplevel::syncState() {
     if (m_handle != nullptr) {
-      wlr_foreign_toplevel_handle_v1_set_maximized(m_handle, m_view.currentMaximized());
-      wlr_foreign_toplevel_handle_v1_set_fullscreen(m_handle, m_view.currentFullscreen());
+      wlr_foreign_toplevel_handle_v1_set_maximized(m_handle, m_view.role().currentMaximized());
+      wlr_foreign_toplevel_handle_v1_set_fullscreen(m_handle, m_view.role().currentFullscreen());
     }
   }
 
@@ -108,7 +119,8 @@ namespace umbriel {
     }
   }
 
-  void ForeignToplevel::setOutput(wlr_output* output) {
+  void ForeignToplevel::setOutput(DesktopOutput* desktopOutput) {
+    wlr_output* output = desktopOutput != nullptr ? desktopOutput->wlr() : nullptr;
     if (m_handle == nullptr || output == m_output) {
       return;
     }
@@ -157,7 +169,7 @@ namespace umbriel {
     Workspace* workspace = m_view.workspace();
     kLog.debug(
         "foreign-toplevel activate app_id='{}' mapped={} visible={} workspace='{}' other_workspace={}",
-        m_view.appId() != nullptr ? m_view.appId() : "", m_view.mapped(), m_view.onActiveWorkspace(),
+        m_view.role().appId() != nullptr ? m_view.role().appId() : "", m_view.mapped(), m_view.onActiveWorkspace(),
         workspace != nullptr ? workspace->name() : "", workspace != nullptr && !workspace->active()
     );
     m_focus.focusView(&m_view, FocusReason::ForeignActivation);
@@ -173,7 +185,7 @@ namespace umbriel {
 
   void ForeignToplevel::onClose(wl_listener* listener, void* /*data*/) {
     ForeignToplevel* self = wl_container_of(listener, self, m_close); // NOLINT(modernize-use-auto)
-    self->m_view.requestClose();
+    self->m_view.role().close();
   }
 
   void ForeignToplevel::onMinimize(wl_listener* listener, void* data) {
@@ -183,9 +195,9 @@ namespace umbriel {
     }
     // Unminimizing shows the window where it was without focusing it; a foreign-toplevel client activates separately.
     if (static_cast<wlr_foreign_toplevel_handle_v1_minimized_event*>(data)->minimized) {
-      self->m_view.requestMinimize();
+      self->m_view.minimize().request();
     } else {
-      self->m_view.setMinimized(false);
+      self->m_view.minimize().set(false);
     }
   }
 
@@ -219,166 +231,6 @@ namespace umbriel {
   void ForeignToplevel::onRectangleSurfaceDestroy(wl_listener* listener, void* /*data*/) {
     ForeignToplevel* self = wl_container_of(listener, self, m_rectangleSurfaceDestroy); // NOLINT(modernize-use-auto)
     self->clearRectangle();
-  }
-
-  const char* View::extForeignIdentifier() const {
-    const auto* handle = extForeignHandle();
-    return handle != nullptr ? handle->identifier : nullptr;
-  }
-
-  wlr_ext_foreign_toplevel_handle_v1* View::extForeignHandle() const {
-    return m_foreign != nullptr ? m_foreign->extHandle() : nullptr;
-  }
-
-  void View::setForeignActivated(bool activated) {
-    if (m_activated == activated) {
-      return;
-    }
-    m_activated = activated;
-    if (m_foreign != nullptr) {
-      m_foreign->setActivated(activated);
-    }
-    m_services.session.events.changed(StateEvent::Windows);
-  }
-
-  void View::enterForeignOutput() {
-    DesktopOutput* output = nullptr;
-    if (m_workspace != nullptr && m_workspace->group() != nullptr && m_workspace->group()->output() != nullptr) {
-      output = m_workspace->group()->output();
-    } else {
-      output = m_services.scene.outputs.preferred();
-    }
-    enterForeignOutput(output);
-  }
-
-  void View::enterForeignOutput(DesktopOutput* output) {
-    if (m_foreign != nullptr) {
-      m_foreign->setOutput(output != nullptr ? output->wlr() : nullptr);
-    }
-  }
-
-  void View::leaveForeignOutput() { enterForeignOutput(nullptr); }
-
-  void View::updateForeignState() {
-    if (m_foreign != nullptr) {
-      m_foreign->syncState();
-    }
-  }
-
-  void View::updateForeignIdentity() {
-    m_services.desktop.overview.refreshAppIcons(this);
-    if (m_foreign != nullptr) {
-      m_foreign->syncIdentity();
-    }
-    m_services.session.events.changed(StateEvent::Windows);
-  }
-
-  void View::handleSetTitle() {
-    syncSsdFrame();
-    updateForeignIdentity();
-    if (m_workspace != nullptr) {
-      m_workspace->tabs().memberChanged(this);
-    }
-    // A title the client set settles the opening rules even when it is empty: an empty title is matchable, an absent
-    // one is not. applyWindowRules refreshes dynamic effects itself.
-    if (!m_opening.titleSettled && title() != nullptr) {
-      m_opening.titleSettled = true;
-      m_opening.appId = ruleText(appId());
-      m_opening.title = ruleText(title());
-      applyWindowRules();
-    } else {
-      applyDynamicRules();
-    }
-    // A rule may opt this dialog, or the dialogs of this window, out of attaching by title.
-    if (m_mapped) {
-      reconcileAttachment();
-      reconcileDialogAttachments();
-    }
-  }
-
-  void View::handleSetAppId() {
-    kLog.debug("app_id='{}'", appId() != nullptr ? appId() : "");
-    updateForeignIdentity();
-    // A tab without a title is labelled with its app id.
-    if (m_workspace != nullptr) {
-      m_workspace->tabs().memberChanged(this);
-    }
-    if (!m_opening.titleSettled) {
-      // Title hasn't arrived yet. If no rule cares about title, we can settle now.
-      // Otherwise only update non-disruptive effects; disruptive rules wait for the title.
-      if (!anyWindowRuleHasTitlePattern(config())) {
-        m_opening.titleSettled = true;
-        m_opening.appId = ruleText(appId());
-        m_opening.title = ruleText(title());
-        applyWindowRules();
-      } else {
-        applyDynamicRules();
-      }
-    } else {
-      applyDynamicRules();
-    }
-    if (m_mapped) {
-      reconcileAttachment();
-      reconcileDialogAttachments();
-      if (DesktopOutput* output = currentOutput()) {
-        output->colorChanged();
-      }
-    }
-  }
-
-  void View::refreshCaptureProtection() {
-    const auto parent = [](View& view) -> View* {
-      wlr_surface* surface = nullptr;
-      if (view.m_toplevel != nullptr && view.m_toplevel->parent != nullptr) {
-        surface = view.m_toplevel->parent->base->surface;
-      } else if (view.m_xsurface != nullptr && view.m_xsurface->parent != nullptr) {
-        surface = view.m_xsurface->parent->surface;
-      }
-      return surface != nullptr ? View::fromSurface(surface) : nullptr;
-    };
-    const auto effective = [this, &parent](View& view) {
-      bool excluded = false;
-      size_t remaining = m_services.desktop.views.all().size();
-      View* owner = &view;
-      for (; owner != nullptr && remaining > 0; owner = parent(*owner), --remaining) {
-        excluded |= owner->m_ruleCaptureBlocked;
-        if (owner->m_workspace != nullptr) {
-          excluded |= owner->m_workspace->captureBlocked();
-        }
-        // At the workspace limit, evacuated windows share a native workspace and retain their own origin.
-        if (const auto& home = owner->m_displacedHome; home && !home->layoutProtectionOnly && home->workspaceOrigin) {
-          excluded |= home->workspaceOrigin->captureBlocked(config());
-        }
-      }
-      return excluded || owner != nullptr;
-    };
-    if (m_captureBlocked == effective(*this)) {
-      return;
-    }
-    // Resolve complete parent chains independently of reload/registry order.
-    for (const auto& entry : m_services.desktop.views.all()) {
-      if (entry == nullptr) {
-        continue;
-      }
-      View& view = *entry;
-      const bool excluded = effective(view);
-      if (excluded == view.m_captureBlocked) {
-        continue;
-      }
-      view.m_captureBlocked = excluded;
-      // Allocation failure makes scene captures fail closed, without hiding the local view.
-      (void)umbrielfx_scene_node_set_capture_excluded(&view.m_sceneTree->node, excluded);
-      if (excluded) {
-        // Copy submission stops immediately; destruction is deferred past the
-        // new-session/rule-evaluation stack that may have enabled protection.
-        view.m_capture->revoke();
-      }
-    }
-    m_services.hooks.captureProtectionChanged();
-    for (const auto& output : m_services.scene.outputs.all()) {
-      output->scheduleFullFrame();
-    }
-    m_services.frames.scheduleSuspensionSync();
   }
 
 } // namespace umbriel

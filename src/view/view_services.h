@@ -20,6 +20,7 @@ namespace umbriel {
 
   class Activation;
   class BackgroundEffectManager;
+  class CaptureProtection;
   class CaptureSessions;
   class ClientFrames;
   class FocusManager;
@@ -57,7 +58,6 @@ namespace umbriel {
     // The shell role is gone and the window with it: deletes the view.
     std::function<void(View&)> roleDestroyed;
     std::function<void()> shortcutsInhibitChanged;
-    std::function<void()> captureProtectionChanged;
     // Chooses the preset an effect slot runs.
     std::function<void(EffectSlot&, EffectKind, bool active)> resolveEffect;
     // Runtime effect selections went away with a window.
@@ -84,6 +84,7 @@ namespace umbriel {
     ClientFrames& frames;
     IdleInhibitors& idle;
     CaptureSessions& captures;
+    CaptureProtection& captureProtection;
     WorkspaceDisplacement& displacement;
     Activation& activation;
     ToplevelIconProtocol& icons;

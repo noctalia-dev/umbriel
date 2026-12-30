@@ -75,7 +75,7 @@ namespace umbriel::actions {
   bool moveWindowOrOutput(Server& server, const Keybind& bind, std::string* error, wlr_direction direction) {
     if (Workspace* workspace = server.targets().workspace()) {
       const View* focused = workspace->focusedView();
-      const bool asColumn = isHorizontal(direction) && (focused == nullptr || !focused->floating());
+      const bool asColumn = isHorizontal(direction) && (focused == nullptr || !focused->placement().floating());
       const bool moved = server.navigation().carryPointer([&] {
         return asColumn ? umbriel::moveColumn(*workspace, stepOf(direction)) : moveWindowTowards(*workspace, direction);
       });

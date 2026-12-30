@@ -153,9 +153,10 @@ namespace umbriel {
         static_cast<const void*>(token != nullptr ? token->seat : nullptr),
         static_cast<const void*>(token != nullptr ? token->surface : nullptr),
         surfaceClientPid(token != nullptr ? token->surface : nullptr),
-        source != nullptr && source->appId() != nullptr ? source->appId() : "",
+        source != nullptr && source->role().appId() != nullptr ? source->role().appId() : "",
         token != nullptr && token->app_id != nullptr ? token->app_id : "", static_cast<const void*>(event->surface),
-        surfaceClientPid(event->surface), target != nullptr && target->appId() != nullptr ? target->appId() : "",
+        surfaceClientPid(event->surface),
+        target != nullptr && target->role().appId() != nullptr ? target->role().appId() : "",
         target != nullptr && target->mapped(), target != nullptr && target->onActiveWorkspace(), targetKeyboardFocused,
         targetPointerFocused, targetWorkspace != nullptr ? targetWorkspace->name() : "",
         targetWorkspace != nullptr && targetWorkspace->active(),
@@ -164,14 +165,15 @@ namespace umbriel {
     bool launchStartup = false;
     if (target != nullptr && token != nullptr) {
       const bool assigned = claimLaunchOrigin(*target, token);
-      const bool associated = tokenName != nullptr && target->consumeLaunchActivation(tokenName);
+      const bool associated = tokenName != nullptr && target->opening().consumeActivation(tokenName);
       launchStartup = assigned || associated;
     }
     if (launchStartup && target != nullptr && !target->mapped()) {
-      target->deferActivation(trusted);
+      target->opening().deferActivation(trusted);
       kLog.debug(
           "xdg-activation startup placement target_app_id='{}' mapped={} action=defer",
-          target != nullptr && target->appId() != nullptr ? target->appId() : "", target != nullptr && target->mapped()
+          target != nullptr && target->role().appId() != nullptr ? target->role().appId() : "",
+          target != nullptr && target->mapped()
       );
       return;
     }
@@ -189,7 +191,7 @@ namespace umbriel {
     if (entry == nullptr) {
       return;
     }
-    const std::optional<bool> rulePolicy = entry->resolvedRules().focusOnActivate;
+    const std::optional<bool> rulePolicy = entry->rules().resolved().focusOnActivate;
     const bool focusOnActivate = rulePolicy.value_or(trusted || config().general.focusOnActivate);
     DesktopOutput* preferredOutput = m_outputs.preferred();
     Workspace* preferredWorkspace =
@@ -200,22 +202,23 @@ namespace umbriel {
         && (m_desktop.scratchpads.contains(entry)
                 ? m_desktop.scratchpads.activeOn(preferredOutput) != m_desktop.scratchpads.nameFor(entry)
                 : entry->workspace() != preferredWorkspace);
-    const bool alreadyFocused = entry->activated();
+    const bool alreadyFocused = entry->activation().activated();
     kLog.debug(
         "xdg-activation policy target_app_id='{}' trusted={} compositor_issued={} input_backed={} mapped={} "
         "focus_on_activate={} already_focused={} action={}",
-        entry->appId() != nullptr ? entry->appId() : "", trusted, watch != nullptr && watch->compositorIssued,
-        watch != nullptr && watch->inputBacked, entry->mapped(), focusOnActivate, alreadyFocused,
+        entry->role().appId() != nullptr ? entry->role().appId() : "", trusted,
+        watch != nullptr && watch->compositorIssued, watch != nullptr && watch->inputBacked, entry->mapped(),
+        focusOnActivate, alreadyFocused,
         alreadyFocused ? "none" : (entry->mapped() ? (focusOnActivate && !launchAway ? "focus" : "urgent") : "defer")
     );
     if (alreadyFocused) {
-      entry->acknowledgeAttention();
+      entry->activation().acknowledgeAttention();
     } else if (!entry->mapped()) {
-      entry->deferActivation(trusted);
+      entry->opening().deferActivation(trusted);
     } else if (focusOnActivate && !launchAway) {
       m_focus.focusView(entry, FocusReason::XdgActivation);
     } else {
-      entry->setUrgent(true);
+      entry->activation().setUrgent(true);
     }
   }
 
@@ -231,7 +234,7 @@ namespace umbriel {
         "app_id_hint='{}' source_mapped={} source_visible={} source_keyboard_focused={} source_pointer_focused={}",
         tokenName != nullptr ? tokenName : "<unknown>", token->serial, static_cast<const void*>(token->seat),
         static_cast<const void*>(token->surface), surfaceClientPid(token->surface),
-        source != nullptr && source->appId() != nullptr ? source->appId() : "",
+        source != nullptr && source->role().appId() != nullptr ? source->role().appId() : "",
         token->app_id != nullptr ? token->app_id : "", source != nullptr && source->mapped(),
         source != nullptr && source->onActiveWorkspace(),
         source != nullptr
@@ -273,7 +276,7 @@ namespace umbriel {
         watch->launchScratchpad = m_desktop.scratchpads.launchDestination(m_desktop.scratchpads.nameFor(source));
         launchWorkspace = source->workspace();
         // A scratchpad window's launch returns to the workspace under the pad, as its own windows do.
-        if (source->pinned() || launchWorkspace == nullptr || launchWorkspace->scratchpad()) {
+        if (source->placement().pinned() || launchWorkspace == nullptr || launchWorkspace->scratchpad()) {
           if (DesktopOutput* output = source->currentOutput();
               output != nullptr && m_desktop.workspaces.groupOn(output) != nullptr) {
             launchWorkspace = m_desktop.workspaces.groupOn(output)->active();
@@ -322,7 +325,7 @@ namespace umbriel {
     bool pointerDrop = false;
     if (watch->launchScratchpad.empty()
         && watch->pointerBacked
-        && sameWaylandClient(token->surface, view.rootSurface())) {
+        && sameWaylandClient(token->surface, view.role().surface())) {
       DesktopOutput* output = m_outputs.preferred();
       Workspace* pointerWorkspace = output != nullptr && m_desktop.workspaces.groupOn(output) != nullptr
           ? m_desktop.workspaces.groupOn(output)->active()
@@ -349,7 +352,7 @@ namespace umbriel {
     }
     const bool assigned = workspace != nullptr
         && tokenName != nullptr
-        && view.assignLaunchOrigin(
+        && view.opening().assign(
             tokenName, std::move(launchWorkspace), timeoutMsec, watch->launchScratchpad, watch->launchFloating
         );
     watch->launchWorkspace.reset();
@@ -363,13 +366,13 @@ namespace umbriel {
         "launch placement token='{}' output='{}' workspace='{}' scratchpad='{}' floating={} target_app_id='{}' "
         "pointer_drop={} assigned={}",
         tokenName != nullptr ? tokenName : "<unknown>", launchOutputName, launchWorkspaceId, watch->launchScratchpad,
-        watch->launchFloating, view.appId() != nullptr ? view.appId() : "", pointerDrop, assigned
+        watch->launchFloating, view.role().appId() != nullptr ? view.role().appId() : "", pointerDrop, assigned
     );
     return assigned;
   }
 
   void Activation::assignLaunchOriginFromEnvironment(View& view) {
-    const pid_t pid = view.pid();
+    const pid_t pid = view.role().pid();
     if (m_activation == nullptr || pid <= 0) {
       return;
     }
@@ -384,12 +387,12 @@ namespace umbriel {
     }
 
     // Claimed at the opening configure, so an explicit activation request can claim the destination earlier.
-    view.setInheritedActivationToken(environmentValue(environment, "XDG_ACTIVATION_TOKEN"));
+    view.opening().setInheritedToken(environmentValue(environment, "XDG_ACTIVATION_TOKEN"));
   }
 
   void Activation::claimInheritedLauncherOrigin(View& view) {
-    const std::string tokenName = view.takeInheritedActivationToken();
-    if (tokenName.empty() || view.launchPlacementPending()) {
+    const std::string tokenName = view.opening().takeInheritedToken();
+    if (tokenName.empty() || view.opening().pending()) {
       return;
     }
     auto* token = wlr_xdg_activation_v1_find_token(m_activation, tokenName.c_str());
@@ -424,7 +427,7 @@ namespace umbriel {
     delete watch;
     if (!tokenName.empty()) {
       for (const auto& entry : self->m_desktop.views.all()) {
-        if (entry->cancelLaunchOrigin(tokenName)) {
+        if (entry->opening().cancel(tokenName)) {
           break;
         }
       }

@@ -105,7 +105,7 @@ namespace umbriel {
       const auto& views = workspace.allViews();
       const View* focusedView = workspace.focusedView();
       const char* focusedId =
-          focusedView != nullptr && focusedView->mapped() ? focusedView->extForeignIdentifier() : nullptr;
+          focusedView != nullptr && focusedView->mapped() ? focusedView->foreign().identifier() : nullptr;
       return {
           {"id", workspace.id()},
           {"name", workspace.name()},
@@ -115,9 +115,11 @@ namespace umbriel {
            workspace.homeOutput().empty() ? nlohmann::json(nullptr) : nlohmann::json(workspace.homeOutput())},
           {"occupied", workspace.occupied()},
           {"window_count",
-           std::ranges::count_if(views, [](const View* view) { return view->mapped() && !view->pinned(); })},
+           std::ranges::count_if(
+               views, [](const View* view) { return view->mapped() && !view->placement().pinned(); }
+           )},
           {"focused_window", focusedId != nullptr ? focusedId : ""},
-          {"urgent", std::ranges::any_of(views, [](const View* view) { return view->urgent(); })},
+          {"urgent", std::ranges::any_of(views, [](const View* view) { return view->activation().urgent(); })},
           {"layout", std::string(layoutModeName(workspace.layoutMode()))},
           {"layout_override", workspace.layoutModeOverride().has_value()},
       };
@@ -131,35 +133,38 @@ namespace umbriel {
         const View& view, const ScratchpadManager* scratchpads, const PointerHold& hold, PendingLayouts& pendingLayouts
     ) {
       nlohmann::json entry;
-      entry["id"] = view.extForeignIdentifier() != nullptr ? view.extForeignIdentifier() : "";
+      entry["id"] = view.foreign().identifier() != nullptr ? view.foreign().identifier() : "";
       // A scratchpad's workspace is no workspace clients can name.
       const Workspace* listed =
           view.workspace() != nullptr && !view.workspace()->scratchpad() ? view.workspace() : nullptr;
       entry["workspace"] = listed != nullptr ? listed->id() : "";
       entry["scratchpad"] = scratchpads != nullptr ? std::string(scratchpads->nameFor(&view)) : std::string{};
-      entry["active"] = view.activated();
-      entry["app_id"] = view.appId() != nullptr ? view.appId() : "";
-      entry["title"] = view.title() != nullptr ? view.title() : "";
-      entry["initial_title"] = view.initialTitle().value_or("");
+      entry["active"] = view.activation().activated();
+      entry["app_id"] = view.role().appId() != nullptr ? view.role().appId() : "";
+      entry["title"] = view.role().title() != nullptr ? view.role().title() : "";
+      entry["initial_title"] = view.rules().initialTitle().value_or("");
       entry["xdg_tag"] = view.xdgTag().value_or("");
-      entry["sandbox_engine"] = view.sandboxEngine().value_or("");
-      entry["content_type"] = contentTypeName(view.contentType());
-      entry["floating"] = view.floating();
-      entry["title_bar"] = view.titleBarHeight() > 0;
-      entry["fullscreen"] = view.scheduledFullscreen();
-      entry["windowed_fullscreen"] = view.windowedFullscreen();
-      entry["maximized"] = view.scheduledMaximized();
-      entry["maximized_to_edges"] = view.maximizedToEdges();
-      entry["pinned"] = view.pinned();
+      entry["sandbox_engine"] = view.role().sandboxEngine().value_or("");
+      entry["content_type"] = contentTypeName(view.content().type());
+      entry["floating"] = view.placement().floating();
+      entry["title_bar"] = view.chrome().titleBarHeight() > 0;
+      entry["fullscreen"] = view.role().scheduledFullscreen();
+      entry["windowed_fullscreen"] = view.role().windowedFullscreen();
+      entry["maximized"] = view.role().scheduledMaximized();
+      entry["maximized_to_edges"] = view.maximize().toEdges();
+      entry["pinned"] = view.placement().pinned();
       // Attachments share their parent's visibility, including minimized and hidden tabs.
-      const View* root = view.placementRoot();
-      entry["visible"] = root->pinned()
-          || (root->onActiveWorkspace() && !root->tabHidden() && !root->layoutCovered() && !root->minimized());
+      const View* root = view.attachment().root();
+      entry["visible"] = root->placement().pinned()
+          || (root->onActiveWorkspace()
+              && !root->tabHidden()
+              && !root->layoutCovered()
+              && !root->minimize().minimized());
       const DesktopOutput* output = view.currentOutput();
       entry["output"] = output != nullptr ? output->wlr()->name : "";
-      const View* parent = view.shellParent();
+      const View* parent = view.attachment().shellParent();
       entry["parent"] =
-          parent != nullptr && parent->extForeignIdentifier() != nullptr ? parent->extForeignIdentifier() : "";
+          parent != nullptr && parent->foreign().identifier() != nullptr ? parent->foreign().identifier() : "";
       // Membership of a tab group, the tab's place among its tabs, and whether the group shows another tab.
       int tabIndex = -1;
       int column = -1;
@@ -183,19 +188,20 @@ namespace umbriel {
       entry["tabbed"] = tabIndex >= 0;
       entry["tab_index"] = tabIndex;
       entry["tab_hidden"] = view.tabHidden();
-      entry["minimizable"] = view.minimizable();
-      entry["minimized"] = view.minimized();
-      entry["region"] = view.region() ? nlohmann::json(windowRegionName(*view.region())) : nlohmann::json(nullptr);
-      entry["border_effect"] = effectSlotJson(view.effectSlot(EffectKind::Border), true);
-      entry["window_effect"] = effectSlotJson(view.effectSlot(EffectKind::Window));
-      entry["backdrop_effect"] = effectSlotJson(view.effectSlot(EffectKind::Backdrop));
+      entry["minimizable"] = view.minimize().eligible();
+      entry["minimized"] = view.minimize().minimized();
+      entry["region"] = view.region().current() ? nlohmann::json(windowRegionName(*view.region().current()))
+                                                : nlohmann::json(nullptr);
+      entry["border_effect"] = effectSlotJson(view.effectBindings().slot(EffectKind::Border), true);
+      entry["window_effect"] = effectSlotJson(view.effectBindings().slot(EffectKind::Window));
+      entry["backdrop_effect"] = effectSlotJson(view.effectBindings().slot(EffectKind::Backdrop));
       // Workspace-local remembered focus. Seat-global activation is reported
       // separately by `active`; scratchpad windows have no workspace focus.
       entry["focused"] = listed != nullptr && listed->focusedView() == &view;
-      entry["urgent"] = view.urgent();
-      entry["xwayland"] = view.xwayland();
+      entry["urgent"] = view.activation().urgent();
+      entry["xwayland"] = view.role().xwayland() != nullptr;
       // -1 whenever the owning process is unknown: an X11 client that publishes no _NET_WM_PID.
-      entry["pid"] = view.pid();
+      entry["pid"] = view.role().pid();
       // Tiled windows report their layout slot, which the layout computes even for hidden workspaces; floats report
       // their own position. Ordering a listing by these positions then matches the strip (scrolling) or tile tree
       // (dwindle) regardless of visibility or in-flight animations. A fullscreen tile reports the output box it covers
@@ -215,18 +221,18 @@ namespace umbriel {
         const wlr_box box = workspace->scrolledTargetBox(&view, layout);
         entry["x"] = box.x;
         entry["y"] = box.y;
-      } else if ((view.floating() && hold.moves(&view)) || hold.toplevelDrag() == &view) {
+      } else if ((view.placement().floating() && hold.moves(&view)) || hold.toplevelDrag() == &view) {
         // Floating and data-device toplevel drags move the scene node before
         // committing the saved target.
-        entry["x"] = view.layoutX();
-        entry["y"] = view.layoutY();
+        entry["x"] = view.motion().layoutX();
+        entry["y"] = view.motion().layoutY();
       } else {
-        entry["x"] = view.layoutTargetX();
-        entry["y"] = view.layoutTargetY();
+        entry["x"] = view.motion().targetX();
+        entry["y"] = view.motion().targetY();
       }
       // The size the window covers, which is its committed window geometry unless the client left that box behind a
       // configure it already redrew for. Reporting the stale box would disagree with what is on screen.
-      const wlr_box content = view.committedContentBox();
+      const wlr_box content = view.presentation().contentBox();
       entry["w"] = content.width;
       entry["h"] = content.height;
       return entry;
@@ -445,15 +451,15 @@ namespace umbriel {
     }
     nlohmann::json owners = nlohmann::json::array();
     for (const View* view : selections.sortedViews()) {
-      const char* id = view->extForeignIdentifier();
+      const char* id = view->foreign().identifier();
       owners.push_back({
           {"type", "window"},
           {"id", id != nullptr ? id : ""},
-          {"app_id", view->appId() != nullptr ? view->appId() : ""},
+          {"app_id", view->role().appId() != nullptr ? view->role().appId() : ""},
           {"slots",
-           {{"border", effectSlotJson(view->effectSlot(EffectKind::Border), true)},
-            {"backdrop", effectSlotJson(view->effectSlot(EffectKind::Backdrop))},
-            {"window", effectSlotJson(view->effectSlot(EffectKind::Window))}}},
+           {{"border", effectSlotJson(view->effectBindings().slot(EffectKind::Border), true)},
+            {"backdrop", effectSlotJson(view->effectBindings().slot(EffectKind::Backdrop))},
+            {"window", effectSlotJson(view->effectBindings().slot(EffectKind::Window))}}},
       });
     }
     std::vector<const Output*> outputs;

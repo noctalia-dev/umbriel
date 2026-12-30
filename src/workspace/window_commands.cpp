@@ -67,8 +67,8 @@ namespace umbriel {
 
   bool moveWindowTowards(Workspace& workspace, wlr_direction direction) {
     const int step = stepOf(direction);
-    if (View* focused = workspace.focusedView(); focused != nullptr && focused->floating()) {
-      return focused->moveFloatingToEdge(
+    if (View* focused = workspace.focusedView(); focused != nullptr && focused->placement().floating()) {
+      return focused->floatingGeometry().moveToEdge(
           isHorizontal(direction) ? (step < 0 ? WLR_EDGE_LEFT : WLR_EDGE_RIGHT)
                                   : (step < 0 ? WLR_EDGE_TOP : WLR_EDGE_BOTTOM)
       );
@@ -84,7 +84,7 @@ namespace umbriel {
     // Dwindle has no columns to carry, so a column move is the window move.
     if (workspace.dwindleLayout() != nullptr) {
       const View* focused = workspace.focusedView();
-      return (focused == nullptr || !focused->floating()) && moveTileHorizontally(workspace, step);
+      return (focused == nullptr || !focused->placement().floating()) && moveTileHorizontally(workspace, step);
     }
     return workspace.scrollingVertical() ? moveWithinLane(workspace, step) : moveLaneAlongStrip(workspace, step);
   }
@@ -131,7 +131,7 @@ namespace umbriel {
     View* focused = workspace.focusedView();
     // Expel splits the window out inside the layout, without a detach, so release the column-wide effect here.
     if (focused != nullptr) {
-      focused->releaseColumnWideAloneEffect();
+      focused->alone().releaseColumnWide();
     }
     if (!workspace.layout().expel(focused, step)) {
       return false;
@@ -243,19 +243,19 @@ namespace umbriel {
 
   bool toggleMaximize(Workspace& workspace) {
     View* focused = workspace.focusedView();
-    if (focused != nullptr && focused->maximizedToEdges()) {
-      focused->setMaximizedToEdges(false);
+    if (focused != nullptr && focused->maximize().toEdges()) {
+      focused->maximize().setToEdges(false);
     }
-    if (focused != nullptr && focused->mapped() && focused->floating()) {
+    if (focused != nullptr && focused->mapped() && focused->placement().floating()) {
       // A float owns no column, so the full-width analogue is filling the usable
       // area, matching what default_maximize gives a float at map time.
       // Fullscreen already covers the output and owns the geometry: toggling
       // under it would capture a fullscreen-sized restore box and leave the
       // maximized flag inverted once fullscreen is dropped.
-      if (focused->scheduledFullscreen()) {
+      if (focused->role().scheduledFullscreen()) {
         return false;
       }
-      focused->toggleMaximized();
+      focused->maximize().toggle();
       return true;
     }
     const int column = workspace.layout().columnOf(focused);
@@ -274,7 +274,7 @@ namespace umbriel {
     if (focused == nullptr || !focused->mapped()) {
       return false;
     }
-    focused->toggleMaximizedToEdges();
+    focused->maximize().toggleToEdges();
     return true;
   }
 
@@ -285,14 +285,14 @@ namespace umbriel {
     }
 
     View* target = focused;
-    if (!target->pinned()
-        && !target->scheduledFullscreen()
-        && !(target->floating() && workspace.floatingLayerRaised())
+    if (!target->placement().pinned()
+        && !target->role().scheduledFullscreen()
+        && !(target->placement().floating() && workspace.floatingLayerRaised())
         && !workspace.liftedAboveFullscreen(target)
         && workspace.group() != nullptr
         && workspace.group()->output() != nullptr) {
       const wlr_box outputBox = workspace.group()->output()->layoutBox();
-      const wlr_box focusedBox = roundedBox(target->fractionalPresentedBox());
+      const wlr_box focusedBox = roundedBox(target->motion().presentedBox());
       wlr_box focusedVisible{};
       if (wlr_box_intersection(&focusedVisible, &focusedBox, &outputBox)) {
         // A newly mapped window can own focus while an older fullscreen window
@@ -309,10 +309,10 @@ namespace umbriel {
           if (candidate == target
               || !candidate->mapped()
               || !candidate->onActiveWorkspace()
-              || !candidate->scheduledFullscreen()) {
+              || !candidate->role().scheduledFullscreen()) {
             continue;
           }
-          const wlr_box fullscreenBox = roundedBox(candidate->fractionalPresentedBox());
+          const wlr_box fullscreenBox = roundedBox(candidate->motion().presentedBox());
           wlr_box obscured{};
           if (wlr_box_intersection(&obscured, &fullscreenBox, &focusedVisible)
               && obscured.x == focusedVisible.x
@@ -326,7 +326,7 @@ namespace umbriel {
       }
     }
 
-    target->toggleFullscreen();
+    target->fullscreen().toggle();
     return true;
   }
 
@@ -335,15 +335,16 @@ namespace umbriel {
     if (focused == nullptr || !focused->mapped()) {
       return false;
     }
-    focused->toggleFloating();
+    focused->placement().toggleFloating();
     return true;
   }
 
   bool setColumnTabbed(Workspace& workspace, std::optional<bool> tabbed) {
     View* focused = workspace.focusedView();
     TabbedContainers* containers = workspace.layout().tabbedContainers();
-    const int column =
-        containers != nullptr && focused != nullptr && focused->tiled() ? workspace.layout().columnOf(focused) : -1;
+    const int column = containers != nullptr && focused != nullptr && focused->placement().tiled()
+        ? workspace.layout().columnOf(focused)
+        : -1;
     if (column < 0) {
       return false;
     }
@@ -359,7 +360,7 @@ namespace umbriel {
   bool moveTab(Workspace& workspace, int step) {
     View* focused = workspace.focusedView();
     TabbedContainers* containers = workspace.layout().tabbedContainers();
-    if (containers == nullptr || focused == nullptr || !focused->tiled()) {
+    if (containers == nullptr || focused == nullptr || !focused->placement().tiled()) {
       return false;
     }
     if (!containers->moveTab(focused, step)) {
@@ -372,7 +373,7 @@ namespace umbriel {
   bool setTabBar(Workspace& workspace, std::optional<bool> shown) {
     View* focused = workspace.focusedView();
     TabbedContainers* containers = workspace.layout().tabbedContainers();
-    if (containers == nullptr || focused == nullptr || !focused->tiled()) {
+    if (containers == nullptr || focused == nullptr || !focused->placement().tiled()) {
       return false;
     }
     if (!containers->setTabBar(focused, shown)) {

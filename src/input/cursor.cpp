@@ -179,20 +179,20 @@ namespace umbriel {
       return {};
     }
 
-    wlr_box target = view.presentedBox();
+    wlr_box target = view.presentation().box();
     Workspace* workspace = view.workspace();
-    if (view.layoutFullscreen()) {
+    if (view.role().scheduledFullscreen()) {
       target = outputBox;
-    } else if (view.maximizedToEdges()) {
+    } else if (view.maximize().toEdges()) {
       target = output->usableArea();
-    } else if (view.tiled() && workspace != nullptr) {
+    } else if (view.placement().tiled() && workspace != nullptr) {
       // A focus or move may have updated the scrolling offset and marked the layout stale. Flush it before reading the
       // final logical target, while leaving its visual transition animated.
       workspace->flushArrange();
       target = workspace->layout().targetBox(&view);
     } else {
-      target.x = view.layoutTargetX();
-      target.y = view.layoutTargetY();
+      target.x = view.motion().targetX();
+      target.y = view.motion().targetY();
     }
     if (target.width <= 0 || target.height <= 0) {
       target = outputBox;
@@ -762,7 +762,7 @@ namespace umbriel {
     // Hover hints the edges a resize drag will take; a move shows its cursor once the drag starts.
     if (under != nullptr && under->mapped() && resizeDragReady(m_path.bindings)) {
       // Mod+right on an attached utility resizes the window it belongs to.
-      View* resized = under->attachedUtility() ? under->placementRoot() : under;
+      View* resized = under->attachment().utility() ? under->attachment().root() : under;
       if (const uint32_t edges = resizeEdgesAt(resized, wlr()->x, wlr()->y); edges != 0) {
         showResizeCursor(edges);
         return;

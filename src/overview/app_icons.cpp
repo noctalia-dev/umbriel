@@ -53,11 +53,11 @@ namespace umbriel {
     }
 
     cairo_surface_t* nativeIcon(View& view, int size) {
-      const auto info = view.iconBufferInfo();
+      const auto info = view.icon().bufferInfo();
       if (!info || info->width > 1024 || info->height > 1024) {
         return nullptr;
       }
-      const auto icon = view.exportIconShm();
+      const auto icon = view.icon().exportShm();
       if (!icon) {
         return nullptr;
       }
@@ -106,10 +106,10 @@ namespace umbriel {
 
   wlr_buffer* AppIcons::get(View& view, int size, bool colorize) {
     size = std::clamp(size, 1, 256);
-    const char* id = view.appId();
+    const char* id = view.role().appId();
     const auto app = themeKey(id ? id : "");
-    const auto name = themeKey(view.iconName());
-    const auto serial = view.iconSerial();
+    const auto name = themeKey(view.icon().name());
+    const auto serial = view.icon().serial();
     const auto tint = colorize ? config().colors.textPrimary : std::array<float, 4>{};
     const auto now = Clock::now();
     auto match = std::ranges::find_if(m_entries, [&](const Entry& entry) {

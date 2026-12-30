@@ -52,13 +52,13 @@ namespace umbriel {
     for (const auto& entry : m_surfaces) {
       entry->inTree = false;
     }
-    wlr_surface* root = m_view.rootSurface();
+    wlr_surface* root = m_view.role().surface();
     if (root == nullptr) {
       return;
     }
     Walk own{.self = this, .view = &m_view};
     wlr_surface_for_each_surface(root, visit, &own);
-    if (m_view.attachments().empty()) {
+    if (m_view.attachment().children().empty()) {
       return;
     }
     // A dialog hangs in the window's frame, so the scene holds both at their real offset.
@@ -70,8 +70,8 @@ namespace umbriel {
     int rootY = 0;
     wlr_scene_node_coords(&rootBuffer->node, &rootX, &rootY);
     const auto walk = [&](const auto& self, const View* parent) -> void {
-      for (View* dialog : parent->attachments()) {
-        wlr_surface* surface = dialog->rootSurface();
+      for (View* dialog : parent->attachment().children()) {
+        wlr_surface* surface = dialog->role().surface();
         wlr_scene_buffer* buffer = surface != nullptr ? sceneBufferFor(&dialog->sceneTree()->node, surface) : nullptr;
         if (buffer != nullptr) {
           int x = 0;
@@ -98,7 +98,7 @@ namespace umbriel {
     entry->sourceBuffer = source;
     entry->sx = sx;
     entry->sy = sy;
-    entry->isRoot = surface == m_view.rootSurface();
+    entry->isRoot = surface == m_view.role().surface();
     entry->mirror = std::make_unique<SurfaceMirror>(surface, SurfaceMirrorOwner{onCommit, onDestroy, entry.get()});
     entry->buffer = entry->mirror->addCopy(m_tree);
     if (entry->buffer == nullptr) {
@@ -178,7 +178,7 @@ namespace umbriel {
           entry->sourceBuffer != nullptr ? entry->sourceBuffer->opacity * layout.opacity : layout.opacity;
       setDesktopSamplingReference(entry->buffer, entry->sourceBuffer, projection);
       wlr_scene_buffer_set_opacity(entry->buffer, surfaceOpacity);
-      const pixman_region32_t* shape = entry->view->surfaceShape(surface);
+      const pixman_region32_t* shape = entry->view->role().shape(surface);
       int width = 0;
       int height = 0;
       surfaceSize(entry->sourceBuffer, surface, &width, &height);

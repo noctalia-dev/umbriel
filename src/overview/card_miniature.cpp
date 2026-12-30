@@ -52,7 +52,7 @@ namespace umbriel {
     const View& view = card.view();
     const wlr_box& box = card.box();
     // A pinned window belongs to no single workspace; a minimized one or a hidden tab is not on show in it.
-    if (view.pinned()
+    if (view.placement().pinned()
         || view.presentationSuppressed()
         || !card.shown()
         || box.width <= 0
@@ -72,7 +72,7 @@ namespace umbriel {
     const wlr_box clip{0, 0, thumb.width, thumb.height};
     wlr_scene_tree_set_clip(m_tree, &clip);
     // Map the entire card-local surface stack at once so adjacent surfaces and the shade share edges.
-    const wlr_fbox world = view.fractionalPresentedBox();
+    const wlr_fbox world = view.motion().presentedBox();
     const double sx = static_cast<double>(thumb.width) / tile.output.width;
     const double sy = static_cast<double>(thumb.height) / tile.output.height;
     const wlr_fbox miniBox = alignPreviewBox(
@@ -101,7 +101,8 @@ namespace umbriel {
       wlr_scene_buffer_set_opacity(mini, tile.alpha * opacity);
     }
     updatePreviewShade(
-        m_content, m_shade, box, corner_radii_all(0), hasRootBuffer ? dim * tile.alpha * view.presentedOpacity() : 0.0F
+        m_content, m_shade, box, corner_radii_all(0),
+        hasRootBuffer ? dim * tile.alpha * view.opacity().effective() : 0.0F
     );
   }
 

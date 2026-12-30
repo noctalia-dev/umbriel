@@ -73,7 +73,7 @@ namespace umbriel {
 
       wlr_ext_foreign_toplevel_handle_v1* toplevel = wlr_ext_foreign_toplevel_handle_v1_from_resource(toplevelResource);
       auto* view = toplevel != nullptr ? static_cast<View*>(toplevel->data) : nullptr;
-      if (view == nullptr || view->extForeignHandle() != toplevel) {
+      if (view == nullptr || view->foreign().extHandle() != toplevel) {
         wl_resource_post_error(
             manager, UMBRIEL_CAPTURE_SCALE_MANAGER_V1_ERROR_INVALID_TOPLEVEL, "invalid foreign toplevel handle"
         );

@@ -465,7 +465,7 @@ namespace umbriel {
       if (width->fullWidth) {
         layout.toggleFullWidth(inserted);
       }
-      view.setMaximizedState(width->fullWidth);
+      view.maximize().setState(width->fullWidth);
     } else if (workspace.dwindleLayout() != nullptr) {
       // Gap-index insert restores the exact flat position the drag removed.
       layout.insertView(&view, column);
@@ -636,14 +636,14 @@ namespace umbriel {
       return false;
     }
     if (target.layoutMode() == LayoutMode::Stacking) {
-      view.floatForStackingLayout();
+      view.placement().floatForStacking();
       view.moveToWorkspace(&target);
       target.markArrange(animate);
       return true;
     }
     const auto restoreSceneParent = [&view, &target] {
-      const bool fullscreen = view.currentFullscreen() || view.scheduledFullscreen();
-      view.setSceneParent(fullscreen ? target.fullscreenTree() : target.viewLayer(true));
+      const bool fullscreen = view.role().currentFullscreen() || view.role().scheduledFullscreen();
+      view.stacking().setParent(fullscreen ? target.fullscreenTree() : target.viewLayer(true));
     };
     // Policy fork again: a dwindle drop splits a leaf, while other layouts use
     // the generic column and row insertion interface.
@@ -693,7 +693,7 @@ namespace umbriel {
         if (columnWidth->fullWidth) {
           target.layout().toggleFullWidth(column);
         }
-        view.setMaximizedState(columnWidth->fullWidth);
+        view.maximize().setState(columnWidth->fullWidth);
       }
     }
     restoreSceneParent();
@@ -757,7 +757,7 @@ namespace umbriel {
         if (home.width->fullWidth) {
           layout.toggleFullWidth(inserted);
         }
-        shown.setMaximizedState(home.width->fullWidth);
+        shown.maximize().setState(home.width->fullWidth);
       }
     }
     rebuildTabGroup(shown, workspace, tabs, bar);
@@ -800,7 +800,7 @@ namespace umbriel {
     const bool placed = landed != nullptr && landed->layout().columnOf(&view) >= 0;
     if (placed && landed->scrollingLayout() != nullptr) {
       rebuildTabGroup(view, *landed, lifted.tabs, lifted.bar);
-    } else if (!placed && !closing && view.tiled()) {
+    } else if (!placed && !closing && view.placement().tiled()) {
       returnTabGroup(view, lifted.tabs, lifted.bar, lifted.home);
     } else {
       std::vector<View*> rest = lifted.tabs;

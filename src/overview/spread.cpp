@@ -11,6 +11,7 @@
 #include "overview/zoom.h"
 #include "scene/desktop_output.h"
 #include "scene/desktop_outputs.h"
+#include "view/animation_rules.h"
 #include "view/view.h"
 #include "wlr.h"
 #include "workspace/window_transfer.h"
@@ -43,11 +44,11 @@ namespace umbriel {
 
     FrameInsets frameInsets(const View& view) {
       // Same rule as the card's border ring: fullscreen and edge-maximized windows draw no border.
-      const bool decorated = !view.currentFullscreen() && !view.maximizedToEdges();
+      const bool decorated = !view.role().currentFullscreen() && !view.maximize().toEdges();
       return {
-          .inner = decorated ? view.decorationBorderWidth() : 0,
-          .outer = decorated ? view.decorationOuterBorderWidth() : 0,
-          .top = static_cast<double>(view.titleBarHeight()),
+          .inner = decorated ? view.chrome().decoration().borderWidth() : 0,
+          .outer = decorated ? view.chrome().decoration().outerBorderWidth() : 0,
+          .top = static_cast<double>(view.chrome().titleBarHeight()),
       };
     }
 
@@ -215,7 +216,7 @@ namespace umbriel {
   CardPose Spread::pose(OverviewCard& card, const PreviewMetrics& metrics) {
     const OverviewZoom& zoom = m_stage.zoom();
     const View& view = card.view();
-    const wlr_box& world = view.presentedBox();
+    const wlr_box& world = view.presentation().box();
     Slot& slot = m_slots[&card];
     const SpreadBox origin = cardOrigin(card);
     const SpreadBox fitted = slot.included ? spreadFit(origin, slot.cell) : origin;
@@ -273,8 +274,8 @@ namespace umbriel {
     };
     pose.zoom = z;
     // A window not on show at its origin (another workspace, minimized) fades in over the first quarter of its travel.
-    const bool hiddenOrigin =
-        view.presentationSuppressed() || (!view.pinned() && view.workspace() != nullptr && !view.workspace()->active());
+    const bool hiddenOrigin = view.presentationSuppressed()
+        || (!view.placement().pinned() && view.workspace() != nullptr && !view.workspace()->active());
     // A card shows only where its window was on show or where it lands: its owner output, joined by the invoking
     // output when it is gathered there. Without this, a scrolling column parked past its output's edge would start
     // drawn on the neighbouring monitor.
@@ -359,7 +360,7 @@ namespace umbriel {
          .output = metrics.outputBox,
          .outputScale = metrics.outputScale,
          .alpha = static_cast<float>(m_stage.zoom().level())},
-        focused ? 0.0F : static_cast<float>(card.view().dimUnfocusedAnimation().dim)
+        focused ? 0.0F : static_cast<float>(ruledDimUnfocused(card.view().rules().resolved()).dim)
     );
   }
 
@@ -373,13 +374,14 @@ namespace umbriel {
     // The spread places the whole decorated frame (borders and title bar), so decorations stay inside the grid cell
     // and the wallpaper inset instead of overhanging them. pose() maps the frame back to the content box.
     const FrameInsets insets = frameInsets(view);
-    const wlr_fbox content = view.fractionalPresentedBox();
+    const wlr_fbox content = view.motion().presentedBox();
     const SpreadBox frame{
         content.x - insets.side(), content.y - insets.side() - insets.top, content.width + 2 * insets.side(),
         content.height + 2 * insets.side() + insets.top
     };
     return spreadOrigin(
-        frame, spreadBox(output), view.pinned() ? 0.0 : static_cast<double>(card.row()) - static_cast<double>(active),
+        frame, spreadBox(output),
+        view.placement().pinned() ? 0.0 : static_cast<double>(card.row()) - static_cast<double>(active),
         group != nullptr && group->workspaceAxis() == WorkspaceAxis::Horizontal
     );
   }
@@ -406,7 +408,8 @@ namespace umbriel {
       outputs.push_back(metrics ? stripLayout(spread, *metrics).remaining : SpreadBox{});
       for (const auto& card : output.cards()) {
         Slot& slot = m_slots[card.get()];
-        slot.included = settings.allWorkspaces || card->view().pinned() || card->row() == output.activeRow();
+        slot.included =
+            settings.allWorkspaces || card->view().placement().pinned() || card->row() == output.activeRow();
         if (slot.included) {
           cards.push_back(card.get());
           origins.push_back(cardOrigin(*card));
@@ -504,7 +507,7 @@ namespace umbriel {
     m_stage.layout();
     if (card != nullptr && card == hit && card->view().mapped()) {
       if (closePressed && (closeHit || button == BTN_MIDDLE)) {
-        card->view().requestClose();
+        card->view().role().close();
       } else if (!closePressed && !closeHit && button == BTN_LEFT) {
         return OverviewLanding{card->view().workspace(), &card->view(), true};
       }
@@ -522,8 +525,8 @@ namespace umbriel {
         && m_pressCard != nullptr
         && !m_closePressed
         && config().overview.spread.workspaceStrip
-        && !m_pressCard->view().pinned()
-        && !m_pressCard->view().resolvedRules().blockMove.value_or(false)
+        && !m_pressCard->view().placement().pinned()
+        && !m_pressCard->view().rules().resolved().blockMove.value_or(false)
         && std::hypot(lx - m_pressX, ly - m_pressY) >= kDragThreshold) {
       m_dragCard = m_pressCard;
       m_hooks.pointer.cursorChanged();
@@ -587,7 +590,7 @@ namespace umbriel {
       };
     case XKB_KEY_Delete:
       if (m_selected != nullptr) {
-        m_selected->requestClose();
+        m_selected->role().close();
       }
       return {.handled = true};
     case XKB_KEY_Left:

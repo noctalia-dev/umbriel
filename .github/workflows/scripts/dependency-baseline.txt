@@ -65,12 +65,11 @@ server -> workspace
 server -> xwayland
 view -> config
 view -> core
-view -> input
+view -> focus
 view -> layer
 view -> layout
 view -> overview
 view -> scene
-view -> server
 view -> workspace
 view -> xwayland
 workspace -> config
@@ -86,23 +85,8 @@ xwayland -> config
 xwayland -> core
 xwayland -> layer
 xwayland -> scene
-xwayland -> server
-xwayland -> view
 
 [server.h]
-src/view/popup.cpp
-src/view/view.cpp
-src/view/view_animation.cpp
-src/view/view_attachment.cpp
-src/view/view_chrome.cpp
-src/view/view_floating.cpp
-src/view/view_foreign.cpp
-src/view/view_lifecycle.cpp
-src/view/view_region.cpp
-src/view/view_role.cpp
-src/view/view_rules.cpp
-src/view/view_state.cpp
 src/workspace/scratchpad.cpp
 src/workspace/workspace.cpp
 src/workspace/workspace_group.cpp
-src/xwayland/window.cpp

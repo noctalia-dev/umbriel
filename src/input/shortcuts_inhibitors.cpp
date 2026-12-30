@@ -48,7 +48,7 @@ namespace umbriel {
 
   bool ShortcutsInhibitors::allowedFor(wlr_surface* surface) const {
     View* view = surface != nullptr ? View::fromSurface(wlr_surface_get_root_surface(surface)) : nullptr;
-    return view == nullptr || view->allowsShortcutsInhibit();
+    return view == nullptr || view->rules().allowsShortcutsInhibit();
   }
 
   void ShortcutsInhibitors::refresh() {

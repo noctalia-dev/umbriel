@@ -50,6 +50,7 @@
 #include "server/session_isolation.h"
 #include "server/session_runtime.h"
 #include "view/activation.h"
+#include "view/capture_protection.h"
 #include "view/capture_sessions.h"
 #include "view/client_frames.h"
 #include "view/effect_selections.h"
@@ -378,6 +379,7 @@ namespace umbriel {
     CloseSnapshots m_closeSnapshots;
     Late<ClientFrames> m_clientFrames;
     Late<CaptureSessions> m_captureSessions;
+    Late<CaptureProtection> m_captureProtection;
     DesktopOutputs m_desktopOutputs;
     WorkspaceInventory m_workspaceInventory;
     std::unique_ptr<DesktopFrame> m_desktopFrame;

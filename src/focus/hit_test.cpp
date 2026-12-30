@@ -29,7 +29,9 @@ namespace umbriel {
   }
 
   bool HitTest::behindModalScratchpad(const View* view, const SceneHit& hit) const {
-    return !view->pinned() && !m_scratchpads.contains(view) && m_scratchpads.modalOn(m_outputs.at(hit.lx, hit.ly));
+    return !view->placement().pinned()
+        && !m_scratchpads.contains(view)
+        && m_scratchpads.modalOn(m_outputs.at(hit.lx, hit.ly));
   }
 
   std::optional<SsdFrameHit> HitTest::ssdFrameAt(const SceneHit& hit) const {
@@ -50,16 +52,16 @@ namespace umbriel {
       }
       auto* view = static_cast<View*>(tag);
       if (!view->mapped()
-          || view->minimized()
-          || (!view->pinned() && !view->onActiveWorkspace())
-          || view->ssdFrame() == nullptr
-          || !view->ssdFrame()->contains(node)) {
+          || view->minimize().minimized()
+          || (!view->placement().pinned() && !view->onActiveWorkspace())
+          || view->chrome().ssdFrame() == nullptr
+          || !view->chrome().ssdFrame()->contains(node)) {
         return std::nullopt;
       }
       if (behindModalScratchpad(view, hit)) {
         return std::nullopt;
       }
-      const auto point = view->ssdFramePointAt(hit.lx, hit.ly);
+      const auto point = view->chrome().pointAt(hit.lx, hit.ly);
       if (point.part == SsdFramePart::None) {
         return std::nullopt;
       }
@@ -101,12 +103,14 @@ namespace umbriel {
     auto* view = static_cast<View*>(sceneNode);
     // Workspace transitions, scratchpad fade-outs, and minimize fades keep a hidden view's scene enabled until the
     // animation finishes. They are visual snapshots, not interactive windows.
-    if (view->minimized() || (!view->pinned() && !view->onActiveWorkspace()) || behindModalScratchpad(view, hit)) {
+    if (view->minimize().minimized()
+        || (!view->placement().pinned() && !view->onActiveWorkspace())
+        || behindModalScratchpad(view, hit)) {
       return bare;
     }
     // A window with a dialog attached gets no pointer, the way it gets no keyboard. The view is still reported so a
     // press on it focuses the dialog and a Mod-drag moves it.
-    if (view->blocked()) {
+    if (view->attachment().blocked()) {
       found.surface = nullptr;
     }
     found.view = view;

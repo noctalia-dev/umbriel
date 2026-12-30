@@ -254,12 +254,12 @@ namespace umbriel {
       if (!view->mapped()) {
         continue;
       }
-      const ColorDescription* description = surfaceDescription(view->rootSurface());
+      const ColorDescription* description = surfaceDescription(view->role().surface());
       const wlr_image_description_v1_data* data = description != nullptr ? &description->data : nullptr;
       nlohmann::json entry = {
-          {"id", view->extForeignIdentifier() != nullptr ? view->extForeignIdentifier() : ""},
-          {"app_id", view->appId() != nullptr ? view->appId() : ""},
-          {"title", view->title() != nullptr ? view->title() : ""},
+          {"id", view->foreign().identifier() != nullptr ? view->foreign().identifier() : ""},
+          {"app_id", view->role().appId() != nullptr ? view->role().appId() : ""},
+          {"title", view->role().title() != nullptr ? view->role().title() : ""},
           {"transfer_function", surfaceTransferLabel(description)},
           {"primaries",
            data != nullptr && data->primaries_named == 0
@@ -337,16 +337,16 @@ namespace umbriel {
       }
       Output* output = Output::from(view->currentOutput());
       nlohmann::json entry = {
-          {"id", view->extForeignIdentifier() != nullptr ? view->extForeignIdentifier() : ""},
-          {"app_id", view->appId() != nullptr ? view->appId() : ""},
-          {"title", view->title() != nullptr ? view->title() : ""},
+          {"id", view->foreign().identifier() != nullptr ? view->foreign().identifier() : ""},
+          {"app_id", view->role().appId() != nullptr ? view->role().appId() : ""},
+          {"title", view->role().title() != nullptr ? view->role().title() : ""},
           {"output", output != nullptr ? output->wlr()->name : ""},
-          {"hint", presentsAsync(tearing, view->rootSurface()) ? "async" : "vsync"},
-          {"fullscreen", view->currentFullscreen()},
+          {"hint", presentsAsync(tearing, view->role().surface()) ? "async" : "vsync"},
+          {"fullscreen", view->role().currentFullscreen()},
           {"eligible", output != nullptr && output->presentation().tearingEligible(view.get())},
       };
       entry["rule_override"] = nullptr;
-      if (const std::optional<bool> rule = view->tearingRuleOverride()) {
+      if (const std::optional<bool> rule = view->rules().tearingOverride()) {
         entry["rule_override"] = *rule;
       }
       surfaces.push_back(std::move(entry));

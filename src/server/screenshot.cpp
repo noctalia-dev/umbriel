@@ -216,11 +216,11 @@ namespace umbriel {
     wlr_scene_node* root = scope == ScreenshotScope::LockScreen ? &m_lockRoot->node : nullptr;
     if (request.target == ScreenshotTarget::Window) {
       View* view = request.window != nullptr ? request.window : m_hooks.focusedWindow();
-      if (view == nullptr || !view->mapped() || view->captureBlocked() || view->captureTree() == nullptr) {
+      if (view == nullptr || !view->mapped() || view->capture().blocked() || view->capture().tree() == nullptr) {
         return reject("no capturable window");
       }
-      root = &view->captureTree()->node;
-      pending->origin = view->fractionalPresentedBox();
+      root = &view->capture().tree()->node;
+      pending->origin = view->motion().presentedBox();
       targets.push_back(view->currentOutput());
     } else if (request.target == ScreenshotTarget::Output) {
       targets.push_back(request.output.empty() ? m_outputs.preferred() : m_outputs.named(request.output));

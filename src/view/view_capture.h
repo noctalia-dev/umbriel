@@ -37,11 +37,17 @@ namespace umbriel {
     requestSource(wl_client* client, wl_event_loop* loop, wlr_allocator* allocator, wlr_renderer* renderer);
     bool has(const wlr_ext_image_capture_source_v1* source) const;
     void initRender(wlr_allocator* allocator, wlr_renderer* renderer) const;
-    // Stops every source from submitting copies at once. Their destruction waits for the clients.
-    void revoke();
-    // Revokes and forgets every source and destroys the scene. Ends the sessions still reading it, which look the
+    // Stops and forgets every source and destroys the scene. Ends the sessions still reading it, which look the
     // window up again, so the owner calls this while its capture is still reachable.
     void close();
+
+    // Whether captures leave the window out. Blocking stops running copies at once; the sources are destroyed later,
+    // since a new session's rule evaluation can be what enabled it.
+    bool blocked() const { return m_blocked; }
+    void setBlocked(bool blocked);
+    // The window's own rule asks for it.
+    bool ruleBlocked() const { return m_ruleBlocked; }
+    void setRuleBlocked(bool blocked) { m_ruleBlocked = blocked; }
 
     // Follows the scale of the window's output.
     void syncScale() const;
@@ -77,6 +83,8 @@ namespace umbriel {
 
     View& m_view;
     wlr_scene* m_scene = nullptr;
+    bool m_blocked = false;
+    bool m_ruleBlocked = false;
     std::vector<std::unique_ptr<ScaleClient>> m_scaleClients;
     std::vector<std::unique_ptr<Source>> m_sources;
   };

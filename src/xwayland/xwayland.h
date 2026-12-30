@@ -46,8 +46,8 @@ namespace umbriel {
   class Xwayland {
   public:
     struct Hooks {
-      // X announced a window. Whoever answers keeps it as a popup or a managed window once it has a Wayland surface.
-      std::function<std::unique_ptr<XwaylandWindow>(Xwayland&, wlr_xwayland_surface*)> windowAnnounced;
+      // A window that is no popup got its Wayland surface: build its shell role, which takes the window on.
+      std::function<void(XwaylandWindow&)> manage;
       // Whether captures leave out the managed window of this X11 surface; empty when it has none.
       std::function<std::optional<bool>(const wlr_xwayland_surface*)> captureBlocked;
       // A popup gave up the keyboard, which `surface` still holds.
@@ -77,6 +77,8 @@ namespace umbriel {
     [[nodiscard]] bool killClient(const wlr_xwayland_surface* xsurface);
     // A popup of an announced window, drawn above every managed one.
     std::unique_ptr<XwaylandUnmanaged> createPopup(wlr_xwayland_surface* xsurface, bool captureBlocked);
+    // Offers a window that is no popup to whoever manages windows.
+    void offerManaged(XwaylandWindow& window) const { m_hooks.manage(window); }
     // Whether captures leave out a popup along with the window it belongs to.
     bool popupCaptureBlocked(const wlr_xwayland_surface& popup) const;
     void popupReleasedKeyboard(wlr_surface* surface) const { m_hooks.keyboardReleased(surface); }

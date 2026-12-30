@@ -14,6 +14,7 @@
 #include "scene/desktop_outputs.h"
 #include "scene/scene_roots.h"
 #include "scene/update_batch.h"
+#include "view/animation_rules.h"
 #include "view/registry.h"
 #include "view/view.h"
 #include "wlr.h"
@@ -177,7 +178,10 @@ namespace umbriel {
 
   OverviewCard* OverviewStage::createCard(OutputPresentation& output, View& view, size_t row) {
     // A pinned window shows through the filmstrip itself, and an attached dialog over its parent's card.
-    if (!view.mapped() || (view.pinned() && m_spread == nullptr) || view.attached() || view.rootSurface() == nullptr) {
+    if (!view.mapped()
+        || (view.placement().pinned() && m_spread == nullptr)
+        || view.attachment().attached()
+        || view.role().surface() == nullptr) {
       return nullptr;
     }
     auto card = OverviewCard::create(
@@ -277,7 +281,7 @@ namespace umbriel {
 
   void OverviewStage::snapshotCard(const View& view) {
     const OverviewCard* closing = card(&view);
-    auto close = closing != nullptr ? closing->view().windowsOutAnimation() : std::nullopt;
+    auto close = closing != nullptr ? ruledWindowsOut(closing->view().rules().resolved()) : std::nullopt;
     if (!close) {
       return;
     }
@@ -328,13 +332,13 @@ namespace umbriel {
 
   CardPose OverviewStage::rowPose(const OverviewCard& card, const PreviewMetrics& metrics) const {
     const double z = metrics.zoom;
-    const wlr_box& world = card.view().presentedBox();
+    const wlr_box& world = card.view().presentation().box();
     const std::optional<wlr_fbox> held = card.heldBox(z);
     // No clip: cards overhang their preview by design, and the output's overview tree clip is what keeps them off the
     // neighbouring monitor.
     const wlr_fbox presented = held
         ? *held
-        : metrics.project(card.view().fractionalPresentedBox(), card.owner().scroll().current(), card.row());
+        : metrics.project(card.view().motion().presentedBox(), card.owner().scroll().current(), card.row());
     return {
         // Chrome and surfaces share the same rounded local size; the tree maps that common geometry onto the
         // pixel-aligned presentation endpoints.
@@ -355,7 +359,7 @@ namespace umbriel {
 
   std::array<float, 4> OverviewStage::borderColor(const OverviewCard& card, const View* liveTarget) const {
     const View& view = card.view();
-    const auto& border = view.borderColors();
+    const auto& border = view.chrome().decoration().borderColors();
     if (showsFocus(card, liveTarget)) {
       return border.focused;
     }
@@ -447,7 +451,7 @@ namespace umbriel {
   void OverviewStage::fadePinned(float alpha) const {
     // A window unpinned while the overview is up becomes a card, so it returns to full opacity underneath.
     for (const auto& view : m_views.all()) {
-      view->setOverviewOpacity(view->pinned() ? alpha : 1.0F);
+      view->opacity().setOverviewOpacity(view->placement().pinned() ? alpha : 1.0F);
     }
   }
 

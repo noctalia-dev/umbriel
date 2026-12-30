@@ -34,7 +34,7 @@ namespace umbriel {
     if (isViewEffect(pool.kind)) {
       for (const auto& view : m_views.all()) {
         if (view->mapped()) {
-          slots.push_back(&view->effectSlot(pool.kind));
+          slots.push_back(&view->effectBindings().slot(pool.kind));
         }
       }
     } else if (pool.kind == EffectKind::Screen) {
@@ -57,7 +57,7 @@ namespace umbriel {
     for (const auto& view : m_views.all()) {
       if (view->mapped()) {
         for (const auto kind : kViewEffectKinds) {
-          add(view->effectSlot(kind));
+          add(view->effectBindings().slot(kind));
         }
       }
     }
@@ -76,8 +76,8 @@ namespace umbriel {
       }
     }
     std::ranges::stable_sort(sorted, [](const View* lhs, const View* rhs) {
-      const char* left = lhs->extForeignIdentifier();
-      const char* right = rhs->extForeignIdentifier();
+      const char* left = lhs->foreign().identifier();
+      const char* right = rhs->foreign().identifier();
       if (left == nullptr || right == nullptr) {
         return left != nullptr && right == nullptr;
       }
@@ -132,10 +132,10 @@ namespace umbriel {
       }
     };
     for (View* view : sortedViews()) {
-      const char* id = view->extForeignIdentifier();
+      const char* id = view->foreign().identifier();
       const std::string owner = "window " + std::string(id != nullptr ? id : "<unidentified>");
       for (const auto kind : kViewEffectKinds) {
-        prune(view->effectSlot(kind), kind, owner);
+        prune(view->effectBindings().slot(kind), kind, owner);
       }
     }
     std::vector<DesktopOutput*> sorted;

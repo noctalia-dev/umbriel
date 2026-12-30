@@ -51,6 +51,7 @@
 #include "server/syncobj_unmap_release.h"
 #include "view/popup.h"
 #include "view/view.h"
+#include "view/xwayland_role.h"
 #include "wlr.h"
 #include "workspace/scratchpad.h"
 #include "workspace/workspace.h"
@@ -395,7 +396,7 @@ namespace umbriel {
             .releaseRuleConfinement = [this](View& view) { m_cursor->releaseRuleConfinement(view); },
             .clearFocusOverridingGrab = [this] { m_cursor->focus().clearOverridingGrab(); },
             .hoverTarget = [this] { return m_cursor->hoverRaiseTarget(); },
-            .restingOn = [this]() -> const View* {
+            .restingOn = [this] -> const View* {
               const wlr_seat* seat = m_seat->wlr();
               if (!m_pointerHold.none() || seat->drag != nullptr || seat->pointer_state.button_count != 0) {
                 return nullptr;
@@ -631,6 +632,11 @@ namespace umbriel {
   }
 
   void Server::createViewServices(const Desktop& desktop) {
+    m_captureProtection.emplace(m_registry, m_desktopOutputs, *m_clientFrames, [this] {
+      if (m_xwayland != nullptr) {
+        m_xwayland->refreshCaptureProtection();
+      }
+    });
     m_viewServices.emplace(
         ViewServices{
             .scene =
@@ -649,6 +655,7 @@ namespace umbriel {
             .frames = *m_clientFrames,
             .idle = *m_idleInhibitors,
             .captures = *m_captureSessions,
+            .captureProtection = *m_captureProtection,
             .displacement = *m_displacement,
             .activation = *m_activation,
             .icons = *m_toplevelIconProtocol,
@@ -684,12 +691,6 @@ namespace umbriel {
             .hooks = {
                 .roleDestroyed = [this](View& view) { removeView(&view); },
                 .shortcutsInhibitChanged = [this] { m_shortcutsInhibitors->refresh(); },
-                .captureProtectionChanged =
-                    [this] {
-                      if (m_xwayland != nullptr) {
-                        m_xwayland->refreshCaptureProtection();
-                      }
-                    },
                 .resolveEffect = [this](
                                      EffectSlot& slot, EffectKind kind, bool active
                                  ) { m_effectSelections.resolve(slot, kind, active); },
@@ -1013,14 +1014,21 @@ namespace umbriel {
       m_xwayland = std::make_unique<Xwayland>(
           m_display, m_compositor, sceneContext(), sessionContext(), *m_layers,
           Xwayland::Hooks{
-              .windowAnnounced = [this](
-                                     Xwayland& owner, wlr_xwayland_surface* surface
-                                 ) { return std::make_unique<XwaylandWindow>(*this, owner, surface); },
+              .manage =
+                  [this](XwaylandWindow& window) {
+                    View& view = adoptView(std::make_unique<View>(*m_viewServices, window));
+                    // A reclassified window keeps its mapped surface; the replacement view catches up once it is
+                    // registered.
+                    if (window.xsurface()->surface->mapped && !view.mapped()) {
+                      view.handleMap();
+                    }
+                  },
               .captureBlocked = [this](const wlr_xwayland_surface* surface) -> std::optional<bool> {
                 const auto view = std::ranges::find_if(m_registry.all(), [surface](const auto& entry) {
-                  return entry->xwaylandSurface() == surface;
+                  const XwaylandRole* role = entry->role().xwayland();
+                  return role != nullptr && role->xsurface() == surface;
                 });
-                return view != m_registry.all().end() ? std::optional((*view)->captureBlocked()) : std::nullopt;
+                return view != m_registry.all().end() ? std::optional((*view)->capture().blocked()) : std::nullopt;
               },
               .keyboardReleased =
                   [this](wlr_surface* surface) {
@@ -1327,10 +1335,10 @@ namespace umbriel {
     // A window whose latest configure is still queued, or not yet acknowledged and committed, has not drawn the state
     // the compositor asked for.
     for (const auto& view : m_registry.all()) {
-      if (view->effectSelectionPending()) {
+      if (view->ruleEffects().effectSelectionPending()) {
         return false;
       }
-      if (view->mapped() && view->configureOutstanding()) {
+      if (view->mapped() && view->role().configureOutstanding()) {
         return false;
       }
     }

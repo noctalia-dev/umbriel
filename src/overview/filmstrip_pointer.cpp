@@ -80,7 +80,7 @@ namespace umbriel {
         }
         endPan();
         if (closing != nullptr && closing->mapped()) {
-          closing->requestClose();
+          closing->role().close();
         }
         return std::nullopt;
       }
@@ -118,7 +118,7 @@ namespace umbriel {
     if (View* closing = m_stage.pressedClose()) {
       if (const OverviewCard* target = closeButtonAt(m_stage, lx, ly);
           target != nullptr && &target->view() == closing && closing->mapped()) {
-        closing->requestClose();
+        closing->role().close();
       }
       m_stage.pressClose(nullptr);
       return std::nullopt;
@@ -152,7 +152,7 @@ namespace umbriel {
       return;
     }
     // `block_move`: the drag never starts, so the release acts as the card click it would have been.
-    if (!card->view().mapped() || card->view().resolvedRules().blockMove.value_or(false)) {
+    if (!card->view().mapped() || card->view().rules().resolved().blockMove.value_or(false)) {
       return;
     }
     const Press press = std::exchange(m_press, {});

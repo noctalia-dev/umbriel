@@ -33,8 +33,8 @@ namespace umbriel {
     void destroyResource(wl_client*, wl_resource* resource) { wl_resource_destroy(resource); }
 
     void sendMetadata(wl_resource* resource, const View& view) {
-      umbriel_toplevel_icon_v1_send_name(resource, view.iconName().c_str());
-      if (const auto info = view.iconBufferInfo(); info.has_value()) {
+      umbriel_toplevel_icon_v1_send_name(resource, view.icon().name().c_str());
+      if (const auto info = view.icon().bufferInfo(); info.has_value()) {
         umbriel_toplevel_icon_v1_send_buffer_info(resource, info->width, info->height, info->scale, info->format);
       } else {
         umbriel_toplevel_icon_v1_send_buffer_info(resource, 0, 0, 0, 0);
@@ -68,7 +68,7 @@ namespace umbriel {
         umbriel_toplevel_icon_v1_send_pixels_failed(resource);
         return;
       }
-      const auto shm = observer->view->exportIconShm();
+      const auto shm = observer->view->icon().exportShm();
       if (!shm.has_value()) {
         umbriel_toplevel_icon_v1_send_pixels_failed(resource);
         return;
@@ -81,7 +81,7 @@ namespace umbriel {
       auto* state = static_cast<State*>(wl_resource_get_user_data(manager));
       wlr_ext_foreign_toplevel_handle_v1* toplevel = wlr_ext_foreign_toplevel_handle_v1_from_resource(toplevelResource);
       auto* view = toplevel != nullptr ? static_cast<View*>(toplevel->data) : nullptr;
-      const bool valid = view != nullptr && view->extForeignHandle() == toplevel;
+      const bool valid = view != nullptr && view->foreign().extHandle() == toplevel;
 
       std::unique_ptr<Observer> observer(new (std::nothrow) Observer{
           .state = valid ? state : nullptr,

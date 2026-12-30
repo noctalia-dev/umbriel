@@ -52,7 +52,7 @@ namespace umbriel {
     m_source = {.workspace = view.workspace()};
     clearDrop();
 
-    if (Workspace* workspace = m_source.workspace; workspace != nullptr && view.tiled()) {
+    if (Workspace* workspace = m_source.workspace; workspace != nullptr && view.placement().tiled()) {
       m_source.heights = captureColumnHeights(*workspace, view);
       // Lifted first, so the source position and width below are those of the group.
       m_tabGroup = liftTabGroup(*workspace, view);
@@ -97,7 +97,8 @@ namespace umbriel {
       return;
     }
 
-    const auto hit = rowAt(m_stage, m_x, m_y, view.floating() ? RowReach::FloatingDrop : RowReach::TiledDrop);
+    const auto hit =
+        rowAt(m_stage, m_x, m_y, view.placement().floating() ? RowReach::FloatingDrop : RowReach::TiledDrop);
     if (!hit) {
       hideHint();
       return;
@@ -110,7 +111,7 @@ namespace umbriel {
       return;
     }
     const double scroll = hit->output->scroll().current();
-    if (view.tiled()) {
+    if (view.placement().tiled()) {
       // Map the pointer out of the thumbnail and back into workspace world space.
       const wlr_fbox preview = metrics->presentationBox(scroll, hit->row);
       const double worldX = metrics->outputBox.x + (m_x - preview.x) / metrics->zoom;
@@ -488,10 +489,10 @@ namespace umbriel {
       target = gap->group->insertDynamicWorkspace(gap->row);
       place = {.workspace = target, .column = 0};
     }
-    if (target != nullptr && target->layoutMode() == LayoutMode::Stacking && view.tiled()) {
-      view.floatForStackingLayout();
+    if (target != nullptr && target->layoutMode() == LayoutMode::Stacking && view.placement().tiled()) {
+      view.placement().floatForStacking();
     }
-    if (target != nullptr && view.tiled()) {
+    if (target != nullptr && view.placement().tiled()) {
       if (applyDrop(view, *target, place, source.width ? &*source.width : nullptr, animate)) {
         m_focus.focusView(&view, FocusReason::DragDrop);
       }
@@ -501,7 +502,7 @@ namespace umbriel {
       } else {
         placeFloating(view, *target, released, animate);
       }
-    } else if (source.workspace != nullptr && view.tiled() && source.column >= 0) {
+    } else if (source.workspace != nullptr && view.placement().tiled() && source.column >= 0) {
       // Cancelled or dropped on nothing: put the tile back where it came from.
       returnTile(*source.workspace, view, source.column, source.row, source.width, source.heights);
       if (animate) {
@@ -509,7 +510,7 @@ namespace umbriel {
       } else {
         source.workspace->arrange(false);
       }
-    } else if (animate && view.floating() && view.workspace() != nullptr) {
+    } else if (animate && view.placement().floating() && view.workspace() != nullptr) {
       putBack(view, released);
     }
     if (!m_tabGroup.tabs.empty()) {
@@ -530,18 +531,18 @@ namespace umbriel {
   }
 
   void CardDrag::insertInto(View& view, Workspace& target, const wlr_fbox& released, bool animate) {
-    view.rememberFloatingPosition();
+    view.floatingGeometry().rememberPosition();
     if (view.workspace() != &target) {
       view.moveToWorkspace(&target);
     }
-    if (view.floating()) {
-      view.restoreFloatingPosition();
-      const int targetX = view.layoutTargetX();
-      const int targetY = view.layoutTargetY();
+    if (view.placement().floating()) {
+      view.floatingGeometry().restorePosition();
+      const int targetX = view.motion().targetX();
+      const int targetY = view.motion().targetY();
       if (const auto start = animate ? worldBox(target, released) : std::nullopt) {
         const wlr_box box = roundedPreviewBox(*start);
-        view.setPosition(box.x, box.y);
-        view.animateTo(targetX, targetY);
+        view.motion().setPosition(box.x, box.y);
+        view.motion().animateTo(targetX, targetY);
       }
       target.syncViewPresentation(&view);
     }
@@ -563,15 +564,16 @@ namespace umbriel {
       view.moveToWorkspace(&target);
       target.exitFullscreenForIncomingView(&view);
     }
-    if (view.floating()) {
-      const FloatingPoint origin = view.grabbableOrigin({x, y}, view.floatingUsableArea());
+    if (view.placement().floating()) {
+      const FloatingPoint origin =
+          view.floatingGeometry().grabbableOrigin({x, y}, view.floatingGeometry().usableArea());
       if (animate && (origin.x != x || origin.y != y)) {
-        view.setPosition(x, y);
-        view.animateTo(origin.x, origin.y);
+        view.motion().setPosition(x, y);
+        view.motion().animateTo(origin.x, origin.y);
       } else {
-        view.setPosition(origin.x, origin.y);
+        view.motion().setPosition(origin.x, origin.y);
       }
-      view.rememberFloatingPosition();
+      view.floatingGeometry().rememberPosition();
     }
     // Cards are laid out from the presented box, which setPosition does not refresh.
     target.syncViewPresentation(&view);
@@ -583,10 +585,10 @@ namespace umbriel {
       return;
     }
     const wlr_box box = roundedPreviewBox(*start);
-    const int x = view.layoutTargetX();
-    const int y = view.layoutTargetY();
-    view.setPosition(box.x, box.y);
-    view.animateTo(x, y);
+    const int x = view.motion().targetX();
+    const int y = view.motion().targetY();
+    view.motion().setPosition(box.x, box.y);
+    view.motion().animateTo(x, y);
     view.workspace()->syncViewPresentation(&view);
   }
 
@@ -596,14 +598,14 @@ namespace umbriel {
     if (!animation.enabled
         || !animation.windowsMove.enabled
         || animation.windowsMove.durationMs <= 0
-        || !view.tiled()
+        || !view.placement().tiled()
         || workspace.layout().columnOf(&view) < 0) {
       return;
     }
     // Seed the tiled motion from where the card was actually released rather than its old pre-drag slot.
     if (const auto start = worldBox(workspace, released)) {
-      view.presentTiledBox(*start);
-      view.applyPresentation(roundedPreviewBox(*start));
+      view.presentation().presentTiledBox(*start);
+      view.presentation().apply(roundedPreviewBox(*start));
     }
   }
 

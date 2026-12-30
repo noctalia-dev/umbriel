@@ -99,9 +99,9 @@ namespace umbriel {
       const View* view =
           sceneSurface != nullptr ? View::fromSurface(wlr_surface_get_root_surface(sceneSurface->surface)) : nullptr;
       if (view != nullptr) {
-        state.windowId = view->extForeignIdentifier() != nullptr ? view->extForeignIdentifier() : "";
-        state.appId = view->appId() != nullptr ? view->appId() : "";
-        state.title = view->title() != nullptr ? view->title() : "";
+        state.windowId = view->foreign().identifier() != nullptr ? view->foreign().identifier() : "";
+        state.appId = view->role().appId() != nullptr ? view->role().appId() : "";
+        state.title = view->role().title() != nullptr ? view->role().title() : "";
       }
     }
     return state;

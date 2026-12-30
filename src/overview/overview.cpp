@@ -384,7 +384,10 @@ namespace umbriel {
     teardown();
     m_hidden.resume(slides);
     restoreFocus(focus);
-    if (warpCursor && focus != nullptr && focus->mapped() && m_focus.seatWindow() == focus->inputDelegate()) {
+    if (warpCursor
+        && focus != nullptr
+        && focus->mapped()
+        && m_focus.seatWindow() == focus->attachment().inputDelegate()) {
       m_hooks.pointer.warpTo(*focus);
     }
   }
@@ -398,7 +401,7 @@ namespace umbriel {
     // Focus chrome changed while the windows were hidden (the live target moved during the overview, focus returned
     // during the close or just now), so they reappear with the settled result.
     for (const auto& view : m_desktop.views.all()) {
-      view->settleFocusChrome();
+      view->focusChrome().settle();
     }
   }
 
@@ -485,11 +488,11 @@ namespace umbriel {
       m_switcher.refresh();
       return;
     }
-    if (!m_zoom.active() || !view->mapped() || (view->pinned() && !spread())) {
+    if (!m_zoom.active() || !view->mapped() || (view->placement().pinned() && !spread())) {
       return;
     }
-    if (view->attached()) {
-      onViewAttachmentsChanged(view->placementRoot());
+    if (view->attachment().attached()) {
+      onViewAttachmentsChanged(view->attachment().root());
       return;
     }
     if (m_stage.on(view->workspace()) != nullptr && m_stage.card(view) == nullptr) {
@@ -506,7 +509,7 @@ namespace umbriel {
     if (!m_zoom.active() || parent == nullptr) {
       return;
     }
-    if (OverviewCard* card = m_stage.card(parent->placementRoot())) {
+    if (OverviewCard* card = m_stage.card(parent->attachment().root())) {
       // The card's own surfaces stay; the dialogs' are mirrored again from the current attachments.
       card->rebuildDialogs();
       m_stage.layout(card->owner());
@@ -522,16 +525,16 @@ namespace umbriel {
       return;
     }
     if (spread()) {
-      view->setOverviewOpacity(1.0F);
+      view->opacity().setOverviewOpacity(1.0F);
       m_stage.rebuildCard(*view);
       m_stage.rearrange();
       return;
     }
     // A pinned window shows through the overview only at the desktop chrome's alpha; a card mirrors full opacity.
-    view->setOverviewOpacity(view->pinned() ? m_zoom.desktopChromeAlpha() : 1.0F);
+    view->opacity().setOverviewOpacity(view->placement().pinned() ? m_zoom.desktopChromeAlpha() : 1.0F);
     const OverviewCard* card = m_stage.card(view);
     OutputPresentation* output = card != nullptr ? &card->owner() : m_stage.on(view->workspace());
-    if (view->pinned()) {
+    if (view->placement().pinned()) {
       if (card == nullptr) {
         return;
       }
@@ -557,7 +560,7 @@ namespace umbriel {
       m_switcher.refresh();
       return;
     }
-    if (!m_zoom.active() || !view->mapped() || (view->pinned() && !spread())) {
+    if (!m_zoom.active() || !view->mapped() || (view->placement().pinned() && !spread())) {
       return;
     }
     // Rebuild, so the card takes the window's new place in the stack.
@@ -627,7 +630,7 @@ namespace umbriel {
     if (!m_zoom.active() || !view->mapped()) {
       return;
     }
-    if (view->pinned()) {
+    if (view->placement().pinned()) {
       onViewPinnedChanged(view);
       return;
     }
@@ -753,7 +756,7 @@ namespace umbriel {
 
   void Overview::activateLiveTarget() {
     if (View* target = m_stage.liveTarget()) {
-      target->inputDelegate()->applySeatFocus(false, false);
+      target->attachment().inputDelegate()->activation().focus(false, false);
     } else {
       m_focus.deactivateViews();
     }

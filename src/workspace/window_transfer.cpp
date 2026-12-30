@@ -147,7 +147,7 @@ namespace umbriel {
         contents.centeredRest = scrolling->centeredRest();
       }
       for (View* view : workspace.allViews()) {
-        if (view->floating() && !view->pinned()) {
+        if (view->placement().floating() && !view->placement().pinned()) {
           contents.floats.push_back(view);
         }
       }
@@ -161,7 +161,7 @@ namespace umbriel {
         }
       }
       for (View* view : contents.floats) {
-        view->rememberFloatingPosition();
+        view->floatingGeometry().rememberPosition();
         view->moveToWorkspace(&target, /*attachToLayout=*/false);
       }
     }
@@ -184,10 +184,10 @@ namespace umbriel {
         }
       }
       for (View* view : contents.floats) {
-        if (target.layoutMode() != LayoutMode::Stacking && view->floatedByStackingLayout()) {
-          view->setFloating(false, false);
+        if (target.layoutMode() != LayoutMode::Stacking && view->placement().floatedByStacking()) {
+          view->placement().setFloating(false, false);
         } else {
-          view->restoreFloatingPosition();
+          view->floatingGeometry().restorePosition();
         }
       }
     }
@@ -223,16 +223,16 @@ namespace umbriel {
     if (fromScratchpad && !scratchpads.restoreToWorkspace(&view, &target)) {
       return false;
     }
-    const bool floating = view.floating();
+    const bool floating = view.placement().floating();
     const std::optional<CarriedWidth> width =
         !floating && target.scrollingLayout() != nullptr ? carriedWidth(source, view) : std::nullopt;
     if (floating) {
-      view.rememberFloatingPosition();
+      view.floatingGeometry().rememberPosition();
     }
     if (!fromScratchpad) {
       view.moveToWorkspace(&target, true, LayoutAttachOrigin::MovedView); // layoutAttach self-guards on tiled()
     }
-    if (workspaceChanged && !view.tiled()) {
+    if (workspaceChanged && !view.placement().tiled()) {
       // layoutAttach only handles tiled arrivals.
       target.exitFullscreenForIncomingView(&view);
     }
@@ -241,7 +241,7 @@ namespace umbriel {
     }
     if (!follow) {
       if (floating) {
-        view.restoreFloatingPosition();
+        view.floatingGeometry().restorePosition();
       }
       // Detaching the view already handed the source workspace's focus to a replacement, so the seat only follows
       // that replacement; a source left empty clears the keyboard focus, the way an empty workspace does elsewhere.
@@ -253,7 +253,7 @@ namespace umbriel {
     }
     target.group()->activate(&target);
     if (floating) {
-      view.restoreFloatingPosition();
+      view.floatingGeometry().restorePosition();
     }
     focus.focusView(&view, FocusReason::Directional);
     if (fromScratchpad) {
@@ -330,14 +330,14 @@ namespace umbriel {
   }
 
   void toggleWindowPinned(View& view, ScratchpadManager& scratchpads, const WorkspaceInventory& workspaces) {
-    if (scratchpads.contains(&view) && !view.scheduledFullscreen() && !view.currentFullscreen()) {
+    if (scratchpads.contains(&view) && !view.role().scheduledFullscreen() && !view.role().currentFullscreen()) {
       const WorkspaceGroup* group = workspaces.groupOn(scratchpads.outputFor(&view));
       Workspace* target = group != nullptr ? group->active() : nullptr;
       if (target == nullptr || !scratchpads.restoreToWorkspace(&view, target)) {
         return;
       }
     }
-    view.togglePinned();
+    view.placement().togglePinned();
   }
 
 } // namespace umbriel

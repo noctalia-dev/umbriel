@@ -140,7 +140,7 @@ namespace umbriel {
     drag->toplevelDestroy.notify = toplevelDestroyed;
     wl_signal_add(&drag->toplevel->events.destroy, &drag->toplevelDestroy);
     if (View* view = View::fromSurface(drag->toplevel->base->surface); view != nullptr && view->mapped()) {
-      drag->manager->move(*drag, view->tiled());
+      drag->manager->move(*drag, view->placement().tiled());
     }
   }
 
@@ -187,7 +187,7 @@ namespace umbriel {
       wl_signal_add(&dataDrag->events.drop, &drag->drop);
       if (drag->toplevel != nullptr) {
         if (View* view = View::fromSurface(drag->toplevel->base->surface); view != nullptr && view->mapped()) {
-          move(*drag, drag->tileOnDrop.value_or(view->tiled()));
+          move(*drag, drag->tileOnDrop.value_or(view->placement().tiled()));
         }
       }
       break;
@@ -257,14 +257,14 @@ namespace umbriel {
       return;
     }
     View* view = View::fromSurface(drag.toplevel->base->surface);
-    if (view != nullptr && view->mapped() && !view->attached()) {
+    if (view != nullptr && view->mapped() && !view->attachment().attached()) {
       m_cursor.grab().beginToplevelDrag(view, drag.x, drag.y, tileOnDrop);
     }
   }
 
   void ToplevelDragManager::mapped(View* view, bool tileOnDrop) {
     for (Drag* drag : m_drags) {
-      if (drag->toplevel != nullptr && drag->toplevel == view->toplevel() && !drag->ended) {
+      if (drag->toplevel != nullptr && drag->toplevel == view->role().toplevel() && !drag->ended) {
         drag->tileOnDrop = tileOnDrop;
         move(*drag, tileOnDrop);
       }
@@ -273,7 +273,7 @@ namespace umbriel {
 
   void ToplevelDragManager::unmapped(View* view) {
     for (Drag* drag : m_drags) {
-      if (drag->toplevel != nullptr && drag->toplevel == view->toplevel()) {
+      if (drag->toplevel != nullptr && drag->toplevel == view->role().toplevel()) {
         detach(*drag);
       }
     }

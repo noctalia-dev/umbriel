@@ -117,7 +117,7 @@ namespace umbriel {
       const ptrdiff_t stackingRank = std::ranges::find(order, &view) - order.begin();
       const Workspace* workspace = view.workspace();
       const size_t row = workspace != nullptr ? workspace->index() : std::numeric_limits<size_t>::max();
-      const bool aboveTiles = !view.tiled() || view.currentFullscreen();
+      const bool aboveTiles = !view.placement().tiled() || view.role().currentFullscreen();
       const bool focusedInRow = workspace != nullptr && workspace->focusedView() == &view;
       const bool focusedTile =
           !aboveTiles && (spread ? &view == liveTarget : !card->held() && (&view == liveTarget || focusedInRow));
@@ -240,9 +240,7 @@ namespace umbriel {
       return std::ranges::all_of(m_cards, [&](const auto& card) {
         return card->held()
             || !card->shown()
-            || previewRowEdgesSettled(
-                   projection, card->view().fractionalPresentedBox(), card->row(), target, remaining
-            );
+            || previewRowEdgesSettled(projection, card->view().motion().presentedBox(), card->row(), target, remaining);
       });
     };
     static_cast<void>(finishPreviewRowScrollSpringTail(m_scroll, projection, zoomAnimating, edgesSettled));

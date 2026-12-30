@@ -108,8 +108,9 @@ namespace umbriel {
     const wlr_box& box = frame.box;
     const int fullHeight = box.height + frame.titleBarHeight;
     const int size = titleBarButtonDiameter(style.height, style.buttonSize);
-    const int radius =
-        std::min(size / 2, style.buttonCornerRadius >= 0 ? style.buttonCornerRadius : m_view.decorationCornerRadius());
+    const int radius = std::min(
+        size / 2, style.buttonCornerRadius >= 0 ? style.buttonCornerRadius : m_view.chrome().decoration().cornerRadius()
+    );
     m_closeShown = config().overview.closeButtons
         && box.width >= 2 * size + 3 * kCardControlMargin
         && fullHeight >= size + 2 * kCardControlMargin;
@@ -170,7 +171,7 @@ namespace umbriel {
   }
 
   void CardControls::renderCaption(int maxWidth, double scale) {
-    const char* title = m_view.title();
+    const char* title = m_view.role().title();
     std::string markup = std::format(
         "<span foreground='{}'>{}</span>", rgbaHex(config().colors.textPrimary),
         escapeMarkup(title != nullptr ? title : "Window")

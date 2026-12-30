@@ -38,7 +38,7 @@ namespace umbriel::actions {
       return decline(error, target.error());
     }
     if (View* view = *target) {
-      view->requestClose();
+      view->role().close();
     }
     return true;
   }
@@ -49,7 +49,7 @@ namespace umbriel::actions {
       return reject(error, target.error());
     }
     if (View* view = *target) {
-      if (auto result = view->killClient(); !result) {
+      if (auto result = view->role().kill(); !result) {
         return reject(error, std::move(result.error()));
       }
     }
@@ -63,13 +63,13 @@ namespace umbriel::actions {
       return id.empty() || reject(error, target.error());
     }
     View* view = *target;
-    if (view->minimized()) {
+    if (view->minimize().minimized()) {
       return true;
     }
-    if (!view->minimizable()) {
+    if (!view->minimize().eligible()) {
       return reject(error, "window-minimize needs a floating, unpinned window on a workspace");
     }
-    if (!view->requestMinimize()) {
+    if (!view->minimize().request()) {
       return reject(error, "window-minimize cannot hide a fullscreen window or one being moved or resized");
     }
     return true;
@@ -93,9 +93,9 @@ namespace umbriel::actions {
       return reject(error, target.error());
     }
     if (arg->opacity.has_value()) {
-      (*target)->setOpacityOverride(*arg->opacity);
+      (*target)->opacity().setOverride(*arg->opacity);
     } else {
-      (*target)->clearOpacityOverride();
+      (*target)->opacity().clearOverride();
     }
     return true;
   }
@@ -109,7 +109,7 @@ namespace umbriel::actions {
     if (!target) {
       return reject(error, target.error());
     }
-    (*target)->modifyOpacityOverride(arg->delta);
+    (*target)->opacity().modifyOverride(arg->delta);
     return true;
   }
 
@@ -136,7 +136,7 @@ namespace umbriel::actions {
 
   bool toggleWindowedFullscreen(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
     if (View* view = server.targets().focusedPlacement(FocusSource::Layout); view != nullptr && view->mapped()) {
-      view->toggleWindowedFullscreen();
+      view->fullscreen().toggleWindowed();
     }
     return true;
   }
@@ -152,7 +152,7 @@ namespace umbriel::actions {
       return reject(error, "window-toggle-floating needs a tiling layout");
     }
     if (*named != nullptr) {
-      (*named)->toggleFloating(false);
+      (*named)->placement().toggleFloating(false);
     } else if (workspace != nullptr) {
       umbriel::toggleFloating(*workspace);
     }
@@ -169,13 +169,13 @@ namespace umbriel::actions {
   bool setRegion(Server& server, const Keybind& bind, std::string* error) {
     View* view = server.targets().focusedPlacement(FocusSource::Layout);
     if (view == nullptr
-        || view->tiled()
+        || view->placement().tiled()
         || view->workspace() == nullptr
         || view->workspace()->layoutMode() != LayoutMode::Stacking) {
       return reject(error, "window-set-region needs a floating window in the stacking layout");
     }
     const auto* arg = payloadIf<WindowRegionArg>(bind);
-    if (arg == nullptr || !view->setRegion(arg->region)) {
+    if (arg == nullptr || !view->region().set(arg->region)) {
       return reject(
           error, "window-set-region: the window cannot fit that region or its current state prevents placement"
       );
@@ -185,7 +185,7 @@ namespace umbriel::actions {
 
   bool clearRegion(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
     if (View* view = server.targets().focusedPlacement(FocusSource::Layout)) {
-      view->clearRegion();
+      view->region().clear();
     }
     return true;
   }
@@ -193,7 +193,7 @@ namespace umbriel::actions {
   bool centerWindow(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
     if (View* view = server.targets().focusedPlacement(FocusSource::Layout)) {
       server.navigation().carryPointer([view] {
-        view->centerFloating();
+        view->floatingGeometry().center();
         return true;
       });
     }
@@ -210,7 +210,7 @@ namespace umbriel::actions {
       return reject(error, target.error());
     }
     server.navigation().carryPointer([&] {
-      (*target)->moveFloatingTo(arg->position);
+      (*target)->floatingGeometry().moveTo(arg->position);
       return true;
     });
     return true;
@@ -226,7 +226,7 @@ namespace umbriel::actions {
       return reject(error, target.error());
     }
     server.navigation().carryPointer([&] {
-      (*target)->moveFloatingBy(arg->deltaX, arg->deltaY);
+      (*target)->floatingGeometry().moveBy(arg->deltaX, arg->deltaY);
       return true;
     });
     return true;

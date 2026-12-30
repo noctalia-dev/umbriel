@@ -67,7 +67,7 @@ namespace umbriel {
       return;
     }
     // Presentation state comes from the surface's committed state, NEVER from the view's scene buffers: workspace
-    // slides clip those (applyPresentation → applyPresentedCrop), and a window parked on a hidden workspace keeps the
+    // slides clip those (WindowPresentation::applyCrop), and a window parked on a hidden workspace keeps the
     // sliver crop. Copying it smears subsurface-presented content (games) into a single stretched line. Callers
     // re-crop and re-scale every copy for their own geometry.
     wlr_fbox src{};

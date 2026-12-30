@@ -46,7 +46,7 @@ namespace umbriel {
     return view.mapped()
         && view.onActiveWorkspace()
         && view.currentOutput() == &output
-        && (view.layoutFullscreen() || view.currentFullscreen());
+        && (view.role().scheduledFullscreen() || view.role().currentFullscreen());
   }
 
   View* OutputContent::fullscreenPresenter(const DesktopOutput& output) const {
@@ -56,7 +56,10 @@ namespace umbriel {
       return nullptr;
     }
     const auto presents = [&output](const View* view) {
-      return view != nullptr && shownFullscreen(*view, output) && view->layoutFullscreen() && view->currentFullscreen();
+      return view != nullptr
+          && shownFullscreen(*view, output)
+          && view->role().scheduledFullscreen()
+          && view->role().currentFullscreen();
     };
     if (View* focused = workspace->focusedView(); presents(focused)) {
       return focused;

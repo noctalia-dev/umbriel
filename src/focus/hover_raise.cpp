@@ -21,7 +21,7 @@ namespace umbriel {
     if (m_view == nullptr) {
       return;
     }
-    if (view == nullptr || view->placementRoot() != m_view) {
+    if (view == nullptr || view->attachment().root() != m_view) {
       disarm();
     } else if (entered) {
       arm();

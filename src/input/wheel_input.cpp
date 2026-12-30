@@ -38,7 +38,7 @@ namespace umbriel {
       const bool touchpad = libinput_device_config_tap_get_finger_count(device) != 0;
       const std::optional<InputConfig::Touchpad::ScrollFactor>& factor =
           touchpad ? config().input.touchpad.scrollFactor : config().input.mouse.scrollFactor;
-      const double windowFactor = touchpad && view != nullptr ? view->touchpadScrollFactor() : 1.0;
+      const double windowFactor = touchpad && view != nullptr ? view->rules().touchpadScrollFactor() : 1.0;
       return windowFactor * (factor ? (vertical ? factor->vertical : factor->horizontal).value_or(1.0) : 1.0);
     }
 
@@ -200,7 +200,7 @@ namespace umbriel {
       return nullptr;
     }
     const auto hit = m_targets.hitTest.ssdFrameAt(m_cursor.wlr()->x, m_cursor.wlr()->y);
-    return hit && hit->part == SsdFramePart::TitleBar && !hit->view->blocked() ? hit->view : nullptr;
+    return hit && hit->part == SsdFramePart::TitleBar && !hit->view->attachment().blocked() ? hit->view : nullptr;
   }
 
   bool WheelInput::scrollTitleBar(const Step& step) {

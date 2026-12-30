@@ -135,7 +135,7 @@ namespace umbriel {
     }
     for (const auto& view : m_desktop.views.all()) {
       if (view->mapped()) {
-        view->syncAnimationEffects();
+        view->effectBindings().sync();
       }
     }
     m_desktop.overview.refreshEffectBindings();

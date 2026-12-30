@@ -40,7 +40,7 @@ namespace umbriel {
   void HiddenDesktop::presentWindows() const {
     // Cards need their windows' home trees now, so land deferred release re-homes here instead of waiting for the tick.
     for (const auto& view : m_desktop.views.all()) {
-      view->flushReleaseRehome();
+      view->drag().flushRehome();
     }
     // Hidden workspaces normally skip scene presentation entirely, but while the overview is active their hidden nodes
     // carry the same position and size state that would be shown if the workspace were active.
@@ -78,7 +78,7 @@ namespace umbriel {
     m_scene.roots.setEnabled(SceneRoot::ShellBottom, true);
     // The overview left the pinned windows at whatever its zoom faded them to.
     for (const auto& view : m_desktop.views.all()) {
-      view->setOverviewOpacity(1.0F);
+      view->opacity().setOverviewOpacity(1.0F);
     }
     m_desktop.scratchpads.updateStacking();
   }

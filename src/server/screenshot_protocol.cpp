@@ -94,7 +94,7 @@ namespace umbriel {
     View* toplevelView(wl_resource* toplevel) {
       auto* handle = wlr_ext_foreign_toplevel_handle_v1_from_resource(toplevel);
       auto* view = handle ? static_cast<View*>(handle->data) : nullptr;
-      return view != nullptr && view->extForeignHandle() == handle ? view : nullptr;
+      return view != nullptr && view->foreign().extHandle() == handle ? view : nullptr;
     }
 
     const ScreenshotOptionSpec& optionSpec(const ScreenshotArg::Option& given) {

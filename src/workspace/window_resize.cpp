@@ -20,13 +20,13 @@ namespace umbriel {
     // unavailable.
     std::optional<std::array<int, 2>> floatingAxis(const Workspace& workspace, bool width) {
       View* view = workspace.focusedView();
-      return view != nullptr ? view->floatingAxisBasis(width) : std::nullopt;
+      return view != nullptr ? view->floatingGeometry().axisBasis(width) : std::nullopt;
     }
 
     // Its size as a fraction of the usable axis; nullopt when unavailable.
     std::optional<double> floatingFraction(const Workspace& workspace, bool width) {
       View* focused = workspace.focusedView();
-      return focused != nullptr ? focused->floatingFraction(width) : std::nullopt;
+      return focused != nullptr ? focused->floatingGeometry().fraction(width) : std::nullopt;
     }
 
     // Resizes the focused floating window by usable-area fractions; an axis without a fraction keeps its current basis
@@ -36,7 +36,7 @@ namespace umbriel {
         bool animate = true
     ) {
       View* view = workspace.focusedView();
-      return view != nullptr && view->resizeFloatingFractions(widthFrac, heightFrac, animate);
+      return view != nullptr && view->floatingGeometry().resizeFractions(widthFrac, heightFrac, animate);
     }
 
     // Moves one edge of a tile `travel` layout pixels along its axis, as a pointer drag on it would.
@@ -53,14 +53,14 @@ namespace umbriel {
       if (session == nullptr) {
         return false;
       }
-      if (view.maximizedToEdges()) {
-        view.setMaximizedToEdges(false);
+      if (view.maximize().toEdges()) {
+        view.maximize().setToEdges(false);
       }
       // The session applies one total delta from the state it opened with, exactly like a single pointer move during a
       // drag.
       const bool horizontal = (resolved & (WLR_EDGE_LEFT | WLR_EDGE_RIGHT)) != 0;
       session->applyDelta(horizontal ? travel : 0.0, horizontal ? 0.0 : travel, usable);
-      view.setMaximizedState(false);
+      view.maximize().setState(false);
       workspace.reevaluateFocusedColumn();
       workspace.markArrange();
       return true;
@@ -75,10 +75,10 @@ namespace umbriel {
         return false;
       }
       for (View* view : {&first, &second}) {
-        if (view->maximizedToEdges()) {
-          view->setMaximizedToEdges(false);
+        if (view->maximize().toEdges()) {
+          view->maximize().setToEdges(false);
         }
-        view->setMaximizedState(false);
+        view->maximize().setState(false);
       }
       for (const int index : {column, column + 1}) {
         scrolling->clearFullWidthState(index);
@@ -95,23 +95,24 @@ namespace umbriel {
 
   bool cycleWidth(Workspace& workspace, int step) {
     View* focused = workspace.focusedView();
-    if (focused != nullptr && focused->floating()) {
+    if (focused != nullptr && focused->placement().floating()) {
       const auto axis = floatingAxis(workspace, true);
       if (!axis) {
         return false;
       }
-      const auto presets = floatingPresets(workspace.layoutConfig().extentPresets, focused->fullFloatingFraction(true));
+      const auto presets =
+          floatingPresets(workspace.layoutConfig().extentPresets, focused->floatingGeometry().fullFraction(true));
       const double current = presetSnappedFraction(presets, (*axis)[0], (*axis)[1]);
       return resizeFloating(workspace, nextFractionPreset(presets, current, step), std::nullopt);
     }
-    if (focused != nullptr && focused->maximizedToEdges()) {
-      focused->setMaximizedToEdges(false);
+    if (focused != nullptr && focused->maximize().toEdges()) {
+      focused->maximize().setToEdges(false);
     }
     const int column = workspace.layout().columnOf(focused);
     if (!workspace.layout().cycleWidth(column, step)) {
       return false;
     }
-    focused->setMaximizedState(false);
+    focused->maximize().setState(false);
     workspace.reevaluateFocusedColumn();
     workspace.markArrange();
     return true;
@@ -119,18 +120,18 @@ namespace umbriel {
 
   bool cycleHeight(Workspace& workspace, int step) {
     View* focused = workspace.focusedView();
-    if (focused != nullptr && focused->floating()) {
+    if (focused != nullptr && focused->placement().floating()) {
       const auto axis = floatingAxis(workspace, false);
       if (!axis) {
         return false;
       }
       const auto presets =
-          floatingPresets(workspace.layoutConfig().extentPresets, focused->fullFloatingFraction(false));
+          floatingPresets(workspace.layoutConfig().extentPresets, focused->floatingGeometry().fullFraction(false));
       const double current = presetSnappedFraction(presets, (*axis)[0], (*axis)[1]);
       return resizeFloating(workspace, std::nullopt, nextFractionPreset(presets, current, step));
     }
-    if (focused != nullptr && focused->maximizedToEdges()) {
-      focused->setMaximizedToEdges(false);
+    if (focused != nullptr && focused->maximize().toEdges()) {
+      focused->maximize().setToEdges(false);
     }
     if (!cycleFractionPreset(
             workspace.layoutConfig().extentPresets, workspace.layout().heightFraction(focused), step,
@@ -139,7 +140,7 @@ namespace umbriel {
         )) {
       return false;
     }
-    focused->setMaximizedState(false);
+    focused->maximize().setState(false);
     workspace.ensureFocusedVisible();
     workspace.markArrange();
     return true;
@@ -147,17 +148,17 @@ namespace umbriel {
 
   bool setWidth(Workspace& workspace, double fraction) {
     View* focused = workspace.focusedView();
-    if (focused != nullptr && focused->floating()) {
+    if (focused != nullptr && focused->placement().floating()) {
       return resizeFloating(workspace, std::clamp(fraction, 0.1, 1.0), std::nullopt);
     }
-    if (focused != nullptr && focused->maximizedToEdges()) {
-      focused->setMaximizedToEdges(false);
+    if (focused != nullptr && focused->maximize().toEdges()) {
+      focused->maximize().setToEdges(false);
     }
     const int column = workspace.layout().columnOf(focused);
     if (!workspace.layout().setWidthFraction(column, fraction)) {
       return false;
     }
-    focused->setMaximizedState(false);
+    focused->maximize().setState(false);
     workspace.reevaluateFocusedColumn();
     workspace.markArrange();
     return true;
@@ -165,16 +166,16 @@ namespace umbriel {
 
   bool setHeight(Workspace& workspace, double fraction) {
     View* focused = workspace.focusedView();
-    if (focused != nullptr && focused->floating()) {
+    if (focused != nullptr && focused->placement().floating()) {
       return resizeFloating(workspace, std::nullopt, std::clamp(fraction, 0.1, 1.0));
     }
-    if (focused != nullptr && focused->maximizedToEdges()) {
-      focused->setMaximizedToEdges(false);
+    if (focused != nullptr && focused->maximize().toEdges()) {
+      focused->maximize().setToEdges(false);
     }
     if (!workspace.layout().setHeightFraction(focused, fraction)) {
       return false;
     }
-    focused->setMaximizedState(false);
+    focused->maximize().setState(false);
     workspace.ensureFocusedVisible();
     workspace.markArrange();
     return true;
@@ -182,9 +183,10 @@ namespace umbriel {
 
   bool modifyWidth(Workspace& workspace, double delta) {
     View* focused = workspace.focusedView();
-    if (focused != nullptr && focused->floating()) {
+    if (focused != nullptr && focused->placement().floating()) {
       const auto current = floatingFraction(workspace, true);
-      const auto stepped = current ? stepFraction(*current, delta, focused->fullFloatingFraction(true)) : std::nullopt;
+      const auto stepped =
+          current ? stepFraction(*current, delta, focused->floatingGeometry().fullFraction(true)) : std::nullopt;
       return stepped && resizeFloating(workspace, stepped, std::nullopt, false);
     }
     const int column = workspace.layout().columnOf(focused);
@@ -202,9 +204,10 @@ namespace umbriel {
 
   bool modifyHeight(Workspace& workspace, double delta) {
     View* focused = workspace.focusedView();
-    if (focused != nullptr && focused->floating()) {
+    if (focused != nullptr && focused->placement().floating()) {
       const auto current = floatingFraction(workspace, false);
-      const auto stepped = current ? stepFraction(*current, delta, focused->fullFloatingFraction(false)) : std::nullopt;
+      const auto stepped =
+          current ? stepFraction(*current, delta, focused->floatingGeometry().fullFraction(false)) : std::nullopt;
       return stepped && resizeFloating(workspace, std::nullopt, stepped, false);
     }
     // Clamp here, not in the layouts: DwindleLayout does not clamp the overall fraction.
@@ -224,9 +227,9 @@ namespace umbriel {
       // can express, so refuse instead of half-applying it.
       return false;
     }
-    if (view->floating()) {
+    if (view->placement().floating()) {
       // No arrange here: it would re-clamp the float against the client's pre-resize committed size.
-      view->resizeFloatingEdge(edges, delta);
+      view->floatingGeometry().resizeEdge(edges, delta);
       return true;
     }
     // A left or top edge travels against the axis, so growing from there moves in

@@ -54,8 +54,8 @@ namespace umbriel {
     std::optional<VrrMode> focusedMode;
     bool focusedFullscreen = false;
     if (View* view = m_content.focused(m_output)) {
-      focusedMode = view->resolvedRules().vrr;
-      focusedFullscreen = view->currentFullscreen() || view->scheduledFullscreen();
+      focusedMode = view->rules().resolved().vrr;
+      focusedFullscreen = view->role().currentFullscreen() || view->role().scheduledFullscreen();
     }
     return effectiveVrrEnabled(mode, fullscreen, focusedMode, focusedFullscreen);
   }
@@ -82,8 +82,8 @@ namespace umbriel {
     return view != nullptr
         && m_content.fullscreenPresenter(m_output) == view
         && tearingEnabled(
-               m_settings.allowTearing(), view->resolvedRules().allowTearing,
-               presentsAsync(m_tearing, view->rootSurface())
+               m_settings.allowTearing(), view->rules().resolved().allowTearing,
+               presentsAsync(m_tearing, view->role().surface())
         );
   }
 

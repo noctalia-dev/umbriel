@@ -58,18 +58,19 @@ namespace umbriel {
   }
 
   void WindowMove::begin(View& view, const Options& options) {
-    const bool blocked = view.resolvedRules().blockMove.value_or(false);
-    const bool tiled = view.tiled();
+    const bool blocked = view.rules().resolved().blockMove.value_or(false);
+    const bool tiled = view.placement().tiled();
     if (!tiled && !blocked && m_targets.desktop.scratchpads.contains(&view)) {
-      view.restoreMaximizedForMove();
+      view.maximize().restoreForMove();
     }
-    const bool deferred = options.deferUntilThreshold || (!tiled && (view.region() || view.floatingMaximized()));
+    const bool deferred =
+        options.deferUntilThreshold || (!tiled && (view.region().current() || view.maximize().floatingMaximized()));
     m_cursor.constraints().clear();
-    const bool pinned = !tiled && view.pinned();
+    const bool pinned = !tiled && view.placement().pinned();
     // A pinned window is floating, but it remembers whether it was tiled when
     // it got pinned, and that is where unpinning it puts it back.
-    const bool tiledUnderneath = tiled || (pinned && view.restoresTiledOnUnpin());
-    const wlr_fbox presented = view.fractionalPresentedBox();
+    const bool tiledUnderneath = tiled || (pinned && view.placement().restoresTiledOnUnpin());
+    const wlr_fbox presented = view.motion().presentedBox();
     m_state = State{
         .view = &view,
         .offsetX = x() - presented.x,
@@ -82,9 +83,9 @@ namespace umbriel {
         .sourceWidth = std::nullopt,
         .sourceHeights = {},
         .drop = {},
-        .preDragX = view.layoutTargetX(),
-        .preDragY = view.layoutTargetY(),
-        .preDragArea = view.floatingUsableArea(),
+        .preDragX = view.motion().targetX(),
+        .preDragY = view.motion().targetY(),
+        .preDragArea = view.floatingGeometry().usableArea(),
         .pending = tiled || deferred,
         .startX = x(),
         .startY = y(),
@@ -110,8 +111,8 @@ namespace umbriel {
     if (m_state->pending) {
       return;
     }
-    m_state->view->enterDragPresentation();
-    m_state->physics = m_state->view->beginDragPhysics(m_state->offsetX, m_state->offsetY);
+    m_state->view->drag().enter();
+    m_state->physics = m_state->view->drag().beginPhysics(m_state->offsetX, m_state->offsetY);
   }
 
   void WindowMove::startFrom(double x, double y) {
@@ -124,7 +125,7 @@ namespace umbriel {
     m_grab.publishHold();
     m_state->offsetX = offsetX;
     m_state->offsetY = offsetY;
-    if (tileOnDrop && !m_state->view->pinned()) {
+    if (tileOnDrop && !m_state->view->placement().pinned()) {
       m_state->target = Target::Tiled;
       m_state->sourceWorkspace = m_state->view->workspace();
     }
@@ -170,22 +171,22 @@ namespace umbriel {
     State& move = *m_state;
     View* view = move.view;
     bool restoredForMove = false;
-    if (move.target == Target::Floating && (view->floatingMaximized() || view->region())) {
+    if (move.target == Target::Floating && (view->maximize().floatingMaximized() || view->region().current())) {
       restoredForMove = true;
-      const int width = view->floatingSize()[0];
+      const int width = view->floatingSize().current()[0];
       const double fraction =
-          width > 0 ? std::clamp((move.startX - view->fractionalPresentedBox().x) / width, 0.0, 1.0) : 0.5;
-      view->restoreMaximizedForMove();
-      view->clearRegion(false);
-      move.preDragX = view->layoutTargetX();
-      move.preDragY = view->layoutTargetY();
-      const auto restored = view->floatingSize();
+          width > 0 ? std::clamp((move.startX - view->motion().presentedBox().x) / width, 0.0, 1.0) : 0.5;
+      view->maximize().restoreForMove();
+      view->region().clear(false);
+      move.preDragX = view->motion().targetX();
+      move.preDragY = view->motion().targetY();
+      const auto restored = view->floatingSize().current();
       move.offsetX = fraction * restored[0];
-      const int h = view->titleBarHeight();
+      const int h = view->chrome().titleBarHeight();
       if (h > 0) {
         move.offsetY = std::clamp(move.offsetY, -static_cast<double>(h), -1.0);
       }
-      view->setDragPosition(x() - move.offsetX, y() - move.offsetY, move.stackingLayout);
+      view->motion().setDragPosition(x() - move.offsetX, y() - move.offsetY, move.stackingLayout);
     }
     m_grab.forgetTitleBarClick();
     move.pending = false;
@@ -200,8 +201,8 @@ namespace umbriel {
       }
       move.sourceWorkspace->layoutDetach(view, true);
     }
-    view->enterDragPresentation(restoredForMove);
-    move.physics = view->beginDragPhysics(move.offsetX, move.offsetY);
+    view->drag().enter(restoredForMove);
+    move.physics = view->drag().beginPhysics(move.offsetX, move.offsetY);
     move.lastX = x();
     move.lastY = y();
     m_cursor.refreshInteractiveCursor();
@@ -216,31 +217,31 @@ namespace umbriel {
   void WindowMove::follow() {
     State& move = *m_state;
     View* view = move.view;
-    view->setDragPosition(
+    view->motion().setDragPosition(
         static_cast<int>(x() - move.offsetX), static_cast<int>(y() - move.offsetY), move.stackingLayout
     );
     if (move.physics) {
-      view->moveDragPhysics(x() - move.lastX, y() - move.lastY);
+      view->drag().move(x() - move.lastX, y() - move.lastY);
       move.lastX = x();
       move.lastY = y();
     }
     // A window dragged across a monitor boundary must span both outputs, not be
     // clipped to one. Native per-output rendering draws each half.
     view->setNodeEnabled(true);
-    view->applyDragPresentation();
+    view->presentation().applyDrag();
   }
 
   void WindowMove::showHint(DesktopOutput* output, const wlr_box& box) {
     m_hint.show(output, box, config().appearance.cornerRadius);
     if (View* held = view(); m_targets.hold.moves(held)) {
-      held->setDragHintVisible(true);
+      held->drag().setHintVisible(true);
     }
   }
 
   void WindowMove::hideHint() {
     m_hint.hideImmediate();
     if (View* held = view(); m_targets.hold.moves(held)) {
-      held->setDragHintVisible(false);
+      held->drag().setHintVisible(false);
     }
   }
 
@@ -282,7 +283,7 @@ namespace umbriel {
     } else {
       hideHint();
     }
-    m_state->view->raiseToTop();
+    m_state->view->stacking().raise();
   }
 
   void WindowMove::refreshDropZone() {
@@ -303,7 +304,7 @@ namespace umbriel {
     const Workspace* workspace = destination(output);
     if (workspace == nullptr
         || !workspace->layoutConfig().stacking.dropZones
-        || !m_state->view->canSetRegion(workspace)) {
+        || !m_state->view->region().canSet(workspace)) {
       clearDropZone();
       return;
     }
@@ -346,20 +347,20 @@ namespace umbriel {
   void WindowMove::retargetSize() {
     State& move = *m_state;
     View* view = move.view;
-    const auto [width, height] = view->floatingRestoreSize();
+    const auto [width, height] = view->floatingSize().restoreSize();
     if (width > 0 && height > 0) {
       // Keep the pointer's grip on the window: it stays over the same fraction of
       // the window it grabbed, whatever the drop resizes it to.
-      const int presentedWidth = view->presentation().width();
-      const int presentedHeight = view->presentation().height();
+      const int presentedWidth = view->presentation().size().width();
+      const int presentedHeight = view->presentation().size().height();
       if (presentedWidth > 0 && presentedHeight > 0) {
         move.offsetX *= static_cast<double>(width) / presentedWidth;
         move.offsetY *= static_cast<double>(height) / presentedHeight;
       }
-      view->requestFloatingSize(width, height);
-      view->beginResizeAnimation(width, height);
+      view->floatingSize().request(width, height);
+      view->presentation().beginResizeAnimation(width, height);
       if (move.physics) {
-        view->setDragPhysicsGrab(move.offsetX, move.offsetY);
+        view->drag().setGrab(move.offsetX, move.offsetY);
       }
     }
     follow();
@@ -372,23 +373,23 @@ namespace umbriel {
       return;
     }
     if (m_state->physics) {
-      view->endDragPhysics();
+      view->drag().endPhysics();
     }
     // Where the drag left the window. Read before the state change: becoming
     // floating re-places the window at its remembered origin, immediately when
     // position animations are off.
-    const int dropX = view->layoutX();
-    const int dropY = view->layoutY();
+    const int dropX = view->motion().layoutX();
+    const int dropY = view->motion().layoutY();
     // State first, placement second: a window that refused the drag's target
     // (a fullscreen window cannot be pinned) is still tiled here and drops back
     // into the layout rather than staying detached.
     const Workspace* workspace = destination(m_targets.outputs.at(x(), y()));
     if (m_state->target == Target::Tiled && workspace != nullptr && workspace->layoutMode() == LayoutMode::Stacking) {
-      view->floatForStackingLayout();
+      view->placement().floatForStacking();
     } else {
       applyTarget();
     }
-    if (view->tiled()) {
+    if (view->placement().tiled()) {
       dropTiled();
     } else {
       dropFloating(dropX, dropY);
@@ -399,23 +400,23 @@ namespace umbriel {
     View* view = m_state->view;
     switch (m_state->target) {
     case Target::Tiled:
-      if (!view->tiled()) {
+      if (!view->placement().tiled()) {
         // dropTiled inserts it at the drop target, so skip the layout
         // placement setFloating would do on its own.
-        view->setFloating(false, false, View::TilePlacement::Detached);
+        view->placement().setFloating(false, false, TilePlacement::Detached);
       }
       break;
     case Target::Floating:
-      if (view->pinned()) {
-        view->setPinned(false, false);
+      if (view->placement().pinned()) {
+        view->placement().setPinned(false, false);
       }
-      if (view->tiled()) {
-        view->setFloating(true, false);
+      if (view->placement().tiled()) {
+        view->placement().setFloating(true, false);
       }
       break;
     case Target::Pinned:
       // Pinning a tiled window floats it and remembers to re-tile on unpin.
-      view->setPinned(true, false);
+      view->placement().setPinned(true, false);
       break;
     }
   }
@@ -461,7 +462,7 @@ namespace umbriel {
       view->moveToWorkspace(target);
       target->exitFullscreenForIncomingView(view);
     }
-    if (view->tiled()) {
+    if (view->placement().tiled()) {
       // A stacking-managed window rejoins tiling on transfer. Its new layout owns the drop geometry.
       m_grab.reset();
       if (Workspace* workspace = view->workspace()) {
@@ -473,8 +474,8 @@ namespace umbriel {
     // Commit the final position after any workspace transfer, including drags whose target was deferred until
     // release, so later restores use the dropped origin. A free drop settles into the grabbable margin here (animated,
     // exactly at release), since the drag itself may have parked the window mostly out of frame.
-    const wlr_box usable = view->floatingUsableArea();
-    const FloatingPoint settled = view->settleFloatingDrop(x, y);
+    const wlr_box usable = view->floatingGeometry().usableArea();
+    const FloatingPoint settled = view->floatingGeometry().settleDrop(x, y);
 
     m_grab.reset();
     // Revalidate on release: a reload or layout change under a stationary pointer can leave a stale preview.
@@ -482,20 +483,20 @@ namespace umbriel {
         && zone->output == output
         && workspace != nullptr
         && workspace->layoutConfig().stacking.dropZones
-        && view->canSetRegion(workspace)) {
+        && view->region().canSet(workspace)) {
       const DropZoneAction action = workspace->layoutConfig().stacking.dropZoneActions.forRegion(zone->region);
       if (action != DropZoneAction::None) {
-        FloatingGeometry normalPosition;
+        FloatingMemory normalPosition;
         normalPosition.rememberPositionFraction(preDrag, preDragArea);
         // The restore is a placement too: the remembered fraction can resolve outside the margin on a smaller output.
         const FloatingPoint restore =
-            view->grabbableOrigin(normalPosition.restoredOrigin(usable).value_or(preDrag), usable);
+            view->floatingGeometry().grabbableOrigin(normalPosition.restoredOrigin(usable).value_or(preDrag), usable);
         const bool placed = action == DropZoneAction::Region
-            ? view->setRegion(zone->region, restore)
-            : view->setMaximizedForDrop(restore, action == DropZoneAction::Edges);
+            ? view->region().set(zone->region, restore)
+            : view->maximize().setForDrop(restore, action == DropZoneAction::Edges);
         if (!placed) {
           // Client constraints can change after the preview was drawn. Keep the free drop when it no longer fits.
-          view->setPosition(settled.x, settled.y);
+          view->motion().setPosition(settled.x, settled.y);
         }
       }
     }
@@ -504,7 +505,7 @@ namespace umbriel {
 
   void WindowMove::end() {
     if (m_state && m_state->physics) {
-      m_state->view->endDragPhysics();
+      m_state->view->drag().endPhysics();
     }
     m_ended = std::exchange(m_state, std::nullopt);
   }
@@ -517,19 +518,19 @@ namespace umbriel {
     const State& move = *ended;
     View* view = move.view;
     if (!move.pending) {
-      view->restoreHomePresentation();
+      view->drag().restoreHome();
       // A drag abandoned outside its drop path (session lock mid-drag, the
       // toplevel-drag detach endings) never runs dropFloating. Settle here
       // exactly like a drop: nothing else re-clamps where the drag parked the
       // window, and the margin must hold without waiting for a usable change.
-      if (view->floating()) {
-        view->settleFloatingDrop(view->layoutX(), view->layoutY());
+      if (view->placement().floating()) {
+        view->floatingGeometry().settleDrop(view->motion().layoutX(), view->motion().layoutY());
       }
     }
     Workspace* workspace = view->workspace();
     // Puts back a tile the drag left out of the layout by ending without a drop, as when the overview cancels it.
     if (view->mapped()
-        && view->tiled()
+        && view->placement().tiled()
         && move.tabGroup.tabs.empty()
         && move.sourceColumn >= 0
         && workspace == move.sourceWorkspace

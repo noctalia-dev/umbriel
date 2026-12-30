@@ -150,8 +150,8 @@ namespace umbriel {
         }
         cards.push_back(
             {.card = card.get(),
-             .x = preview.x + static_cast<int>(std::lround((view.layoutTargetX() - metrics->outputBox.x) * zoom)),
-             .y = preview.y + static_cast<int>(std::lround((view.layoutTargetY() - metrics->outputBox.y) * zoom))}
+             .x = preview.x + static_cast<int>(std::lround((view.motion().targetX() - metrics->outputBox.x) * zoom)),
+             .y = preview.y + static_cast<int>(std::lround((view.motion().targetY() - metrics->outputBox.y) * zoom))}
         );
       }
       std::ranges::stable_sort(cards, {}, [horizontalWorkspaces](const Positioned& item) {

@@ -24,7 +24,7 @@ namespace umbriel::actions {
     if (*target == nullptr) {
       return reject(error, "no focused window");
     }
-    if ((*target)->extForeignIdentifier() == nullptr) {
+    if ((*target)->foreign().identifier() == nullptr) {
       return reject(error, "window has no capture identifier");
     }
     return server.permissions().setScreenCastWindow(**target, error);

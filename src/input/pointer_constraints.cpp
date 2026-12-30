@@ -94,7 +94,7 @@ namespace umbriel {
   }
 
   void PointerConstraints::releaseRule(View& view) {
-    const char* id = view.extForeignIdentifier();
+    const char* id = view.foreign().identifier();
     m_releasedRuleView = id != nullptr ? id : "";
     m_releasedRuleGeneration = configStore().generation();
     if (m_active != nullptr && View::fromSurface(wlr_surface_get_root_surface(m_active->surface)) == &view) {
@@ -349,8 +349,8 @@ namespace umbriel {
   }
 
   bool PointerConstraints::ruleApplies(View& view) const {
-    const char* id = view.extForeignIdentifier();
-    return view.confinePointer()
+    const char* id = view.foreign().identifier();
+    return view.rules().confinePointer()
         || (id != nullptr && m_releasedRuleView == id && m_releasedRuleGeneration == configStore().generation());
   }
 
@@ -366,7 +366,7 @@ namespace umbriel {
 
   std::optional<wlr_box> PointerConstraints::ruleBounds() const {
     View* view = View::fromSurface(m_session.seat.surface());
-    if (view == nullptr || !view->confinePointer() || !ruleEligible(*view)) {
+    if (view == nullptr || !view->rules().confinePointer() || !ruleEligible(*view)) {
       return std::nullopt;
     }
     DesktopOutput* output = view->currentOutput();
@@ -380,7 +380,7 @@ namespace umbriel {
     if (!sceneNodePresentationCoords(&view->sceneTree()->node, &presentedX, &presentedY)) {
       return std::nullopt;
     }
-    wlr_box bounds = view->presentedBox();
+    wlr_box bounds = view->presentation().box();
     bounds.x = static_cast<int>(std::lround(presentedX));
     bounds.y = static_cast<int>(std::lround(presentedY));
     const wlr_box outputBox = output->layoutBox();

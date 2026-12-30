@@ -44,7 +44,7 @@ namespace umbriel {
   WindowResize::~WindowResize() = default;
 
   void WindowResize::await(View& view, uint32_t edges, bool edgeDrag) {
-    Workspace* workspace = view.tiled() ? view.workspace() : nullptr;
+    Workspace* workspace = view.placement().tiled() ? view.workspace() : nullptr;
     m_state = Press{
         .press =
             {.view = &view,
@@ -63,7 +63,7 @@ namespace umbriel {
   }
 
   bool WindowResize::begin(View& view, uint32_t edges, bool edgeDrag) {
-    if (view.tiled()) {
+    if (view.placement().tiled()) {
       return beginTiled(view, edges, edgeDrag);
     }
     if (edges == 0) {
@@ -94,15 +94,15 @@ namespace umbriel {
       return false;
     }
     m_cursor.constraints().clear();
-    if (view.maximizedToEdges()) {
-      view.setMaximizedToEdges(false, false);
+    if (view.maximize().toEdges()) {
+      view.maximize().setToEdges(false, false);
     }
     std::unique_ptr<ResizeGrab> session = layout.beginResize(&view, resolved, workspace->tiledArea());
     if (session == nullptr) {
       return false;
     }
     if (session->unmaximizeOnBegin()) {
-      view.setMaximizedState(false);
+      view.maximize().setState(false);
     }
     if (edgeDrag) {
       // An edge drag grows a tile no further than maximizing it would.
@@ -122,10 +122,10 @@ namespace umbriel {
 
   void WindowResize::beginFloating(View& view, uint32_t edges) {
     m_cursor.constraints().clear();
-    if (view.maximizedToEdges()) {
-      view.setMaximizedToEdges(false, false);
+    if (view.maximize().toEdges()) {
+      view.maximize().setToEdges(false, false);
     }
-    const wlr_fbox presented = view.fractionalPresentedBox();
+    const wlr_fbox presented = view.motion().presentedBox();
     const double borderX = presented.x + ((edges & WLR_EDGE_RIGHT) != 0 ? presented.width : 0.0);
     const double borderY = presented.y + ((edges & WLR_EDGE_BOTTOM) != 0 ? presented.height : 0.0);
     m_state = Floating{
@@ -141,8 +141,8 @@ namespace umbriel {
     if (const auto* grab = std::get_if<Floating>(&m_state)) {
       View* view = grab->view;
       const uint32_t edges = grab->edges;
-      view->beginFloatingResize(edges);
-      view->beginResizePhysics(edges);
+      view->floatingSize().beginResize(edges);
+      view->drag().beginResizePhysics(edges);
     }
   }
 
@@ -159,7 +159,7 @@ namespace umbriel {
   void WindowResize::resizeFloating(const Floating& grab) const {
     const double borderX = m_cursor.wlr()->x - grab.offsetX;
     const double borderY = m_cursor.wlr()->y - grab.offsetY;
-    const SizeHints hints = grab.view->sizeHints();
+    const SizeHints hints = grab.view->role().sizeHints();
     Span horizontal{.low = grab.geometry.x, .high = grab.geometry.x + grab.geometry.width};
     Span vertical{.low = grab.geometry.y, .high = grab.geometry.y + grab.geometry.height};
     if ((grab.edges & WLR_EDGE_TOP) != 0) {
@@ -172,7 +172,7 @@ namespace umbriel {
     } else if ((grab.edges & WLR_EDGE_RIGHT) != 0) {
       horizontal.dragHigh(borderX, hints.minWidth, hints.maxWidth);
     }
-    grab.view->resizeFloating(horizontal.high - horizontal.low, vertical.high - vertical.low);
+    grab.view->floatingSize().resize(horizontal.high - horizontal.low, vertical.high - vertical.low);
   }
 
   bool WindowResize::resizeTiled(const Tiled& grab) const {
@@ -182,7 +182,7 @@ namespace umbriel {
     grab.session->applyDelta(
         m_cursor.wlr()->x - grab.startX, m_cursor.wlr()->y - grab.startY, grab.workspace->tiledArea()
     );
-    grab.view->setMaximizedState(false);
+    grab.view->maximize().setState(false);
     grab.workspace->markArrange(false);
     return true;
   }
@@ -216,8 +216,8 @@ namespace umbriel {
     const auto* floating = std::get_if<Floating>(&m_state);
     m_endedView = floating != nullptr ? floating->view : nullptr;
     if (m_endedView != nullptr) {
-      m_endedView->finishFloatingResize();
-      m_endedView->endResizePhysics();
+      m_endedView->floatingSize().finishResize();
+      m_endedView->drag().endResizePhysics();
     }
     m_state = std::monostate{};
   }
@@ -229,15 +229,15 @@ namespace umbriel {
     // an unchanged clip otherwise keeps the scaled source/destination until the client commits again.
     if (workspace != nullptr) {
       for (View* resized : workspace->allViews()) {
-        if (resized->mapped() && resized->tiled()) {
-          resized->resetPresentedSurface();
-          resized->syncOwnedPresentation();
+        if (resized->mapped() && resized->placement().tiled()) {
+          resized->presentation().resetCrop();
+          resized->presentation().sync();
         }
       }
     } else if (view != nullptr && view->mapped()) {
-      view->resetPresentedSurface();
-      view->adoptFloatingClientSize();
-      view->syncOwnedPresentation();
+      view->presentation().resetCrop();
+      view->floatingSize().adoptClientSize();
+      view->presentation().sync();
     }
   }
 

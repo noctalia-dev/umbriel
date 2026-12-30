@@ -120,9 +120,9 @@ namespace umbriel {
         && box.width > 0
         && box.height > 0
         && std::ranges::any_of(workspace->allViews(), [&box](const View* view) {
-             const wlr_fbox fullscreen = view->fractionalPresentedBox();
+             const wlr_fbox fullscreen = view->motion().presentedBox();
              return view->mapped()
-                 && (view->layoutFullscreen() || view->currentFullscreen())
+                 && (view->role().scheduledFullscreen() || view->role().currentFullscreen())
                  && view->presented()
                  && fullscreen.x <= box.x
                  && fullscreen.y <= box.y
@@ -151,7 +151,7 @@ namespace umbriel {
     if (std::ranges::any_of(config().windowRules, dimsBehind)) {
       for (const auto& view : m_desktop.views.all()) {
         if (refreshedHere(view->currentOutput())) {
-          view->updateDimBehind();
+          view->opacity().updateDimBehind();
         }
       }
     }

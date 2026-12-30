@@ -572,7 +572,7 @@ namespace umbriel {
   void Xwayland::handleNewSurface(wlr_xwayland_surface* xsurface) {
     m_frameExtents->add(xsurface);
     m_shapes->add(xsurface);
-    m_windows.push_back(m_hooks.windowAnnounced(*this, xsurface));
+    m_windows.push_back(std::make_unique<XwaylandWindow>(*this, xsurface));
   }
 
   void Xwayland::handleKeyboardFocusChange(void* data) {

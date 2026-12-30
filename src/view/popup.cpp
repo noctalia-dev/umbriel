@@ -78,7 +78,7 @@ namespace umbriel {
   void Popup::onUnmap(wl_listener* listener, void* /*data*/) {
     Popup* self = wl_container_of(listener, self, m_unmap); // NOLINT(modernize-use-auto)
     if (View* view = View::fromSurface(self->m_popup->parent); view != nullptr && self->m_blur.node() != nullptr) {
-      view->effects().detachNodes(nullptr, nullptr, &self->m_blur.node()->node);
+      view->effectBindings().effects().detachNodes(nullptr, nullptr, &self->m_blur.node()->node);
     }
     self->m_blur.hide();
     self->m_services.shellMaterial.updatePopup(self->m_popup->base->surface, nullptr, {});
@@ -128,7 +128,7 @@ namespace umbriel {
     if (LayerSurface* layer = LayerSurface::fromSurface(m_popup->parent)) {
       blurOptions = layer->popupBlurOptions();
     } else if (View* view = View::fromSurface(m_popup->parent)) {
-      blurOptions = view->popupBlurOptions();
+      blurOptions = view->chrome().decoration().popupBlurOptions();
     }
     // A client-requested region follows the popup's own surface, like the rule. The popup surface is drawn 1:1 from
     // its geometry origin, so that box is what the blur node shows.
@@ -144,8 +144,9 @@ namespace umbriel {
   }
 
   void Popup::syncBackdrop() {
-    if (View* view = View::fromSurface(m_popup->parent); view != nullptr && !view->effects().backdropName().empty()) {
-      view->syncAnimationEffects();
+    if (View* view = View::fromSurface(m_popup->parent);
+        view != nullptr && !view->effectBindings().effects().backdropName().empty()) {
+      view->effectBindings().sync();
     }
   }
 
@@ -200,7 +201,7 @@ namespace umbriel {
     if (LayerSurface* layer = LayerSurface::fromSurface(m_popup->parent)) {
       layer->unconstrainPopup(m_popup);
     } else if (View* view = View::fromSurface(m_popup->parent)) {
-      view->unconstrainPopup(m_popup);
+      view->placement().unconstrainPopup(m_popup);
     }
     // Unconstraining schedules the configure, but it is skipped while the parent is not shown or has no output. A
     // client must not draw before its first configure, and some block until it arrives. A configure already
@@ -224,7 +225,7 @@ namespace umbriel {
 
   void Popup::handleDestroy() {
     if (View* view = View::fromSurface(m_popup->parent); view != nullptr && m_blur.node() != nullptr) {
-      view->effects().detachNodes(nullptr, nullptr, &m_blur.node()->node);
+      view->effectBindings().effects().detachNodes(nullptr, nullptr, &m_blur.node()->node);
     }
     wl_list_remove(&m_commit.link);
     wl_list_remove(&m_reposition.link);

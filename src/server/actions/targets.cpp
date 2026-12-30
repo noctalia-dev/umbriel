@@ -49,7 +49,7 @@ namespace umbriel {
   // surface reuses.
   std::expected<View*, std::string> ActionTargets::window(std::string_view id) const {
     for (const auto& view : m_desktop.views.all()) {
-      const char* identifier = view->mapped() ? view->extForeignIdentifier() : nullptr;
+      const char* identifier = view->mapped() ? view->foreign().identifier() : nullptr;
       if (identifier != nullptr && id == identifier) {
         return view.get();
       }
@@ -58,7 +58,7 @@ namespace umbriel {
   }
 
   View* ActionTargets::focusedPlacement(FocusSource source) const {
-    const auto root = [](View* view) { return view != nullptr ? view->placementRoot() : nullptr; };
+    const auto root = [](View* view) { return view != nullptr ? view->attachment().root() : nullptr; };
     switch (source) {
     case FocusSource::Seat:
       return root(m_focus.window());
@@ -77,7 +77,7 @@ namespace umbriel {
     }
     case FocusSource::Recent:
       for (const auto& view : m_desktop.views.placementRoots()) {
-        if (view->mapped() && !view->minimized() && view->onActiveWorkspace()) {
+        if (view->mapped() && !view->minimize().minimized() && view->onActiveWorkspace()) {
           return view.get();
         }
       }
@@ -88,7 +88,7 @@ namespace umbriel {
 
   std::expected<View*, std::string> ActionTargets::placement(std::string_view id) const {
     if (!id.empty()) {
-      return window(id).transform([](View* view) { return view->placementRoot(); });
+      return window(id).transform([](View* view) { return view->attachment().root(); });
     }
     if (View* view = focusedPlacement()) {
       return view;

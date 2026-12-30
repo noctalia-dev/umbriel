@@ -208,7 +208,7 @@ namespace umbriel {
   }
 
   bool Permissions::setScreenCastWindow(const View& view, std::string* error) {
-    const char* identifier = view.extForeignIdentifier();
+    const char* identifier = view.foreign().identifier();
     if (identifier == nullptr) {
       if (error != nullptr) {
         *error = "window has no capture identifier";

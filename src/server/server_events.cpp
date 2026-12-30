@@ -41,7 +41,7 @@ namespace umbriel {
         return;
       }
       if (View* view = View::fromSurface(decoration->toplevel->base->surface)) {
-        view->setXdgDecoration(decoration);
+        view->chrome().setXdgDecoration(decoration);
       }
     }
 
@@ -57,7 +57,7 @@ namespace umbriel {
       if (watch->decoration != nullptr) {
         if (watch->decoration->toplevel != nullptr && watch->decoration->toplevel->base != nullptr) {
           if (View* view = View::fromSurface(watch->decoration->toplevel->base->surface)) {
-            view->setXdgDecoration(nullptr);
+            view->chrome().setXdgDecoration(nullptr);
           }
         }
         watch->decoration->data = nullptr;
@@ -75,7 +75,7 @@ namespace umbriel {
 
     void applyLegacyDecorationMode(wlr_server_decoration* decoration) {
       if (View* view = View::fromSurface(decoration->surface)) {
-        view->setLegacyDecorationPreference(decoration->mode == WLR_SERVER_DECORATION_MANAGER_MODE_SERVER);
+        view->chrome().setLegacyPreference(decoration->mode == WLR_SERVER_DECORATION_MANAGER_MODE_SERVER);
       }
     }
 
@@ -89,7 +89,7 @@ namespace umbriel {
       LegacyDecorationWatch* watch;
       watch = wl_container_of(listener, watch, destroy);
       if (View* view = View::fromSurface(watch->decoration->surface)) {
-        view->setLegacyDecorationPreference(std::nullopt);
+        view->chrome().setLegacyPreference(std::nullopt);
       }
       wl_list_remove(&watch->mode.link);
       wl_list_remove(&watch->destroy.link);
@@ -101,7 +101,7 @@ namespace umbriel {
   int Server::onStartupRulesTimer(void* data) {
     auto* self = static_cast<Server*>(data);
     for (const auto& view : self->m_registry.all()) {
-      view->refreshStartupRuleEffects();
+      view->ruleEffects().refreshStartup();
     }
     for (const auto& layer : self->m_layers->all()) {
       layer->refreshStartupRuleEffects();
@@ -131,7 +131,7 @@ namespace umbriel {
     if (View* view = server->registry().withToplevel(toplevel)) {
       // wlroots has not handled the request yet, so the raw nullable object is
       // still available even when its toplevel has not mapped.
-      view->recordOpeningParentRequest(message->arguments[0].o != nullptr);
+      view->opening().recordParentRequest(message->arguments[0].o != nullptr);
     }
   }
 
@@ -160,8 +160,8 @@ namespace umbriel {
     View& view = self->adoptView(std::make_unique<View>(self->viewServices(), static_cast<wlr_xdg_toplevel*>(data)));
     wlr_server_decoration* decoration = nullptr;
     wl_list_for_each(decoration, &self->m_serverDecorationManager->decorations, link) {
-      if (decoration->surface == view.rootSurface()) {
-        view.setLegacyDecorationPreference(decoration->mode == WLR_SERVER_DECORATION_MANAGER_MODE_SERVER);
+      if (decoration->surface == view.role().surface()) {
+        view.chrome().setLegacyPreference(decoration->mode == WLR_SERVER_DECORATION_MANAGER_MODE_SERVER);
         break;
       }
     }
@@ -178,7 +178,7 @@ namespace umbriel {
     self = wl_container_of(listener, self, m_setXdgToplevelIcon);
     const auto* event = static_cast<wlr_xdg_toplevel_icon_manager_v1_set_icon_event*>(data);
     if (View* view = self->m_registry.withToplevel(event->toplevel)) {
-      view->setXdgToplevelIcon(event->icon);
+      view->icon().stage(event->icon);
     }
   }
 
@@ -194,7 +194,7 @@ namespace umbriel {
   void Server::onNewXdgDialog(wl_listener* /*listener*/, void* data) {
     auto* dialog = static_cast<wlr_xdg_dialog_v1*>(data);
     if (View* view = View::fromSurface(dialog->xdg_toplevel->base->surface)) {
-      view->setDialog(dialog);
+      view->attachment().setDialog(dialog);
     }
   }
 
@@ -221,7 +221,7 @@ namespace umbriel {
       return;
     }
     View* owner = View::fromSurface(popup->parent);
-    new Popup(popup, nullptr, owner != nullptr ? owner->captureTree() : nullptr, self->popupServices());
+    new Popup(popup, nullptr, owner != nullptr ? owner->capture().tree() : nullptr, self->popupServices());
   }
 
   void Server::onNewXdgDecoration(wl_listener* listener, void* data) {
@@ -333,7 +333,7 @@ namespace umbriel {
     for (const auto& output : m_outputs->all()) {
       output->color().forget(view);
     }
-    const bool hadKeyboardFocus = m_seat->wlr()->keyboard_state.focused_surface == view->rootSurface();
+    const bool hadKeyboardFocus = m_seat->wlr()->keyboard_state.focused_surface == view->role().surface();
     if (m_scratchpadManager.alive()) {
       m_scratchpadManager->remove(view);
     }

@@ -97,20 +97,20 @@ namespace umbriel {
       workspace.flushArrange();
       const bool hidesPinned = overview.interactive() && !overview.spread();
       const auto target = [](View* view) {
-        const wlr_box box = view->targetBox();
+        const wlr_box box = view->placement().targetBox();
         return LayoutTarget{.view = view, .x = box.x, .y = box.y, .width = box.width, .height = box.height};
       };
       std::vector<LayoutTarget> candidates;
       candidates.reserve(workspace.allViews().size());
       for (View* view : workspace.allViews()) {
         if (view == focused
-            || !view->floating()
+            || !view->placement().floating()
             || !view->mapped()
-            || view->minimized()
-            || (hidesPinned && view->pinned())
-            || view->attached()
+            || view->minimize().minimized()
+            || (hidesPinned && view->placement().pinned())
+            || view->attachment().attached()
             || view->tabHidden()
-            || !view->inputDelegate()->acceptsKeyboardFocus()) {
+            || !view->attachment().inputDelegate()->role().acceptsKeyboardFocus()) {
           continue;
         }
         candidates.push_back(target(view));
@@ -123,7 +123,7 @@ namespace umbriel {
   View* windowTowards(Workspace& workspace, wlr_direction direction, const WindowSearch& search) {
     const bool horizontal = isHorizontal(direction);
     const int step = stepOf(direction);
-    if (const View* focused = workspace.focusedView(); focused != nullptr && focused->floating()) {
+    if (const View* focused = workspace.focusedView(); focused != nullptr && focused->placement().floating()) {
       return floatingNeighbor(workspace, horizontal, step, search.overview);
     }
     if (workspace.layoutMode() == LayoutMode::Stacking) {
@@ -145,16 +145,16 @@ namespace umbriel {
     }
     const auto& floatingOrder = stacking ? workspace.allViews() : workspace.floatingStack();
     std::ranges::copy_if(floatingOrder, std::back_inserter(ring), [](const View* view) {
-      return view->mapped() && view->floating() && !view->minimized();
+      return view->mapped() && view->placement().floating() && !view->minimize().minimized();
     });
     if (stacking) {
       // Match the position and identity order exposed to foreign-toplevel clients, including live floating drags.
       std::ranges::stable_sort(ring, {}, [&hold](const View* view) {
         const bool dragging = hold.moves(view) || hold.toplevelDrag() == view;
-        const char* id = view->extForeignIdentifier();
+        const char* id = view->foreign().identifier();
         return std::tuple{
-            dragging ? view->layoutX() : view->layoutTargetX(),
-            dragging ? view->layoutY() : view->layoutTargetY(),
+            dragging ? view->motion().layoutX() : view->motion().targetX(),
+            dragging ? view->motion().layoutY() : view->motion().targetY(),
             std::string_view(id != nullptr ? id : ""),
         };
       });
@@ -190,14 +190,14 @@ namespace umbriel {
   }
 
   View* recentWindowAcrossLayers(const Workspace& workspace, const View* from, const ViewRegistry& recent) {
-    const bool seekFloating = from == nullptr || !from->floating();
+    const bool seekFloating = from == nullptr || !from->placement().floating();
     for (const auto& entry : recent.placementRoots()) {
       View* view = entry.get();
       if (view != from
           && view->mapped()
-          && !view->minimized()
+          && !view->minimize().minimized()
           && view->workspace() == &workspace
-          && view->floating() == seekFloating) {
+          && view->placement().floating() == seekFloating) {
         return view;
       }
     }
@@ -207,7 +207,7 @@ namespace umbriel {
   View* recentWindowExcept(const View* current, const ViewRegistry& recent) {
     for (const auto& entry : recent.placementRoots()) {
       View* view = entry.get();
-      if (view != current && view->mapped() && !view->minimized() && view->workspace() != nullptr) {
+      if (view != current && view->mapped() && !view->minimize().minimized() && view->workspace() != nullptr) {
         return view;
       }
     }
@@ -218,8 +218,8 @@ namespace umbriel {
     View* latest = nullptr;
     for (View* view : workspace.allViews()) {
       if (view->mapped()
-          && view->minimized()
-          && (latest == nullptr || view->minimizeSerial() > latest->minimizeSerial())) {
+          && view->minimize().minimized()
+          && (latest == nullptr || view->minimize().serial() > latest->minimize().serial())) {
         latest = view;
       }
     }

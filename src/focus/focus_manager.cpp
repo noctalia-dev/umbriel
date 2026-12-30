@@ -57,7 +57,10 @@ namespace umbriel {
     View* tiledViewAtLayoutPoint(Workspace& workspace, double lx, double ly) {
       for (const Column& column : workspace.layout().columns()) {
         for (View* candidate : column.views) {
-          if (candidate == nullptr || !candidate->mapped() || !candidate->tiled() || hiddenTab(column, candidate)) {
+          if (candidate == nullptr
+              || !candidate->mapped()
+              || !candidate->placement().tiled()
+              || hiddenTab(column, candidate)) {
             continue;
           }
           const wlr_box target = workspace.presentedTiledBox(candidate);
@@ -83,15 +86,15 @@ namespace umbriel {
       return;
     }
     // Workspace, MRU and reveal follow the placement root. The actual target decides who takes the keyboard.
-    View* seatTarget = view->inputDelegate();
-    view = view->placementRoot();
+    View* seatTarget = view->attachment().inputDelegate();
+    view = view->attachment().root();
 
-    if (!seatTarget->acceptsKeyboardFocus()) {
+    if (!seatTarget->role().acceptsKeyboardFocus()) {
       return;
     }
     // PointerHover gate: reject focus entirely when revealing would exceed the configured max scroll fraction. Must run
     // before any side effects (MRU, seat focus) so an over-limit hover focuses nothing.
-    if (reason == FocusReason::PointerHover && view->tiled()) {
+    if (reason == FocusReason::PointerHover && view->placement().tiled()) {
       if (Workspace* workspace = view->workspace()) {
         const auto& maxScroll = config().input.focus.followsMouseMaxScroll;
         if (maxScroll && workspace->scrollFractionToReveal(view) > *maxScroll) {
@@ -103,13 +106,14 @@ namespace umbriel {
     cancelHoverRaise();
 
     // Focusing a window shows it.
-    if (view->minimized()) {
-      view->setMinimized(false);
+    if (view->minimize().minimized()) {
+      view->minimize().set(false);
     }
 
     if (Workspace* workspace = view->workspace()) {
-      if (WorkspaceGroup* group = workspace->group(); group != nullptr && !view->pinned() && !workspace->active()) {
-        const char* appId = view->appId() != nullptr ? view->appId() : "";
+      if (WorkspaceGroup* group = workspace->group();
+          group != nullptr && !view->placement().pinned() && !workspace->active()) {
+        const char* appId = view->role().appId() != nullptr ? view->role().appId() : "";
         // A group without a live output still has to activate; only the log's output name degrades.
         const DesktopOutput* output = group->output();
         const char* outputName = output != nullptr && output->wlr() != nullptr ? output->wlr()->name : "<none>";
@@ -126,21 +130,21 @@ namespace umbriel {
         group->activate(workspace);
       }
     }
-    if (!view->onActiveWorkspace() && !view->pinned()) {
+    if (!view->onActiveWorkspace() && !view->placement().pinned()) {
       return;
     }
     m_desktop.scratchpads.noteFocus(view);
 
     View* previous = View::fromSurface(m_session.seat.surface());
     // Read the rule before changing activation: a match.is_focused rule stops matching as soon as focus moves.
-    const bool leavingConfinement = previous != nullptr && previous != seatTarget && previous->confinePointer();
+    const bool leavingConfinement = previous != nullptr && previous != seatTarget && previous->rules().confinePointer();
     m_desktop.views.promote(view);
-    view->acknowledgeAttention();
+    view->activation().acknowledgeAttention();
     // An attached X11 utility takes the seat in its owner's place and carries its own request.
-    seatTarget->acknowledgeAttention();
+    seatTarget->activation().acknowledgeAttention();
 
     if (reason == FocusReason::XdgActivation || reason == FocusReason::ForeignActivation) {
-      view->applyDeferredUnfullscreen();
+      view->fullscreen().applyDeferredExit();
     }
     // IPC or a taskbar picking a tile under a fullscreen tile shows it. Mapping, refocus, and application activation
     // leave the fullscreen alone.
@@ -173,10 +177,10 @@ namespace umbriel {
       m_deferredReason = reason;
     } else {
       m_deferredView = nullptr;
-      seatTarget->applySeatFocus(!overviewActive, raise);
+      seatTarget->activation().focus(!overviewActive, raise);
     }
     Workspace* workspace = view->workspace();
-    if (workspace != nullptr && (!view->pinned() || workspace->active())) {
+    if (workspace != nullptr && (!view->placement().pinned() || workspace->active())) {
       workspace->setFocusedView(view, raise, !followsPointer);
     }
     if (delayedRaise && !overviewActive && m_deferredView == nullptr) {
@@ -202,7 +206,7 @@ namespace umbriel {
     }
 
     // Derive reveal policy from the focus reason.
-    if (workspace == nullptr || !view->tiled()) {
+    if (workspace == nullptr || !view->placement().tiled()) {
       return;
     }
     switch (reason) {
@@ -240,24 +244,27 @@ namespace umbriel {
         || !focus.hoverRaises
         || focus.hoverRaiseDelayMs == 0
         || !view->mapped()
-        || view->minimized()) {
+        || view->minimize().minimized()) {
       cancelHoverRaise();
       return;
     }
     View* hovered = m_pointer.hoverTarget();
-    if (hovered == nullptr || hovered->placementRoot() != view) {
+    if (hovered == nullptr || hovered->attachment().root() != view) {
       return;
     }
-    View* seatTarget = hovered->inputDelegate();
-    if (seatWindow() != seatTarget || !seatTarget->activated() || !seatTarget->acceptsKeyboardFocus()) {
+    View* seatTarget = hovered->attachment().inputDelegate();
+    if (seatWindow() != seatTarget
+        || !seatTarget->activation().activated()
+        || !seatTarget->role().acceptsKeyboardFocus()) {
       return;
     }
 
     // Raise the already focused window without replaying keyboard focus, MRU promotion or layout reveal.
     cancelHoverRaise();
     m_lastRaise = true;
-    seatTarget->raiseToTop();
-    if (Workspace* workspace = view->workspace(); workspace != nullptr && (!view->pinned() || workspace->active())) {
+    seatTarget->stacking().raise();
+    if (Workspace* workspace = view->workspace();
+        workspace != nullptr && (!view->placement().pinned() || workspace->active())) {
       workspace->setFocusedView(view, true, false);
     }
     m_outputs.presentationChanged();
@@ -265,9 +272,9 @@ namespace umbriel {
 
   void FocusManager::xwaylandHintsChanged(View* view) {
     if (view->mapped()
-        && !view->acceptsKeyboardFocus()
-        && view->rootSurface() != nullptr
-        && m_session.seat.surface() == view->rootSurface()) {
+        && !view->role().acceptsKeyboardFocus()
+        && view->role().surface() != nullptr
+        && m_session.seat.surface() == view->role().surface()) {
       clearKeyboardFocus();
       refocus();
     }
@@ -282,7 +289,9 @@ namespace umbriel {
     m_pointer.invalidateHover();
     View* seatFocused = View::fromSurface(m_session.seat.surface());
     for (const auto& entry : m_desktop.views.all()) {
-      if (entry->mapped() && entry->activated() && (entry->onActiveWorkspace() || entry->pinned())) {
+      if (entry->mapped()
+          && entry->activation().activated()
+          && (entry->onActiveWorkspace() || entry->placement().pinned())) {
         if (entry.get() == seatFocused) {
           return;
         }
@@ -315,8 +324,8 @@ namespace umbriel {
     View* target = workspace != nullptr ? workspace->focusedView() : nullptr;
     if (target != nullptr
         && target->mapped()
-        && !target->minimized()
-        && target->inputDelegate()->acceptsKeyboardFocus()) {
+        && !target->minimize().minimized()
+        && target->attachment().inputDelegate()->role().acceptsKeyboardFocus()) {
       // The pan already placed the viewport; returning the seat must not reveal the remembered column.
       focusView(target, FocusReason::Gesture);
     } else {
@@ -343,11 +352,11 @@ namespace umbriel {
     if (View* view = View::fromSurface(focusedSurface)) {
       // A window with a dialog attached hands the keyboard to the dialog instead of keeping it.
       if (!view->mapped()
-          || !view->acceptsKeyboardFocus()
-          || view->blocked()
-          || (view->attachedUtility() && (!view->presented() || view->placementRoot()->layoutCovered()))
-          || view->placementRoot()->minimized()
-          || (!view->onActiveWorkspace() && !view->pinned())) {
+          || !view->role().acceptsKeyboardFocus()
+          || view->attachment().blocked()
+          || (view->attachment().utility() && (!view->presented() || view->attachment().root()->layoutCovered()))
+          || view->attachment().root()->minimize().minimized()
+          || (!view->onActiveWorkspace() && !view->placement().pinned())) {
         return false;
       }
 
@@ -356,7 +365,7 @@ namespace umbriel {
         output = m_desktop.scratchpads.outputFor(view);
       } else if (Workspace* workspace = view->workspace(); workspace != nullptr && workspace->group() != nullptr) {
         output = workspace->group()->output();
-      } else if (view->pinned()) {
+      } else if (view->placement().pinned()) {
         output = view->currentOutput();
       }
       if (!outputIsUsable(output)) {
@@ -365,9 +374,10 @@ namespace umbriel {
 
       // The seat surface is already correct. Refresh only the owner's chrome
       // and stacking so a popup or input grab keeps the exact focused surface.
-      view->applySeatFocus(false, m_lastRaise);
-      if (Workspace* workspace = view->workspace(); workspace != nullptr && (!view->pinned() || workspace->active())) {
-        workspace->setFocusedView(view->placementRoot(), m_lastRaise, false);
+      view->activation().focus(false, m_lastRaise);
+      if (Workspace* workspace = view->workspace();
+          workspace != nullptr && (!view->placement().pinned() || workspace->active())) {
+        workspace->setFocusedView(view->attachment().root(), m_lastRaise, false);
       }
       m_outputs.presentationChanged();
       return true;
@@ -426,7 +436,7 @@ namespace umbriel {
     if (from == nullptr) {
       return;
     }
-    m_deferredView = from->placementRoot();
+    m_deferredView = from->attachment().root();
     m_deferredReason = FocusReason::Refocus;
   }
 
@@ -436,9 +446,9 @@ namespace umbriel {
     // brought back, exactly as retainCurrentKeyboardFocus() would not keep it.
     if (candidate == nullptr
         || !candidate->mapped()
-        || !candidate->acceptsKeyboardFocus()
-        || candidate->placementRoot()->minimized()
-        || (!candidate->onActiveWorkspace() && !candidate->pinned())) {
+        || !candidate->role().acceptsKeyboardFocus()
+        || candidate->attachment().root()->minimize().minimized()
+        || (!candidate->onActiveWorkspace() && !candidate->placement().pinned())) {
       return nullptr;
     }
     return candidate;
@@ -455,16 +465,16 @@ namespace umbriel {
     }
     // A pinned window stacks above a modal scratchpad and focusing it leaves the pad up. Closing it hands focus back
     // to the pad, not to the workspace behind it, which would dismiss the pad.
-    closing.backToPad = view.pinned()
+    closing.backToPad = view.placement().pinned()
         && holdsKeyboard
         && !m_desktop.scratchpads.contains(&view)
         && m_desktop.scratchpads.modalOn(closing.output);
-    const wlr_fbox presented = view.fractionalPresentedBox();
+    const wlr_fbox presented = view.motion().presentedBox();
     closing.toRevealedTile = workspace != nullptr
         && workspace->focusedView() == &view
         && workspace->active()
-        && view.tiled()
-        && !view.shellParentRequested()
+        && view.placement().tiled()
+        && !view.role().parentRequested()
         && config().input.focus.followsMouseEnabled()
         && !m_session.state.hidden()
         && m_desktop.layers.exclusiveKeyboard() == nullptr
@@ -495,14 +505,14 @@ namespace umbriel {
     }
     // The layout judges the pair once this column is gone, so the reveal this unblocks may only fit the survivor.
     workspace->noteRemovalOfFocusedColumn(workspace->layout().columnOf(&view));
-    if (view.tiled()) {
+    if (view.placement().tiled()) {
       workspace->deferFocusChrome();
     }
     if (workspace->active()
         && View::fromSurface(m_session.seat.surface()) == &view
         && !m_session.state.hidden()
         && !padTookFocus) {
-      focusView(replacement, view.tiled() ? FocusReason::Directional : FocusReason::Refocus);
+      focusView(replacement, view.placement().tiled() ? FocusReason::Directional : FocusReason::Refocus);
     } else {
       workspace->setFocusedView(replacement);
     }
@@ -581,16 +591,16 @@ namespace umbriel {
       if (View* focused = workspace->focusedView(); focused != nullptr
           && focused->mapped()
           && focused->onActiveWorkspace()
-          && !focused->minimized()
-          && focused->inputDelegate()->acceptsKeyboardFocus()) {
+          && !focused->minimize().minimized()
+          && focused->attachment().inputDelegate()->role().acceptsKeyboardFocus()) {
         focusView(focused, FocusReason::Refocus);
         return true;
       }
       for (const auto& entry : m_desktop.views.placementRoots()) {
         if (entry->mapped()
-            && !entry->minimized()
+            && !entry->minimize().minimized()
             && entry->workspace() == workspace
-            && entry->inputDelegate()->acceptsKeyboardFocus()) {
+            && entry->attachment().inputDelegate()->role().acceptsKeyboardFocus()) {
           focusView(entry.get(), FocusReason::Refocus);
           return true;
         }
@@ -618,18 +628,18 @@ namespace umbriel {
   }
 
   void FocusManager::deactivateViews(View* except) {
-    if (m_hoverRaise.view() != nullptr && m_hoverRaise.view()->inputDelegate() != except) {
+    if (m_hoverRaise.view() != nullptr && m_hoverRaise.view()->attachment().inputDelegate() != except) {
       cancelHoverRaise();
     }
     for (const auto& entry : m_desktop.views.all()) {
       if (entry.get() == except || !entry->mapped()) {
         continue;
       }
-      if (entry->scheduledActivated()) {
-        entry->setActivatedState(false);
+      if (entry->role().scheduledActivated()) {
+        entry->role().setActivated(false);
       }
-      entry->setBorderFocused(false);
-      entry->setForeignActivated(false);
+      entry->focusChrome().setFocused(false);
+      entry->activation().set(false);
     }
   }
 

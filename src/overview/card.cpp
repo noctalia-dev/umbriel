@@ -12,6 +12,7 @@
 #include "scene/surface_colors.h"
 #include "scene/surface_shape.h"
 #include "scene/update_batch.h"
+#include "view/animation_rules.h"
 #include "view/view.h"
 #include "wlr.h"
 
@@ -36,7 +37,10 @@ namespace umbriel {
 
     BorderWidths scaledBorders(const View& view, double zoom) {
       const auto scaled = [zoom](int width) { return width > 0 ? static_cast<float>(width * zoom) : 0.0F; };
-      return {.inner = scaled(view.decorationBorderWidth()), .outer = scaled(view.decorationOuterBorderWidth())};
+      return {
+          .inner = scaled(view.chrome().decoration().borderWidth()),
+          .outer = scaled(view.chrome().decoration().outerBorderWidth())
+      };
     }
 
     wlr_scene_blur* frameBlur(const ViewChromeAttachment* chrome) {
@@ -81,8 +85,8 @@ namespace umbriel {
       (void)umbrielfx_scene_node_share_capture_policy(&nodes.tree->node, &view.sceneTree()->node);
     }
     if (nodes.surfaces != nullptr) {
-      const std::array<float, 4> inner = premultipliedTint(view.borderColors().unfocused, 1.0);
-      const std::array<float, 4> outer = premultipliedTint(view.borderColors().outer, 1.0);
+      const std::array<float, 4> inner = premultipliedTint(view.chrome().decoration().borderColors().unfocused, 1.0);
+      const std::array<float, 4> outer = premultipliedTint(view.chrome().decoration().borderColors().outer, 1.0);
       nodes.border = wlr_scene_border_create(nodes.tree, inner.data(), outer.data());
     }
     if (nodes.border == nullptr) {
@@ -114,7 +118,7 @@ namespace umbriel {
   }
 
   OverviewCard::~OverviewCard() {
-    m_view.effects().detachNodes(
+    m_view.effectBindings().effects().detachNodes(
         &m_surfaceTree->node, &m_border->node, nodeOf(m_blur.node()), nodeOf(frameBlur(m_frame.get()))
     );
     // The mirror destroys its copies, and the chrome its nodes, so both go before the trees do.
@@ -151,13 +155,13 @@ namespace umbriel {
     if (!m_held) {
       return std::nullopt;
     }
-    const wlr_fbox world = m_view.fractionalPresentedBox();
+    const wlr_fbox world = m_view.motion().presentedBox();
     return wlr_fbox{m_held->x, m_held->y, std::max(1.0, world.width * zoom), std::max(1.0, world.height * zoom)};
   }
 
   bool OverviewCard::drawable(bool spread) const {
-    const wlr_box geometry = m_view.committedContentBox();
-    const wlr_box& world = m_view.presentedBox();
+    const wlr_box geometry = m_view.presentation().contentBox();
+    const wlr_box& world = m_view.presentation().box();
     // A tiled opener waiting for the arrange that places it is not showing yet, and a hidden tab shares its box with
     // the tab on show. Their cards follow.
     return geometry.width > 0
@@ -191,8 +195,8 @@ namespace umbriel {
 
   void OverviewCard::layout(const CardLayout& layout) {
     const double z = layout.pose.zoom;
-    const wlr_box geometry = m_view.committedContentBox();
-    const wlr_box& world = m_view.presentedBox();
+    const wlr_box geometry = m_view.presentation().contentBox();
+    const wlr_box& world = m_view.presentation().box();
     wlr_scene_node_set_enabled(&m_tree->node, true);
     m_box = layout.pose.box;
     m_presentedBox = layout.pose.presented;
@@ -204,9 +208,9 @@ namespace umbriel {
       wlr_scene_tree_set_clip(m_clipTree, m_clip ? &*m_clip : nullptr);
     }
     layoutShadow(layout);
-    const float presentedOpacity = m_view.presentedOpacity() * layout.pose.opacity;
+    const float presentedOpacity = m_view.opacity().effective() * layout.pose.opacity;
 
-    ChromeFrame frame = m_view.chromeFrame();
+    ChromeFrame frame = m_view.chrome().frame();
     // The far edges scale from the content's origin, as the chrome's own do, so the two meet.
     frame.extension = {
         .top = rounded(frame.extension.top * z),
@@ -222,15 +226,16 @@ namespace umbriel {
     // The badge and close button sit at the top of the whole frame, over the title bar whose buttons fade out.
     const CardFrame controls{
         .box = m_box,
-        .titleBarHeight = rounded(m_view.titleBarHeight() * z),
-        .radius = rounded(m_view.decorationCornerRadius() * layout.metrics.zoom),
+        .titleBarHeight = rounded(m_view.chrome().titleBarHeight() * z),
+        .radius = rounded(m_view.chrome().decoration().cornerRadius() * layout.metrics.zoom),
     };
     m_badge.layout(layout, controls);
 
-    const bool decorated = !m_view.currentFullscreen() && !m_view.maximizedToEdges();
+    const bool decorated = !m_view.role().currentFullscreen() && !m_view.maximize().toEdges();
     const BorderWidths borders = scaledBorders(m_view, z);
-    const int surfaceRadius =
-        nestedRadius(decorated ? rounded(m_view.decorationCornerRadius() * z) : 0, rounded(borders.total()));
+    const int surfaceRadius = nestedRadius(
+        decorated ? rounded(m_view.chrome().decoration().cornerRadius() * z) : 0, rounded(borders.total())
+    );
     // Tuck the surface arc slightly under an opaque border, matching live windows.
     const int clippedRadius = surfaceRadius > 0 ? std::max(1, surfaceRadius - std::min(opaqueBorderWidth, 2)) : 0;
     const auto* root = m_mirror->layout(
@@ -245,7 +250,7 @@ namespace umbriel {
     );
     if (root != nullptr) {
       m_blur.setAlpha(1.0F);
-      auto options = m_view.blurOptions();
+      auto options = m_view.blur().options();
       options.frameTop = options.frameTop > 0 ? controls.titleBarHeight : 0;
       // The card draws the committed geometry over the card box, so a client-requested region maps with that source.
       m_blur.update(
@@ -262,7 +267,7 @@ namespace umbriel {
     } else {
       m_blur.hide();
     }
-    const float dim = layout.focused ? 0.0F : static_cast<float>(m_view.dimUnfocusedAnimation().dim);
+    const float dim = layout.focused ? 0.0F : static_cast<float>(ruledDimUnfocused(m_view.rules().resolved()).dim);
     updatePreviewShade(
         m_surfaceTree, m_shade, m_box, seamCorners(clippedRadius, frame.extension),
         root != nullptr ? dim * presentedOpacity : 0.0F
@@ -273,25 +278,26 @@ namespace umbriel {
   // Returns how much of the ring hides what is drawn under it, in card pixels.
   int OverviewCard::layoutBorder(const CardLayout& layout, const ChromeFrame& frame, float opacity) {
     const double z = layout.pose.zoom;
-    const bool decorated = !m_view.currentFullscreen() && !m_view.maximizedToEdges();
+    const bool decorated = !m_view.role().currentFullscreen() && !m_view.maximize().toEdges();
     const BorderWidths widths = scaledBorders(m_view, z);
     const bool visible = decorated && widths.total() > 0.0F;
     wlr_scene_node_set_enabled(&m_border->node, visible);
     if (!visible) {
       return 0;
     }
-    const int padding = m_view.borderEffectPadding();
+    const int padding = m_view.effectBindings().borderPadding();
     m_borderPadding = padding > 0 ? std::max(1, rounded(padding * z)) : 0;
     applyBorderGeometry(
         m_border,
         makeFrameRing(
-            m_box.width, m_box.height, frame, rounded(m_view.decorationCornerRadius() * z), widths.inner, widths.outer,
-            m_borderPadding
+            m_box.width, m_box.height, frame, rounded(m_view.chrome().decoration().cornerRadius() * z), widths.inner,
+            widths.outer, m_borderPadding
         ),
         widths.inner, widths.outer
     );
     const std::array<float, 4> innerColor = premultipliedTint(layout.borderColor, opacity);
-    const std::array<float, 4> outerColor = premultipliedTint(m_view.borderColors().outer, opacity);
+    const std::array<float, 4> outerColor =
+        premultipliedTint(m_view.chrome().decoration().borderColors().outer, opacity);
     wlr_scene_border_set_colors(m_border, innerColor.data(), outerColor.data());
     constexpr float kOverlapAlpha = 0.85F;
     if (widths.inner == 0.0F || innerColor[3] >= kOverlapAlpha) {
@@ -301,25 +307,27 @@ namespace umbriel {
   }
 
   void OverviewCard::layoutChrome(const CardLayout& layout, float opacity) {
-    const wlr_box& world = m_view.presentedBox();
-    const bool decorated = !m_view.currentFullscreen() && !m_view.maximizedToEdges();
+    const wlr_box& world = m_view.presentation().box();
+    const bool decorated = !m_view.role().currentFullscreen() && !m_view.maximize().toEdges();
     ViewChromeGeometry geometry{
         .contentX = 0,
         .contentY = 0,
         .contentWidth = world.width,
         .contentHeight = world.height,
-        .borderInset = decorated ? m_view.decorationBorderWidth() + m_view.decorationOuterBorderWidth() : 0,
-        .cornerRadius = m_view.maximizedToEdges() ? 0 : m_view.decorationCornerRadius(),
-        .titleBarHeight = m_view.titleBarHeight(),
+        .borderInset = decorated
+            ? m_view.chrome().decoration().borderWidth() + m_view.chrome().decoration().outerBorderWidth()
+            : 0,
+        .cornerRadius = m_view.maximize().toEdges() ? 0 : m_view.chrome().decoration().cornerRadius(),
+        .titleBarHeight = m_view.chrome().titleBarHeight(),
         // Chrome snaps to the pixels of the output the card is drawn on, which a gathered spread card has left.
         .scale = layout.output.wlr()->scale,
-        .suppressed = m_view.currentFullscreen(),
+        .suppressed = m_view.role().currentFullscreen(),
         .zoom = layout.pose.zoom,
     };
     const auto update = [&](const ViewChromeAttachment* live, std::unique_ptr<ViewChromeAttachment>& preview) {
       if (live == nullptr) {
         if (wlr_scene_blur* blur = frameBlur(preview.get())) {
-          m_view.effects().detachNodes(nullptr, nullptr, &blur->node);
+          m_view.effectBindings().effects().detachNodes(nullptr, nullptr, &blur->node);
         }
         preview.reset();
         return;
@@ -337,13 +345,13 @@ namespace umbriel {
       preview->setAlpha(opacity);
       preview->layout(geometry);
     };
-    update(m_view.ssdFrame(), m_frame);
+    update(m_view.chrome().ssdFrame(), m_frame);
     if (auto* frame = dynamic_cast<SsdFrame*>(m_frame.get())) {
       // The card's title-bar buttons take no input: they fade out as the overview opens and back in as it closes.
       frame->setButtonAlpha(static_cast<float>(1.0 - layout.zoom.level()));
     }
-    geometry.suppressed = geometry.suppressed || m_view.maximizedToEdges();
-    update(m_view.chromeAttachment(), m_chrome);
+    geometry.suppressed = geometry.suppressed || m_view.maximize().toEdges();
+    update(m_view.chrome().attachment(), m_chrome);
   }
 
   void OverviewCard::hideShadow() {
@@ -361,13 +369,14 @@ namespace umbriel {
   }
 
   void OverviewCard::layoutShadow(const CardLayout& layout) {
-    const wlr_scene_shadow* source = m_view.shadowNode();
+    const wlr_scene_shadow* source = m_view.chrome().decoration().shadowNode();
     const float alpha = layout.pose.shadowAlpha;
     if (alpha <= 0.0F || source == nullptr || !source->node.enabled || m_held) {
       hideShadow();
       return;
     }
-    wlr_scene_tree* parent = layout.shadowPool != nullptr && m_view.shadowPooled() ? layout.shadowPool : m_tree;
+    wlr_scene_tree* parent =
+        layout.shadowPool != nullptr && m_view.chrome().decoration().shadowPooled() ? layout.shadowPool : m_tree;
     if (m_shadowTree == nullptr) {
       m_shadowTree = wlr_scene_tree_create(parent);
       if (m_shadowTree == nullptr) {
@@ -400,7 +409,7 @@ namespace umbriel {
     };
     // The source hole is sized from the live view's integer content box. Map it into the card's local box so the
     // tree's fractional correction keeps the hole and content edges together, including during a live resize.
-    const wlr_box& world = m_view.presentedBox();
+    const wlr_box& world = m_view.presentation().box();
     const double sx = static_cast<double>(m_box.width) / world.width;
     const double sy = static_cast<double>(m_box.height) / world.height;
     wlr_scene_node_set_position(&m_shadow->node, source->node.x, source->node.y);
@@ -433,14 +442,21 @@ namespace umbriel {
   void OverviewCard::syncEffects(bool focused, DesktopOutput* output, float scale) {
     const BorderEffectGate gate{
         .focused = focused,
-        .allowUnfocused = m_view.borderUnfocused(),
+        .allowUnfocused = m_view.rules().borderUnfocused(),
         .decorated = m_border->node.enabled && m_tree->node.enabled,
-        .urgent = m_view.urgent(),
-        .fullscreen = m_view.scheduledFullscreen(),
+        .urgent = m_view.activation().urgent(),
+        .fullscreen = m_view.role().scheduledFullscreen(),
     };
-    m_view.syncAnimationEffects(
-        m_tree, &m_border->node, &m_surfaceTree->node, &gate, output, scale, m_blur.node(), frameBlur(m_frame.get())
-    );
+    m_view.effectBindings().syncCard({
+        .target = m_tree,
+        .border = &m_border->node,
+        .surface = &m_surfaceTree->node,
+        .backdrop = m_blur.node(),
+        .titleBarBackdrop = frameBlur(m_frame.get()),
+        .gate = &gate,
+        .output = output,
+        .scale = scale,
+    });
   }
 
   void OverviewCard::rebuildDialogs() { m_mirror->rebuildDialogs(); }
@@ -513,7 +529,7 @@ namespace umbriel {
             surfaces, shade, {0, 0, m_shade->width, m_shade->height}, m_shade->corners, m_shade->color[3]
         );
       }
-      if (m_view.effects().needsSurface()) {
+      if (m_view.effectBindings().effects().needsSurface()) {
         wlr_scene_node_copy_animations_for_snapshot(&surfaces->node, &m_surfaceTree->node);
       }
     }
@@ -529,13 +545,13 @@ namespace umbriel {
           presentation, *m_border, m_border->node.x, m_border->node.y, &m_border->node,
           {
               .innerColor = borderColor,
-              .outerColor = m_view.borderColors().outer,
-              .innerWidth = m_view.decorationBorderWidth(),
-              .outerWidth = m_view.decorationOuterBorderWidth(),
-              .cornerRadius = m_view.decorationCornerRadius(),
+              .outerColor = m_view.chrome().decoration().borderColors().outer,
+              .innerWidth = m_view.chrome().decoration().borderWidth(),
+              .outerWidth = m_view.chrome().decoration().outerBorderWidth(),
+              .cornerRadius = m_view.chrome().decoration().cornerRadius(),
               .padding = m_borderPadding,
           },
-          m_view.presentedOpacity(), borders
+          m_view.opacity().effective(), borders
       );
     }
     if (copied == 0 && borders.empty()) {

@@ -79,7 +79,7 @@ namespace umbriel {
   }
 
   bool ClientFrames::needsBackgroundRender(const View& view) const {
-    return view.mapped() && view.backgroundRender() && (!view.presented() || pacesUndrawn(view));
+    return view.mapped() && view.ruleEffects().backgroundRender() && (!view.presented() || pacesUndrawn(view));
   }
 
   // Sends frame callbacks to toplevels off the rendered scene that could not be suspended (see
@@ -94,7 +94,7 @@ namespace umbriel {
       // A presented view gets its callbacks from the outputs that draw it, including the outgoing workspace mid-slide,
       // and a background_render view no output draws from its own faster tick. A suspended one gets them only to commit
       // a configure it still owes, such as a resize while hidden.
-      if (!view->mapped() || (view->suspended() && !view->configureOutstanding())) {
+      if (!view->mapped() || (view->role().suspended() && !view->role().configureOutstanding())) {
         continue;
       }
       if (self->needsBackgroundRender(*view)) {
@@ -105,14 +105,14 @@ namespace umbriel {
         // configure, or a client that renders on the callback never commits it. Tick an X11 window regardless: it
         // cannot be suspended, and without callbacks Xwayland completes each synchronous Present only on its one-second
         // fallback, stalling clients that pace all their drawing on one window.
-        if (view->configureOutstanding() || (view->xwayland() && self->pacesUndrawn(*view))) {
+        if (view->role().configureOutstanding() || (view->role().xwayland() && self->pacesUndrawn(*view))) {
           windowWaiting = true;
           sendUndrawnFrameDone(*view, now);
         }
         continue;
       }
       windowWaiting = true;
-      view->forEachSurface(
+      view->role().forEachSurface(
           [](wlr_surface* surface, int /*sx*/, int /*sy*/, void* userData) {
             wlr_surface_send_frame_done(surface, static_cast<timespec*>(userData));
           },
@@ -164,17 +164,17 @@ namespace umbriel {
     int delay = 0;
     for (const auto& view : m_desktop.views.all()) {
       if (!needsBackgroundRender(*view)) {
-        view->stopBackgroundTick();
+        view->backgroundTick().stop();
         continue;
       }
 
       // Recompute the deadline at the current output rate without restarting the clock on every suspension sync.
       int remaining = 0;
-      if (view->advanceBackgroundTick(nowMsec, backgroundRenderIntervalMs(*view), remaining)) {
+      if (view->backgroundTick().advance(nowMsec, backgroundRenderIntervalMs(*view), remaining)) {
         if (view->presented()) {
           sendUndrawnFrameDone(*view, now);
         } else {
-          view->forEachSurface(
+          view->role().forEachSurface(
               [](wlr_surface* surface, int /*sx*/, int /*sy*/, void* userData) {
                 wlr_surface_send_frame_done(surface, static_cast<timespec*>(userData));
               },
@@ -209,7 +209,7 @@ namespace umbriel {
   }
 
   bool ClientFrames::rendersOffscreen(const View& view) const {
-    if (view.backgroundRender() || m_desktop.overview.presentsLive(&view)) {
+    if (view.ruleEffects().backgroundRender() || m_desktop.overview.presentsLive(&view)) {
       return true;
     }
     return m_captures.captures(view);

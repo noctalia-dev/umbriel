@@ -127,7 +127,7 @@ namespace umbriel {
     if ((!config().input.cursor.followsFocus && !config().input.focus.followsMouseEnabled()) || focused == nullptr) {
       return {};
     }
-    View* view = focused->placementRoot();
+    View* view = focused->attachment().root();
     if (!view->mapped()) {
       return {};
     }
@@ -140,7 +140,7 @@ namespace umbriel {
       return;
     }
     const View* focused = m_focus.seatWindow();
-    if (focused == nullptr || focused->placementRoot() != before.view) {
+    if (focused == nullptr || focused->attachment().root() != before.view) {
       return;
     }
     const wlr_box target = m_cursor.viewTargetBox(*before.view);

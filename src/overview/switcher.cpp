@@ -158,7 +158,7 @@ namespace umbriel {
       m_hooks.pointer.dropWheelTravel();
       m_focus.clearKeyboardFocus();
       if (s.original != nullptr) {
-        s.original->applySeatFocus(false, false);
+        s.original->activation().focus(false, false);
       }
       m_hooks.pointer.releaseWindows();
       m_hooks.pointer.cursorChanged();
@@ -172,7 +172,7 @@ namespace umbriel {
       s.pendingLayout = true;
       wlr_output_schedule_frame(s.output->wlr());
     }
-    if (!openOnly && (!opening || (s.original != nullptr && s.windows.front() == s.original->placementRoot()))) {
+    if (!openOnly && (!opening || (s.original != nullptr && s.windows.front() == s.original->attachment().root()))) {
       select(reverse ? -1 : 1);
     } else if (opening) {
       layout();
@@ -211,7 +211,9 @@ namespace umbriel {
       if (config().input.cursor.followsFocus) {
         m_hooks.pointer.warpTo(*target);
       }
-    } else if (original != nullptr && original->mapped() && original->onActiveWorkspace() && !original->minimized()) {
+    } else if (
+        original != nullptr && original->mapped() && original->onActiveWorkspace() && !original->minimize().minimized()
+    ) {
       m_focus.focusView(original, FocusReason::Refocus);
     } else {
       m_focus.refocus();
@@ -231,7 +233,7 @@ namespace umbriel {
     // The registry already owns the compositor-wide MRU order, including inactive workspaces.
     for (const auto& entry : m_views.placementRoots()) {
       View* view = entry.get();
-      if (view == removed || !view->mapped() || !view->inputDelegate()->acceptsKeyboardFocus()) {
+      if (view == removed || !view->mapped() || !view->attachment().inputDelegate()->role().acceptsKeyboardFocus()) {
         continue;
       }
       Workspace* ws = view->workspace();
@@ -241,7 +243,7 @@ namespace umbriel {
       if (!s.allOutputs && view->currentOutput() != s.output) {
         continue;
       }
-      if (s.workspaceOnly && !view->onActiveWorkspace() && !view->pinned()) {
+      if (s.workspaceOnly && !view->onActiveWorkspace() && !view->placement().pinned()) {
         continue;
       }
       s.windows.push_back(view);
@@ -252,11 +254,11 @@ namespace umbriel {
     }
     if (!config().overview.switcher.mru) {
       std::ranges::stable_sort(s.windows, {}, [](const View* v) {
-        return std::tuple{v->workspace()->index(), v->layoutY(), v->layoutX()};
+        return std::tuple{v->workspace()->index(), v->motion().layoutY(), v->motion().layoutX()};
       });
     }
     if (s.original != nullptr) {
-      const auto it = std::ranges::find(s.windows, s.original->placementRoot());
+      const auto it = std::ranges::find(s.windows, s.original->attachment().root());
       if (it != s.windows.end()) {
         std::rotate(s.windows.begin(), it, it + 1);
       }
@@ -302,7 +304,7 @@ namespace umbriel {
       select(1, true);
       break;
     case XKB_KEY_Delete:
-      s.windows[s.selected]->requestClose();
+      s.windows[s.selected]->role().close();
       break;
     default:
       return false;
@@ -539,7 +541,7 @@ namespace umbriel {
   }
 
   void WindowSwitcher::layoutPreview(Tile& tile) {
-    const auto geometry = tile.view->committedContentBox();
+    const auto geometry = tile.view->presentation().contentBox();
     const bool visible = geometry.width > 0 && geometry.height > 0;
     wlr_scene_node_set_enabled(&tile.surfaceTree->node, visible);
     if (!visible) {
@@ -601,7 +603,7 @@ namespace umbriel {
         presentLabel(tile, tile.fallback);
       }
     }
-    if (view.minimized()) {
+    if (view.minimize().minimized()) {
       if (tile.minimized == nullptr) {
         tile.minimized = wlr_scene_rect_create(tile.tree, 1, 1, colors.accentPrimary.data());
       }
@@ -612,7 +614,7 @@ namespace umbriel {
       }
     }
     if (tile.minimized != nullptr) {
-      wlr_scene_node_set_enabled(&tile.minimized->node, view.minimized());
+      wlr_scene_node_set_enabled(&tile.minimized->node, view.minimize().minimized());
     }
     const bool captioned = cfg.showCaption && (selected || (!icons && cfg.style != SwitcherStyle::Carousel));
     if (!captioned) {
@@ -625,8 +627,9 @@ namespace umbriel {
       tile.captionWidth = 0;
       return;
     }
-    const std::string_view app = view.appId() != nullptr ? view.appId() : "";
-    const std::string_view title = view.title() != nullptr && *view.title() != 0 ? view.title() : app;
+    const std::string_view app = view.role().appId() != nullptr ? view.role().appId() : "";
+    const std::string_view title =
+        view.role().title() != nullptr && *view.role().title() != 0 ? view.role().title() : app;
     const int width = (icons ? s.panelBox.width : box.width) - 20;
     const int x = icons ? s.panelBox.x + s.panelBox.width / 2 - box.x : box.width / 2;
     const auto subtitle = title == app ? std::string_view{} : app;
@@ -717,7 +720,7 @@ namespace umbriel {
       return;
     }
     if (close) {
-      tile->view->requestClose();
+      tile->view->role().close();
     } else {
       finish(tile->view);
     }
@@ -758,7 +761,7 @@ namespace umbriel {
   bool WindowSwitcher::presentsLive(const View* view) const {
     return config().overview.switcher.style != SwitcherStyle::Icons
         && std::ranges::any_of(m_state->tiles, [view](const auto& tile) {
-             return tile->view == view->placementRoot();
+             return tile->view == view->attachment().root();
            });
   }
 
@@ -773,7 +776,8 @@ namespace umbriel {
 
   void WindowSwitcher::onPresentationChanged(const View* view) {
     for (const auto& tile : m_state->tiles) {
-      if (tile->view == view && view->minimized() != (tile->minimized != nullptr && tile->minimized->node.enabled)) {
+      if (tile->view == view
+          && view->minimize().minimized() != (tile->minimized != nullptr && tile->minimized->node.enabled)) {
         updateTile(*tile);
         return;
       }

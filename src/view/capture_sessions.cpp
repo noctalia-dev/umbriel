@@ -148,7 +148,7 @@ namespace umbriel {
   void CaptureSessions::refreshRules(const wlr_ext_image_capture_source_v1* source) {
     for (const auto& view : m_views.all()) {
       if (view != nullptr && view->capture().has(source)) {
-        view->refreshStateRuleEffects();
+        view->ruleEffects().refreshState();
       }
     }
   }
@@ -166,10 +166,11 @@ namespace umbriel {
 
     wlr_ext_foreign_toplevel_image_capture_source_manager_v1_request_accept(
         request,
-        view->captureBlocked() ? nullptr
-                               : view->capture().requestSource(
-                                     request->client, self->m_loop, self->m_hooks.allocator(), self->m_hooks.renderer()
-                                 )
+        view->capture().blocked()
+            ? nullptr
+            : view->capture().requestSource(
+                  request->client, self->m_loop, self->m_hooks.allocator(), self->m_hooks.renderer()
+              )
     );
   }
 

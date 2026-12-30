@@ -139,7 +139,7 @@ namespace umbriel {
       applyViewChrome();
     } else if (effects.effects) {
       for (View* view : m_rendering.selections.sortedViews()) {
-        view->applyDynamicRules();
+        view->ruleEffects().apply();
       }
     }
     applyScratchpads(effects);
@@ -287,7 +287,7 @@ namespace umbriel {
     }
     for (View* view : views) {
       if (view->mapped()) {
-        view->reconcileAttachment();
+        view->attachment().reconcile();
       }
     }
   }

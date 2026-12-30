@@ -110,7 +110,7 @@ namespace umbriel {
         && focused->mapped()
         && focused->onActiveWorkspace()
         && focused->currentOutput() == output
-        && (focused->layoutFullscreen() || focused->currentFullscreen());
+        && (focused->role().scheduledFullscreen() || focused->role().currentFullscreen());
   }
 
   void HotZones::pushEdge(double dx, double dy, double oldX, double oldY) {

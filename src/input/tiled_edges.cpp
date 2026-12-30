@@ -29,9 +29,9 @@ namespace umbriel {
 
     // A tile maximized by its scrolling column, inside the layout's gaps.
     bool maximizedColumn(const View* view) {
-      return view->scheduledMaximized()
-          && !view->maximizedToEdges()
-          && !view->layoutFullscreen()
+      return view->role().scheduledMaximized()
+          && !view->maximize().toEdges()
+          && !view->role().scheduledFullscreen()
           && !maximizedTile(view);
     }
   } // namespace
@@ -49,7 +49,7 @@ namespace umbriel {
         || maximizedTile(view)) {
       return 0;
     }
-    const wlr_box presented = roundedBox(view->fractionalPresentedBox());
+    const wlr_box presented = roundedBox(view->motion().presentedBox());
     const wlr_box visible = workspace->usableArea();
     wlr_box reachable{};
     if (!wlr_box_intersection(&reachable, &presented, &visible)) {
@@ -62,8 +62,8 @@ namespace umbriel {
     if (view == nullptr || view->sceneTree() == nullptr) {
       return WLR_EDGE_RIGHT | WLR_EDGE_BOTTOM;
     }
-    const wlr_box& geo = view->geometryBox();
-    const wlr_fbox presented = view->fractionalPresentedBox();
+    const wlr_box& geo = view->role().geometry();
+    const wlr_fbox presented = view->motion().presentedBox();
     const int x = static_cast<int>(std::lround(presented.x)) + geo.x;
     const int y = static_cast<int>(std::lround(presented.y)) + geo.y;
     const wlr_box box{.x = x, .y = y, .width = geo.width, .height = geo.height};
@@ -71,12 +71,12 @@ namespace umbriel {
   }
 
   uint32_t resizeEdgesAt(View* view, double lx, double ly) {
-    return view->tiled() ? tiledResizeEdges(view, lx, ly) : floatResizeEdges(view, lx, ly);
+    return view->placement().tiled() ? tiledResizeEdges(view, lx, ly) : floatResizeEdges(view, lx, ly);
   }
 
   void revealClickedTile(View* view) {
     Workspace* workspace = view->workspace();
-    if (view->tiled() && workspace != nullptr && workspace->focusedView() == view) {
+    if (view->placement().tiled() && workspace != nullptr && workspace->focusedView() == view) {
       workspace->ensureFocusedVisible();
       workspace->markArrange(true);
     }
@@ -97,7 +97,10 @@ namespace umbriel {
       }
     }
     if (cover != nullptr && cover->workspace() == &workspace) {
-      return cover->tiled() && !cover->layoutFullscreen() && cover->onActiveWorkspace() && !cover->minimized();
+      return cover->placement().tiled()
+          && !cover->role().scheduledFullscreen()
+          && cover->onActiveWorkspace()
+          && !cover->minimize().minimized();
     }
     wlr_scene_node* child = nullptr;
     wl_list_for_each(child, &scene->children, link) {
@@ -117,13 +120,16 @@ namespace umbriel {
     std::vector<View*> tiles;
     for (const Column& column : layout.columns()) {
       for (View* view : column.views) {
-        if (view->onActiveWorkspace() && !view->minimized() && !hiddenTab(column, view) && !view->layoutCovered()) {
+        if (view->onActiveWorkspace()
+            && !view->minimize().minimized()
+            && !hiddenTab(column, view)
+            && !view->layoutCovered()) {
           tiles.push_back(view);
         }
       }
     }
     const auto fixedTiles = std::ranges::stable_partition(tiles, [](const View* view) {
-      return !view->scheduledMaximized() && !view->layoutFullscreen();
+      return !view->role().scheduledMaximized() && !view->role().scheduledFullscreen();
     });
     const size_t resizableCount = tiles.size() - fixedTiles.size();
     std::vector<wlr_box> boxes;

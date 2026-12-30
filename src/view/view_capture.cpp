@@ -7,6 +7,8 @@
 #include "wlr.h"
 
 #include <algorithm>
+#include <memory>
+#include <unistd.h>
 #include <utility>
 
 namespace umbriel {
@@ -25,11 +27,7 @@ namespace umbriel {
       return;
     }
     m_scene->restack_xwayland_surfaces = false;
-    if (wlr_xdg_toplevel* toplevel = m_view.toplevel()) {
-      wlr_scene_xdg_surface_create(&m_scene->tree, toplevel->base);
-    } else {
-      wlr_scene_subsurface_tree_create(&m_scene->tree, m_view.rootSurface());
-    }
+    m_view.role().createMirror(&m_scene->tree);
   }
 
   ViewCapture::~ViewCapture() { close(); }
@@ -96,7 +94,7 @@ namespace umbriel {
     }
 
     settings.sourceRequested = true;
-    setClip(m_view.committedContentBox());
+    setClip(m_view.presentation().contentBox());
     syncScale(*source);
     return source->source;
   }
@@ -111,7 +109,11 @@ namespace umbriel {
     }
   }
 
-  void ViewCapture::revoke() {
+  void ViewCapture::setBlocked(bool blocked) {
+    m_blocked = blocked;
+    if (!blocked) {
+      return;
+    }
     for (const auto& entry : m_sources) {
       entry->revoked = true;
       umbrielfx_scene_capture_source_revoke(entry->source);
@@ -204,7 +206,7 @@ namespace umbriel {
     }
     std::erase_if(self->m_sources, [source](const auto& entry) { return entry.get() == source; });
     if (self->m_view.mapped()) {
-      self->m_view.refreshStateRuleEffects();
+      self->m_view.ruleEffects().refreshState();
     }
   }
 

@@ -37,8 +37,10 @@ namespace umbriel {
 
   bool OutputColor::hdrRequested() const {
     if (View* view = m_content.focused(m_output)) {
-      if (const std::optional<HdrMode> mode = view->resolvedRules().hdr) {
-        return hdrEnabled(*mode, view->layoutFullscreen() || view->currentFullscreen(), hdrEligible(view));
+      if (const std::optional<HdrMode> mode = view->rules().resolved().hdr) {
+        return hdrEnabled(
+            *mode, view->role().scheduledFullscreen() || view->role().currentFullscreen(), hdrEligible(view)
+        );
       }
     }
     return hdrEnabled(m_settings.hdr(), m_fullscreenHdr, m_autoHdrOwner != nullptr);
@@ -52,7 +54,7 @@ namespace umbriel {
     }
     HdrMode mode = m_settings.hdr();
     if (View* view = m_content.focused(m_output)) {
-      mode = view->resolvedRules().hdr.value_or(mode);
+      mode = view->rules().resolved().hdr.value_or(mode);
     }
     return mode == HdrMode::Auto;
   }
@@ -80,7 +82,7 @@ namespace umbriel {
   bool OutputColor::hdrEligible(const View* view) const {
     return view != nullptr
         && OutputContent::shownFullscreen(*view, m_output)
-        && m_backend.surfaceColors.hdrDescription(view->rootSurface()) != nullptr;
+        && m_backend.surfaceColors.hdrDescription(view->role().surface()) != nullptr;
   }
 
   void OutputColor::chooseHdrOwner() {
