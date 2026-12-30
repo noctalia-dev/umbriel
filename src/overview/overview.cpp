@@ -560,6 +560,9 @@ namespace umbriel {
     }
     // Rebuild, so the card takes the window's new place in the stack.
     m_pointer.cardGone(view);
+    if (m_drag.carries(view)) {
+      m_drag.abandon(/*closing=*/false);
+    }
     m_stage.rebuildCard(*view);
     m_stage.badges().reassign();
   }
@@ -629,6 +632,9 @@ namespace umbriel {
     if (m_stage.on(view->workspace()) == nullptr) {
       m_pointer.cardGone(view);
       m_pointer.endPanOn(view);
+      if (m_drag.carries(view)) {
+        m_drag.abandon(/*closing=*/false);
+      }
     }
     m_stage.moveCard(*view);
     m_stage.badges().reassign();
