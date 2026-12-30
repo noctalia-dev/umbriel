@@ -5,17 +5,21 @@ extern "C" {
 #include <umbrielfx/render/effect.h>
 }
 
-#include "config/resolve.h"
+#include "config/resolve_rules.h"
+#include "config/window_animation_style.h"
+#include "core/animation_clock.h"
 #include "core/dirty.h"
 #include "core/log.h"
-#include "input/seat.h"
-#include "output/output.h"
-#include "overview/overview.h"
-#include "server/background_effect.h"
-#include "server/keyboards.h"
-#include "server/server.h"
-#include "view/popup.h"
-#include "view/view.h"
+#include "core/seat_focus.h"
+#include "core/session_state.h"
+#include "core/state_events.h"
+#include "layer/layer_surfaces.h"
+#include "layer/material/shell_material.h"
+#include "scene/background_effect.h"
+#include "scene/close_snapshots.h"
+#include "scene/desktop_output.h"
+#include "scene/desktop_outputs.h"
+#include "scene/output_effects.h"
 #include "wlr.h"
 
 #include <algorithm>
@@ -59,10 +63,15 @@ namespace umbriel {
     return nullptr;
   }
 
-  LayerSurface::LayerSurface(Server& server, wlr_layer_surface_v1* layerSurface)
-      : SceneNode(SceneNodeKind::LayerSurface), m_server(&server), m_layerSurface(layerSurface) {
+  LayerSurface::LayerSurface(
+      LayerSurfaces& owner, wlr_layer_surface_v1* layerSurface, SceneContext context, SessionContext session,
+      ShellMaterial& material, BackgroundEffectManager& backgroundEffects
+  )
+      : SceneNode(SceneNodeKind::LayerSurface), m_owner(owner), m_context(context), m_session(session),
+        m_material(material), m_backgroundEffects(backgroundEffects), m_layerSurface(layerSurface),
+        m_blur(&context.effects) {
     if (m_layerSurface->output == nullptr) {
-      m_layerSurface->output = m_server->preferredOutput();
+      m_layerSurface->output = m_context.outputs.preferredWlr();
     }
     if (m_layerSurface->output == nullptr) {
       kLog.error("no output for layer surface, destroying");
@@ -71,7 +80,7 @@ namespace umbriel {
       return;
     }
 
-    Output* out = output();
+    DesktopOutput* out = output();
     if (out == nullptr) {
       kLog.error("layer surface output has no Output wrapper, destroying");
       wlr_layer_surface_v1_destroy(m_layerSurface);
@@ -111,7 +120,7 @@ namespace umbriel {
     m_sceneDestroy.notify = onSceneDestroy;
     wl_signal_add(&m_scene->tree->node.events.destroy, &m_sceneDestroy);
 
-    m_rule = resolveLayerRules(config(), ruleText(m_layerSurface->namespace_), layerOf(layer), m_server->uptimeMs());
+    resolveRule(layer);
     updateCaptureProtection();
     // Popups stack in the shell layer's popup tree, outside the surface's own subtree.
     (void)umbrielfx_scene_node_share_capture_policy(&m_popupTree->node, &m_scene->tree->node);
@@ -131,12 +140,13 @@ namespace umbriel {
     m_newPopup.notify = onNewPopup;
     wl_signal_add(&m_layerSurface->events.new_popup, &m_newPopup);
 
-    m_server->registerAnimatable(this);
+    m_context.clock.add(this);
     notifyOutputScale();
   }
 
   LayerSurface::~LayerSurface() {
-    m_server->unregisterAnimatable(this);
+    stopBackdropClock();
+    m_context.clock.remove(this);
     if (m_sceneDestroy.link.next != nullptr) {
       wl_list_remove(&m_sceneUpdate.link);
       wl_list_remove(&m_sceneDestroy.link);
@@ -151,37 +161,45 @@ namespace umbriel {
     }
   }
 
+  void LayerSurface::resolveRule(uint32_t layer) {
+    m_rule =
+        resolveLayerRules(config(), ruleText(m_layerSurface->namespace_), layerOf(layer), m_session.state.uptimeMs());
+  }
+
   bool LayerSurface::tickAnimations(double nowMsec) {
     const bool ticked = m_fade.tick(nowMsec);
-    if (ticked && effectRegistry().animationPreset(AnimationEvent::Layers) == nullptr) {
+    if (ticked && m_context.effects.animationPreset(AnimationEvent::Layers) == nullptr) {
       m_fade.finishQuantizedSpringTail(AnimatedValue::kAlphaQuantizationSteps);
     }
     if (m_scene != nullptr) {
-      bindAnimationEffect(&m_scene->tree->node, AnimationEvent::Layers, m_fade);
-      bindAnimationEffect(&m_popupTree->node, AnimationEvent::Layers, m_fade);
+      m_context.effects.bindAnimation(&m_scene->tree->node, AnimationEvent::Layers, m_fade);
+      m_context.effects.bindAnimation(&m_popupTree->node, AnimationEvent::Layers, m_fade);
     }
     if (!ticked) {
       return false;
     }
     applyFadeAlpha();
     if (m_layerSurface != nullptr && m_layerSurface->current.layer == ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND) {
-      if (Output* out = output()) {
+      if (DesktopOutput* out = output()) {
         out->markBlurBackgroundDirty();
       }
     }
     return true;
   }
 
-  bool LayerSurface::animatesOn(const Output* out) const { return output() == out; }
+  bool LayerSurface::animatesOn(const DesktopOutput* out) const { return output() == out; }
 
   void LayerSurface::applyFadeAlpha() {
     if (m_scene == nullptr) {
       return;
     }
     // Overshooting curves can push this out of range; wlr_scene_buffer_set_opacity asserts opacity is in [0, 1].
-    float alpha = m_fade.animating() && effectRegistry().animationEffect(AnimationEvent::Layers) != nullptr
+    float alpha = m_fade.animating() && m_context.effects.animationEffect(AnimationEvent::Layers) != nullptr
         ? 1.0F
         : std::clamp(static_cast<float>(m_fade.current()), 0.0F, 1.0F);
+    if (m_blur.hasBackdrop()) {
+      m_blur.setAlpha(alpha);
+    }
     for (auto* tree : {m_scene->tree, m_popupTree}) {
       wlr_scene_node_for_each_buffer(
           &tree->node,
@@ -194,7 +212,7 @@ namespace umbriel {
   }
 
   void LayerSurface::beginCloseAnimation(wlr_scene_tree* tree) {
-    Output* out = output();
+    DesktopOutput* out = output();
     const auto& animation = config().animation;
     const auto& layers = animation.layers;
     if (out == nullptr || m_scene == nullptr || !animation.enabled || !layers.enabled) {
@@ -254,29 +272,32 @@ namespace umbriel {
     }
 
     wlr_scene_node_copy_animations_for_snapshot(&snap->node, &tree->node);
-    (void)m_server->animateCloseSnapshot(
-        out, snap, snap, {}, {},
-        Server::CloseSnapshotOverrides{
-            .durationMs = layers.durationMs, .curve = layers.curve, .style = "fade", .event = AnimationEvent::Layers
+    (void)m_context.closeSnapshots.add(
+        out, {.tree = snap, .content = snap, .borders = {}},
+        CloseSnapshotOverrides{
+            .durationMs = layers.durationMs,
+            .curve = layers.curve,
+            .style = WindowAnimationStyle::Fade,
+            .event = AnimationEvent::Layers
         }
     );
     wlr_output_schedule_frame(out->wlr());
   }
 
-  Output* LayerSurface::output() const {
+  DesktopOutput* LayerSurface::output() const {
     if (m_layerSurface == nullptr || m_layerSurface->output == nullptr) {
       return nullptr;
     }
-    return static_cast<Output*>(m_layerSurface->output->data);
+    return static_cast<DesktopOutput*>(m_layerSurface->output->data);
   }
 
   void LayerSurface::notifyOutputScale() {
-    Output* out = output();
+    DesktopOutput* out = output();
     if (out == nullptr || m_layerSurface == nullptr) {
       return;
     }
-    wlr_layer_surface_v1_for_each_surface(m_layerSurface, &Output::notifySurfaceScaleIter, out);
-    wlr_layer_surface_v1_for_each_popup_surface(m_layerSurface, &Output::notifySurfaceScaleIter, out);
+    wlr_layer_surface_v1_for_each_surface(m_layerSurface, &DesktopOutput::notifySurfaceScaleIter, out);
+    wlr_layer_surface_v1_for_each_popup_surface(m_layerSurface, &DesktopOutput::notifySurfaceScaleIter, out);
   }
 
   bool LayerSurface::exclusiveKeyboard() const {
@@ -289,7 +310,8 @@ namespace umbriel {
       return false;
     }
     if (m_layerSurface->current.layer == ZWLR_LAYER_SHELL_V1_LAYER_TOP) {
-      if (Output* out = output(); out != nullptr && out->fullscreenAboveTopLayer()) {
+      if (DesktopOutput* out = output();
+          out != nullptr && out->fullscreenAboveTopLayer() && !out->topLayerAboveScratchpad()) {
         return false;
       }
     }
@@ -299,11 +321,32 @@ namespace umbriel {
   }
 
   bool LayerSurface::hasKeyboardFocus() const {
-    return m_layerSurface != nullptr && fromSurface(m_server->seat()->wlr()->keyboard_state.focused_surface) == this;
+    return m_layerSurface != nullptr && fromSurface(m_session.seat.surface()) == this;
+  }
+
+  bool LayerSurface::coversBackground(const wlr_box& box) const {
+    if (!m_mapped
+        || !m_scene
+        || hasActiveAnimations()
+        || m_layerSurface->current.layer != ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND) {
+      return false;
+    }
+    int x = 0, y = 0;
+    if (!wlr_scene_node_coords(&m_scene->tree->node, &x, &y)) {
+      return false;
+    }
+    auto* surface = m_layerSurface->surface;
+    const wlr_box bounds{x, y, surface->current.width, surface->current.height};
+    const auto* alpha = wlr_alpha_modifier_v1_get_surface_state(surface);
+    if (!wlr_box_contains_box(&bounds, &box) || (alpha && alpha->multiplier < 1.0)) {
+      return false;
+    }
+    // A mapped background can be a transparent input surface or cover only part of the output.
+    return !surfaceTransparent(surface, {box.x - x, box.y - y, box.width, box.height});
   }
 
   void LayerSurface::reparentToLayer(uint32_t layer) {
-    Output* out = output();
+    DesktopOutput* out = output();
     if (out == nullptr || m_scene == nullptr) {
       return;
     }
@@ -334,18 +377,13 @@ namespace umbriel {
   }
 
   void LayerSurface::focus() {
-    if (m_server->sessionLocked() || !acceptsKeyboard()) {
+    if (m_session.state.hidden() || !acceptsKeyboard()) {
       return;
     }
 
-    wlr_seat* seat = m_server->seat()->wlr();
+    wlr_seat* seat = m_session.seat.seat();
     wlr_surface* surface = m_layerSurface->surface;
-    // Remember the window losing the keyboard so releasing the layer can hand it back, even on another output.
-    if (View* previous = View::fromSurface(seat->keyboard_state.focused_surface)) {
-      m_server->noteSeatHandoffToLayer(previous);
-    }
-    // Layers take the seat: drop every window's activated/border so none stay "focused".
-    m_server->deactivateViews(nullptr);
+    m_owner.hooks().takesKeyboard(seat->keyboard_state.focused_surface);
     if (seat->keyboard_state.focused_surface == surface) {
       return;
     }
@@ -355,22 +393,22 @@ namespace umbriel {
     wlr_seat_keyboard_end_grab(seat);
 
     // Give the layer seat keyboard focus so clients (e.g. Noctalia) receive Escape.
-    m_server->keyboards().notifyEnter(surface);
-    m_server->refreshOutputPolicies();
+    m_session.seat.enter(surface);
+    m_context.outputs.presentationChanged();
   }
 
   void LayerSurface::focusForPopupGrab() {
-    if (m_server->sessionLocked() || !acceptsKeyboard() || hasKeyboardFocus()) {
+    if (m_session.state.hidden() || !acceptsKeyboard() || hasKeyboardFocus()) {
       return;
     }
-    if (const LayerSurface* exclusive = m_server->exclusiveKeyboardLayer(); exclusive != nullptr && exclusive != this) {
+    if (const LayerSurface* exclusive = m_owner.exclusiveKeyboard(); exclusive != nullptr && exclusive != this) {
       return;
     }
 
-    m_server->deactivateViews(nullptr);
+    m_owner.hooks().takesKeyboard(nullptr);
     // focus() would end the popup's keyboard grab, and wlroots answers that by dismissing the popup. Enter past it.
-    m_server->keyboards().notifyEnter(m_layerSurface->surface, Keyboards::Grab::Bypass);
-    m_server->refreshOutputPolicies();
+    m_session.seat.enter(m_layerSurface->surface, SeatFocus::Grab::Bypass);
+    m_context.outputs.presentationChanged();
   }
 
   SurfaceBlurOptions LayerSurface::blurOptions() const {
@@ -378,7 +416,7 @@ namespace umbriel {
         .ignoreAlpha = static_cast<float>(m_rule.ignoreAlpha.value_or(0.0)),
         .enabled = m_rule.blur.value_or(false),
         .optimized = m_rule.optimized,
-        .backdropEffect = {},
+        .backdropEffect = m_rule.backdropEffect.value_or(""),
     };
   }
 
@@ -393,7 +431,7 @@ namespace umbriel {
   }
 
   void LayerSurface::unconstrainPopup(wlr_xdg_popup* popup) {
-    Output* out = output();
+    DesktopOutput* out = output();
     if (out == nullptr || m_scene == nullptr) {
       return;
     }
@@ -417,7 +455,7 @@ namespace umbriel {
     if (m_scene == nullptr) {
       return;
     }
-    Output* out = output();
+    DesktopOutput* out = output();
     const wlr_box box = out != nullptr ? out->layoutBox() : wlr_box{};
     const float alpha = m_mapped ? static_cast<float>(m_rule.dimBehind.value_or(0.0) * m_fade.current()) : 0.0F;
     if (!wlr_scene_node_set_dim_behind(&m_scene->tree->node, &box, std::clamp(alpha, 0.0F, 1.0F))) {
@@ -427,35 +465,106 @@ namespace umbriel {
 
   void LayerSurface::updateCaptureProtection() {
     // Allocation failure makes scene captures fail closed, without hiding the local surface.
-    (void)umbrielfx_scene_node_set_capture_excluded(&m_scene->tree->node, m_rule.blockCapture.value_or(false));
+    (void)umbrielfx_scene_node_set_capture_excluded(&m_scene->tree->node, captureBlocked());
+    if (m_mapped && m_material.active(m_layerSurface->surface)) {
+      if (DesktopOutput* out = output()) {
+        out->markDirty(Dirty::ShellMaterial);
+      }
+    }
+  }
+
+  void LayerSurface::stopBackdropClock() {
+    if (m_backdropTimed) {
+      m_context.effects.removeInstance(this);
+      m_backdropTimed = false;
+    }
   }
 
   void LayerSurface::updateBlur() {
-    const wlr_box box{0, 0, m_layerSurface->surface->current.width, m_layerSurface->surface->current.height};
-    const pixman_region32_t* clientRegion = nullptr;
-    if (m_server->backgroundEffect() != nullptr) {
-      clientRegion = m_server->backgroundEffect()->region(m_layerSurface->surface);
+    if (!m_mapped || m_material.active(m_layerSurface->surface)) {
+      stopBackdropClock();
+      m_blur.hide();
+      return;
     }
+    const wlr_box box{0, 0, m_layerSurface->surface->current.width, m_layerSurface->surface->current.height};
+    auto options = blurOptions();
+    const pixman_region32_t* clientRegion = nullptr;
+    if (config().appearance.blur.clientRequests && m_material.alphaBlur(m_layerSurface->surface)) {
+      options.enabled = true;
+      options.optimized = false;
+      // Zero disables the renderer's stencil. Keep even the faintest nonzero 8-bit alpha.
+      options.ignoreAlpha = std::max(options.ignoreAlpha, 0.5F / 255.0F);
+    } else if (config().appearance.blur.clientRequests) {
+      clientRegion = m_backgroundEffects.region(m_layerSurface->surface);
+    }
+    if (clientRegion != nullptr && pixman_region32_empty(clientRegion)) {
+      m_blur.hide();
+      stopBackdropClock();
+      return;
+    }
+    const int radius = clientRegion != nullptr ? 0 : m_rule.cornerRadius.value_or(0);
     // A layer surface is drawn 1:1 at its own origin, so the surface box is what the node shows.
     m_blur.update(
-        m_scene->tree, m_layerSurface->surface, box, box, corner_radii_none(), nullptr, blurOptions(), 1.0F, nullptr,
-        ClientBlurRegion{.region = clientRegion, .source = box}
+        m_scene->tree, m_layerSurface->surface,
+        {.node = box,
+         .surface = box,
+         .corners = corner_radii_all(radius),
+         .client = {.region = clientRegion, .source = box}},
+        options
     );
+    syncBackdrop(true);
+  }
+
+  void LayerSurface::syncBackdrop(bool refreshShape) {
+    if (!refreshShape && !m_backdropTimed) {
+      return;
+    }
+    auto& registry = m_context.effects;
+    auto* blur = m_blur.node();
+    DesktopOutput* out = output();
+    auto* shader = m_rule.backdropEffect ? registry.preset(*m_rule.backdropEffect, EffectKind::Backdrop) : nullptr;
+    if (!m_mapped || out == nullptr || blur == nullptr || !blur->node.enabled || shader == nullptr) {
+      stopBackdropClock();
+      m_blur.setAlpha(1.0F);
+      return;
+    }
+    const wlr_box area = out->layoutBox();
+    if (fx_effect_shader_reads(shader, "umbriel_time")) {
+      registry.updateInstance(
+          this,
+          {.output = out,
+           .visible = wlr_scene_node_visible_in_box(&blur->node, &area),
+           .readsTime = true,
+           .advancing = true}
+      );
+      m_backdropTimed = true;
+    } else {
+      stopBackdropClock();
+    }
+    // Layer requests are already node-local. The blur's work clip can span several separate cards.
+    const auto* request = wlr_scene_blur_get_region(blur);
+    const auto* shape = request != nullptr ? request : wlr_scene_node_get_clip_region(&blur->node);
+    if (refreshShape && shape != nullptr && fx_effect_shader_reads(shader, "umbriel_region_area")) {
+      const auto& node = m_scene->tree->node;
+      m_bodies = glassBodies(*shape, {-node.x, -node.y, area.width, area.height});
+    }
+    fx_animation_parameters parameters{};
+    registry.fillBackdropUniforms(
+        parameters, out->effects().seconds(), *registry.presetConfig(*m_rule.backdropEffect), shader,
+        shape != nullptr ? &m_bodies : nullptr
+    );
+    wlr_scene_node_set_animation(&blur->node, FX_SLOT_WINDOW, shader, &parameters);
   }
 
   void LayerSurface::applyConfig() {
-    m_rule = resolveLayerRules(
-        config(), ruleText(m_layerSurface->namespace_), layerOf(m_layerSurface->current.layer), m_server->uptimeMs()
-    );
+    resolveRule(m_layerSurface->current.layer);
     updateDimBehind();
     updateCaptureProtection();
     updateBlur();
   }
 
   void LayerSurface::refreshStartupRuleEffects() {
-    m_rule = resolveLayerRules(
-        config(), ruleText(m_layerSurface->namespace_), layerOf(m_layerSurface->current.layer), m_server->uptimeMs()
-    );
+    resolveRule(m_layerSurface->current.layer);
     updateCaptureProtection();
     if (m_mapped) {
       updateBlur();
@@ -494,15 +603,13 @@ namespace umbriel {
 
   void LayerSurface::handleMap() {
     // Reloads skip unmapped surfaces, and the layer can change before the first commit.
-    m_rule = resolveLayerRules(
-        config(), ruleText(m_layerSurface->namespace_), layerOf(m_layerSurface->current.layer), m_server->uptimeMs()
-    );
+    resolveRule(m_layerSurface->current.layer);
     updateCaptureProtection();
     m_mapped = true;
     syncPopupTree();
-    m_server->scheduleIpcLayersEvent();
-    m_server->updateIdleInhibit();
-    if (Output* out = output()) {
+    m_session.events.changed(StateEvent::Layers);
+    m_owner.hooks().visibilityChanged();
+    if (DesktopOutput* out = output()) {
       out->markDirty(Dirty::LayerArrange);
       if (m_layerSurface->current.layer == ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND) {
         out->markBlurBackgroundDirty();
@@ -519,11 +626,11 @@ namespace umbriel {
 
     const auto& animation = config().animation;
     const auto& layers = animation.layers;
-    if (animation.enabled && layers.enabled) {
+    if (animation.enabled && layers.enabled && !m_material.active(m_layerSurface->surface)) {
       m_fade.snap(0.0);
       applyFadeAlpha();
       m_fade.retarget(1.0, layers.durationMs, layers.curve);
-      if (Output* out = output()) {
+      if (DesktopOutput* out = output()) {
         wlr_output_schedule_frame(out->wlr());
       }
     } else {
@@ -534,29 +641,29 @@ namespace umbriel {
 
   void LayerSurface::handleUnmap() {
     // Snapshot before any other unmap bookkeeping runs: the live buffer is still valid here.
-    beginCloseAnimation(m_scene->tree);
+    // Material clients animate their own reveal. A buffer snapshot would have no backing.
+    if (!m_material.active(m_layerSurface->surface)) {
+      beginCloseAnimation(m_scene->tree);
+    }
     beginCloseAnimation(m_popupTree);
     wlr_scene_node_clear_animations(&m_scene->tree->node);
     wlr_scene_node_clear_animations(&m_popupTree->node);
     const bool hadFocus = hasKeyboardFocus();
     m_mapped = false;
     syncPopupTree();
-    m_server->scheduleIpcLayersEvent();
-    m_server->updateIdleInhibit();
-    m_blur.hide();
+    m_session.events.changed(StateEvent::Layers);
+    m_owner.hooks().visibilityChanged();
+    updateBlur();
     m_fade.snap(1.0);
-    // Avoid sending configures while unmapping (wrong serial / client abort).
-    m_arrangingOut = true;
-    if (Output* out = output()) {
+    if (DesktopOutput* out = output()) {
       out->markDirty(Dirty::LayerArrange);
       if (m_layerSurface->current.layer == ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND) {
         out->markBlurBackgroundDirty();
       }
     }
-    m_arrangingOut = false;
     notifyDesktopStack();
     if (hadFocus) {
-      m_server->refocus();
+      m_owner.hooks().keyboardReleased();
     }
   }
 
@@ -565,25 +672,27 @@ namespace umbriel {
     if (layer != ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND && layer != ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM) {
       return;
     }
-    if (Overview* overview = m_server->overview()) {
-      overview->onDesktopLayerChanged(output());
-    }
+    m_owner.hooks().desktopStackChanged(output());
   }
 
   void LayerSurface::handleCommit() {
+    if (const Dirty dirty = m_material.committed(m_layerSurface->surface); any(dirty)) {
+      if (DesktopOutput* out = output()) {
+        out->markDirty(dirty);
+      }
+    }
     updateBlur();
     if (m_layerSurface->initial_commit) {
-      if (Output* out = output()) {
+      if (DesktopOutput* out = output()) {
+        // Arrange now: a client that requests 0x0 learns its size from this first configure, and would otherwise
+        // allocate a zero-sized buffer. Output-resolution changes already mark LayerArrange if the output is not ready.
         out->arrangeLayers();
-        out->markDirty(Dirty::LayerArrange);
       }
       return;
     }
 
     if ((m_layerSurface->current.committed & WLR_LAYER_SURFACE_V1_STATE_LAYER) != 0) {
-      m_rule = resolveLayerRules(
-          config(), ruleText(m_layerSurface->namespace_), layerOf(m_layerSurface->current.layer), m_server->uptimeMs()
-      );
+      resolveRule(m_layerSurface->current.layer);
       updateCaptureProtection();
       updateBlur();
       reparentToLayer(m_layerSurface->current.layer);
@@ -596,19 +705,26 @@ namespace umbriel {
       if (exclusiveKeyboard()) {
         focus();
       } else if (hasKeyboardFocus() && !acceptsKeyboard()) {
-        m_server->refocus();
+        m_owner.hooks().keyboardReleased();
       }
     }
 
-    if (m_layerSurface->current.committed != 0) {
-      if (Output* out = output()) {
+    constexpr uint32_t kGeometryChanges = WLR_LAYER_SURFACE_V1_STATE_DESIRED_SIZE
+        | WLR_LAYER_SURFACE_V1_STATE_ANCHOR
+        | WLR_LAYER_SURFACE_V1_STATE_EXCLUSIVE_ZONE
+        | WLR_LAYER_SURFACE_V1_STATE_EXCLUSIVE_EDGE
+        | WLR_LAYER_SURFACE_V1_STATE_MARGIN
+        | WLR_LAYER_SURFACE_V1_STATE_LAYER;
+    if ((m_layerSurface->current.committed & kGeometryChanges) != 0) {
+      if (DesktopOutput* out = output()) {
         out->markDirty(Dirty::LayerArrange);
       }
+    } else if ((m_layerSurface->current.committed & WLR_LAYER_SURFACE_V1_STATE_KEYBOARD_INTERACTIVITY) != 0) {
+      m_session.events.changed(StateEvent::Layers);
     }
   }
 
   void LayerSurface::handleDestroy() {
-    Server* server = m_server;
     wlr_output* wlrOutput = m_layerSurface != nullptr ? m_layerSurface->output : nullptr;
     kLog.debug("destroy layer surface output={}", wlrOutput != nullptr ? wlrOutput->name : "(none)");
 
@@ -629,15 +745,14 @@ namespace umbriel {
     if (m_layerSurface != nullptr) {
       m_layerSurface->data = nullptr;
     }
-    // removeLayerSurface deletes this. Arrange after erase, never via this->m_server.
-    server->removeLayerSurface(this, wlrOutput);
+    m_owner.remove(*this, DesktopOutput::from(wlrOutput)); // deletes this
   }
 
   void LayerSurface::handleNewPopup(void* data) {
     auto* popup = static_cast<wlr_xdg_popup*>(data);
     // The popup tree shares the surface origin and stacks above its shell layer's regular surfaces.
     wlr_scene_node_raise_to_top(&m_popupTree->node);
-    new Popup(popup, m_popupTree, nullptr, m_server);
+    m_owner.hooks().popupOpened(popup, m_popupTree);
   }
 
 } // namespace umbriel

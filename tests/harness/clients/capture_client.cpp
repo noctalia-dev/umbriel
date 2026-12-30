@@ -9,6 +9,7 @@
 // CAPTURE_CONTROL enables stdin sync, scale, pause, release, resume, and protocol-test commands.
 // CAPTURE_DEFER_START discovers the target without requesting a source; CAPTURE_KEEP_CLOSED_SCALE retains a closed
 // controller for protocol-error testing.
+// --region X,Y,W,H captures that logical rectangle of the output through umbriel-output-region-capture-v1.
 // --window selects a toplevel identifier; --dmabuf uses a client-owned GBM buffer instead of shared memory, linear
 // whenever the compositor offers that layout.
 // CAPTURE_PROBES="x y ..." logs the RGB value at each point on every delivered frame.
@@ -18,10 +19,12 @@
 #include "linear_bo.h"
 #include "linux-dmabuf-v1-client-protocol.h"
 #include "umbriel-capture-scale-v1-client-protocol.h"
+#include "umbriel-output-region-capture-v1-client-protocol.h"
 
 #include <algorithm>
 #include <array>
 #include <cerrno>
+#include <charconv>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -30,6 +33,7 @@
 #include <drm_fourcc.h>
 #include <fcntl.h>
 #include <gbm.h>
+#include <optional>
 #include <poll.h>
 #include <print>
 #include <sstream>
@@ -66,6 +70,7 @@ namespace {
     ext_foreign_toplevel_handle_v1* toplevel = nullptr;
     bool wantCursor = false;
     bool wantCaptureScale = false;
+    std::optional<std::array<int32_t, 4>> region;
     bool wantDmabuf = false;
     double captureScaleFactor = 1.0;
     bool started = false;
@@ -92,6 +97,7 @@ namespace {
     ext_foreign_toplevel_image_capture_source_manager_v1* windowSourceManager = nullptr;
     ext_image_copy_capture_manager_v1* copyManager = nullptr;
     umbriel_capture_scale_manager_v1* captureScaleManager = nullptr;
+    umbriel_output_region_capture_manager_v1* regionManager = nullptr;
     Target primary;
     Target pixel;
     std::vector<std::array<uint32_t, 2>> probes;
@@ -442,7 +448,17 @@ namespace {
       if (target.wantCaptureScale || target.output == nullptr || state.sourceManager == nullptr) {
         return;
       }
-      target.source = ext_output_image_capture_source_manager_v1_create_source(state.sourceManager, target.output);
+      if (target.region) {
+        if (state.regionManager == nullptr) {
+          return;
+        }
+        const auto& [x, y, width, height] = *target.region;
+        target.source = umbriel_output_region_capture_manager_v1_create_source(
+            state.regionManager, target.output, x, y, width, height
+        );
+      } else {
+        target.source = ext_output_image_capture_source_manager_v1_create_source(state.sourceManager, target.output);
+      }
     } else {
       if (target.toplevel == nullptr || state.windowSourceManager == nullptr) {
         return;
@@ -517,6 +533,10 @@ namespace {
     } else if (iface == ext_image_copy_capture_manager_v1_interface.name) {
       state.copyManager = static_cast<ext_image_copy_capture_manager_v1*>(
           wl_registry_bind(registry, name, &ext_image_copy_capture_manager_v1_interface, 1)
+      );
+    } else if (iface == umbriel_output_region_capture_manager_v1_interface.name) {
+      state.regionManager = static_cast<umbriel_output_region_capture_manager_v1*>(
+          wl_registry_bind(registry, name, &umbriel_output_region_capture_manager_v1_interface, 1)
       );
     } else if (iface == umbriel_capture_scale_manager_v1_interface.name) {
       state.captureScaleManager = static_cast<umbriel_capture_scale_manager_v1*>(
@@ -719,6 +739,23 @@ int main(int argc, char** argv) {
       state.pixel.wantedOutput = argv[++i];
     } else if (arg == "--window" && i + 1 < argc) {
       state.primary.wantedWindow = argv[++i];
+    } else if (arg == "--region" && i + 1 < argc) {
+      const std::string_view text(argv[++i]);
+      std::array<int32_t, 4> box{};
+      const char* cursor = text.data();
+      const char* const end = text.data() + text.size();
+      bool valid = true;
+      for (std::size_t field = 0; field < box.size() && valid; ++field) {
+        const auto [next, error] = std::from_chars(cursor, end, box[field]);
+        const bool last = field + 1 == box.size();
+        valid = error == std::errc{} && (last ? next == end : next != end && *next == ',');
+        cursor = next + 1;
+      }
+      if (!valid) {
+        printLine("invalid region: expected X,Y,W,H");
+        return 2;
+      }
+      state.primary.region = box;
     } else if (arg == "--capture-scale" && i + 1 < argc) {
       const std::string factorText(argv[++i]);
       char* end = nullptr;
@@ -736,10 +773,14 @@ int main(int argc, char** argv) {
     } else {
       printLine(
           "usage: capture-client [--cursor] [--dmabuf] [--output NAME | --window ID] [--pixel-output NAME] "
-          "[--capture-scale FACTOR]"
+          "[--capture-scale FACTOR] [--region X,Y,W,H]"
       );
       return 2;
     }
+  }
+  if (state.primary.region && !state.primary.wantedWindow.empty()) {
+    printLine("--region captures an output, not a window");
+    return 2;
   }
   if (state.primary.wantCaptureScale && state.primary.wantedWindow.empty()) {
     printLine("--capture-scale requires --window");

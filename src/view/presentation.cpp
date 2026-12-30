@@ -1,7 +1,7 @@
 #include "view/presentation.h"
 
 #include "config/config.h"
-#include "scene/color.h"
+#include "core/color.h"
 #include "view/presented_crop.h"
 
 // clang-format off
@@ -93,14 +93,15 @@ namespace umbriel {
     m_alignmentHeld = false;
   }
 
-  bool ViewPresentation::tick(
-      double nowMsec, double pixelsPerUnit, double originX, double originY, std::optional<double> targetWidthPixels,
-      std::optional<double> targetHeightPixels, std::optional<PositionOrigins> positionX,
-      std::optional<PositionOrigins> positionY
-  ) {
+  bool ViewPresentation::tick(double nowMsec, const PixelGrid& grid) {
     const bool wasAlignmentHeld = m_alignmentHeld;
-    const PositionOrigins originsX = positionX.value_or(PositionOrigins{originX, originX, originX, originX});
-    const PositionOrigins originsY = positionY.value_or(PositionOrigins{originY, originY, originY, originY});
+    const double pixelsPerUnit = grid.pixelsPerUnit;
+    const PositionOrigins& originsX = grid.x;
+    const PositionOrigins& originsY = grid.y;
+    double originX = originsX.from;
+    double originY = originsY.from;
+    std::optional<double> targetWidthPixels = grid.targetWidthPixels;
+    std::optional<double> targetHeightPixels = grid.targetHeightPixels;
     const auto align = [pixelsPerUnit](
                            const AnimatedValue& animation, std::optional<PixelAlignment>& alignment,
                            const PositionOrigins& position, std::optional<double> targetPixels
@@ -223,9 +224,9 @@ namespace umbriel {
   }
 
   void ViewPresentation::updateFullscreen(
-      bool fullscreen, int tileWidth, int tileHeight, wlr_scene_node* surfaceNode, const wlr_box& geometry,
-      int drawnWidth, int drawnHeight, uint32_t endEdges
+      bool fullscreen, const Placement& placement, wlr_scene_node* surfaceNode, const wlr_box& geometry
   ) {
+    const auto& [tileWidth, tileHeight, drawnWidth, drawnHeight, endEdges] = placement;
     const bool validSize = tileWidth > 0 && tileHeight > 0;
     m_fullscreenSized = fullscreen && validSize;
     setBackdropEnabled(m_fullscreenSized && m_fullscreenOpaque);

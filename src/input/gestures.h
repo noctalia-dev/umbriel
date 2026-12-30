@@ -1,48 +1,51 @@
 #pragma once
 
-#include "input/gesture_physics.h"
+#include "core/gesture_physics.h"
+#include "core/session_context.h"
+#include "core/swipe_tracker.h"
+#include "input/client_gesture.h"
+#include "input/input_path.h"
+#include "input/input_targets.h"
 #include "input/swipe_binding.h"
-#include "input/swipe_tracker.h"
+#include "overview/hooks.h"
 
 #include <cstdint>
 #include <wayland-server-core.h>
 
 namespace umbriel {
 
-  class Output;
-  class Overview;
-  class Server;
+  class DesktopOutput;
+  class Cursor;
   class Workspace;
   class WorkspaceGroup;
   enum class WorkspaceAxis;
 
+  // Recognizes touchpad gestures and runs the ones that belong to the compositor: strip scrolls, workspace switches and
+  // the overview. The rest go to the client under the pointer.
   class Gestures {
   public:
-    explicit Gestures(Server& server);
+    Gestures(Cursor& cursor, SessionContext session, InputTargets targets, InputPath path);
     ~Gestures();
 
     Gestures(const Gestures&) = delete;
     Gestures& operator=(const Gestures&) = delete;
 
-    void cancelForOutput(Output* output);
+    // Settles whatever runs as a cancelled gesture would, a client's included.
+    void cancelActive();
+    void cancelForOutput(DesktopOutput* output);
     // Settle every compositor-owned gesture before a layout change replaces the
     // objects and axes it captured. Client-forwarded gestures are left alone.
     void cancelForLayoutChange();
     // Ends an in-flight workspace swipe without settling its slide, for the overview to finish on the filmstrip.
-    // `target` is where a release would land, the starting workspace when it would snap back; `offset` is the swipe's
-    // position relative to it in rows. `group` is null when no swipe was in flight.
-    struct SwitchPick {
-      WorkspaceGroup* group = nullptr;
-      Workspace* target = nullptr;
-      double offset = 0;
-      double velocity = 0; // rows/s
-    };
-    SwitchPick pickSwitchForOverview();
+    SwipePick pickSwitchForOverview();
     // Mouse-button bindings use the same overscroll, velocity projection, and
     // column settling as the three-finger strip gesture, but pointer travel is
     // mapped one-to-one to content travel. The point picks the strip: the active
     // workspace, or the overview row under it while the overview is up.
     [[nodiscard]] bool beginPointerScroll(double lx, double ly);
+    // Pans the strip of a workspace on screen, for a drag that grabbed one of its tiles: the pointer may have crossed
+    // onto another output by the time the drag commits.
+    [[nodiscard]] bool beginPointerScroll(Workspace* workspace);
     void updatePointerScroll(double dx, double dy, uint32_t timeMsec);
     void endPointerScroll(bool cancelled, uint32_t timeMsec);
     // A gesture or pointer scroll is moving compositor content.
@@ -72,15 +75,13 @@ namespace umbriel {
     void handleHoldBegin(void* data);
     void handleHoldEnd(void* data);
 
-    void cancelActive();
     void finishScroll(bool cancelled, uint32_t timeMsec);
     void finishSwitch(bool cancelled, uint32_t timeMsec);
     void finishOverview(bool cancelled, uint32_t timeMsec);
     // Starts the overview swipe: travel along `direction` raises progress. `spread` picks the mode a closed overview
     // presents.
-    void beginOverviewGesture(Overview& overview, SwipeDirection direction, bool spread, uint32_t timeMsec);
+    void beginOverviewGesture(SwipeDirection direction, bool spread, uint32_t timeMsec);
     void updateOverview(double travel, uint32_t timeMsec);
-    void silentCancel();
     [[nodiscard]] bool beginScroll(Workspace* workspace, double scale, ScrollSource source);
     void updateScroll(double delta, uint32_t timeMsec);
     // Travel along the workspace axis, in the pixels libinput reports for it.
@@ -95,11 +96,15 @@ namespace umbriel {
           && (m_scrollSource == ScrollSource::Pointer || m_scrollSource == ScrollSource::OverviewPointer);
     }
 
-    Server* m_server = nullptr;
+    Cursor& m_cursor;
+    SessionContext m_session;
+    InputTargets m_targets;
+    InputPath m_path;
+    ClientGesture m_client;
     State m_state = State::Idle;
     double m_accumX = 0;
     double m_accumY = 0;
-    Output* m_output = nullptr;
+    DesktopOutput* m_output = nullptr;
     // Workspace axis of the preferred output, captured when the three-finger
     // gesture locks. An in-flight gesture keeps it even over another output.
     WorkspaceAxis m_workspaceAxis{};

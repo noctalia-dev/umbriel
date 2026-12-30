@@ -7,7 +7,6 @@
 #include <umbrielfx/render/audio.h>
 #include <wlr/util/box.h>
 
-struct wlr_output_state;
 struct wlr_renderer;
 struct wlr_scene;
 struct wlr_scene_node;
@@ -20,6 +19,7 @@ struct fx_effect_shader;
 // slots compose in ascending order. Slots 0..2 are persistent effects and
 // never count as running animations.
 #define FX_ANIMATION_SLOTS 14
+#define FX_MATERIAL_MAX_PASSES 8
 #define FX_ANIMATION_DEPTH 24
 #define FX_SLOT_WINDOW 0
 #define FX_SLOT_OVERLAY 1
@@ -144,15 +144,27 @@ struct fx_effect_shader*
 fx_effect_shader_create(struct wlr_renderer* renderer, enum fx_effect_kind kind, const char* source, const char* label);
 struct fx_effect_shader* fx_effect_shader_ref(struct fx_effect_shader* shader);
 void fx_effect_shader_unref(struct fx_effect_shader* shader);
-// A shape-preserving shader only scales its input's alpha uniformly. Shadows
-// keep their analytic fast path under it instead of capturing a silhouette.
+// Append one material pass before binding the head. Retains a reference to
+// the pass and rejects nested chains, cycles and non-material kinds.
+bool fx_effect_shader_append_pass(struct fx_effect_shader* shader, struct fx_effect_shader* pass);
+// Shadows keep their analytic fast path under a shape-preserving shader instead
+// of capturing a silhouette. Set it for a shader that only scales its input's
+// alpha uniformly, or for a border effect whose drawing the shadow should not
+// follow: a shadow captured for another reason leaves that effect out.
 void fx_effect_shader_set_shape_preserving(struct fx_effect_shader* shader, bool shape_preserving);
 // A bounded shader writes only inside its drawn box (node bounds plus expand),
 // which must also cover the margin it samples, confining damage and occlusion
 // exemptions.
 void fx_effect_shader_set_bounded(struct fx_effect_shader* shader, bool bounded);
-// True when the linked program has an active uniform of that name.
+// Declares what a backdrop program samples. Set before binding to a scene node.
+// Zero radius adds no blur pass. Padding bounds displacement beyond the
+// surface; blur support is added internally. All distances are logical pixels.
+void fx_effect_shader_set_backdrop_input(struct fx_effect_shader* shader, int radius, int passes, int padding);
+// True when any linked program in the chain has an active uniform of that name.
 bool fx_effect_shader_reads(const struct fx_effect_shader* shader, const char* uniform);
+// Whether the program's result depends only on its capture, geometry and parameters: it reads
+// neither its previous result nor the audio spectrum, so an unchanged input reproduces it.
+bool fx_effect_shader_cacheable(const struct fx_effect_shader* shader);
 enum fx_effect_kind fx_effect_shader_kind(const struct fx_effect_shader* shader);
 
 // Isolate this animated root's backdrop from roots with a different non-NULL
@@ -252,14 +264,10 @@ void wlr_scene_output_set_effect_pointer(struct wlr_scene_output* output, double
 // policy. A factor <= 1 removes the zoom.
 void wlr_scene_output_set_zoom(struct wlr_scene_output* output, double factor, double u, double v);
 
-// Exist for tests/effects.c: damage the whole output, and acknowledge a built
-// state's damage the way a commit of its buffer does.
-void wlr_scene_output_damage_whole_for_test(struct wlr_scene_output* scene_output);
-void wlr_scene_output_acknowledge_damage_for_test(
-    struct wlr_scene_output* scene_output, const struct wlr_output_state* state
-);
 // Exists for tests/effects.c: makes fx_render_pass_read_to_buffer fail as if its source could not be sampled.
 void fx_renderer_fail_target_copies_for_test(struct wlr_renderer* renderer, bool fail);
+// Exists for tests/color.c: makes every blur level fail as if its source could not be sampled.
+void fx_renderer_fail_blur_sources_for_test(struct wlr_renderer* renderer, bool fail);
 // Exists for tests/effects.c: makes saving an unfiltered effect capture fail.
 void fx_renderer_fail_effect_capture_for_test(struct wlr_renderer* renderer, bool fail);
 // Exists for tests/effects.c and the animation-capture-fail harness IPC: makes every animation capture fail.

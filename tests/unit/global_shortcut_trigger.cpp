@@ -1,4 +1,4 @@
-#include "input/global_shortcut_trigger.h"
+#include "config/global_shortcut_trigger.h"
 
 #include "check.h"
 

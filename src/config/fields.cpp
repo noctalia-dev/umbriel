@@ -1,6 +1,6 @@
 #include "config/fields.h"
 
-#include "config/keybind_parse.h"
+#include "config/effect_actions.h"
 #include "config/store.h"
 
 #include <algorithm>
@@ -107,34 +107,23 @@ namespace umbriel {
     return effectReferenceError(loaded.effects, reference->name, reference->kind, false, constraint);
   }
 
-  void addEffectReference(
-      std::vector<EffectReference>& references, std::string context,
-      const std::pair<std::string, toml::source_region>& selector, EffectKind kind, bool allowOff,
-      std::function<void()> clear, EffectReferenceConstraint constraint
-  ) {
-    references.push_back({
-        .context = std::move(context),
-        .name = selector.first,
-        .kind = kind,
-        .allowOff = allowOff,
-        .constraint = constraint,
-        .source = selector.second,
-        .clear = std::move(clear),
-    });
-  }
-
   void recordRuleEffect(
-      registry::ReadContext& context, Section& keys, std::string_view key, EffectKind kind, std::function<void()> clear
+      registry::ReadContext& context, Section& keys, std::string_view key, EffectKind kind, std::function<void()> clear,
+      EffectReferenceConstraint constraint
   ) {
     const toml::node* node = keys.node(key);
     if (node == nullptr || !node->is_string()) {
       return;
     }
-    addEffectReference(
-        context.effectReferences, keys.qualified(key), {*node->value<std::string>(), node->source()}, kind, true,
-        std::move(clear),
-        kind == EffectKind::Backdrop ? EffectReferenceConstraint::PresetOnly : EffectReferenceConstraint::PresetOrPool
-    );
+    context.effectReferences.push_back({
+        .context = keys.qualified(key),
+        .name = *node->value<std::string>(),
+        .kind = kind,
+        .allowOff = true,
+        .constraint = constraint,
+        .source = node->source(),
+        .clear = std::move(clear),
+    });
   }
 
 } // namespace umbriel

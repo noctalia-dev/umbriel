@@ -4,9 +4,10 @@
 
 #include "config/config_merge.h"
 #include "config/config_registry.h"
+#include "config/default_keybinds.h"
 #include "config/fields.h"
 #include "config/overrides.h"
-#include "config/resolve.h"
+#include "config/resolve_rules.h"
 #include "config/section.h"
 #include "config/store.h"
 
@@ -30,10 +31,11 @@ namespace umbriel {
           colorsTable(),
           effectsTable(),
           animationTable(),
+          scratchpadTable(),
           appearanceTable(),
           overviewTable(),
-          scratchpadTable(),
           hotCornersTable(),
+          hotEdgesTable(),
           layoutTable(),
           generalTable(),
           drmTable(),
@@ -41,6 +43,7 @@ namespace umbriel {
           eventsTable(),
           workspaceSettingsTable(),
           screencastTable(),
+          screenshotTable(),
           inputTable(),
           outputTable(),
           keybindsTable(),
@@ -108,11 +111,7 @@ namespace umbriel {
 
   } // namespace
 
-  DropZoneAction DropZoneActions::forRegion(WindowRegion region) const {
-    return (*this.*kDropZoneActionMembers[static_cast<size_t>(region)]).value_or(DropZoneAction::Region);
-  }
-
-  ConfigParseOutcome parseConfig(Config& out, toml::table& effective, const std::filesystem::path* rootPath) {
+  ConfigParseOutcome parseConfig(ParsedConfig& out, const std::filesystem::path* rootPath) {
     ConfigStore& store = configStore();
     try {
       configmerge::MergeResult result;
@@ -125,7 +124,34 @@ namespace umbriel {
       }
       for (const auto& path : result.loadedFiles) {
         store.addWatchPath(path);
+        out.files.push_back(path);
       }
+      toml::table baseCopy = result.merged;
+      // The base alone, read before overrides declare anything, so clients see every handwritten value in the form
+      // Umbriel reports it. The full read below reports this document's problems, so drop the duplicates.
+      Config baseLoaded;
+      if (rootPath == nullptr) {
+        baseLoaded.keybinds = defaultKeybinds();
+      }
+      {
+        const auto mark = static_cast<std::ptrdiff_t>(store.diagnostics().size());
+        std::vector<EffectReference> baseReferences;
+        {
+          Section root(baseCopy, "", store.mutableDiagnostics());
+          registry::ReadContext context{
+              .loaded = baseLoaded,
+              .effectReferences = baseReferences,
+              .keybindLayers = result.keybindLayers,
+              .presetDeclarations = result.presets,
+              .poolDeclarations = result.pools
+          };
+          registry::readFields(root, configFields(), baseLoaded, context);
+        }
+        auto& diagnostics = store.mutableDiagnostics();
+        diagnostics.erase(diagnostics.begin() + mark, diagnostics.end());
+      }
+      configoverrides::overlay(result.merged, store.persistedOverrides());
+      declareOverrideEffects(result, store.persistedOverrides());
       configoverrides::overlay(result.merged, store.overrides());
       declareOverrideEffects(result, store.overrides());
       if ((result.missingIncludes || result.missingOptionalIncludes) && result.merged.contains("drm")) {
@@ -149,6 +175,7 @@ namespace umbriel {
         registry::ReadContext context{
             .loaded = loaded,
             .effectReferences = effectReferences,
+            .keybindLayers = result.keybindLayers,
             .presetDeclarations = result.presets,
             .poolDeclarations = result.pools
         };
@@ -180,14 +207,14 @@ namespace umbriel {
         warnScrollButtonBinds(loaded);
         validateEffectReferences(loaded, effectReferences);
         auto& workspaces = loaded.animation.workspaces;
-        if (workspaces.style == "reveal") {
+        if (workspaces.style == WorkspaceAnimationStyle::Reveal) {
           const auto* preset = findEffectPreset(loaded.effects, workspaces.effect);
           if (preset == nullptr || preset->inert()) {
             warnAt(
                 result.merged.at_path("animation.workspaces.style").node()->source(),
                 "ignoring animation.workspaces.style (reveal requires an animation preset with a shader)"
             );
-            workspaces.style = "slide";
+            workspaces.style = WorkspaceAnimationStyle::Slide;
           }
         }
       }
@@ -200,8 +227,10 @@ namespace umbriel {
         return ConfigParseOutcome::Failed;
       }
 
-      out = std::move(loaded);
-      effective = std::move(result.merged);
+      out.config = std::move(loaded);
+      out.base = std::move(baseCopy);
+      out.baseConfig = std::move(baseLoaded);
+      out.effective = std::move(result.merged);
       return ConfigParseOutcome::Loaded;
     } catch (const std::exception& exception) {
       emitDiag(ConfigDiagnostic::Severity::Error, nullptr, std::format("config load error: {}", exception.what()));
@@ -217,7 +246,7 @@ namespace umbriel {
     return keys;
   }
 
-  const Config::Input::Device* Config::Input::findDevice(std::string_view name) const {
+  const InputConfig::Device* InputConfig::findDevice(std::string_view name) const {
     const auto found = std::ranges::find_if(devices, [name](const Device& device) { return device.name == name; });
     return found == devices.end() ? nullptr : &*found;
   }

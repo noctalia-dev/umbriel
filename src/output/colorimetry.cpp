@@ -500,46 +500,6 @@ namespace umbriel {
 
     } // namespace
 
-    std::string iccStructureError(std::span<const uint8_t> data) {
-      if (data.size() < 128) {
-        return "truncated ICC profile (header incomplete)";
-      }
-      const uint32_t declaredSize = readU32At(data, 0);
-      if (declaredSize < 132) {
-        return "truncated ICC profile (size field under the tag table)";
-      }
-      if (declaredSize > data.size()) {
-        return "truncated ICC profile (size field exceeds the file)";
-      }
-      if (data[36] != 'a' || data[37] != 'c' || data[38] != 's' || data[39] != 'p') {
-        return "not an ICC profile (magic signature missing)";
-      }
-      const uint8_t versionMajor = data[8];
-      if (versionMajor != 2 && versionMajor != 4) {
-        return "unsupported ICC profile version (must be 2 or 4)";
-      }
-      const uint64_t usable = declaredSize;
-      const uint32_t tagCount = readU32At(data, 128);
-      if (tagCount > (usable - 132) / 12) {
-        return "ICC tag table is not in bounds";
-      }
-      for (uint32_t index = 0; index < tagCount; ++index) {
-        const size_t entry = 132 + 12 * index;
-        const uint32_t tagOffset = readU32At(data, entry + 4);
-        const uint32_t tagSize = readU32At(data, entry + 8);
-        if (tagOffset > usable || tagSize > usable - tagOffset) {
-          return "ICC tag entry leaves the profile";
-        }
-        if (const auto curveError = curveCountError(data, tagOffset, tagSize); !curveError.empty()) {
-          return std::string(curveError);
-        }
-        if (!legacyLutFitsTag(data.subspan(tagOffset, tagSize))) {
-          return "ICC LUT table is not in bounds";
-        }
-      }
-      return {};
-    }
-
     bool invert3x3(const double in[9], double out[9]) {
       const double determinant = in[0] * (in[4] * in[8] - in[5] * in[7])
           - in[1] * (in[3] * in[8] - in[5] * in[6])
@@ -601,5 +561,46 @@ namespace umbriel {
     }
 
   } // namespace color_detail
+
+  std::string iccStructureError(std::span<const uint8_t> data) {
+    using namespace color_detail;
+    if (data.size() < 128) {
+      return "truncated ICC profile (header incomplete)";
+    }
+    const uint32_t declaredSize = readU32At(data, 0);
+    if (declaredSize < 132) {
+      return "truncated ICC profile (size field under the tag table)";
+    }
+    if (declaredSize > data.size()) {
+      return "truncated ICC profile (size field exceeds the file)";
+    }
+    if (data[36] != 'a' || data[37] != 'c' || data[38] != 's' || data[39] != 'p') {
+      return "not an ICC profile (magic signature missing)";
+    }
+    const uint8_t versionMajor = data[8];
+    if (versionMajor != 2 && versionMajor != 4) {
+      return "unsupported ICC profile version (must be 2 or 4)";
+    }
+    const uint64_t usable = declaredSize;
+    const uint32_t tagCount = readU32At(data, 128);
+    if (tagCount > (usable - 132) / 12) {
+      return "ICC tag table is not in bounds";
+    }
+    for (uint32_t index = 0; index < tagCount; ++index) {
+      const size_t entry = 132 + 12 * index;
+      const uint32_t tagOffset = readU32At(data, entry + 4);
+      const uint32_t tagSize = readU32At(data, entry + 8);
+      if (tagOffset > usable || tagSize > usable - tagOffset) {
+        return "ICC tag entry leaves the profile";
+      }
+      if (const auto curveError = curveCountError(data, tagOffset, tagSize); !curveError.empty()) {
+        return std::string(curveError);
+      }
+      if (!legacyLutFitsTag(data.subspan(tagOffset, tagSize))) {
+        return "ICC LUT table is not in bounds";
+      }
+    }
+    return {};
+  }
 
 } // namespace umbriel

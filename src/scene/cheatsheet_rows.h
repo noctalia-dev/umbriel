@@ -4,7 +4,8 @@
 // an action, marking repeats with a ditto, splitting a spawn command into binary and arguments, and collapsing the
 // per-digit workspace binds into one row. Needs no pango, cairo, or running compositor.
 
-#include "config/keybind_parse.h"
+#include "config/action_specs.h"
+#include "config/keybind.h"
 
 #include <span>
 #include <string>
@@ -33,6 +34,7 @@ namespace umbriel {
     std::string chord;  // display chord(s)
     std::string action; // display action (full label for non-spawn, args-only for spawn)
     KeybindAction actionType = KeybindAction::None;
+    ActionGroup group = ActionGroup::System;
     std::string submap;      // source submap (empty = top-level)
     std::string submapAfter; // optional transition after the action
     std::string spawnBinary; // basename of spawn command (empty for non-spawn)
@@ -44,28 +46,6 @@ namespace umbriel {
     bool useMod = false;
     bool onRelease = false;
   };
-
-  // Group assignment.
-  enum class Group : int {
-    Apps = 0,
-    Screencasting,
-    Focus,
-    MoveSize,
-    Windows,
-    Scratchpad,
-    Workspaces,
-    Overview,
-    System,
-    SubmapBase = 100, // submaps start here
-  };
-
-  // Plain text, not markup: the caller escapes it for pango, so a pre-escaped title would show its entities on screen.
-  const char* groupTitle(Group group);
-  Group groupForAction(KeybindAction action);
-
-  // Display order of the non-submap groups, shared by the cheatsheet overlay and `umbriel msg --help` so the two never
-  // present the same actions in a different shape. Submap groups follow in first-seen order and are not listed here.
-  std::span<const Group> fixedGroupOrder();
 
   // One row per chord. Binds sharing an action collapse into a group whose first
   // row carries the label and whose others carry a ditto mark.

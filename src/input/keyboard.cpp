@@ -2,19 +2,11 @@
 
 #include "config/config.h"
 #include "core/log.h"
-#include "input/cursor.h"
 #include "input/eis.h"
-#include "input/global_shortcuts_controller.h"
-#include "input/input_capture.h"
+#include "input/key_router.h"
 #include "input/keyboard_layout.h"
 #include "input/keyboard_state.h"
-#include "input/seat.h"
-#include "input/shortcut_keysym.h"
-#include "input/text_input.h"
-#include "overview/overview.h"
-#include "server/keyboards.h"
-#include "server/overlays.h"
-#include "server/server.h"
+#include "input/keyboards.h"
 #include "wlr.h"
 
 #include <algorithm>
@@ -24,18 +16,23 @@ namespace umbriel {
 
   namespace {
     constexpr Logger kLog("keyboard");
+
+    // Scratchpad steps and toggles undo themselves when they repeat.
+    bool repeatable(const Keybind& bind) {
+      return bind.repeat
+          && bind.action != KeybindAction::ScratchpadToggle
+          && bind.action != KeybindAction::ScratchpadFocusNext
+          && bind.action != KeybindAction::ScratchpadWindowShowNext
+          && bind.action != KeybindAction::ScratchpadWindowShowPrevious
+          && bind.action != KeybindAction::ScratchpadWindowCycle
+          && bind.action != KeybindAction::ScratchpadWindowCyclePrevious;
+    }
   } // namespace
 
-  Keyboard::Keyboard(Server& server, wlr_input_device* device)
-      : m_server(&server), m_keyboard(wlr_keyboard_from_input_device(device)),
-        m_virtual(
-            wlr_input_device_get_virtual_keyboard(device) != nullptr
-            || (server.eisInput() != nullptr && server.eisInput()->ownsDevice(device))
-        ),
+  Keyboard::Keyboard(Keyboards& owner, KeyRouter& router, wlr_input_device* device)
+      : m_owner(owner), m_router(router), m_keyboard(wlr_keyboard_from_input_device(device)),
+        m_virtual(wlr_input_device_get_virtual_keyboard(device) != nullptr || EisInput::ownsDevice(device)),
         m_deviceName(device->name != nullptr ? device->name : "") {
-    if (m_virtual) {
-      m_server->inputMethodRelay()->canonicalizeOwnedKeyboardKeymap(m_keyboard);
-    }
     applyConfig();
     m_pressedKeycodes.insert(m_keyboard->keycodes, m_keyboard->keycodes + m_keyboard->num_keycodes);
     m_modifiers.notify = onModifiers;
@@ -45,13 +42,24 @@ namespace umbriel {
     m_destroy.notify = onDestroy;
     wl_signal_add(&device->events.destroy, &m_destroy);
   }
+
+  Keyboard::~Keyboard() {
+    m_router.forget(*this);
+    if (m_repeatTimer != nullptr) {
+      wl_event_source_remove(m_repeatTimer);
+    }
+    wl_list_remove(&m_modifiers.link);
+    wl_list_remove(&m_key.link);
+    wl_list_remove(&m_destroy.link);
+  }
+
   void Keyboard::applyConfig() {
     cancelRepeat();
     if (m_virtual) {
       return;
     }
-    const Config::Input& input = config().input;
-    const Config::Input::Device* device = input.findDevice(m_deviceName);
+    const InputConfig& input = config().input;
+    const InputConfig::Device* device = input.findDevice(m_deviceName);
 
     const bool enabled = device != nullptr ? device->enabled.value_or(true) : true;
     libinput_device* libinputDevice =
@@ -72,11 +80,11 @@ namespace umbriel {
       }
     }
 
-    const XkbNames names = resolveXkbNames(input.keyboard, device, m_server->keyboards().systemKeymap());
+    const XkbNames names = resolveXkbNames(input.keyboard, device, m_owner.systemKeymap());
     const int repeatRate = device != nullptr && device->repeatRate ? *device->repeatRate : input.keyboard.repeatRate;
     const int repeatDelay =
         device != nullptr && device->repeatDelay ? *device->repeatDelay : input.keyboard.repeatDelay;
-    xkb_keymap* keymap = m_server->keyboards().compileKeymap(names);
+    xkb_keymap* keymap = m_owner.compileKeymap(names);
     if (keymap != nullptr) {
       // Restoring lock state emits a synthetic modifiers event. It must not
       // select an inactive keyboard as the user's current input source.
@@ -153,6 +161,18 @@ namespace umbriel {
     return true;
   }
 
+  bool Keyboard::setLayoutByIndex(int index) {
+    if (m_virtual || m_keyboard->keymap == nullptr || m_keyboard->xkb_state == nullptr) {
+      return false;
+    }
+    const std::optional<xkb_layout_index_t> group = layoutGroupAt(m_keyboard->keymap, index);
+    if (!group.has_value()) {
+      return false;
+    }
+    setLayout(*group);
+    return true;
+  }
+
   void Keyboard::setLayout(xkb_layout_index_t group) {
     if (m_virtual
         || m_keyboard->keymap == nullptr
@@ -181,29 +201,7 @@ namespace umbriel {
       return;
     }
     m_lastNotifiedLayout = effective;
-    m_server->keyboards().layoutChanged(this);
-  }
-
-  wlr_input_method_keyboard_grab_v2* Keyboard::activeInputMethodGrab() const {
-    if (m_server->sessionLocked()) {
-      return nullptr;
-    }
-    return m_server->inputMethodRelay()->grabForKeyboard(m_keyboard);
-  }
-
-  Keyboard::~Keyboard() {
-    if (GlobalShortcuts* shortcuts = m_server->globalShortcuts()) {
-      shortcuts->forgetSource(this);
-    }
-    if (m_repeatTimer != nullptr) {
-      wl_event_source_remove(m_repeatTimer);
-      m_repeatTimer = nullptr;
-    }
-    if (m_modifiers.link.next != nullptr) {
-      wl_list_remove(&m_modifiers.link);
-      wl_list_remove(&m_key.link);
-      wl_list_remove(&m_destroy.link);
-    }
+    m_owner.layoutChanged(this);
   }
 
   void Keyboard::onModifiers(wl_listener* listener, void* /*data*/) {
@@ -215,332 +213,66 @@ namespace umbriel {
   void Keyboard::onKey(wl_listener* listener, void* data) {
     Keyboard* self;
     self = wl_container_of(listener, self, m_key);
-    self->handleKey(data);
+    self->handleKey(*static_cast<wlr_keyboard_key_event*>(data));
   }
 
   void Keyboard::onDestroy(wl_listener* listener, void* /*data*/) {
     Keyboard* self;
     self = wl_container_of(listener, self, m_destroy);
-    self->handleDestroy();
-  }
-
-  void Keyboard::prepareInputCapture(bool ending) {
-    cancelRepeat();
-    if (ending) {
-      for (size_t index = 0; index < m_keyboard->num_keycodes; ++index) {
-        m_consumedKeycodes.insert(m_keyboard->keycodes[index]);
-      }
-      return;
-    }
-    if (wlr_input_method_keyboard_grab_v2* grab = activeInputMethodGrab(); grab != nullptr) {
-      for (size_t index = 0; index < m_keyboard->num_keycodes; ++index) {
-        const uint32_t keycode = m_keyboard->keycodes[index];
-        if (!m_consumedKeycodes.contains(keycode)) {
-          wlr_input_method_keyboard_grab_v2_send_key(grab, 0, keycode, WL_KEYBOARD_KEY_STATE_RELEASED);
-        }
-      }
-      wlr_keyboard_modifiers neutral{};
-      wlr_input_method_keyboard_grab_v2_send_modifiers(grab, &neutral);
-    }
+    self->m_owner.remove(self);
   }
 
   void Keyboard::handleModifiers() {
-    if (InputCapture* capture = m_server->inputCapture(); capture != nullptr && (capture->capabilities() & 1U) != 0) {
-      if (!m_syncingLayout && !m_server->keyboards().syncingLocks() && !m_virtual) {
-        m_server->keyboards().rememberInputSource(*this);
-      }
-      if (!m_virtual) {
-        capture->captureModifiers(m_keyboard);
-      }
+    const bool synced = m_syncingLayout || m_owner.syncingLocks();
+    if (m_router.captureModifiers(*this, synced)) {
       return;
     }
-    wlr_seat* seat = m_server->seat()->wlr();
-    if (m_syncingLayout || m_server->keyboards().syncingLocks()) {
-      m_server->keyboards().refreshLeds();
-      // A config reload can remap the seat's current keyboard to a differently
-      // ordered matching group. Forward that current state, but never select or
-      // forward a sibling keyboard merely because it was synchronized.
-      if (wlr_seat_get_keyboard(seat) == m_keyboard) {
-        wlr_input_method_keyboard_grab_v2* grab = activeInputMethodGrab();
-        if (grab != nullptr) {
-          wlr_input_method_keyboard_grab_v2_set_keyboard(grab, m_keyboard);
-          wlr_input_method_keyboard_grab_v2_send_modifiers(grab, &m_keyboard->modifiers);
-        } else {
-          wlr_seat_keyboard_notify_modifiers(seat, &m_keyboard->modifiers);
-        }
-        m_server->seat()->notifyPointerModifiers();
-      }
+    if (synced) {
+      m_owner.layoutSynced(*this);
       return;
     }
-    if (!m_virtual && m_server->eisInput() != nullptr) {
-      m_server->eisInput()->updateModifiers(m_keyboard->modifiers);
-    }
-    m_server->keyboards().rememberInputSource(*this);
-    cancelRepeat();
-    m_server->notifyIdleActivity();
-    wlr_input_method_keyboard_grab_v2* grab = activeInputMethodGrab();
-    if (grab != nullptr) {
-      wlr_input_method_keyboard_grab_v2_set_keyboard(grab, m_keyboard);
-      wlr_input_method_keyboard_grab_v2_send_modifiers(grab, &m_keyboard->modifiers);
-    } else {
-      wlr_seat_set_keyboard(seat, m_keyboard);
-      wlr_seat_keyboard_notify_modifiers(seat, &m_keyboard->modifiers);
-    }
-    // A grabbed keyboard may differ from the seat keyboard. Only forward
-    // masks belonging to the keymap already sent to pointer clients.
-    if (wlr_seat_get_keyboard(seat) == m_keyboard) {
-      m_server->seat()->notifyPointerModifiers();
-    }
-    m_server->cursor()->refreshInteractiveCursor();
+    m_owner.modifiersChanged(*this);
+    m_router.modifiersChanged();
     notifyLayoutIfChanged();
   }
 
-  void Keyboard::handleKey(void* data) {
-    auto* event = static_cast<wlr_keyboard_key_event*>(data);
-    const bool freshPress =
-        event->state == WL_KEYBOARD_KEY_STATE_PRESSED ? m_pressedKeycodes.insert(event->keycode).second : false;
-    if (event->state == WL_KEYBOARD_KEY_STATE_RELEASED) {
-      m_pressedKeycodes.erase(event->keycode);
+  void Keyboard::handleKey(const wlr_keyboard_key_event& event) {
+    const bool pressed = event.state == WL_KEYBOARD_KEY_STATE_PRESSED;
+    const bool fresh = pressed && m_pressedKeycodes.insert(event.keycode).second;
+    if (!pressed) {
+      m_pressedKeycodes.erase(event.keycode);
     }
-    bool shortcutConsumed = false;
-    if (GlobalShortcuts* shortcuts = m_server->globalShortcuts()) {
-      shortcutConsumed =
-          shortcuts->observeKey(this, event->keycode, event->time_msec, event->state == WL_KEYBOARD_KEY_STATE_PRESSED);
-      if (shortcutConsumed && event->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
-        m_consumedKeycodes.insert(event->keycode);
-        return;
-      }
-    }
-    if (!freshPress && event->state == WL_KEYBOARD_KEY_STATE_PRESSED && m_server->permissions().swallowsKeyRepeat()) {
-      return;
-    }
-    if (InputCapture* capture = m_server->inputCapture();
-        capture != nullptr && (capture->capabilities() & 1U) != 0 && m_virtual) {
-      if (event->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
-        m_consumedKeycodes.insert(event->keycode);
-      } else {
-        m_consumedKeycodes.erase(event->keycode);
-        m_server->pendingReleases().forgetPress(this, event->keycode);
-      }
-      return;
-    }
-    m_server->keyboards().rememberInputSource(*this);
-    if (event->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
-      m_server->notifyInputActivity();
-    } else {
-      m_server->notifyIdleActivity();
-    }
-    wlr_seat* seat = m_server->seat()->wlr();
-
-    uint32_t keycode = event->keycode + 8;
-    const xkb_keysym_t* syms = nullptr;
-    int nsyms = xkb_state_key_get_syms(m_keyboard->xkb_state, keycode, &syms);
-    xkb_keymap* keymap = xkb_state_get_keymap(m_keyboard->xkb_state);
-    const xkb_layout_index_t layout = xkb_state_key_get_layout(m_keyboard->xkb_state, keycode);
-    const uint32_t rawSym = rawShortcutKeysym(keymap, keycode, layout);
-    const bool modifierOnly = nsyms > 0 && syms[0] >= XKB_KEY_Shift_L && syms[0] <= XKB_KEY_Hyper_R;
-
-    bool handled = false;
-    // An XF86 key can arrive from a dedicated hotkey device while its modifiers are held on the main keyboard. Match
-    // against the combined seat-wide state so those chords behave like keys on one device. A virtual keyboard sends
-    // its own modifiers, so it uses only those.
-    uint32_t modifiers = m_virtual ? wlr_keyboard_get_modifiers(m_keyboard) : m_server->keyboardModifiers(true);
-    if (m_virtual && m_server->permissions().blocksVirtualKeyboard()) {
-      if (event->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
-        m_consumedKeycodes.insert(event->keycode);
-      } else {
-        m_consumedKeycodes.erase(event->keycode);
-        m_server->pendingReleases().forgetPress(this, event->keycode);
-      }
-      return;
-    }
-    if (InputCapture* capture = m_server->inputCapture(); capture != nullptr && capture->active()) {
-      cancelRepeat();
-      const bool pressed = event->state == WL_KEYBOARD_KEY_STATE_PRESSED;
-      if (!m_virtual && pressed) {
-        const bool escape =
-            (modifiers & (WLR_MODIFIER_CTRL | WLR_MODIFIER_ALT)) == (WLR_MODIFIER_CTRL | WLR_MODIFIER_ALT)
-            && std::ranges::any_of(std::span(syms, nsyms > 0 ? static_cast<size_t>(nsyms) : 0), [](xkb_keysym_t sym) {
-                 return sym == XKB_KEY_Escape;
-               });
-        bool vt = false;
-        for (int index = 0; index < nsyms && !escape; ++index) {
-          vt = m_server->handleVtSwitch(syms[index], modifiers) || vt;
-        }
-        if (escape || vt) {
-          capture->suspend();
-          m_consumedKeycodes.insert(event->keycode);
-          return;
-        }
-      }
-      if ((capture->capabilities() & 1U) != 0) {
-        if (pressed) {
-          m_consumedKeycodes.insert(event->keycode);
-        } else {
-          m_consumedKeycodes.erase(event->keycode);
-          m_server->pendingReleases().forgetPress(this, event->keycode);
-        }
-        if (!m_virtual) {
-          capture->captureKey(event->time_msec, m_keyboard, event->keycode, pressed);
-        }
-        return;
-      }
-    }
-    if (event->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
-      if (!modifierOnly && nsyms > 0) {
-        m_server->cursor()->noteTyping();
-      }
-      // IME echoes must not cancel the original key's pending tap.
-      if (!m_server->inputMethodRelay()->ownsKeyboard(m_keyboard)) {
-        m_server->armModifierTap(
-            this, event->keycode, std::span<const uint32_t>(syms, nsyms > 0 ? static_cast<size_t>(nsyms) : 0), modifiers
-        );
-      }
-      cancelRepeat();
-      bool vtSwitched = false;
-      for (int i = 0; i < nsyms; ++i) {
-        if (m_server->handleVtSwitch(syms[i], modifiers)) {
-          vtSwitched = true;
-          handled = true;
-        }
-      }
-      // Modal confirmation consumes non-modifier presses before binds or clients.
-      // Enter or a matching press action confirms; release bindings never confirm.
-      // Input capture can also offer R to remember approval, and X11 desktop control only accepts Enter or Escape.
-      // Modifier-only presses keep held chords intact.
-      const bool confirmationConsumed = m_server->permissions().handleKeyPress(
-          std::span<const uint32_t>(syms, nsyms > 0 ? static_cast<size_t>(nsyms) : 0), rawSym, modifiers, modifierOnly,
-          freshPress, m_virtual
-      );
-      handled = handled || confirmationConsumed;
-      std::optional<Keybind> matched;
-      if (!confirmationConsumed) {
-        // Snapshot before the press action can change focus, submap, or configuration.
-        for (int i = 0; i < nsyms; ++i) {
-          const Keybind* release = m_server->matchKeybind(syms[i], rawSym, modifiers, true);
-          if (release != nullptr) {
-            m_server->pendingReleases().armRelease(this, event->keycode, *release);
-            m_consumedKeycodes.insert(event->keycode);
-            handled = true;
-            break;
-          }
-        }
-        for (int i = 0; i < nsyms; ++i) {
-          // The action can move focus, and the enter it sends must already know
-          // this press is consumed, or the incoming surface is handed a held key
-          // whose release never comes.
-          m_consumedKeycodes.insert(event->keycode);
-          std::optional<Keybind> result = m_server->handleKeybind(syms[i], rawSym, modifiers);
-          if (result.has_value()) {
-            matched = std::move(result);
-            handled = true;
-            break;
-          }
-          if (!handled) {
-            m_consumedKeycodes.erase(event->keycode);
-          }
-        }
-      }
-      if (matched.has_value()) {
-        armRepeat(*matched, event->keycode);
-      }
-      if (!handled && !m_server->inputMethodRelay()->ownsKeyboard(m_keyboard)) {
-        if (GlobalShortcuts* shortcuts = m_server->globalShortcuts()) {
-          handled = shortcuts->handlePress(
-              this, event->keycode, event->time_msec, std::span(syms, nsyms > 0 ? static_cast<size_t>(nsyms) : 0),
-              rawSym, modifiers
-          );
-        }
-      }
-      // Unbound plain keys drive overview navigation instead of reaching clients, unless a layer surface (launcher,
-      // panel) holds the keyboard: its Escape/arrows belong to it, not to the filmstrip.
-      if (!handled && seat->keyboard_state.focused_surface == nullptr) {
-        Overview* overview = m_server->overview();
-        const uint32_t plain = modifiers & ~(WLR_MODIFIER_CAPS | WLR_MODIFIER_MOD2);
-        if (overview != nullptr && overview->interactive() && plain == 0) {
-          for (int i = 0; i < nsyms && !handled; ++i) {
-            handled = overview->handleFallbackKey(syms[i]);
-          }
-        }
-      }
-      // Non-modifier presses dismiss the cheatsheet unless a press or pending release action controls it.
-      if (!modifierOnly && m_server->overlays().cheatsheetVisible()) {
-        const Keybind* release = m_server->pendingReleases().releaseBind(this, event->keycode);
-        const bool cheatsheetBind = (matched.has_value() && isCheatsheetAction(matched->action))
-            || (release != nullptr && isCheatsheetAction(release->action));
-        if (!cheatsheetBind) {
-          m_server->overlays().hideCheatsheet();
-        }
-      }
-      if (handled) {
-        m_consumedKeycodes.insert(event->keycode);
-      }
-      if (vtSwitched) {
-        // Every release lands on the other VT, so keeping the pressed-key
-        // bookkeeping would swallow a later, unrelated release on this one.
-        m_server->keyboards().forgetConsumedKeycodes();
-      }
-    } else if (event->state == WL_KEYBOARD_KEY_STATE_RELEASED) {
-      if (m_repeatArmed && event->keycode == m_repeatKeycode) {
-        cancelRepeat();
-      }
-      handled = shortcutConsumed || m_consumedKeycodes.contains(event->keycode);
-    }
-
-    if (!handled) {
-      wlr_input_method_keyboard_grab_v2* grab = activeInputMethodGrab();
-      if (grab != nullptr) {
-        wlr_input_method_keyboard_grab_v2_set_keyboard(grab, m_keyboard);
-        wlr_input_method_keyboard_grab_v2_send_key(grab, event->time_msec, event->keycode, event->state);
-      } else {
-        // Overview holds the seat, so windows see no keys until it closes. It never hands keyboard focus to a view
-        // while open (focusView skips the seat enter), so a non-null focus here is a layer surface that took it
-        // deliberately, e.g. a launcher panel; those keep typing.
-        const Overview* overview = m_server->overview();
-        const bool overviewOwnsKeyboard =
-            overview != nullptr && overview->active() && seat->keyboard_state.focused_surface == nullptr;
-        if (!overviewOwnsKeyboard) {
-          wlr_seat_set_keyboard(seat, m_keyboard);
-          wlr_seat_keyboard_notify_key(seat, event->time_msec, event->keycode, event->state);
-        }
-      }
-    }
-    // Every release action runs after delivery/consumption, so focus changes cannot strand a held modifier.
-    if (event->state == WL_KEYBOARD_KEY_STATE_RELEASED) {
-      m_server->executeReleaseBind(this, event->keycode);
-      // Keep consumed keys excluded from any focus enter performed by the release action.
-      m_consumedKeycodes.erase(event->keycode);
-    }
+    m_router.route(*this, event, fresh);
   }
 
-  void Keyboard::handleDestroy() {
-    if (m_repeatTimer != nullptr) {
-      wl_event_source_remove(m_repeatTimer);
-      m_repeatTimer = nullptr;
+  bool Keyboard::holdsKeysym(xkb_keysym_t sym) const {
+    if (m_keyboard->xkb_state == nullptr) {
+      return false;
     }
-    wl_list_remove(&m_modifiers.link);
-    wl_list_remove(&m_key.link);
-    wl_list_remove(&m_destroy.link);
-    m_modifiers.link.next = nullptr;
-    m_key.link.next = nullptr;
-    m_destroy.link.next = nullptr;
-    m_server->pendingReleases().forgetSource(this);
-    if (GlobalShortcuts* shortcuts = m_server->globalShortcuts()) {
-      shortcuts->forgetSource(this);
+    return std::ranges::any_of(m_pressedKeycodes, [&](uint32_t code) {
+      return xkb_state_key_get_one_sym(m_keyboard->xkb_state, code + 8) == sym;
+    });
+  }
+
+  void Keyboard::consumeHeldKeys() {
+    m_consumedKeycodes.insert(m_keyboard->keycodes, m_keyboard->keycodes + m_keyboard->num_keycodes);
+  }
+
+  void Keyboard::releaseHeldKeysTo(wlr_input_method_keyboard_grab_v2& grab) const {
+    for (size_t index = 0; index < m_keyboard->num_keycodes; ++index) {
+      const uint32_t keycode = m_keyboard->keycodes[index];
+      if (!m_consumedKeycodes.contains(keycode)) {
+        wlr_input_method_keyboard_grab_v2_send_key(&grab, 0, keycode, WL_KEYBOARD_KEY_STATE_RELEASED);
+      }
     }
-    m_server->keyboards().remove(this);
+    wlr_keyboard_modifiers neutral{};
+    wlr_input_method_keyboard_grab_v2_send_modifiers(&grab, &neutral);
   }
 
   void Keyboard::armRepeat(const Keybind& bind, uint32_t keycode) {
     const int32_t rate = m_keyboard->repeat_info.rate;
     const int32_t delay = m_keyboard->repeat_info.delay;
-    const bool repeatable = bind.action != KeybindAction::ScratchpadToggle
-        && bind.action != KeybindAction::ScratchpadFocusNext
-        && bind.action != KeybindAction::ScratchpadWindowShowNext
-        && bind.action != KeybindAction::ScratchpadWindowShowPrevious
-        && bind.action != KeybindAction::ScratchpadWindowCycle
-        && bind.action != KeybindAction::ScratchpadWindowCyclePrevious;
-    if (!bind.repeat || !repeatable || rate <= 0 || delay <= 0) {
+    if (!repeatable(bind) || rate <= 0 || delay <= 0) {
       cancelRepeat();
       return;
     }
@@ -548,8 +280,7 @@ namespace umbriel {
     m_repeatKeycode = keycode;
     m_repeatIntervalMs = std::max(1, 1000 / rate);
     if (m_repeatTimer == nullptr) {
-      wl_event_loop* loop = wl_display_get_event_loop(m_server->display());
-      m_repeatTimer = wl_event_loop_add_timer(loop, onRepeatTimer, this);
+      m_repeatTimer = wl_event_loop_add_timer(m_owner.eventLoop(), onRepeatTimer, this);
       if (m_repeatTimer == nullptr) {
         return;
       }
@@ -565,21 +296,21 @@ namespace umbriel {
     }
   }
 
+  void Keyboard::cancelRepeatOf(uint32_t keycode) {
+    if (keycode == m_repeatKeycode) {
+      cancelRepeat();
+    }
+  }
+
   int Keyboard::onRepeatTimer(void* data) {
     auto* self = static_cast<Keyboard*>(data);
     if (!self->m_repeatArmed) {
       return 0;
     }
-    if (self->m_server->sessionLocked() && !self->m_repeatBind.allowWhenLocked) {
+    if (!self->m_router.repeat(self->m_repeatBind)) {
       self->cancelRepeat();
       return 0;
     }
-    if (self->m_server->keyboardShortcutsInhibited() && !self->m_repeatBind.allowWhenInhibited) {
-      self->cancelRepeat();
-      return 0;
-    }
-    self->m_server->notifyIdleActivity();
-    self->m_server->executeAction(self->m_repeatBind);
     wl_event_source_timer_update(self->m_repeatTimer, self->m_repeatIntervalMs);
     return 0;
   }

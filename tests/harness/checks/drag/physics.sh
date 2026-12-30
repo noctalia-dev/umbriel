@@ -66,18 +66,6 @@ drag_right() {
     -- release "$BTN_LEFT" mod none
 }
 
-# settle refuses while an animation runs on the frozen clock, so the clock advances between attempts until drag physics
-# relaxes.
-settle_frozen() {
-  for _ in $(seq 40); do
-    "$UMBRIEL" clock-advance 50 > /dev/null
-    if "$UMBRIEL" settle > /dev/null 2>&1; then
-      return 0
-    fi
-  done
-  "$UMBRIEL" settle > /dev/null
-}
-
 spawn
 read -r x y w h id < <(jq -r '"\(.x) \(.y) \(.w) \(.h) \(.id)"' <<< "$window")
 

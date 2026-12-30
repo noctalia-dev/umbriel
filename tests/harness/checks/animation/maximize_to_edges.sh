@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Maximizing a tiled window to the usable-area edges must pass through the shared size animation instead of snapping,
-# from its first frame.
+# from its first frame. Leaving the edges or fullscreen must start from the box on screen.
 # A solid client on the black headless output makes its presented width measurable before, during, and after the action.
 set -euo pipefail
 
@@ -11,11 +11,12 @@ readonly START="$UMBRIEL_RUNTIME_DIR/maximize-to-edges-start.png"
 readonly DURING="$UMBRIEL_RUNTIME_DIR/maximize-to-edges-during.png"
 readonly AFTER="$UMBRIEL_RUNTIME_DIR/maximize-to-edges-after.png"
 
-# Pixels on the middle row within 2% of the client's #5577AA fill.
-presented_width() {
-  "$UMBRIEL_PIXEL_PROBE" "$1" count \
-    'r > 0.313 && r < 0.354 && g > 0.447 && g < 0.487 && b > 0.647 && b < 0.687' 1280x1+0+360
-}
+# Within 2% of the client's #5577AA fill.
+readonly FILL='r > 0.313 && r < 0.354 && g > 0.447 && g < 0.487 && b > 0.647 && b < 0.687'
+
+# Measured on the middle row.
+presented_width() { "$UMBRIEL_PIXEL_PROBE" "$1" count "$FILL" 1280x1+0+360; }
+presented_box() { "$UMBRIEL_PIXEL_PROBE" "$1" bbox "$FILL"; }
 
 cat >> "$UMBRIEL_CONFIG" <<'EOF'
 
@@ -27,6 +28,9 @@ curve = "linear"
 border_width = 0
 outer_border_width = 0
 corner_radius = 0
+
+[layout]
+gap = 40
 
 [layout.scrolling]
 default_extent_fraction = 0.5
@@ -88,5 +92,42 @@ if (( fullscreen_start_width < after_width - 10 )); then
   echo "fullscreen from maximize-to-edges dropped back to its column first: edges=$after_width start=$fullscreen_start_width"
   exit 1
 fi
+
+# The client never redraws at its tile size, so a motion back to the tile starts only after a 150 ms wait.
+finish_motion() {
+  "$UMBRIEL" clock-advance 200
+  "$UMBRIEL" clock-advance 2500
+  "$UMBRIEL" settle
+}
+
+expect_leaves_from_screen() {
+  local action=$1 rest start restored_width
+  finish_motion
+  grim "$AFTER"
+  rest=$(presented_box "$AFTER")
+
+  "$UMBRIEL" msg "$action" > /dev/null
+  "$UMBRIEL" clock-advance 1
+  grim "$START"
+  start=$(presented_box "$START")
+  if [[ $start != "$rest" ]]; then
+    echo "$action changed the window's box before animating: rest='$rest' start='$start'"
+    exit 1
+  fi
+
+  finish_motion
+  grim "$AFTER"
+  restored_width=$(presented_width "$AFTER")
+  if (( restored_width != before_width )); then
+    echo "$action did not return the window to its tile: before=$before_width restored=$restored_width"
+    exit 1
+  fi
+}
+
+# The first toggle only returns to the edges, which fullscreen covered.
+"$UMBRIEL" msg window-toggle-fullscreen > /dev/null
+expect_leaves_from_screen window-toggle-maximize-to-edges
+"$UMBRIEL" msg window-toggle-fullscreen > /dev/null
+expect_leaves_from_screen window-toggle-fullscreen
 
 echo "maximize-to-edges animated through an intermediate width: $before_width -> $during_width -> $after_width"

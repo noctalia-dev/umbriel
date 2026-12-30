@@ -1,10 +1,10 @@
 #include "input/system_keymap.h"
 
 #include "core/log.h"
+#include "core/sd_bus.h"
 
 #include <cstdint>
 #include <cstdlib>
-#include <dlfcn.h>
 #include <memory>
 
 namespace umbriel {
@@ -14,50 +14,6 @@ namespace umbriel {
 
     // localed is bus-activated, so the first call may wait for it to start. The compositor blocks meanwhile.
     constexpr uint64_t kLocaledTimeoutUsec = 2'000'000;
-
-    // libsystemd is loaded at runtime so one build runs with or without systemd. These mirror sd-bus's stable ABI.
-    struct sd_bus;
-    struct sd_bus_error {
-      const char* name;
-      const char* message;
-      int needFree;
-    };
-
-    struct SdBus {
-      int (*openSystem)(sd_bus**);
-      int (*setMethodCallTimeout)(sd_bus*, uint64_t);
-      int (*getPropertyString)(sd_bus*, const char*, const char*, const char*, const char*, sd_bus_error*, char**);
-      void (*errorFree)(sd_bus_error*);
-      sd_bus* (*flushCloseUnref)(sd_bus*);
-    };
-
-    template <typename Fn> bool resolve(void* library, const char* name, Fn& fn) {
-      fn = reinterpret_cast<Fn>(dlsym(library, name)); // NOLINT(cppcoreguidelines-pro-type-reinterpret-cast)
-      return fn != nullptr;
-    }
-
-    // Null without libsystemd; the library then stays unloaded for the process lifetime.
-    const SdBus* sdBus() {
-      static const std::unique_ptr<SdBus> api = [] -> std::unique_ptr<SdBus> {
-        void* library = dlopen("libsystemd.so.0", RTLD_NOW | RTLD_LOCAL);
-        if (library == nullptr) {
-          kLog.debug("libsystemd unavailable: {}", dlerror());
-          return nullptr;
-        }
-        auto loaded = std::make_unique<SdBus>();
-        if (!resolve(library, "sd_bus_open_system", loaded->openSystem)
-            || !resolve(library, "sd_bus_set_method_call_timeout", loaded->setMethodCallTimeout)
-            || !resolve(library, "sd_bus_get_property_string", loaded->getPropertyString)
-            || !resolve(library, "sd_bus_error_free", loaded->errorFree)
-            || !resolve(library, "sd_bus_flush_close_unref", loaded->flushCloseUnref)) {
-          kLog.debug("libsystemd lacks sd-bus 243 symbols");
-          dlclose(library);
-          return nullptr;
-        }
-        return loaded;
-      }();
-      return api.get();
-    }
 
     // Missing properties read as empty, as localed reports for an unset field.
     bool readProperty(const SdBus& api, sd_bus* bus, const char* name, std::string& value) {

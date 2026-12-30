@@ -36,6 +36,8 @@ struct fx_renderer_stats {
   uint64_t alloc_count;
   uint64_t live_scratch_bytes;
   uint64_t live_cache_bytes;
+  // Pixels filled by plain rects, the background clear included.
+  uint64_t rect_pixels;
 };
 
 void fx_renderer_reset_stats_for_test(struct wlr_renderer* renderer);
@@ -244,6 +246,7 @@ struct fx_renderer {
 
   bool is_gles3;
   bool nvidia_sync_workaround;
+  enum fx_corner_shape corner_shape;
 
   const char* exts_str;
   struct {
@@ -279,10 +282,8 @@ struct fx_renderer {
   struct {
     struct quad_shader quad;
     struct quad_shader quad_clip;
-    struct quad_grad_shader quad_grad;
     struct quad_round_shader quad_round;
     struct border_shader border;
-    struct quad_grad_round_shader quad_grad_round;
 
     struct tex_shader tex_rgba;
     struct tex_shader tex_rgbx;
@@ -306,6 +307,7 @@ struct fx_renderer {
     struct blur2_composite_shader blur2_composite_corners;
     struct blur2_composite_shader blur2_with_effects_composite;
     struct blur2_composite_shader blur2_with_effects_composite_corners;
+    struct shell_composite_shader shell_blur, shell_fill;
   } shaders;
 
   bool animation_shadow_attempted;
@@ -316,6 +318,7 @@ struct fx_renderer {
   bool content_decode_fallback_logged;
   // Set only through the matching fx_renderer_fail_*_for_test functions.
   bool fail_target_copies_for_test;
+  bool fail_blur_sources_for_test;
   bool fail_effect_capture_for_test;
   bool fail_animation_capture_for_test;
   // Set only through fx_renderer_split_blur_composite_for_test.
@@ -347,6 +350,10 @@ struct fx_lut_texture {
   float dim;
 };
 
+// The texture sampling a LUT or ICC transform, uploaded once per renderer and freed with the transform. `decode`
+// samples an ICC transform on encoded input. Null when it cannot be uploaded.
+struct fx_lut_texture*
+fx_lut_texture_get(struct fx_renderer* renderer, struct wlr_color_transform* transform, bool decode);
 void fx_lut_texture_destroy(struct fx_lut_texture* lut);
 
 #endif

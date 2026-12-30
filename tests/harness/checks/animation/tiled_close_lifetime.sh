@@ -2,6 +2,7 @@
 # A tiled close snapshot must finish its windows_out effect even when its configured windows_move timeline is much
 # shorter. The solid shader makes the snapshot lifetime directly observable after that timeline has completed.
 set -euo pipefail
+source "$UMBRIEL_HARNESS_LIB"
 
 readonly IMAGE="$UMBRIEL_RUNTIME_DIR/tiled-close.png"
 readonly CLIENT_LOG="$UMBRIEL_RUNTIME_DIR/tiled-close-client.log"
@@ -54,6 +55,9 @@ if [[ -z $window ]]; then
   echo "tiled close client did not map"
   exit 1
 fi
+# A new tile stays hidden until its client answers the slot's configure, and one closed before that leaves no snapshot.
+"$UMBRIEL" settle
+window=$(window_by_title tiled-close)
 
 sample_x=$(jq -r '.x + (.w / 2 | floor)' <<< "$window")
 sample_y=$(jq -r '.y + (.h / 2 | floor)' <<< "$window")
@@ -121,6 +125,7 @@ if [[ -z $overshoot_window ]]; then
   exit 1
 fi
 
+settle_frozen
 overshoot_id=$(jq -r .id <<< "$overshoot_window")
 "$UMBRIEL" msg window-close "$overshoot_id" > /dev/null
 for _ in $(seq 80); do

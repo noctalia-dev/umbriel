@@ -23,7 +23,7 @@ Applications may enforce a minimum size larger than their assigned tile. Umbriel
 
 ## Floating windows
 
-For floating windows, extent fractions use the output's usable area and respect the application's minimum and maximum size hints. Resizing a maximized floating window leaves maximization and keeps the new size. Extent actions do nothing while the window is fullscreen.
+For floating windows, extent fractions use the output's usable area and respect the application's minimum and maximum size hints. At full size the window fills the same space as `window-toggle-maximize`, inside the layout struts, gaps, and borders. Resizing a maximized floating window leaves maximization and keeps the new size. Extent actions do nothing while the window is fullscreen.
 
 `window-move-left`, `window-move-right`, `window-move-up`, and `window-move-down` move a floating window to that edge of the output's usable area and keep its position on the other axis. The edge sits inside the layout struts, `gap`, and borders, so the window lines up with tiles at that edge. At the edge already, the `-or-output` and `-or-workspace` variants send the window to the neighboring output or workspace.
 
@@ -64,7 +64,7 @@ When the desktop shell offers no way to restore it, `window-restore-minimized` r
 
 `workspace-toggle-show-desktop` minimizes every floating window of the active workspace. Once none is left to hide, the next toggle restores every minimized window of that workspace, including ones minimized another way, and returns focus to the window that had it.
 
-Minimizing and restoring animate under [`animation.windows_minimize`](animation.md#event-tables): the window shrinks toward the bottom center of its output while it fades out, and grows back from there.
+[Minimizing and restoring](animation.md#event-tables) use `animation.windows_minimize`. A floating window tapers toward the minimize target supplied by the shell, such as a taskbar button. Otherwise it shrinks toward the bottom center of the usable area. Restoring plays the motion in reverse.
 
 ## Maximize and fullscreen
 

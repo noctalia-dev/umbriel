@@ -5,7 +5,7 @@
 #include "check.h"
 
 // clang-format off
-// See keybind_parse.cpp: <cmath> must precede the wayland chain.
+// See chord.cpp: <cmath> must precede the wayland chain.
 #include <cmath> // IWYU pragma: keep
 #include "wlr.h"
 // clang-format on

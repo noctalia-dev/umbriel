@@ -71,6 +71,18 @@ UMBRIEL_TEST(rejectsAnInvalidSourceGroup) {
   CHECK(!matchingLayoutGroup(target.get(), source.get(), 2).has_value());
 }
 
+UMBRIEL_TEST(selectsLayoutByPositionFromEitherEnd) {
+  Keymap keymap("us,de,fr");
+  CHECK(keymap.get() != nullptr);
+  CHECK(umbriel::layoutGroupAt(keymap.get(), 1) == xkb_layout_index_t{0});
+  CHECK(umbriel::layoutGroupAt(keymap.get(), 3) == xkb_layout_index_t{2});
+  CHECK(umbriel::layoutGroupAt(keymap.get(), -1) == xkb_layout_index_t{2});
+  CHECK(umbriel::layoutGroupAt(keymap.get(), -3) == xkb_layout_index_t{0});
+  CHECK(!umbriel::layoutGroupAt(keymap.get(), 0).has_value());
+  CHECK(!umbriel::layoutGroupAt(keymap.get(), 4).has_value());
+  CHECK(!umbriel::layoutGroupAt(keymap.get(), -4).has_value());
+}
+
 namespace {
   const umbriel::XkbNames kSystem{
       .layout = "us", .variant = "intl", .options = "terminate:ctrl_alt_bksp", .model = "pc105"
@@ -78,13 +90,13 @@ namespace {
 } // namespace
 
 UMBRIEL_TEST(systemKeymapAppliesWhenConfigSetsNoXkbNames) {
-  const umbriel::Config::Input input;
+  const umbriel::InputConfig input;
   CHECK(umbriel::usesSystemXkbNames(input));
   CHECK(umbriel::resolveXkbNames(input.keyboard, nullptr, kSystem) == kSystem);
 }
 
 UMBRIEL_TEST(anyConfiguredXkbNameReplacesTheWholeSystemKeymap) {
-  umbriel::Config::Input input;
+  umbriel::InputConfig input;
   input.keyboard.options = "caps:escape";
   CHECK(!umbriel::usesSystemXkbNames(input));
   const umbriel::XkbNames expected{.layout = "", .variant = "", .options = "caps:escape", .model = ""};
@@ -92,8 +104,8 @@ UMBRIEL_TEST(anyConfiguredXkbNameReplacesTheWholeSystemKeymap) {
 }
 
 UMBRIEL_TEST(deviceXkbNamesReplaceTheSystemKeymap) {
-  const umbriel::Config::Input input;
-  umbriel::Config::Input::Device device;
+  const umbriel::InputConfig input;
+  umbriel::InputConfig::Device device;
   device.name = "kbd";
   device.layout = "de";
   const umbriel::XkbNames expected{.layout = "de", .variant = "", .options = "", .model = ""};
@@ -101,9 +113,9 @@ UMBRIEL_TEST(deviceXkbNamesReplaceTheSystemKeymap) {
 }
 
 UMBRIEL_TEST(deviceClearingEveryXkbNameFallsBackToTheSystemKeymap) {
-  umbriel::Config::Input input;
+  umbriel::InputConfig input;
   input.keyboard.layout = "fr";
-  umbriel::Config::Input::Device device;
+  umbriel::InputConfig::Device device;
   device.name = "kbd";
   device.layout = "";
   input.devices.push_back(device);

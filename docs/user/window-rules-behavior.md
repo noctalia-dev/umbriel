@@ -17,6 +17,7 @@ vrr = "always"
 | `allow_shortcuts_inhibit` | `true`  | Let the app take over compositor shortcuts. See [Keep compositor shortcuts](#keep-compositor-shortcuts).                    |
 | `background_render`       | `false` | Keep drawing while hidden. See [Keep drawing while hidden](#keep-drawing-while-hidden).                                     |
 | `block_capture`           | `false` | Leave the window out of screenshots and recordings. See [Hide a window from screenshots](#hide-a-window-from-screenshots).  |
+| `block_move`              | `false` | Ignore pointer drags that would move the window. See [Keep a window in place](#keep-a-window-in-place).                     |
 | `focus_on_activate`       | global  | Override `general.focus_on_activate`. See [Focus on activation](#focus-on-activation).                                      |
 | `windowed_fullscreen`     | `false` | Keep client-requested fullscreen inside the window. See [Fullscreen inside a window](#fullscreen-inside-a-window).          |
 | `touchpad_scroll_factor`  | unset   | Touchpad scroll speed multiplier, 0.1 to 10.0. See [Touchpad scroll speed](#touchpad-scroll-speed).                         |
@@ -87,7 +88,7 @@ match.app_id = "^obs$"
 background_render = true
 ```
 
-A window that no output shows, on another workspace, in a hidden tab, or in a hidden scratchpad, is told it is suspended and can stop drawing. Applications that tie other work to drawing can stall. This keeps them running as if shown, at the cost of the CPU and GPU time they spend drawing.
+A window that no output shows, on another workspace, in a hidden tab, or in a hidden scratchpad, is told it is suspended and can stop drawing. Applications that tie other work to drawing can stall. This keeps them running as if shown, at the cost of the CPU and GPU time they spend drawing. It also covers a window on the active workspace that is scrolled out of view or fully covered, except while the session is locked or its output is powered off.
 
 ## Hide a window from screenshots
 
@@ -106,6 +107,17 @@ block_capture = true
 
 > [!WARNING]
 > While any X11 window is protected, X11 popups without a known parent are also left out of captures, which can hide unrelated X11 menus and notifications.
+
+## Keep a window in place
+
+```toml
+# Keep an accidental drag from pulling a client out of its layout
+[[window_rule]]
+match.app_id = "^private-app$"
+block_move = true
+```
+
+- Pointer drags leave the window where it is, including drags of its card in the workspace overview and the spread. Dragging a tile's title bar still pans a scrolling layout when [`title_bar_pan`](layout-scrolling.md#settings) is on: the pan scrolls the strip and leaves the window in its column. Floating windows keep resizing from their edges and corners, and keyboard window moves still work.
 
 ## Touchpad scroll speed
 

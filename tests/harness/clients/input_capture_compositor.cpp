@@ -3,9 +3,8 @@
 #include "config/config.h"
 #include "input/cursor.h"
 #include "input/input_capture.h"
+#include "input/pointer_devices.h"
 #include "output/output.h"
-#include "scene/quit_confirm.h"
-#include "server/overlays.h"
 #include "server/server.h"
 #include "wlr.h"
 
@@ -25,6 +24,7 @@ extern "C" {
 #include <stdexcept>
 #include <string>
 #include <unistd.h>
+#include <utility>
 
 namespace {
   constexpr wlr_keyboard_impl kKeyboardImpl{.name = "capture test backend", .led_update = nullptr};
@@ -39,8 +39,9 @@ namespace {
       wl_signal_emit_mutable(&server.backend()->events.new_input, &m_pointer.base);
     }
     ~PhysicalInput() {
-      wlr_pointer_finish(&m_pointer);
-      wlr_keyboard_finish(&m_keyboard);
+      unplugEmulator();
+      unplugPointer();
+      unplugKeyboard();
     }
     PhysicalInput(const PhysicalInput&) = delete;
     PhysicalInput& operator=(const PhysicalInput&) = delete;
@@ -125,22 +126,36 @@ namespace {
         };
         wl_signal_emit_mutable(&m_pointer.events.axis, &event);
         frame();
+      } else if (action == "unplug") {
+        std::string device;
+        words >> device;
+        if (device == "pointer") {
+          unplugPointer();
+        } else if (device == "keyboard") {
+          unplugKeyboard();
+        } else if (device == "emulator") {
+          unplugEmulator();
+        } else {
+          throw std::runtime_error("unplug requires pointer, keyboard or emulator");
+        }
+      } else if (action == "plug-emulator") {
+        // What an approved input emulation client adds: a pointer no capture takes.
+        wlr_pointer_init(&m_emulator, &kPointerImpl, "capture test emulated pointer");
+        m_server.pointers().addEmulated(&m_emulator.base);
+        m_emulatorPlugged = true;
       } else if (action == "mark") {
         std::string marker;
         words >> marker;
         std::println("mark {}", marker);
       } else if (action == "status") {
-        const auto* confirmation = m_server.overlays().confirmation();
         std::println(
-            "status confirmation={:d} active={:d} x={:.3f} y={:.3f}",
-            confirmation != nullptr && confirmation->visible(),
-            m_server.inputCapture() != nullptr && m_server.inputCapture()->active(), m_server.cursor()->wlr()->x,
-            m_server.cursor()->wlr()->y
+            "status confirmation={:d} active={:d} x={:.3f} y={:.3f}", m_server.overlays().confirmationVisible(),
+            m_server.inputCapture().active(), m_server.cursor()->wlr()->x, m_server.cursor()->wlr()->y
         );
       } else if (action == "output-mode") {
         int width = 0;
         int height = 0;
-        auto* output = m_server.outputFromWlr(m_server.preferredOutput());
+        auto* output = umbriel::Output::from(m_server.desktopOutputs().preferred());
         if (!(words >> width >> height) || width <= 0 || height <= 0 || output == nullptr) {
           throw std::runtime_error("could not apply the isolated output mode");
         }
@@ -148,12 +163,11 @@ namespace {
       } else if (action == "shortcut-status") {
         std::string tag;
         words >> tag;
-        const auto* confirm = m_server.overlays().confirmation();
-        const bool visible =
-            confirm != nullptr && confirm->visible() && confirm->kind() == umbriel::QuitConfirm::Kind::GlobalShortcuts;
+        const auto& confirm = m_server.overlays().confirmation();
+        const bool visible = confirm.visible() && confirm.shortcutPages() > 0;
         std::println(
             "shortcut-status tag={} visible={} page={} pages={}", tag, visible,
-            visible ? confirm->shortcutPage() + 1 : 0, visible ? confirm->shortcutPages() : 0
+            visible ? confirm.shortcutPage() + 1 : 0, visible ? confirm.shortcutPages() : 0
         );
       } else if (action == "quit") {
         m_server.stop();
@@ -196,6 +210,22 @@ namespace {
     bool failed() const { return m_failed; }
 
   private:
+    // No later command may use the unplugged device.
+    void unplugPointer() {
+      if (std::exchange(m_pointerPlugged, false)) {
+        wlr_pointer_finish(&m_pointer);
+      }
+    }
+    void unplugEmulator() {
+      if (std::exchange(m_emulatorPlugged, false)) {
+        wlr_pointer_finish(&m_emulator);
+      }
+    }
+    void unplugKeyboard() {
+      if (std::exchange(m_keyboardPlugged, false)) {
+        wlr_keyboard_finish(&m_keyboard);
+      }
+    }
     void key(uint32_t code, wl_keyboard_key_state state) {
       wlr_keyboard_key_event event{
           .time_msec = ++m_time,
@@ -210,6 +240,10 @@ namespace {
     umbriel::Server& m_server;
     wlr_keyboard m_keyboard{};
     wlr_pointer m_pointer{};
+    wlr_pointer m_emulator{};
+    bool m_keyboardPlugged = true;
+    bool m_pointerPlugged = true;
+    bool m_emulatorPlugged = false;
     std::string m_pending;
     uint32_t m_time = 0;
     bool m_failed = false;

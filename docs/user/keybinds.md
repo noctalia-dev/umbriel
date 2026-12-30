@@ -17,25 +17,41 @@ Application global shortcuts use a separate [`global_shortcuts` table](configura
 
 The packaged starting configuration ([`examples/config.toml`](https://github.com/noctalia-dev/umbriel/blob/main/examples/config.toml)) binds these, among others. `Mod` is Super on a native session and Alt when Umbriel runs nested in another desktop (see [Modifiers](#modifiers)).
 
-| Shortcut               | Action                                      |
-| ---------------------- | ------------------------------------------- |
-| Mod                    | Toggle the Noctalia launcher                |
-| Mod+Return             | Open kitty                                  |
-| Mod+Q                  | Close the focused window                    |
-| Mod+Escape             | Quit (asks for confirmation)                |
-| Mod+F1                 | Cycle window focus                          |
-| Mod+H/J/K/L or arrows  | Focus adjacent window                       |
-| Mod+Shift+arrows       | Move column left/right or window up/down    |
-| Mod+Comma / Mod+Period | Consume left / consume right                |
-| Mod+R / Mod+F          | Cycle width / toggle fullscreen             |
-| Mod+T                  | Toggle floating for the focused window      |
-| Mod+P                  | Toggle pin for the focused window           |
-| Mod+W                  | Toggle tabs for the focused column          |
-| Mod+O                  | Toggle the overview                         |
-| Mod+1..9               | Switch workspace on focused monitor         |
-| Mod+Shift+1..9         | Move focused window to workspace and follow |
+| Shortcut                | Action                                      |
+| ----------------------- | ------------------------------------------- |
+| Mod                     | Toggle the Noctalia launcher                |
+| Mod+Return              | Open kitty                                  |
+| Mod+Q                   | Close the focused window                    |
+| Mod+Ctrl+L              | Lock the session with pollen-greeter        |
+| Mod+Escape              | Quit (asks for confirmation)                |
+| Mod+F1                  | Cycle window focus                          |
+| Mod+H/J/K/L or arrows   | Focus adjacent window                       |
+| Mod+Shift+arrows        | Move column left/right or window up/down    |
+| Mod+Comma / Mod+Period  | Consume left / consume right                |
+| Mod+R / Mod+F           | Cycle width / toggle fullscreen             |
+| Mod+T                   | Toggle floating for the focused window      |
+| Mod+P                   | Toggle pin for the focused window           |
+| Mod+W                   | Toggle tabs for the focused column          |
+| Mod+O                   | Toggle the overview                         |
+| Alt+Tab / Alt+Shift+Tab | Switch windows forward / backward           |
+| Print                   | Capture a region                            |
+| Shift+Print             | Capture all displays in one image           |
+| Ctrl+Print              | Capture the focused window                  |
+| Mod+1..9                | Switch workspace on focused monitor         |
+| Mod+Shift+1..9          | Move focused window to workspace and follow |
 
 Change the launcher and terminal commands under `[keybinds]` if you use another shell or terminal.
+
+To add the lock shortcut to a custom `[keybinds]` table, use `"Mod+Ctrl+L" = { action = "session-lock", repeat = false }`. This leaves Mod+L and Mod+Shift+L available for navigation. See [Session locking](security.md#session-locking) for installation and recovery.
+
+To remove an inherited binding (from defaults, an included file, or the base config when using `--overrides`), assign `"unbind"` to its chord:
+
+```toml
+[keybinds]
+"Mod+Space" = "unbind"
+```
+
+`"unbind"` removes both press and release phases for that chord in its submap at config load time without intercepting the key, and leaves identically keyed bindings in other submaps intact.
 
 ## Modifiers
 
@@ -188,6 +204,30 @@ Named effect `set` and `cycle` arguments are checked against preset/pool kind wh
 Hot corners are inactive while the output's focused window is fullscreen. This check follows the output containing the corner, including when keyboard focus remains on another monitor. A fullscreen window on a different output or an inactive workspace does not block the corner. Neither does a retained fullscreen window after another window on that output takes focus.
 
 Hot corners are also inactive while an exclusive-keyboard layer surface, such as a launcher, is mapped. While the overview is open, exclusive-keyboard layers do not block hot corners.
+
+## Hot edges
+
+Hot edges run an action when the pointer is pushed against an outer output edge:
+
+```toml
+[hot_edges.left]
+enabled = true
+resistance_px = 300
+action = "window-focus-left"
+```
+
+Available sections are `left`, `right`, `top`, and `bottom`. All are disabled by default.
+
+| Key             | Default | Description                                           |
+| --------------- | ------- | ----------------------------------------------------- |
+| `enabled`       | `false` | Enable this edge.                                     |
+| `resistance_px` | `300`   | Pointer travel past the edge, from 1 to 65535 pixels. |
+| `action`        | unset   | Any action accepted by a keybind.                     |
+| `overview`      | `false` | Also run while the overview is open.                  |
+
+Only relative pointer motion counts. A motion adds its travel past an edge when it points mostly at that edge, so mostly vertical motion adds nothing to `left` and `right`, and a tie goes to `left` and `right`. When the total reaches `resistance_px` the action runs once. While the pointer rests on the edge or slides along it, the edge keeps its total and does not run again. Moving the pointer off the edge, or any suppression below, re-arms it.
+
+An edge is inactive while the session is locked, a button is held or a drag or grab is active, a pointer constraint is active, an exclusive-keyboard layer surface is mapped (not while the overview is open), or the output's focused window is fullscreen. An edge with another output on that side never fires, and neither does a push that moves the pointer onto another output. Effect action references are checked like hot corners, and enabled edges prepare their effects the same way.
 
 ## Cheatsheet
 

@@ -167,7 +167,7 @@ namespace {
       }
     }
 
-    void start(const umbriel::Config::Drm& config) {
+    void start(const umbriel::DrmConfig& config) {
       manager = umbriel::BackendManager::create(display, config);
       CHECK(manager != nullptr);
       if (manager) {
@@ -456,8 +456,8 @@ UMBRIEL_TEST(descriptorAuditRejectsExcludedGpuWhenUdevMetadataDisappears) {
     auto& ignored = fixture.inventory.addGpu(1, "0000:01:00.0");
     auto& render = fixture.inventory.addRenderNode(ignored, 129);
     fixture.start(
-        usePciSelector ? umbriel::Config::Drm{.ignoredDevices = {}, .ignoredPciAddresses = {"0000:01:00.0"}}
-                       : umbriel::Config::Drm{.ignoredDevices = {ignored.node}, .ignoredPciAddresses = {}}
+        usePciSelector ? umbriel::DrmConfig{.ignoredDevices = {}, .ignoredPciAddresses = {"0000:01:00.0"}}
+                       : umbriel::DrmConfig{.ignoredDevices = {ignored.node}, .ignoredPciAddresses = {}}
     );
 
     CHECK(fixture.verifyOpenDevice(allowed.device));
@@ -479,10 +479,12 @@ UMBRIEL_TEST(descriptorAuditRejectsExcludedGpuWhenUdevMetadataDisappears) {
 UMBRIEL_TEST(automaticAndHeadlessPathsKeepWlrootsDiscovery) {
   Fixture fixture;
   fixture.start({});
+  CHECK(fixture.manager->native());
   CHECK_EQ(fixture.inventory.automaticCalls, 1);
   fixture.manager.reset();
   setenv("WLR_BACKENDS", "headless", 1);
   fixture.start({.ignoredDevices = {"/dev/dri/missing-render-node"}, .ignoredPciAddresses = {"0000:01:00.0"}});
+  CHECK(!fixture.manager->native());
   CHECK_EQ(fixture.inventory.automaticCalls, 2);
   CHECK(fixture.inventory.openedPci.empty());
 }

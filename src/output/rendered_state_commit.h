@@ -17,6 +17,9 @@ namespace umbriel {
     Committed,
   };
 
+  // A configured commit must carry a buffer built for its own pending state. Without one wlroots may supply a cleared
+  // buffer, and a following nonblocking commit can race the modeset and leave it visible. Pinned by
+  // output-hdr-transition.
   template <typename Build, typename Commit>
   RenderedStateCommitResult commitRenderedState(wlr_output_state& state, Build&& build, Commit&& commit) {
     if (!std::forward<Build>(build)(state)) {

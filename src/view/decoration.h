@@ -2,10 +2,12 @@
 
 #include "config/config.h"
 #include "scene/border_rect.h"
+#include "scene/chrome_frame.h"
 #include "scene/surface_blur.h"
 #include "scene/surface_shadow.h"
 
 #include <array>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -21,6 +23,7 @@ namespace umbriel {
   // state (content size, corner radius, fade alpha, focus) arrives as arguments.
   class ViewDecoration {
   public:
+    explicit ViewDecoration(EffectRegistry* effects) : m_blur(effects) {}
     // The single node resolves inner and outer colors from one shared curve.
     void ensureBorders(wlr_scene_tree* parent);
     // True while the ring exists and is showing. Fullscreen disables the tree
@@ -28,11 +31,11 @@ namespace umbriel {
     bool bordersVisible() const;
     wlr_scene_tree* borderTree() const { return m_borderTree; }
     void setBordersEnabled(bool enabled);
-    void updateBorderGeometry(int contentWidth, int contentHeight, int topExtension);
+    void updateBorderGeometry(int contentWidth, int contentHeight, const ChromeFrame& frame);
     // `alpha` premultiplies the border color so a fading view's ring fades with it.
     void setBorderRawColors(const std::array<float, 4>& inner, const std::array<float, 4>& outer, float alpha);
     // [colors.border] with the last applied rule's overrides.
-    const Config::Colors::Border& borderColors() const { return m_borderColors; }
+    const ColorsConfig::Border& borderColors() const { return m_borderColors; }
     // [appearance] border widths and corner_radius with the last applied rule's overrides.
     int borderWidth() const { return m_borderWidth; }
     int outerBorderWidth() const { return m_outerBorderWidth; }
@@ -41,9 +44,6 @@ namespace umbriel {
     // Transparent margin a border effect paints into. True when it changed.
     bool setBorderPadding(int padding);
     int borderPadding() const { return m_borderPadding; }
-    // True when the drawn ring no longer matches the given content size, i.e. a
-    // client commit changed geometry behind the layout's back.
-    bool borderGeometryStale(int contentWidth, int contentHeight, int topExtension) const;
     // Copy the border into a close-animation snapshot tree, using its currently drawn straight colors and opacity.
     void snapshotBorders(
         wlr_scene_tree* snapshot, const std::array<float, 4>& innerColor, const std::array<float, 4>& outerColor,
@@ -51,16 +51,15 @@ namespace umbriel {
     ) const;
     // Take the rule's blur options, border colors, and decoration overrides. True when the ring geometry, corner
     // radius, or shadow switch changed, so the caller redraws them.
-    bool applyRule(const ResolvedWindowRule& rule);
+    bool applyRule(const ResolvedWindowRule& rule, const std::string& backdrop);
 
     // Blur
     SurfaceBlurOptions blurOptions() const { return m_blurOptions; }
     wlr_scene_blur* blurNode() const { return m_blur.node(); }
     SurfaceBlurOptions popupBlurOptions() const { return m_popupBlurOptions; }
     void updateBlur(
-        wlr_scene_tree* tree, wlr_surface* surface, const wlr_box& nodeBox, const wlr_box& geometry,
-        fx_corner_radii corners, const wlr_box* clip, float surfaceOpacity, float blurAlpha,
-        const SurfaceBlurOptions& options, const ClientBlurRegion& clientBlur = {}
+        wlr_scene_tree* tree, wlr_surface* surface, const SurfaceBlur::Target& target, float blurAlpha,
+        const SurfaceBlurOptions& options
     );
     void hideBlur();
     void setBlurLive(bool live) { m_blur.setLive(live); }
@@ -73,9 +72,11 @@ namespace umbriel {
     bool shadowPooled() const { return m_shadowPooled; }
     // Only a pooled container needs these; under the frame it inherits both.
     void setShadowPosition(int x, int y);
-    bool setShadowFractionalTransform(double x, double y, double scaleX, double scaleY);
+    bool setShadowFractionalTransform(double x, double y, double scaleX, double scaleY, bool rigid = false);
     void setShadowEnabled(bool enabled);
-    void updateShadow(int contentWidth, int contentHeight, int borderInset, int cornerRadius, int topExtension);
+    void updateShadow(
+        int contentWidth, int contentHeight, int borderInset, int cornerRadius, const FrameExtension& extension
+    );
     void hideShadow();
     void setShadowAnimationSource(wlr_scene_node* source) { m_shadow.setAnimationSource(source); }
     // `inPool` places the copy under every window of `parent`, otherwise directly below `source`.
@@ -93,7 +94,7 @@ namespace umbriel {
   private:
     wlr_scene_tree* m_borderTree = nullptr;
     wlr_scene_border* m_border = nullptr;
-    Config::Colors::Border m_borderColors = config().colors.border;
+    ColorsConfig::Border m_borderColors = config().colors.border;
     int m_borderWidth = config().appearance.borderWidth;
     int m_outerBorderWidth = config().appearance.outerBorderWidth;
     int m_cornerRadius = config().appearance.cornerRadius;

@@ -45,9 +45,14 @@ struct render_data {
   // A persistent effect draws on this output this frame: veto scanout and keep effect buffers.
   bool persistent_visible;
   bool has_optimized_blur_consumer;
+  // What kept blurs hide of the entries after `covered_marker`, in output buffer coordinates. NULL hides nothing.
+  const pixman_region32_t* covered;
+  const struct render_list_entry* covered_marker;
 };
 
 void transform_output_box(struct wlr_box* box, const struct render_data* data);
+
+void scale_output_box(struct wlr_box* box, const struct render_data* data);
 
 struct render_list_entry {
   struct wlr_scene_node* node;
@@ -59,32 +64,9 @@ struct render_list_entry {
 
 void logical_to_buffer_coords(pixman_region32_t* region, const struct render_data* data, bool round_up);
 
-const void* workspace_group(struct wlr_scene_node* node);
-
-bool workspace_repeated(struct wlr_scene_node* node, const struct render_data* data);
-
-bool excluded_from_backdrop(struct wlr_scene_node* node, const void* group);
-
 void scene_entry_render(struct render_list_entry* entry, const struct render_data* data);
 
-bool animation_effect_box(struct scene_animation* animation, const struct render_data* data, struct wlr_box* box);
-
-void render_background(
-    struct wlr_render_pass* render_pass, const struct wlr_scene* scene, const struct wlr_buffer* buffer,
-    const pixman_region32_t* clip, enum wlr_render_blend_mode blend_mode
-);
-
-void logical_to_buffer_pixel_centers(
-    pixman_region32_t* region, const struct render_data* data, const struct wlr_box* surface
-);
-
 struct wlr_texture* scene_buffer_get_texture(struct wlr_scene_buffer* scene_buffer, struct wlr_renderer* renderer);
-
-bool scene_blur_node_effective(struct wlr_scene* scene, const struct wlr_scene_blur* blur, struct blur_data* effective);
-
-bool node_in_drag_animation(struct wlr_scene_node* node);
-
-void render_workspace_scene(const struct wlr_scene_output_state_options* options, const struct render_data* data);
 
 bool scene_node_invisible(struct wlr_scene_node* node);
 

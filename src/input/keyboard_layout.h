@@ -1,6 +1,6 @@
 #pragma once
 
-#include "config/config.h"
+#include "config/input.h"
 
 #include <optional>
 #include <string>
@@ -10,6 +10,8 @@
 namespace umbriel {
 
   std::optional<xkb_layout_index_t> layoutGroupNamed(xkb_keymap* keymap, std::string_view name);
+  // Group at a 1-based position, or counted from the end when negative.
+  std::optional<xkb_layout_index_t> layoutGroupAt(xkb_keymap* keymap, int index);
 
   // Find the target group with the same XKB layout name as sourceGroup.
   // Nullopt keeps deliberately different per-device layout vocabularies apart.
@@ -28,8 +30,8 @@ namespace umbriel {
 
   // A device rule's XKB keys over [input.keyboard]. When that leaves all four empty, the system keymap applies.
   XkbNames
-  resolveXkbNames(const Config::Input::Keyboard& keyboard, const Config::Input::Device* device, const XkbNames& system);
+  resolveXkbNames(const InputConfig::Keyboard& keyboard, const InputConfig::Device* device, const XkbNames& system);
   // Whether any keyboard, with or without a device rule, resolves to the system keymap.
-  bool usesSystemXkbNames(const Config::Input& input);
+  bool usesSystemXkbNames(const InputConfig& input);
 
 } // namespace umbriel

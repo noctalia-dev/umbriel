@@ -1,11 +1,13 @@
 #include "scene/cheatsheet.h"
 
+#include "config/action_specs.h"
 #include "config/config.h"
+#include "core/color.h"
+#include "core/session_state.h"
 #include "scene/border_rect.h"
 #include "scene/cheatsheet_rows.h"
-#include "scene/color.h"
+#include "scene/desktop_outputs.h"
 #include "scene/text_buffer.h"
-#include "server/server.h"
 #include "wlr.h"
 
 #include <algorithm>
@@ -13,21 +15,20 @@
 #include <format>
 #include <limits>
 #include <linux/input-event-codes.h>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
 
 namespace {
 
+  using umbriel::ActionGroup;
   using umbriel::balancedColumnHeight;
   using umbriel::cheatsheetChordColumns;
   using umbriel::CheatsheetRow;
   using umbriel::escapeMarkup;
-  using umbriel::fixedGroupOrder;
-  using umbriel::Group;
-  using umbriel::groupForAction;
-  using umbriel::groupTitle;
   using umbriel::keycapBackgroundColor;
+  using umbriel::measureTextBuffer;
   using umbriel::renderTextBuffer;
   using umbriel::rgbaHex;
   using umbriel::TextBufferResult;
@@ -41,7 +42,7 @@ namespace {
     std::string keycapBackground;
   };
 
-  CheatsheetPalette makeCheatsheetPalette(const umbriel::Config::Colors& colors) {
+  CheatsheetPalette makeCheatsheetPalette(const umbriel::ColorsConfig& colors) {
     const std::array<float, 4> keycapBackground = keycapBackgroundColor(colors.background, colors.textPrimary);
     return {
         .textPrimary = rgbaHex(colors.textPrimary),
@@ -188,13 +189,13 @@ namespace {
     std::vector<DisplayLine> lines;
     int groupId = 0;
 
-    for (Group grp : fixedGroupOrder()) {
+    for (const ActionGroup group : umbriel::actionGroups()) {
       std::vector<const CheatsheetRow*> groupRows;
       for (const auto& row : rows) {
         if (!row.submap.empty()) {
           continue;
         }
-        if (groupForAction(row.actionType) == grp) {
+        if (row.group == group) {
           groupRows.push_back(&row);
         }
       }
@@ -203,7 +204,7 @@ namespace {
       }
 
       ++groupId;
-      pushHeader(lines, groupId, groupTitle(grp), palette);
+      pushHeader(lines, groupId, umbriel::actionGroupTitle(group), palette);
 
       // Find max chord width in this group (character count, for padding).
       size_t maxChordLen = 0;
@@ -211,7 +212,7 @@ namespace {
         maxChordLen = std::max(maxChordLen, cheatsheetChordColumns(row->chord));
       }
 
-      if (grp == Group::Apps) {
+      if (group == ActionGroup::Apps) {
         pushAppsRows(lines, groupId, groupRows, maxChordLen, palette);
         continue;
       }
@@ -255,7 +256,10 @@ namespace {
   struct Block {
     int begin = 0;
     int size = 0;
+    umbriel::TextBufferSize text{}; // without the spacer, at the font size being tried
   };
+
+  using Column = std::span<const Block>;
 
   std::vector<Block> groupBlocks(const std::vector<DisplayLine>& lines) {
     std::vector<Block> blocks;
@@ -269,11 +273,7 @@ namespace {
     return blocks;
   }
 
-  std::vector<std::string> layoutColumns(const std::vector<DisplayLine>& allLines, int numCols) {
-    const std::vector<Block> blocks = groupBlocks(allLines);
-    if (blocks.empty()) {
-      return {};
-    }
+  std::vector<Column> layoutColumns(const std::vector<Block>& blocks, int numCols) {
     std::vector<int> blockSizes;
     blockSizes.reserve(blocks.size());
     for (const Block& block : blocks) {
@@ -281,15 +281,25 @@ namespace {
     }
     const int limit = balancedColumnHeight(blockSizes, numCols);
 
-    std::vector<std::string> columns;
-    std::string markup;
+    std::vector<Column> columns;
+    size_t first = 0;
     int used = 0;
-    for (const Block& block : blocks) {
-      if (used > 0 && used + block.size > limit) {
-        columns.push_back(std::move(markup));
-        markup.clear();
+    for (size_t i = 0; i < blocks.size(); ++i) {
+      if (used > 0 && used + blocks[i].size > limit) {
+        columns.push_back(Column(blocks).subspan(first, i - first));
+        first = i;
         used = 0;
       }
+      used += blocks[i].size;
+    }
+    columns.push_back(Column(blocks).subspan(first));
+    return columns;
+  }
+
+  umbriel::TextBufferParams
+  columnText(const std::vector<DisplayLine>& allLines, Column column, double scale, int fontSize) {
+    std::string markup;
+    for (const Block& block : column) {
       for (int i = block.begin; i < block.begin + block.size; ++i) {
         const std::string& text = allLines[static_cast<size_t>(i)].text;
         // The spacer before a group is there to separate it from the group above. At the top of a column there is
@@ -302,37 +312,18 @@ namespace {
         }
         markup += text;
       }
-      used += block.size;
     }
-    if (!markup.empty()) {
-      columns.push_back(std::move(markup));
-    }
-    return columns;
-  }
-
-  // Lay the columns out and rasterise each, returning the buffers and the tallest.
-  std::pair<std::vector<umbriel::TextBufferResult>, int>
-  renderColumns(const std::vector<DisplayLine>& allLines, int cols, double scale, int fontSize) {
-    auto colMarkups = layoutColumns(allLines, cols);
-    const std::string font = std::format("monospace {}", fontSize);
-    std::vector<TextBufferResult> buffers;
-    int maxH = 0;
-    for (auto& markup : colMarkups) {
-      TextBufferResult buf = renderTextBuffer({
-          .markup = std::move(markup),
-          .font = font,
-          .maxWidth = kColumnMaxWidth,
-          .padding = 0,
-          .scale = scale,
-          .bgR = 0.0,
-          .bgG = 0.0,
-          .bgB = 0.0,
-          .bgA = 0.0,
-      });
-      maxH = std::max(maxH, buf.logicalHeight);
-      buffers.push_back(buf);
-    }
-    return {std::move(buffers), maxH};
+    return {
+        .markup = std::move(markup),
+        .font = std::format("monospace {}", fontSize),
+        .maxWidth = kColumnMaxWidth,
+        .padding = 0,
+        .scale = scale,
+        .bgR = 0.0,
+        .bgG = 0.0,
+        .bgB = 0.0,
+        .bgA = 0.0,
+    };
   }
 
   struct Chrome {
@@ -379,65 +370,86 @@ namespace {
     int totalHeight = 0;
   };
 
-  void dropBuffers(std::vector<umbriel::TextBufferResult>& buffers) {
-    for (auto& buf : buffers) {
-      if (buf.buffer != nullptr) {
-        wlr_buffer_drop(buf.buffer);
-        buf.buffer = nullptr;
-      }
-    }
-  }
-
-  // Rasterise the body, adding columns until the panel fits. Another column is always shorter and always wider: the
-  // height bound advances the loop, the width bound stops it, and the result is the narrowest arrangement that clears
-  // both. Shrinking the font is the outer lever, since it costs legibility everywhere while a column costs only width.
-  // Starts at one column; buffers from a rejected attempt are dropped.
-  int bodyWidth(const std::vector<umbriel::TextBufferResult>& columns) {
+  struct BodySize {
     int width = 0;
-    for (size_t i = 0; i < columns.size(); ++i) {
-      width += columns[i].logicalWidth;
-      if (i + 1 < columns.size()) {
-        width += kColumnGap;
+    int height = 0;
+  };
+
+  // The size the columns take up once drawn, from their blocks' measured text.
+  BodySize bodySize(const std::vector<Column>& columns, int spacerHeight) {
+    BodySize size{.width = static_cast<int>(columns.size() - 1) * kColumnGap};
+    for (const Column& column : columns) {
+      int width = 0;
+      int height = static_cast<int>(column.size() - 1) * spacerHeight;
+      for (const Block& block : column) {
+        width = std::max(width, block.text.logicalWidth);
+        height += block.text.logicalHeight;
       }
+      size.width += width;
+      size.height = std::max(size.height, height);
     }
-    return width;
+    return size;
   }
 
+  // Lay the body out, adding columns until the panel fits, and rasterise only the arrangement chosen. Another column is
+  // always shorter and always wider: the height bound advances the loop, the width bound stops it, and the result is
+  // the narrowest arrangement that clears both. Shrinking the font is the outer lever, since it costs legibility
+  // everywhere while a column costs only width. A group's size does not depend on its column, so it is measured once
+  // per font.
   FittedBody
   fitBody(const std::vector<DisplayLine>& allLines, double scale, int chromeHeight, int maxHeight, int maxBodyWidth) {
-    FittedBody best;
+    std::vector<Block> blocks = groupBlocks(allLines);
+    // When nothing fits, the last arrangement tried stays: the smallest font at the widest column count the output
+    // allows, which is the shortest of them.
+    std::vector<Column> columns;
+    int columnsFontSize = 0;
+    bool fits = false;
     for (const int fontSize : kFontSizes) {
-      for (int cols = 1; cols <= kMaxColumns; ++cols) {
-        auto [buffers, maxColH] = renderColumns(allLines, cols, scale, fontSize);
+      for (Block& block : blocks) {
+        block.text = measureTextBuffer(columnText(allLines, Column(&block, 1), scale, fontSize));
+      }
+      const int spacerHeight = measureTextBuffer(columnText(allLines, {}, scale, fontSize)).logicalHeight;
+      for (int cols = 1; cols <= kMaxColumns && !fits; ++cols) {
+        std::vector<Column> candidate = layoutColumns(blocks, cols);
+        const BodySize size = bodySize(candidate, spacerHeight);
         // Past the width bound, and every further column is wider still. The
         // only thing left to try is a smaller font.
-        if (!best.columns.empty() && bodyWidth(buffers) > maxBodyWidth) {
-          dropBuffers(buffers);
+        if (!columns.empty() && size.width > maxBodyWidth) {
           break;
         }
-        dropBuffers(best.columns);
-        best = {.columns = std::move(buffers), .maxColumnHeight = maxColH, .totalHeight = chromeHeight + maxColH};
-        if (best.totalHeight <= maxHeight) {
-          return best;
-        }
+        columns = std::move(candidate);
+        columnsFontSize = fontSize;
+        fits = chromeHeight + size.height <= maxHeight;
+      }
+      if (fits) {
+        break;
       }
     }
-    // Nothing fit. `best` is the last thing tried: the smallest font at the
-    // widest column count the output allows, which is the shortest of them.
-    return best;
+
+    FittedBody body;
+    for (const Column& column : columns) {
+      body.columns.push_back(renderTextBuffer(columnText(allLines, column, scale, columnsFontSize)));
+      body.maxColumnHeight = std::max(body.maxColumnHeight, body.columns.back().logicalHeight);
+    }
+    body.totalHeight = chromeHeight + body.maxColumnHeight;
+    return body;
   }
 
 } // namespace
 
 namespace umbriel {
 
-  Cheatsheet::Cheatsheet(Server& server, wlr_scene_tree* parent) : m_server(server), m_parent(parent) {}
+  Cheatsheet::Cheatsheet(const DesktopOutputs& outputs, const SessionState& session, wlr_scene_tree* parent)
+      : m_outputs(outputs), m_session(session), m_parent(parent) {}
 
   Cheatsheet::~Cheatsheet() { hide(); }
 
+  // The binds it lists do nothing while the session is hidden, nor at the login screen.
+  bool Cheatsheet::allowed() const { return !m_session.hidden() && !m_session.login(); }
+
   void Cheatsheet::show() {
     m_showWhenConfigReady = false;
-    if (m_server.sessionLocked()) {
+    if (!allowed()) {
       return;
     }
     render();
@@ -477,7 +489,7 @@ namespace umbriel {
         return;
       }
       m_showWhenConfigReady = false;
-      if (config().general.showCheatsheet && !m_server.sessionLocked()) {
+      if (config().general.showCheatsheet && allowed()) {
         render();
       }
       return;
@@ -498,13 +510,13 @@ namespace umbriel {
     m_tree = wlr_scene_tree_create(m_parent);
 
     // Read the preferred output's geometry.
-    wlr_output* output = m_server.preferredOutput();
+    wlr_output* output = m_outputs.preferredWlr();
     double scale = 1.0;
     wlr_box outputBox{};
     bool haveOutput = false;
     if (output != nullptr) {
       scale = std::max(1.0, std::ceil(static_cast<double>(output->scale)));
-      wlr_output_layout_get_box(m_server.outputLayout(), output, &outputBox);
+      wlr_output_layout_get_box(m_outputs.layout(), output, &outputBox);
       haveOutput = true;
     }
 
@@ -529,7 +541,7 @@ namespace umbriel {
       });
     }
 
-    Chrome chrome = renderChrome(configFileMissing(), m_server.modKeyName(), scale, palette);
+    Chrome chrome = renderChrome(configFileMissing(), config().general.modKeyName(), scale, palette);
     TextBufferResult& titleBuf = chrome.title;
     TextBufferResult& footerBuf = chrome.footer;
 
@@ -562,7 +574,7 @@ namespace umbriel {
     float borderColor[4]{};
     premultiplied(borderColor, config().colors.accentPrimary, 1.0F);
     wlr_scene_border* panelBorder = wlr_scene_border_create(m_tree, borderColor, borderColor);
-    applyBorderGeometry(panelBorder, makeBorderRing(panelW, panelH, cornerRadius, kBorderWidth, 0), kBorderWidth, 0);
+    applyBorderGeometry(panelBorder, makeBorderRing(panelW, panelH, {cornerRadius, kBorderWidth}), kBorderWidth, 0);
 
     // Panel rect.
     float panelColor[4]{};

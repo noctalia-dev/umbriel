@@ -1,8 +1,8 @@
 // [[scratchpad]], [[window_rule]], [[layer_rule]], and [[security_context_rule]].
 
 #include "config/fields.h"
-#include "config/keybind_parse.h"
 #include "config/store.h"
+#include "config/workspaces.h"
 
 #include <algorithm>
 #include <format>
@@ -117,7 +117,7 @@ namespace umbriel {
     }
 
     // `{ x, y, anchor }`, placed only when both coordinates are set and the anchor is valid.
-    void parseDefaultPosition(const toml::node& node, const std::string& path, WindowRule& rule) {
+    void parseDefaultPosition(const toml::node& node, const std::string& path, ResolvedWindowRule& rule) {
       const auto* table = node.as_table();
       if (table == nullptr) {
         warnAt(node.source(), "ignoring {} (expected table)", path);
@@ -162,26 +162,55 @@ namespace umbriel {
       );
     }
 
-    const registry::Fields<WindowRule>& windowRuleFields() {
+    // An integer is a one-based position on the output; a non-empty string is an exact workspace name.
+    std::optional<WorkspaceReference> workspaceReference(const toml::node& node, const std::string& path) {
+      if (const auto value = node.value_exact<std::int64_t>()) {
+        if (*value >= 1 && *value <= static_cast<std::int64_t>(kMaxWorkspaces)) {
+          return WorkspaceIndex{static_cast<size_t>(*value)};
+        }
+      } else if (const auto name = node.value<std::string>(); name && !name->empty()) {
+        return WorkspaceName{*name};
+      }
+      warnAt(node.source(), "ignoring {} (expected integer 1-{} or non-empty string)", path, kMaxWorkspaces);
+      return std::nullopt;
+    }
+
+    // A rule curve key: a built-in easing, a [animation.beziers]/[animation.springs] name, or inline syntax.
+    template <typename T>
+    registry::Field<T> ruleCurveField(std::string_view key, std::optional<AnimationCurve> T::* member) {
+      return registry::custom<T>(
+          key, registry::KeyDescription("string").withFormat("curve"),
+          [member](const toml::node& node, const std::string& path, T& target, registry::ReadContext& context) {
+            const AnimationConfig& animation = context.loaded.animation;
+            registry::assign(target.*member, parseCurve(node, path, animation.beziers, animation.springs));
+          }
+      );
+    }
+
+    const registry::Fields<WindowRuleMatch>& windowRuleMatchFields() {
       using registry::boolean;
-      using registry::color;
-      using registry::custom;
-      using registry::integer;
       using registry::KeyDescription;
-      using registry::real;
       using registry::strict;
-      using W = WindowRule;
-      const auto self = [](auto& rule) -> auto& { return rule; };
+      using M = WindowRuleMatch;
       // Any mistake in the match rejects the rule: one that selects less than it says would restyle other windows.
-      static const registry::Fields<W> match{
-          strict(regexField("app_id", &W::appIdPatterns)),
-          strict(regexField("title", &W::titlePatterns)),
-          strict(regexField("xdg_tag", &W::xdgTagPatterns)),
-          strict(regexField("output", &W::outputPatterns)),
-          strict(registry::choice("content_type", &W::matchContentType, contentTypes())),
-          registry::checked<W>(
+      static const registry::Fields<M> match{
+          strict(regexField("app_id", &M::appIdPatterns)),
+          strict(regexField("title", &M::titlePatterns)),
+          strict(regexField("initial_title", &M::initialTitlePatterns)),
+          strict(regexField("xdg_tag", &M::xdgTagPatterns)),
+          strict(regexField("output", &M::outputPatterns)),
+          registry::checked<M>(
+              "workspace", KeyDescription("int_or_string").withRange(1, kMaxWorkspaces),
+              [](const toml::node& node, const std::string& path, M& target, registry::ReadContext&) {
+                target.matchWorkspace = workspaceReference(node, path);
+                return target.matchWorkspace.has_value();
+              }
+          ),
+          strict(regexField("sandbox_engine", &M::sandboxEnginePatterns)),
+          strict(registry::choice("content_type", &M::matchContentType, contentTypes())),
+          registry::checked<M>(
               "layout", KeyDescription("enum_or_array").withValues(registry::choiceNames(layoutModes())),
-              [](const toml::node& node, const std::string& path, W& target, registry::ReadContext&) {
+              [](const toml::node& node, const std::string& path, M& target, registry::ReadContext&) {
                 const auto read = [&](const toml::node& entry) {
                   const auto name = entry.value<std::string_view>();
                   const auto mode = name ? layoutModeNamed(*name) : std::nullopt;
@@ -205,19 +234,37 @@ namespace umbriel {
                 return read(node);
               }
           ),
-          strict(boolean("is_focused", &W::matchFocused)),
-          strict(boolean("is_floating", &W::matchFloating)),
-          strict(boolean("is_fullscreen", &W::matchFullscreen)),
-          strict(boolean("is_maximized", &W::matchMaximized)),
-          strict(boolean("is_maximized_to_edges", &W::matchMaximizedToEdges)),
-          strict(boolean("is_pinned", &W::matchPinned)),
-          strict(boolean("is_scratchpad", &W::matchScratchpad)),
-          strict(boolean("is_alone", &W::matchAlone)),
-          strict(boolean("is_only_window", &W::matchOnlyWindow)),
-          strict(boolean("is_dialog", &W::matchDialog)),
-          strict(boolean("is_cast_target", &W::matchCastTarget)),
-          strict(boolean("at_startup", &W::matchAtStartup)),
+          strict(boolean("is_focused", &M::matchFocused)),
+          strict(boolean("is_floating", &M::matchFloating)),
+          strict(boolean("is_fullscreen", &M::matchFullscreen)),
+          strict(boolean("is_maximized", &M::matchMaximized)),
+          strict(boolean("is_maximized_to_edges", &M::matchMaximizedToEdges)),
+          strict(boolean("is_pinned", &M::matchPinned)),
+          strict(boolean("is_scratchpad", &M::matchScratchpad)),
+          strict(boolean("is_alone", &M::matchAlone)),
+          strict(boolean("is_only_window", &M::matchOnlyWindow)),
+          strict(boolean("is_dialog", &M::matchDialog)),
+          strict(boolean("is_cast_target", &M::matchCastTarget)),
+          strict(boolean("at_startup", &M::matchAtStartup)),
       };
+      static const registry::Fields<M> fields{
+          registry::table<M>(
+              "match", [](auto& rule) -> auto& { return rule; }, match,
+              [](const toml::node& node, M&, registry::ReadContext&) { return rejectUnlessDeclared(match, node); }
+          ),
+      };
+      return fields;
+    }
+
+    const registry::Fields<ResolvedWindowRule>& windowRuleSettingFields() {
+      using registry::boolean;
+      using registry::color;
+      using registry::custom;
+      using registry::integer;
+      using registry::KeyDescription;
+      using registry::real;
+      using W = ResolvedWindowRule;
+      const auto self = [](auto& rule) -> auto& { return rule; };
       static const registry::Fields<W> floatingSize{
           real("width", 0.1, 1.0, &W::defaultFloatingWidth),
           real("height", 0.1, 1.0, &W::defaultFloatingHeight),
@@ -226,11 +273,75 @@ namespace umbriel {
           integer("width", 1, 100000, &W::defaultFloatingWidthPx),
           integer("height", 1, 100000, &W::defaultFloatingHeightPx),
       };
-      static const registry::Fields<W> fields{
-          registry::table<W>(
-              "match", self, match,
-              [](const toml::node& node, W&, registry::ReadContext&) { return rejectUnlessDeclared(match, node); }
+      // Per-window [animation] overrides; the dotted keys mirror [animation]'s window-scoped sub-tables.
+      static const registry::Fields<W> animationWindowsIn{
+          boolean("enabled", &W::animationWindowsInEnabled),
+          integer("duration_ms", 1, 10000, &W::animationWindowsInDurationMs),
+          ruleCurveField("curve", &W::animationWindowsInCurve),
+          registry::choice(
+              "style", &W::animationWindowsInStyle,
+              {{"popin", WindowAnimationStyle::Popin},
+               {"zoom", WindowAnimationStyle::Zoom},
+               {"slide", WindowAnimationStyle::Slide},
+               {"fade", WindowAnimationStyle::Fade},
+               {"none", WindowAnimationStyle::None}}
           ),
+          real("scale", 0.1, 1.0, &W::animationWindowsInScale),
+          optionalEffectField("effect", &W::animationWindowsInEffect),
+      };
+      static const registry::Fields<W> animationWindowsOut{
+          boolean("enabled", &W::animationWindowsOutEnabled),
+          integer("duration_ms", 1, 10000, &W::animationWindowsOutDurationMs),
+          ruleCurveField("curve", &W::animationWindowsOutCurve),
+          registry::choice(
+              "style", &W::animationWindowsOutStyle,
+              {{"fade", WindowAnimationStyle::Fade},
+               {"slide", WindowAnimationStyle::Slide},
+               {"popin", WindowAnimationStyle::Popin},
+               {"zoom", WindowAnimationStyle::Zoom}}
+          ),
+          real("scale", 0.1, 1.0, &W::animationWindowsOutScale),
+          optionalEffectField("effect", &W::animationWindowsOutEffect),
+      };
+      static const registry::Fields<W> animationWindowsMove{
+          boolean("enabled", &W::animationWindowsMoveEnabled),
+          integer("duration_ms", 1, 10000, &W::animationWindowsMoveDurationMs),
+          ruleCurveField("curve", &W::animationWindowsMoveCurve),
+          optionalEffectField("effect", &W::animationWindowsMoveEffect),
+      };
+      static const registry::Fields<W> animationWindowsResize{
+          boolean("enabled", &W::animationWindowsResizeEnabled),
+          integer("duration_ms", 1, 10000, &W::animationWindowsResizeDurationMs),
+          ruleCurveField("curve", &W::animationWindowsResizeCurve),
+      };
+      static const registry::Fields<W> animationWindowsOpacity{
+          boolean("enabled", &W::animationWindowsOpacityEnabled),
+          integer("duration_ms", 1, 10000, &W::animationWindowsOpacityDurationMs),
+          ruleCurveField("curve", &W::animationWindowsOpacityCurve),
+      };
+      static const registry::Fields<W> animationBorder{
+          boolean("enabled", &W::animationBorderEnabled),
+          integer("duration_ms", 1, 10000, &W::animationBorderDurationMs),
+          ruleCurveField("curve", &W::animationBorderCurve),
+          optionalEffectField("effect", &W::animationBorderEffect),
+      };
+      static const registry::Fields<W> animationDimUnfocused{
+          boolean("enabled", &W::animationDimUnfocusedEnabled),
+          integer("duration_ms", 1, 10000, &W::animationDimUnfocusedDurationMs),
+          ruleCurveField("curve", &W::animationDimUnfocusedCurve),
+          real("dim", 0.0, 1.0, &W::animationDimUnfocusedDim),
+          optionalEffectField("effect", &W::animationDimUnfocusedEffect),
+      };
+      static const registry::Fields<W> animation{
+          registry::table<W>("windows_in", self, animationWindowsIn),
+          registry::table<W>("windows_out", self, animationWindowsOut),
+          registry::table<W>("windows_move", self, animationWindowsMove),
+          registry::table<W>("windows_resize", self, animationWindowsResize),
+          registry::table<W>("windows_opacity", self, animationWindowsOpacity),
+          registry::table<W>("border", self, animationBorder),
+          registry::table<W>("dim_unfocused", self, animationDimUnfocused),
+      };
+      static const registry::Fields<W> settings{
           boolean("default_floating", &W::defaultFloating),
           boolean("default_fullscreen", &W::defaultFullscreen),
           boolean("default_maximize_to_edges", &W::defaultMaximizeToEdges),
@@ -245,6 +356,7 @@ namespace umbriel {
           boolean("allow_shortcuts_inhibit", &W::allowShortcutsInhibit),
           boolean("background_render", &W::backgroundRender),
           boolean("block_capture", &W::blockCapture),
+          boolean("block_move", &W::blockMove),
           boolean("tearing", &W::allowTearing),
           boolean("blur", &W::blur),
           boolean("blur_popups", &W::blurPopups),
@@ -315,6 +427,7 @@ namespace umbriel {
           boolean("border_effect_unfocused", &W::borderUnfocused),
           optionalEffectField("window_effect", &W::windowEffect),
           optionalEffectField("backdrop_effect", &W::backdropEffect),
+          registry::table<W>("animation", self, animation),
           registry::table<W>("default_floating_size", self, floatingSize),
           registry::table<W>("default_floating_size_px", self, floatingSizePx),
           registry::choice("vrr", &W::vrr, vrrModes()),
@@ -347,16 +460,9 @@ namespace umbriel {
           custom<W>(
               "default_workspace", KeyDescription("int_or_string").withRange(1, kMaxWorkspaces),
               [](const toml::node& node, const std::string& path, W& target, registry::ReadContext&) {
-                if (const auto value = node.value<std::int64_t>()) {
-                  if (*value >= 1 && *value <= static_cast<std::int64_t>(kMaxWorkspaces)) {
-                    target.defaultWorkspace = WorkspaceReference{WorkspaceIndex{static_cast<size_t>(*value)}};
-                    return;
-                  }
-                } else if (const auto name = node.value<std::string>(); name && !name->empty()) {
-                  target.defaultWorkspace = WorkspaceReference{WorkspaceName{*name}};
-                  return;
+                if (auto reference = workspaceReference(node, path)) {
+                  target.defaultWorkspace = std::move(reference);
                 }
-                warnAt(node.source(), "ignoring {} (expected integer 1-{} or non-empty string)", path, kMaxWorkspaces);
               }
           ),
           custom<W>(
@@ -379,6 +485,16 @@ namespace umbriel {
           ),
           registry::choice("default_column_display", &W::defaultColumnDisplay, columnDisplays()),
       };
+      return settings;
+    }
+
+    const registry::Fields<WindowRule>& windowRuleFields() {
+      static const registry::Fields<WindowRule> fields = [] {
+        registry::Fields<WindowRule> all;
+        registry::append(all, windowRuleMatchFields());
+        registry::append(all, windowRuleSettingFields());
+        return all;
+      }();
       return fields;
     }
 
@@ -400,6 +516,28 @@ namespace umbriel {
       recordRuleEffect(context, keys, "backdrop_effect", EffectKind::Backdrop, [&loaded, index] {
         loaded.windowRules[index].backdropEffect.reset();
       });
+      const auto recordAnimationEffect = [&](std::string_view event, std::optional<std::string> WindowRule::* member) {
+        const toml::node* animation = keys.node("animation");
+        const toml::node* eventTable =
+            animation != nullptr && animation->is_table() ? animation->as_table()->get(event) : nullptr;
+        const toml::node* effect =
+            eventTable != nullptr && eventTable->is_table() ? eventTable->as_table()->get("effect") : nullptr;
+        if (effect == nullptr || !effect->is_string()) {
+          return;
+        }
+        context.effectReferences.push_back({
+            .context = keys.qualified(std::format("animation.{}.effect", event)),
+            .name = *effect->value<std::string>(),
+            .kind = EffectKind::Animation,
+            .source = effect->source(),
+            .clear = [&loaded, index, member] { loaded.windowRules[index].*member = std::nullopt; },
+        });
+      };
+      recordAnimationEffect("windows_in", &WindowRule::animationWindowsInEffect);
+      recordAnimationEffect("windows_out", &WindowRule::animationWindowsOutEffect);
+      recordAnimationEffect("windows_move", &WindowRule::animationWindowsMoveEffect);
+      recordAnimationEffect("border", &WindowRule::animationBorderEffect);
+      recordAnimationEffect("dim_unfocused", &WindowRule::animationDimUnfocusedEffect);
       return true;
     }
 
@@ -413,26 +551,52 @@ namespace umbriel {
       return choices;
     }
 
+    bool acceptLayerRule(
+        Section& keys, const toml::node&, LayerRule&, Config& loaded, registry::ReadContext& context, bool accepted
+    ) {
+      if (accepted) {
+        const size_t index = loaded.layerRules.size();
+        recordRuleEffect(
+            context, keys, "backdrop_effect", EffectKind::Backdrop,
+            [&loaded, index] { loaded.layerRules[index].backdropEffect.reset(); }, EffectReferenceConstraint::PresetOnly
+        );
+      }
+      return accepted;
+    }
+
     const registry::Fields<LayerRule>& layerRuleFields() {
-      using L = LayerRule;
-      static const registry::Fields<L> match{
-          regexField("namespace", &L::namespacePatterns),
+      using M = LayerRuleMatch;
+      using L = ResolvedLayerRule;
+      static const registry::Fields<M> match{
+          regexField("namespace", &M::namespacePatterns),
           // As in window rules: a selector that quietly matches more than it says would restyle other surfaces.
-          registry::strict(registry::choice("layer", &L::matchLayer, layerShellLayers())),
-          registry::strict(registry::boolean("at_startup", &L::matchAtStartup)),
+          registry::strict(registry::choice("layer", &M::matchLayer, layerShellLayers())),
+          registry::strict(registry::boolean("at_startup", &M::matchAtStartup)),
       };
-      static const registry::Fields<L> fields{
-          registry::table<L>(
-              "match", [](auto& rule) -> auto& { return rule; }, match,
-              [](const toml::node& node, L&, registry::ReadContext&) { return rejectUnlessDeclared(match, node); }
-          ),
-          registry::real("dim_behind", 0.0, 1.0, &L::dimBehind),
-          registry::boolean("blur", &L::blur),
-          registry::boolean("blur_popups", &L::blurPopups),
-          registry::real("blur_ignore_alpha", 0.0, 1.0, &L::ignoreAlpha),
-          registry::boolean("blur_optimized", &L::optimized),
-          registry::boolean("block_capture", &L::blockCapture),
-      };
+      static const registry::Fields<LayerRule> fields = [] {
+        registry::Fields<LayerRule> all;
+        registry::append(
+            all,
+            registry::Fields<M>{registry::table<M>(
+                "match", [](auto& rule) -> auto& { return rule; }, match,
+                [](const toml::node& node, M&, registry::ReadContext&) { return rejectUnlessDeclared(match, node); }
+            )}
+        );
+        registry::append(
+            all,
+            registry::Fields<L>{
+                registry::real("dim_behind", 0.0, 1.0, &L::dimBehind),
+                optionalEffectField("backdrop_effect", &L::backdropEffect),
+                registry::integer("corner_radius", 0, 1000, &L::cornerRadius),
+                registry::boolean("blur", &L::blur),
+                registry::boolean("blur_popups", &L::blurPopups),
+                registry::real("blur_ignore_alpha", 0.0, 1.0, &L::ignoreAlpha),
+                registry::boolean("blur_optimized", &L::optimized),
+                registry::boolean("block_capture", &L::blockCapture),
+            }
+        );
+        return all;
+      }();
       return fields;
     }
 
@@ -523,7 +687,9 @@ namespace umbriel {
   }
 
   registry::Field<Config> layerRuleTable() {
-    return registry::rules("layer_rule", &Config::layerRules, layerRuleFields(), registry::Shape::Warning);
+    return registry::rules(
+        "layer_rule", &Config::layerRules, layerRuleFields(), registry::Shape::Warning, acceptLayerRule
+    );
   }
 
   registry::Field<Config> securityContextRuleTable() {

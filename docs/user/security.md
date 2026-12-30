@@ -2,9 +2,31 @@
 
 ## Session locking
 
+Install a matching `pollen-greeter` and its PAM helper, then press Mod+Ctrl+L or run `umbriel lock`. The `session-lock` action uses the same locker. Umbriel looks for `pollen-greeter` on its own `PATH` and requires an absolute executable path. Use trusted, absolute directories on that path. To wait for protection before suspending, use the [lock reply and event](ipc.md#session-lock).
+
 Umbriel keeps the current desktop visible while an `ext-session-lock-v1` client prepares a mapped lock surface for every active output. The client has up to three seconds to provide those surfaces. Umbriel then switches every output to the lock scene and reports the session as locked only after each active output has presented a secure frame.
 
 If a client stalls or omits an output, the handoff continues after the deadline with an opaque compositor-owned blank. Its RGB color comes from `[colors].backdrop`; its alpha is always fully opaque. A client that exits after the secure handoff leaves this blank in place, so the desktop cannot be exposed by a crashed locker.
+
+Umbriel reserves a private connection for the managed locker. If the process exits before the handoff or fails to request a lock within one second, Umbriel retries once. If both attempts fail, the session remains unlocked. Once the handoff begins, Umbriel keeps input blocked and restarts the locker with increasing delays, up to four seconds between attempts. Another client cannot take its place. If the executable was removed, restore it at the same path.
+
+You can still run an independent `ext-session-lock-v1` locker when there is no managed request. Umbriel does not restart it. If it crashes after the handoff, another independent locker can take over and unlock the session.
+
+## Login with Pollen
+
+[`pollen-login`](getting-started.md#login-with-pollen) starts `umbriel --greeter /absolute/path/to/pollen-greeter` with the absolute path to its private socket in `POLLEN_LOGIN_SOCKET`. Umbriel passes this path to the login prompt. The prompt talks directly to the manager, which authenticates the user and starts the chosen session.
+
+The login compositor reads no desktop configuration and accepts no startup commands or overrides. It exposes no public Wayland or Umbriel socket and starts no desktop services, Xwayland or global shortcuts. If the prompt crashes, Umbriel keeps the public background visible and starts a fresh prompt. The greeter explicitly ends the private lock after a successful sign-in.
+
+The login compositor keeps an active display mode when the monitor still advertises it, with the preferred mode as a fallback. It keeps diagnostics off the login terminal. Redirect standard error to a log or the journal to inspect startup. On a normal shutdown, Umbriel presents a black frame on each active display before handing it back. The login manager or session controller can still bring up the text console between sessions.
+
+`pollen-login` sets `UMBRIEL_HANDOFF_SOCKET` for each native compositor it starts. Umbriel accepts a public background over a local connection to the root manager. It keeps the sealed image (up to 128 MiB) for displays that connect or return after a VT switch.
+
+On the desktop, Umbriel removes the startup image as soon as an opaque background layer covers the display and finishes fading in. After five seconds it removes the image even if no wallpaper client starts, revealing `[colors].backdrop` wherever the desktop is transparent. The timeout applies separately to each display.
+
+On logout Umbriel requests a fresh background, renders it with the display's color transform and continues handling seat changes until the manager releases it or disconnects. If the manager stops responding, Umbriel exits after 40 seconds. No client surfaces pass to the next session. A missing image falls back to a solid color. A crash or a failed switch can still expose the console.
+
+For a saved display layout, the login manager can set `UMBRIEL_GREETER_OUTPUTS` to an absolute path to a root-owned TOML snapshot before starting the login compositor. The file must be a regular file, at most 64 KiB, with no group or other write access. Use one `[[display]]` table per connected monitor. Each table contains the connector `name`, `monitor` (the `config_name` from `umbriel outputs --json`, or an empty string), `enabled`, pixel `width` and `height`, `refresh_mhz`, logical `x` and `y`, `scale` and the Wayland `transform` number (0 to 7). The login compositor ignores the snapshot if monitors or advertised timings no longer match, the data is invalid or all displays would be disabled. It reads the layout once before starting the private client and checks the connected displays again when they return.
 
 ## X11 desktop input
 
@@ -106,6 +128,10 @@ Restricted clients retain the protocols needed for ordinary windows, rendering, 
 
 Trusted host services such as xdg-desktop-portal can mediate privileged operations for a sandboxed application.
 
+Any application running as your user on the ordinary Wayland socket can request screenshots through `umbriel_screen_capture_manager_v1` without a prompt. Umbriel sends the result only to the client that requested it. Once the session is fully locked, these clients can still request [output screenshots](actions.md#screenshots). The image contains only the lock screen, including any information the locker displays. Window capture and interactive selection remain blocked.
+
+One application at a time can also receive the captures started by your own screenshot shortcuts, through `umbriel_screenshot_handler_v1`. The first to ask keeps the role until it disconnects, and Umbriel logs the process ID of each accepted or refused application. The role is exclusive but does not verify which application holds it. Sandboxed applications can never use it, even with a rule below.
+
 New protocols remain hidden from restricted clients until they receive a security review.
 
 ### Per-application grants
@@ -133,9 +159,22 @@ Umbriel supports both data-control variants. Existing clipboard managers often u
 
 Selectors are optional. A rule without selectors applies to every restricted client, so avoid broad grants. Patterns match the complete value rather than a substring. Either selector takes one pattern or an array of them, and any one of them matching is enough.
 
-Rules are additive and cannot remove the base protocol set. `wp_security_context_manager_v1` remains blocked even if listed. Changes apply only to new connections, so restart an application after changing its grants.
+Rules are additive and cannot remove the base protocol set. Restricted connections cannot access `wp_security_context_manager_v1` or `umbriel_screen_capture_manager_v1` even if listed. Changes apply only to new connections, so restart an application after changing its grants.
 
 Invalid entries are ignored with a configuration warning.
+
+### Rules for sandboxed windows
+
+`[[window_rule]]` can select windows by the sandbox engine of their connection with `match.sandbox_engine`. Unlike the selectors of `[[security_context_rule]]`, it follows the other window-rule patterns: it matches any part of the value, so anchor it with `^` and `$`. A window whose application did not connect through a security context never matches.
+
+```toml
+# Keep sandboxed windows out of screenshots and screen sharing
+[[window_rule]]
+match.sandbox_engine = '^org\.flatpak$'
+block_capture = true
+```
+
+`umbriel windows --json` reports each window's `sandbox_engine`, empty outside a security context.
 
 ### Security boundary
 

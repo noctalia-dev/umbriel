@@ -410,8 +410,12 @@ UMBRIEL_TEST(systemdRunReceivesExactScopeArguments) {
     }
     close(outputPipe[1]);
     execApplicationInScope(
-        "/proc/self/exe", "--unit=app-umbriel-arguments.scope", "--property=PartOf=umbriel-session.target",
-        "--property=BindsTo=umbriel.service", "--property=After=umbriel.service", environmentArguments, command
+        {.systemdRun = "/proc/self/exe",
+         .partOf = "--property=PartOf=umbriel-session.target",
+         .bindsTo = "--property=BindsTo=umbriel.service",
+         .after = "--property=After=umbriel.service",
+         .environment = environmentArguments},
+        "--unit=app-umbriel-arguments.scope", command
     );
   }
   close(outputPipe[1]);
@@ -477,11 +481,13 @@ UMBRIEL_TEST(missingSystemdRunFailsClosed) {
       _exit(2);
     }
     close(outputPipe[1]);
-    const ApplicationScopeEnvironmentArguments environmentArguments{};
     execApplicationInScope(
-        "/nonexistent/umbriel-systemd-run", "--unit=app-umbriel-missing.scope",
-        "--property=PartOf=umbriel-session.target", "--property=BindsTo=umbriel.service",
-        "--property=After=umbriel.service", environmentArguments, "printf launched"
+        {.systemdRun = "/nonexistent/umbriel-systemd-run",
+         .partOf = "--property=PartOf=umbriel-session.target",
+         .bindsTo = "--property=BindsTo=umbriel.service",
+         .after = "--property=After=umbriel.service",
+         .environment = {}},
+        "--unit=app-umbriel-missing.scope", "printf launched"
     );
   }
   close(outputPipe[1]);
@@ -559,8 +565,12 @@ UMBRIEL_TEST(systemdRunMovesTheCommandIntoAnApplicationScope) {
       _exit(2);
     }
     execApplicationInScope(
-        systemdRun.c_str(), unitArgument.c_str(), partOfProperty.c_str(), bindsToProperty.c_str(),
-        afterProperty.c_str(), environmentArguments,
+        {.systemdRun = systemdRun,
+         .partOf = partOfProperty,
+         .bindsTo = bindsToProperty,
+         .after = afterProperty,
+         .environment = environmentArguments},
+        unitArgument.c_str(),
         "printf '%s\\n' '$HOME ${USER} $$' \"$XDG_RUNTIME_DIR\" \"$DBUS_SESSION_BUS_ADDRESS\" "
         "\"$SYSTEMD_BUS_ADDRESS\"; cat /proc/self/cgroup; read ignored || :"
     );

@@ -1,5 +1,6 @@
 #include "server/backend_manager.h"
 
+#include "config/config.h"
 #include "core/log.h"
 #include "server/drm_policy.h"
 #include "wlr.h"
@@ -205,7 +206,7 @@ namespace umbriel {
 
   class BackendManager::Impl {
   public:
-    Impl(wl_display* display, Config::Drm config) : m_display(display), m_config(std::move(config)) {}
+    Impl(wl_display* display, DrmConfig config) : m_display(display), m_config(std::move(config)) {}
 
     ~Impl() {
 #if UMBRIEL_HAS_NATIVE_DRM_POLICY
@@ -237,8 +238,9 @@ namespace umbriel {
           std::getenv("WAYLAND_DISPLAY") != nullptr, std::getenv("WAYLAND_SOCKET") != nullptr,
           std::getenv("DISPLAY") != nullptr
       );
-      m_policyActive = m_config.configured() && environment.native;
-      if (m_config.configured() && !environment.native) {
+      m_native = environment.native;
+      m_policyActive = m_config.configured() && m_native;
+      if (m_config.configured() && !m_native) {
         kLog.info("configuration is inactive because the selected backend is nested or headless");
       }
 
@@ -293,6 +295,7 @@ namespace umbriel {
 
     wlr_backend* backend() const { return m_backend; }
     wlr_session* session() const { return m_session; }
+    bool native() const { return m_native; }
 
     [[nodiscard]] wlr_renderer* createRenderer() {
 #if UMBRIEL_HAS_NATIVE_DRM_POLICY
@@ -330,7 +333,8 @@ namespace umbriel {
 
   private:
     wl_display* m_display = nullptr;
-    Config::Drm m_config;
+    DrmConfig m_config;
+    bool m_native = false;
     bool m_policyActive = false;
     wlr_backend* m_backend = nullptr;
     wlr_session* m_session = nullptr;
@@ -708,6 +712,7 @@ namespace umbriel {
         kLog.error("the primary DRM backend did not expose a renderer device");
         return nullptr;
       }
+      // The explicit GBM constructor skips automatic renderer discovery, which could open excluded GPUs.
       wlr_renderer* renderer = fx_renderer_create_with_drm_fd_gbm(fd);
       if (renderer == nullptr) {
         return nullptr;
@@ -726,6 +731,8 @@ namespace umbriel {
       return renderer;
     }
 
+    // Drivers may open excluded DRM or NVIDIA devices on their own. Any such descriptor, or one whose
+    // GPU cannot be identified, fails the check; descriptors closed during the scan are skipped.
     bool verifyNoExcludedDeviceIsOpen(std::string_view context) const {
       if (m_session == nullptr) {
         kLog.error("native session is unavailable {}", context);
@@ -891,7 +898,7 @@ namespace umbriel {
 #endif
   };
 
-  std::unique_ptr<BackendManager> BackendManager::create(wl_display* display, const Config::Drm& config) {
+  std::unique_ptr<BackendManager> BackendManager::create(wl_display* display, const DrmConfig& config) {
     if (display == nullptr) {
       return nullptr;
     }
@@ -907,10 +914,15 @@ namespace umbriel {
 
   wlr_backend* BackendManager::backend() const { return m_impl->backend(); }
   wlr_session* BackendManager::session() const { return m_impl->session(); }
+  bool BackendManager::native() const { return m_impl->native(); }
   wlr_renderer* BackendManager::createRenderer() {
     wlr_renderer* renderer = m_impl->createRenderer();
     if (renderer != nullptr) {
       fx_renderer_set_nvidia_sync_workaround(renderer, config().general.nvidiaSyncWorkaround);
+      fx_renderer_set_corner_shape(
+          renderer,
+          config().appearance.cornerShape == CornerShape::Circular ? FX_CORNER_SHAPE_CIRCULAR : FX_CORNER_SHAPE_SMOOTH
+      );
     }
     return renderer;
   }
