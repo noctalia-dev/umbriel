@@ -160,23 +160,47 @@ namespace umbriel {
             output->colorChanged();
           }
         }),
-        m_effects(*this), m_animations({
-                              .ticked = [this] { m_closeSnapshots.reap(); },
-                              .requestFrames =
-                                  [this] {
-                                    for (const DesktopOutput* output : m_desktopOutputs.all()) {
-                                      wlr_output_schedule_frame(output->wlr());
-                                    }
-                                  },
-                              .flushLayout =
-                                  [this] {
-                                    for (const DesktopOutput* output : m_desktopOutputs.all()) {
-                                      if (WorkspaceGroup* group = m_workspaceInventory.groupOn(output)) {
-                                        group->flushArrange();
-                                      }
-                                    }
-                                  },
-                          }),
+        m_effects(
+            m_animations, m_desktopOutputs,
+            {
+                .cursorPreset = [this] { return m_effectSelections.cursorSlot().effectiveName(); },
+                .runtimeSelectors = [this] { return m_effectSelections.runtimeSelectors(); },
+                .pointer = [this]() -> std::optional<EffectPointer> {
+                  if (!m_cursor.alive()) {
+                    return std::nullopt;
+                  }
+                  const double lx = m_cursor->wlr()->x;
+                  const double ly = m_cursor->wlr()->y;
+                  return EffectPointer{
+                      .lx = lx,
+                      .ly = ly,
+                      .visible = m_cursor->image().visible(),
+                      .output = wlr_output_layout_output_at(m_desktopOutputs.layout(), lx, ly),
+                  };
+                },
+            }
+        ),
+        m_effectSelections(
+            m_registry, m_desktopOutputs, m_effects, m_stateEvents,
+            [this](const wlr_output* output) { return m_captureSessions.captures(output); }
+        ),
+        m_animations({
+            .ticked = [this] { m_closeSnapshots.reap(); },
+            .requestFrames =
+                [this] {
+                  for (const DesktopOutput* output : m_desktopOutputs.all()) {
+                    wlr_output_schedule_frame(output->wlr());
+                  }
+                },
+            .flushLayout =
+                [this] {
+                  for (const DesktopOutput* output : m_desktopOutputs.all()) {
+                    if (WorkspaceGroup* group = m_workspaceInventory.groupOn(output)) {
+                      group->flushArrange();
+                    }
+                  }
+                },
+        }),
         m_closeSnapshots(
             m_animations, m_effects, [](DesktopOutput& output) { Output::from(&output)->scheduleScratchRetirement(); }
         ),
@@ -407,7 +431,7 @@ namespace umbriel {
         },
         [this] { m_runtime.requestExit(); }
     );
-    m_effects.syncLightLayer();
+    m_effects.attachRoots(*m_sceneRoots);
 
     m_gammaManager = wlr_gamma_control_manager_v1_create(m_display);
     m_setGamma.notify = onSetGamma;
@@ -1095,13 +1119,6 @@ namespace umbriel {
   }
 
   uint32_t Server::modKey() const { return config().general.modMask(); }
-
-  void Server::setEffectLightLayer(bool present) {
-    // Effects can ask before the scene exists.
-    if (m_sceneRoots != nullptr) {
-      m_sceneRoots->setEffectLight(present);
-    }
-  }
 
   bool Server::settled() const {
     if (m_animations.active()) {

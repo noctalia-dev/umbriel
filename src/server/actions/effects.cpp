@@ -1,9 +1,9 @@
-#include "server/effects.h"
-
 #include "output/output.h"
+#include "scene/output_effects.h"
 #include "server/actions/handlers.h"
 #include "server/actions/targets.h"
 #include "server/server.h"
+#include "view/effect_selections.h"
 #include "view/view.h"
 
 #include <expected>
@@ -83,7 +83,7 @@ namespace umbriel::actions {
       if (!output) {
         return reject(error, output.error());
       }
-      slot = &Output::from(*output)->screenEffectSlot();
+      slot = &(*output)->effects().screenSlot();
     }
     const EffectSlotActionResult result = server.effectSelections().apply(*slot, kind, action, request->name);
     if (result.error) {

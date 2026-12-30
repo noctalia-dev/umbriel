@@ -9,6 +9,7 @@
 #include "overview/overview.h"
 #include "scene/desktop_output.h"
 #include "scene/effect_registry.h"
+#include "scene/output_effects.h"
 #include "scene/presentation_coords.h"
 #include "scene/ssd_frame.h"
 #include "scene/surface_blur.h"
@@ -1427,7 +1428,7 @@ namespace umbriel {
           .captureSurface = captureSurface,
           .gate = gate != nullptr ? *gate : ownGate,
           .scale = scale,
-          .seconds = m_effects.configured() && output != nullptr ? output->effectSeconds() : 0.0F,
+          .seconds = m_effects.configured() && output != nullptr ? output->effects().seconds() : 0.0F,
 #ifdef UMBRIEL_HARNESS
           .clockAdvancing = !m_server->animations().frozen(),
 #endif

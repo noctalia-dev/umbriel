@@ -15,6 +15,7 @@
 #include "output/output.h"
 #include "overview/overview.h"
 #include "scene/hint_rect.h"
+#include "scene/output_effects.h"
 #include "scene/screenshot_selection.h"
 #include "server/ipc.h"
 #include "server/output_transaction.h"
@@ -195,7 +196,7 @@ namespace umbriel {
     if (m_server.ipc() != nullptr) {
       m_server.ipc()->liveInputs().forget(*output);
     }
-    const bool hadRuntimeEffect = output->screenEffectSlot().runtimeSelector.has_value();
+    const bool hadRuntimeEffect = output->effects().screenSlot().runtimeSelector.has_value();
     m_server.overview()->onOutputRemoved(output);
     m_server.gestures()->cancelForOutput(output);
     if (!m_server.cursor()->grab().isPassthrough()) {

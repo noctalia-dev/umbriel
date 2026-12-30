@@ -17,8 +17,9 @@
 #include "overview/overview.h"
 #include "scene/background_effect.h"
 #include "scene/effect_registry.h"
-#include "server/effects.h"
+#include "scene/output_effects.h"
 #include "server/output_topology.h"
+#include "view/effect_selections.h"
 #include "view/popup.h"
 #include "view/registry.h"
 #include "view/view.h"
@@ -173,8 +174,8 @@ namespace umbriel {
     if (effects.effects) {
       // The next frame re-arms the effect timer from the new max_fps.
       for (const auto& output : m_outputs.all()) {
-        if (output->effectEligible() > 0) {
-          output->scheduleEffectFrame();
+        if (output->effects().eligible() > 0) {
+          output->effects().requestFrame();
         }
       }
     }

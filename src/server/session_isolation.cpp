@@ -2,10 +2,11 @@
 
 #include "core/session_state.h"
 #include "focus/focus_manager.h"
-#include "output/output.h"
 #include "overview/overview.h"
+#include "scene/desktop_output.h"
 #include "scene/desktop_outputs.h"
 #include "scene/effect_registry.h"
+#include "scene/output_effects.h"
 #include "scene/overlays.h"
 #include "view/view.h"
 #include "wlr.h"
@@ -53,9 +54,9 @@ namespace umbriel {
     m_state.reveal();
     m_scene.effects.setSuspended(false);
     m_scene.effects.applyOutputEffects();
-    for (DesktopOutput* entry : m_scene.outputs.all()) {
-      if (Output* output = Output::from(entry); output->effectEligible() > 0) {
-        output->scheduleEffectFrame();
+    for (DesktopOutput* output : m_scene.outputs.all()) {
+      if (output->effects().eligible() > 0) {
+        output->effects().requestFrame();
       }
     }
     m_hooks.visibilityChanged();

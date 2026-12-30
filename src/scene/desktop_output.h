@@ -6,8 +6,10 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <span>
 #include <utility>
+#include <wayland-server-core.h>
 
 extern "C" {
 #include <wlr/util/box.h>
@@ -24,7 +26,10 @@ namespace umbriel {
 
   class AnimationClock;
   class DesktopOutputs;
+  class OutputEffects;
   class SceneRoots;
+  class SessionState;
+  struct SceneContext;
 
   // One output as the desktop sees it: its place in the layout, the scene trees its content hangs under, and what has
   // gone stale on it. Output adds the backend side: modes, color and frame commits.
@@ -42,6 +47,7 @@ namespace umbriel {
       // The shell's top layer went back below the scratchpads.
       std::function<void()> topLayerSettled;
       std::function<void()> arrangeLayers;
+      std::function<bool()> framesAllowed;
       std::function<bool()> framesStalled;
     };
 
@@ -86,14 +92,15 @@ namespace umbriel {
     void scheduleFullFrame() { m_hooks.fullFrame(); }
     // Configures every layer surface and derives the usable area, without waiting for the next frame.
     void arrangeLayers() { m_hooks.arrangeLayers(); }
+    // Whether the session can put frames on screen: not while it ends, or while another one holds the seat.
+    bool framesAllowed() const { return m_hooks.framesAllowed(); }
     // Whether the display keeps refusing frames.
     bool framesStalled() const { return m_hooks.framesStalled(); }
     void colorChanged() { m_hooks.colorChanged(); }
     void presentationChanged() { m_hooks.presentationChanged(); }
 
-    // Seconds persistent effects on this output draw at. Advances on effect frames, follows the clock while nothing
-    // here needs them, and holds the frozen instant while the clock is frozen.
-    float effectSeconds() const { return m_effectSeconds; }
+    OutputEffects& effects() { return *m_effects; }
+    const OutputEffects& effects() const { return *m_effects; }
     // The latest vblank on `clock`, or now while none is known.
     double latestVblankMsec(const AnimationClock& clock) const;
 
@@ -103,14 +110,13 @@ namespace umbriel {
     static void notifySurfaceScaleIter(wlr_surface* surface, int sx, int sy, void* data);
 
   protected:
-    DesktopOutput(DesktopOutputs& outputs, SceneRoots& roots, wlr_output* output);
+    DesktopOutput(const SceneContext& scene, const SessionState& session, wlr_output* output);
     ~DesktopOutput();
 
     void setHooks(Hooks hooks) { m_hooks = std::move(hooks); }
     void setSceneOutput(wlr_scene_output* sceneOutput) { m_sceneOutput = sceneOutput; }
     void setDesktopEnabled(bool enabled) { m_desktopEnabled = enabled; }
     void setDpmsOff(bool off) { m_dpmsOff = off; }
-    void setEffectSeconds(float seconds) { m_effectSeconds = seconds; }
     // Records when the output last presented and its refresh period, 0 under adaptive sync.
     void recordPresentation(uint64_t presentNs, uint64_t refreshNs);
     void createTrees();
@@ -129,10 +135,14 @@ namespace umbriel {
     [[nodiscard]] bool stackFullscreen(bool aboveTopLayer);
 
   private:
+    static void onBackgroundUpdate(wl_listener* listener, void* data);
+    static void onBackgroundPopupUpdate(wl_listener* listener, void* data);
+
     DesktopOutputs& m_outputs;
     SceneRoots& m_roots;
     wlr_output* m_output;
     Hooks m_hooks;
+    std::unique_ptr<OutputEffects> m_effects;
     wlr_scene_output* m_sceneOutput = nullptr;
     std::array<wlr_scene_tree*, kLayerCount> m_layerTrees{};
     std::array<wlr_scene_tree*, kLayerCount> m_layerPopupTrees{};
@@ -150,9 +160,13 @@ namespace umbriel {
     bool m_dpmsOff = false;
     bool m_fullscreenAboveTopLayer = false;
     bool m_topLayerAboveScratchpad = false;
-    float m_effectSeconds = 0.0F;
+    // Cadence of the last presented frame, which places this output's animation samples on its vblanks. 0 while
+    // unknown, including under adaptive sync, whose refresh varies.
     uint64_t m_lastPresentNs = 0;
     uint64_t m_refreshNs = 0;
+    // The background layer changing makes the blur cached from it stale.
+    wl_listener m_backgroundUpdate{};
+    wl_listener m_backgroundPopupUpdate{};
   };
 
 } // namespace umbriel

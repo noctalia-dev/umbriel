@@ -2,26 +2,51 @@
 
 #include "config/store.h"
 #include "core/animation_clock.h"
+#include "core/log.h"
 #include "core/vblank.h"
 #include "scene/desktop_outputs.h"
+#include "scene/output_effects.h"
+#include "scene/scene_context.h"
 #include "scene/scene_roots.h"
 #include "wlr.h"
 
 #include <cassert>
 #include <cmath>
+#include <cstdlib>
 #include <ctime>
 #include <utility>
 
 namespace umbriel {
 
-  DesktopOutput::DesktopOutput(DesktopOutputs& outputs, SceneRoots& roots, wlr_output* output)
-      : m_outputs(outputs), m_roots(roots), m_output(output) {
+  namespace {
+    constexpr Logger kLog("output");
+
+    void watchUpdates(const wlr_output& output, wlr_scene_tree& tree, wl_listener& listener) {
+      if (!wlr_scene_node_add_update_listener(&tree.node, &listener)) {
+        kLog.error("output '{}': failed to watch background scene updates", output.name);
+        std::abort();
+      }
+    }
+
+    void stopWatching(wl_listener& listener) {
+      if (listener.link.next != nullptr) {
+        wl_list_remove(&listener.link);
+        listener.link.next = nullptr;
+      }
+    }
+  } // namespace
+
+  DesktopOutput::DesktopOutput(const SceneContext& scene, const SessionState& session, wlr_output* output)
+      : m_outputs(scene.outputs), m_roots(scene.roots), m_output(output),
+        m_effects(std::make_unique<OutputEffects>(*this, scene.effects, scene.clock, session)) {
     m_output->data = this;
     m_outputs.add(*this);
   }
 
   DesktopOutput::~DesktopOutput() {
     disconnect();
+    stopWatching(m_backgroundPopupUpdate);
+    stopWatching(m_backgroundUpdate);
     for (wlr_scene_tree* tree : m_layerTrees) {
       wlr_scene_node_destroy(&tree->node);
     }
@@ -56,6 +81,22 @@ namespace umbriel {
     m_viewRoot = wlr_scene_tree_create(m_roots.tree(SceneRoot::Windows));
     m_fullscreenRoot = wlr_scene_tree_create(m_roots.tree(SceneRoot::Fullscreen));
     m_pinnedRoot = wlr_scene_tree_create(m_roots.tree(SceneRoot::Pinned));
+    m_backgroundUpdate.notify = onBackgroundUpdate;
+    watchUpdates(*m_output, *m_layerTrees[ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND], m_backgroundUpdate);
+    m_backgroundPopupUpdate.notify = onBackgroundPopupUpdate;
+    watchUpdates(*m_output, *m_layerPopupTrees[ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND], m_backgroundPopupUpdate);
+  }
+
+  void DesktopOutput::onBackgroundUpdate(wl_listener* listener, void* /*data*/) {
+    DesktopOutput* self;
+    self = wl_container_of(listener, self, m_backgroundUpdate);
+    self->markBlurBackgroundDirty();
+  }
+
+  void DesktopOutput::onBackgroundPopupUpdate(wl_listener* listener, void* /*data*/) {
+    DesktopOutput* self;
+    self = wl_container_of(listener, self, m_backgroundPopupUpdate);
+    self->markBlurBackgroundDirty();
   }
 
   void DesktopOutput::disconnect() {

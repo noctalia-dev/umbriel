@@ -1,34 +1,45 @@
-#include "server/effects.h"
+#include "view/effect_selections.h"
 
 #include "config/config.h"
 #include "config/resolve_outputs.h"
 #include "core/log.h"
 #include "core/output_identity.h"
-#include "output/output.h"
-#include "server/server.h"
+#include "core/state_events.h"
+#include "scene/desktop_output.h"
+#include "scene/desktop_outputs.h"
+#include "scene/effect_registry.h"
+#include "scene/output_effects.h"
+#include "view/registry.h"
 #include "view/view.h"
 #include "wlr.h"
 
 #include <algorithm>
 #include <cassert>
+#include <utility>
 
 namespace umbriel {
   namespace {
     constexpr Logger kLog("effects");
   } // namespace
 
+  EffectSelections::EffectSelections(
+      const ViewRegistry& views, const DesktopOutputs& outputs, const EffectRegistry& programs,
+      const StateEvents& events, std::function<bool(const wlr_output*)> captured
+  )
+      : m_views(views), m_outputs(outputs), m_programs(programs), m_events(events), m_captured(std::move(captured)) {}
+
   EffectHoldCounts EffectSelections::holdCounts(const EffectPool& pool, const EffectSlot* excluded) const {
-    assert(!m_server.handlingOutputFrame());
+    assert(!m_programs.buildingFrame());
     std::vector<const EffectSlot*> slots;
     if (isViewEffect(pool.kind)) {
-      for (const auto& view : m_server.views()) {
+      for (const auto& view : m_views.all()) {
         if (view->mapped()) {
           slots.push_back(&view->effectSlot(pool.kind));
         }
       }
     } else if (pool.kind == EffectKind::Screen) {
-      for (const auto& output : m_server.outputs().all()) {
-        slots.push_back(&output->screenEffectSlot());
+      for (DesktopOutput* output : m_outputs.all()) {
+        slots.push_back(&output->effects().screenSlot());
       }
     } else if (pool.kind == EffectKind::Cursor) {
       slots.push_back(&m_cursor);
@@ -43,15 +54,15 @@ namespace umbriel {
         selectors.push_back(*slot.runtimeSelector);
       }
     };
-    for (const auto& view : m_server.views()) {
+    for (const auto& view : m_views.all()) {
       if (view->mapped()) {
         for (const auto kind : kViewEffectKinds) {
           add(view->effectSlot(kind));
         }
       }
     }
-    for (const auto& output : m_server.outputs().all()) {
-      add(output->screenEffectSlot());
+    for (DesktopOutput* output : m_outputs.all()) {
+      add(output->effects().screenSlot());
     }
     add(m_cursor);
     return selectors;
@@ -59,7 +70,7 @@ namespace umbriel {
 
   std::vector<View*> EffectSelections::sortedViews() const {
     std::vector<View*> sorted;
-    for (const auto& view : m_server.views()) {
+    for (const auto& view : m_views.all()) {
       if (view->mapped()) {
         sorted.push_back(view.get());
       }
@@ -91,8 +102,8 @@ namespace umbriel {
     m_policy.resolve(slot, settings, kind, counts, active);
   }
 
-  void EffectSelections::resolveOutput(Output& output) {
-    EffectSlot& slot = output.screenEffectSlot();
+  void EffectSelections::resolveOutput(DesktopOutput& output) {
+    EffectSlot& slot = output.effects().screenSlot();
     const OutputRule* rule = findOutputRule(config(), output.identity());
     const bool overridden = rule != nullptr && rule->screenEffect.has_value();
     slot.configuredSelector = overridden ? *rule->screenEffect : config().effects.screen;
@@ -100,7 +111,7 @@ namespace umbriel {
     const bool castOverridden = rule != nullptr && rule->screenCastEffect.has_value();
     const std::string& cast = castOverridden ? *rule->screenCastEffect : config().effects.screenCast;
     // Swapped in the selector, not at bind time, so a pool keeps its pick per selector and IPC shows what runs.
-    if (!cast.empty() && cast != kEffectOff && m_server.captureSessions().captures(output.wlr())) {
+    if (!cast.empty() && cast != kEffectOff && m_captured(output.wlr())) {
       slot.configuredSelector = cast;
       slot.configuredSource = castOverridden ? EffectSelectorSource::Rule : EffectSelectorSource::Default;
     }
@@ -127,20 +138,20 @@ namespace umbriel {
         prune(view->effectSlot(kind), kind, owner);
       }
     }
-    std::vector<Output*> sorted;
-    for (const auto& output : m_server.outputs().all()) {
-      prune(output->screenEffectSlot(), EffectKind::Screen, "output " + std::string(output->identity().connector));
-      sorted.push_back(output.get());
+    std::vector<DesktopOutput*> sorted;
+    for (DesktopOutput* output : m_outputs.all()) {
+      prune(output->effects().screenSlot(), EffectKind::Screen, "output " + std::string(output->identity().connector));
+      sorted.push_back(output);
     }
-    std::ranges::sort(sorted, {}, [](const Output* output) { return output->identity().connector; });
+    std::ranges::sort(sorted, {}, [](const DesktopOutput* output) { return output->identity().connector; });
     prune(m_cursor, EffectKind::Cursor, "cursor");
-    for (Output* output : sorted) {
+    for (DesktopOutput* output : sorted) {
       resolveOutput(*output);
     }
     resolveCursor();
     // Pruning can change source before the later rule refresh sees it; overlay
     // metadata can change without changing the selected border name.
-    m_server.stateEvents().changed(StateEvent::Windows);
+    m_events.changed(StateEvent::Windows);
   }
 
   EffectSlotActionResult

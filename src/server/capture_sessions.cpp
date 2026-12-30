@@ -3,6 +3,7 @@
 #include "core/log.h"
 #include "input/seat.h"
 #include "output/output.h"
+#include "scene/output_effects.h"
 #include "server/output_region_capture_protocol.h"
 #include "server/server.h"
 #include "view/view.h"
@@ -150,15 +151,15 @@ namespace umbriel {
 
   // `effects.screen_cast` follows the sessions on an output source; only that output rebinds.
   void CaptureSessions::refreshScreenCast(wlr_output* output) {
-    Output* target = Output::from(DesktopOutput::from(output));
+    DesktopOutput* target = DesktopOutput::from(output);
     if (target == nullptr) {
       return;
     }
-    const std::string before(target->screenEffectSlot().effectiveName());
+    const std::string before(target->effects().screenSlot().effectiveName());
     m_server.effectSelections().resolveOutput(*target);
-    if (target->screenEffectSlot().effectiveName() != before) {
-      kLog.debug("{} screen effect '{}' -> '{}'", output->name, before, target->screenEffectSlot().effectiveName());
-      target->applyOutputEffects();
+    if (target->effects().screenSlot().effectiveName() != before) {
+      kLog.debug("{} screen effect '{}' -> '{}'", output->name, before, target->effects().screenSlot().effectiveName());
+      target->effects().apply();
     }
   }
 

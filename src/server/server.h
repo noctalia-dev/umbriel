@@ -43,7 +43,6 @@
 #include "server/client_policy.h"
 #include "server/config_reload.h"
 #include "server/display_gpu_allocators.h"
-#include "server/effects.h"
 #include "server/late.h"
 #include "server/lock_controller.h"
 #include "server/output_topology.h"
@@ -51,6 +50,7 @@
 #include "server/screenshot.h"
 #include "server/session_isolation.h"
 #include "server/session_runtime.h"
+#include "view/effect_selections.h"
 #include "view/pointer_hold.h"
 #include "view/registry.h"
 #include "workspace/scratchpad.h"
@@ -220,8 +220,6 @@ namespace umbriel {
     Permissions& permissions() { return *m_permissions; }
     Activation& activation() const { return *m_activation; }
     Keyboards& keyboards() { return *m_keyboards; }
-    // Creates the border light root once the scene exists, or destroys it and unregisters it from the scene.
-    void setEffectLightLayer(bool present);
     wlr_scene_output_layout* sceneLayout() const { return m_sceneLayout; }
     Seat* seat() { return m_seat.alive() ? &*m_seat : nullptr; }
     const Seat* seat() const { return m_seat.alive() ? &*m_seat : nullptr; }
@@ -232,11 +230,6 @@ namespace umbriel {
     const EffectRegistry& effects() const { return m_effects; }
     EffectSelections& effectSelections() { return m_effectSelections; }
     const EffectSelections& effectSelections() const { return m_effectSelections; }
-    // Nested callbacks can change focus/rules while rendering. Such changes
-    // defer effect selection to the owning view's idle callback.
-    bool handlingOutputFrame() const { return m_outputFrameDepth != 0; }
-    void beginOutputFrame() { ++m_outputFrameDepth; }
-    void endOutputFrame() { --m_outputFrameDepth; }
 
     AnimationClock& animations() { return m_animations; }
     const AnimationClock& animations() const { return m_animations; }
@@ -381,8 +374,7 @@ namespace umbriel {
     std::unique_ptr<SyncobjUnmapRelease> m_syncobjUnmapRelease;
     std::unique_ptr<SyncobjSupersededRelease> m_syncobjSupersededRelease;
     EffectRegistry m_effects;
-    EffectSelections m_effectSelections{*this};
-    unsigned m_outputFrameDepth = 0;
+    EffectSelections m_effectSelections;
     wlr_scene_output_layout* m_sceneLayout = nullptr;
     wlr_xdg_shell* m_xdgShell = nullptr;
     wlr_xdg_toplevel_icon_manager_v1* m_xdgToplevelIconManager = nullptr;

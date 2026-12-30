@@ -880,7 +880,7 @@ namespace umbriel {
   }
 
   void View::applyDynamicRules(const ResolvedWindowRule* resolved, bool present) {
-    const bool frame = m_server->handlingOutputFrame();
+    const bool frame = m_server->effects().buildingFrame();
     if (!frame && m_effectSelectionIdle != nullptr) {
       wl_event_source_remove(m_effectSelectionIdle);
       m_effectSelectionIdle = nullptr;

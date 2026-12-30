@@ -25,6 +25,8 @@
 #include "output/sdr_format.h"
 #include "overview/overview.h"
 #include "scene/node.h"
+#include "scene/output_effects.h"
+#include "scene/scene_context.h"
 #include "scene/surface_colors.h"
 #include "server/ipc.h"
 #include "server/server.h"
@@ -69,25 +71,6 @@ namespace umbriel {
   namespace {
     constexpr Logger kLog("output");
 
-    // Only inputs read by this screen program can cause damage. An empty but
-    // present snapshot still matters to a shader reading feed availability.
-    std::optional<LiveEffectUniforms>
-    screenLiveUniforms(const LiveEffectUniforms* live, const fx_effect_shader* screen) {
-      if (live == nullptr || screen == nullptr) {
-        return std::nullopt;
-      }
-      LiveEffectUniforms result{.output = live->output};
-      for (size_t i = 0; i < live->count; ++i) {
-        if (fx_effect_shader_reads(screen, live->uniforms[i].name)) {
-          result.uniforms[result.count++] = live->uniforms[i];
-        }
-      }
-      if (result.count == 0 && !fx_effect_shader_reads(screen, "umbriel_live_available")) {
-        return std::nullopt;
-      }
-      return result;
-    }
-
     std::string_view directScanoutReason(wlr_scene_direct_scanout_status status) {
       switch (status) {
       case WLR_SCENE_DIRECT_SCANOUT_ACTIVE:
@@ -121,12 +104,6 @@ namespace umbriel {
       }
       return "unknown";
     }
-
-    struct OutputFrameScope {
-      explicit OutputFrameScope(Server& owner) : server(owner) { server.beginOutputFrame(); }
-      ~OutputFrameScope() { server.endOutputFrame(); }
-      Server& server;
-    };
 
     wlr_box
     pendingSceneBox(const wlr_output& output, const wlr_output_state& state, const wlr_scene_output& sceneOutput) {
@@ -267,8 +244,17 @@ namespace umbriel {
   }
 
   Output::Output(Server& server, wlr_output* output)
-      : DesktopOutput(server.desktopOutputs(), server.sceneRoots(), output), m_server(&server),
-        m_defaultScale(output->scale), m_hdrStaticMetadata(hdrStaticMetadataForOutput(output)),
+      : DesktopOutput(
+            SceneContext{
+                .outputs = server.desktopOutputs(),
+                .roots = server.sceneRoots(),
+                .clock = server.animations(),
+                .effects = server.effects(),
+                .closeSnapshots = server.closeSnapshots(),
+            },
+            server.sessionState(), output
+        ),
+        m_server(&server), m_defaultScale(output->scale), m_hdrStaticMetadata(hdrStaticMetadataForOutput(output)),
         m_scanoutSurface(output) {
     setHooks({
         .fullFrame = [this] { scheduleFullFrame(); },
@@ -280,6 +266,8 @@ namespace umbriel {
             },
         .topLayerSettled = [this] { m_server->focus().refreshLayerFocus(this); },
         .arrangeLayers = [this] { arrangeLayers(); },
+        .framesAllowed =
+            [this] { return outputFrameAllowed(m_server->sessionState().stopping(), m_server->session()); },
         .framesStalled = [this] { return m_failedFrameCommits >= kStalledAfterFailedFrames; },
     });
     initRender();
@@ -342,23 +330,9 @@ namespace umbriel {
       wlr_scene_output_layout_add_output(m_server->sceneLayout(), layoutOutput, sceneOutput());
     }
     m_server->effectSelections().resolveOutput(*this);
-    applyOutputEffects();
+    effects().apply();
 
     createTrees();
-    m_backgroundUpdate.notify = onBackgroundUpdate;
-    if (!wlr_scene_node_add_update_listener(
-            &layerTree(ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND)->node, &m_backgroundUpdate
-        )) {
-      kLog.error("output '{}': failed to watch background scene updates", wlr()->name);
-      std::abort();
-    }
-    m_backgroundPopupUpdate.notify = onBackgroundPopupUpdate;
-    if (!wlr_scene_node_add_update_listener(
-            &layerPopupTree(ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND)->node, &m_backgroundPopupUpdate
-        )) {
-      kLog.error("output '{}': failed to watch background popup updates", wlr()->name);
-      std::abort();
-    }
     arrangeLayers();
     m_server->workspaceInventory().addGroup(std::make_unique<WorkspaceGroup>(*m_server, *this));
   }
@@ -366,135 +340,6 @@ namespace umbriel {
   bool Output::configuredEnabled() const {
     const OutputRule* rule = outputRule();
     return rule != nullptr ? rule->enabled : outputCanAutoEnable(wlr());
-  }
-
-  void Output::scheduleEffectFrame() {
-    if (m_handlingFrame) {
-      return; // handleFrame arms the next effect frame after its tick
-    }
-    m_effectFrameDue = true;
-    wlr_output_schedule_frame(wlr());
-  }
-
-  void Output::scheduleAudioFrame() {
-    if (m_server->sessionState().hidden()
-        || !outputFrameAllowed(m_server->sessionState().stopping(), m_server->session())) {
-      m_effectAudio = {};
-      wlr_scene_output_set_effect_audio(sceneOutput(), m_effectAudio.data());
-      return;
-    }
-    if (!wlr_scene_output_audio_active(sceneOutput())) {
-      return;
-    }
-    timespec now{};
-    clock_gettime(CLOCK_MONOTONIC, &now);
-    armEffectFrame(static_cast<uint64_t>(now.tv_sec) * 1000 + static_cast<uint64_t>(now.tv_nsec) / 1'000'000);
-  }
-
-  bool Output::audioPending() const {
-    return m_effectAudio != m_server->effects().audio() && wlr_scene_output_audio_active(sceneOutput());
-  }
-
-  bool Output::liveUniformsPending() const {
-    if (!wlr()->enabled || m_server->sessionState().hidden()) {
-      return false;
-    }
-    EffectRegistry& registry = m_server->effects();
-    const LiveEffectUniforms* live = registry.liveUniforms(*this);
-    if (live == nullptr) {
-      return m_effectLiveUniforms.has_value();
-    }
-    const auto* screen = registry.ledger().suspended()
-        ? nullptr
-        : registry.preset(m_screenEffectSlot.effectiveName(), EffectKind::Screen);
-    return screenLiveUniforms(live, screen) != m_effectLiveUniforms;
-  }
-
-  void Output::scheduleLiveUniformsFrame() {
-    if (!outputFrameAllowed(m_server->sessionState().stopping(), m_server->session()) || !liveUniformsPending()) {
-      return;
-    }
-    timespec now{};
-    clock_gettime(CLOCK_MONOTONIC, &now);
-    armEffectFrame(static_cast<uint64_t>(now.tv_sec) * 1000 + static_cast<uint64_t>(now.tv_nsec) / 1'000'000);
-  }
-
-  void Output::applyOutputEffects() {
-    EffectRegistry& registry = m_server->effects();
-    const Effects& settings = config().effects;
-    // Nothing configured: touch nothing (no addon, no scene calls). The registry's counts are zero too; a bound
-    // screen or cursor slot keeps a ledger instance, so it is still detached below.
-    if (settings.presets.empty() && !registry.active() && !registry.persistentReferenced()) {
-      m_effectLiveUniforms.reset();
-      return;
-    }
-    wlr_scene_output_set_effect_capture_policy(sceneOutput(), settings.inCapture);
-    const std::string_view screenName = m_screenEffectSlot.effectiveName();
-    const std::string_view cursorName = m_server->effectSelections().cursorSlot().effectiveName();
-    const bool suspended = registry.ledger().suspended();
-    fx_effect_shader* screen = suspended ? nullptr : registry.preset(screenName, EffectKind::Screen);
-    const EffectPreset* screenPreset = screen != nullptr ? registry.presetConfig(screenName) : nullptr;
-    fx_effect_shader* cursor = suspended ? nullptr : registry.preset(cursorName, EffectKind::Cursor);
-    const EffectPreset* cursorPreset = cursor != nullptr ? registry.presetConfig(cursorName) : nullptr;
-    bool advancing = true;
-#ifdef UMBRIEL_HARNESS
-    advancing = !m_server->animations().frozen();
-#endif
-    wlr_scene_output_set_effect_time(sceneOutput(), m_server->animations().nowMsec());
-    m_outputEffectsTimed = false;
-    m_effectLiveUniforms = screenLiveUniforms(wlr()->enabled ? registry.liveUniforms(*this) : nullptr, screen);
-    // Register demand after the cursor program and motion history have been updated.
-    const auto bind = [&](const void* owner, fx_effect_shader* shader, bool visible) {
-      const bool motion = fx_effect_shader_reads(shader, "umbriel_pointer_history")
-          || fx_effect_shader_reads(shader, "umbriel_pointer_path");
-      const bool readsTime = fx_effect_shader_reads(shader, "umbriel_time")
-          || (motion && wlr_scene_output_cursor_motion_active(sceneOutput()));
-      m_outputEffectsTimed = m_outputEffectsTimed || (readsTime && visible);
-      registry.updateInstance(
-          owner, {.output = this, .visible = visible, .readsTime = readsTime, .advancing = advancing}
-      );
-    };
-    if (screenPreset != nullptr) {
-      fx_animation_parameters parameters{};
-      registry.fillTimeUniforms(parameters, effectSeconds(), *screenPreset, screen);
-      // The last complete producer snapshot is read at frame time. The shader
-      // decides what each numeric input means; nothing here is device-specific.
-      if (fx_effect_shader_reads(screen, "umbriel_live_available")) {
-        if (fx_uniform* available =
-                fx_parameters_add_uniform(&parameters, "umbriel_live_available", FX_UNIFORM_FLOAT, 1)) {
-          available->floats[0] = m_effectLiveUniforms.has_value() ? 1.0F : 0.0F;
-        }
-      }
-      if (m_effectLiveUniforms) {
-        for (size_t i = 0; i < m_effectLiveUniforms->count && parameters.uniform_count < FX_UNIFORMS_MAX; ++i) {
-          const fx_uniform& external = m_effectLiveUniforms->uniforms[i];
-          if (fx_uniform* uniform = fx_parameters_add_uniform(&parameters, external.name, external.type, 1)) {
-            *uniform = external;
-          }
-        }
-      }
-      bind(this, screen, wlr()->enabled);
-      wlr_scene_output_set_screen_effect(sceneOutput(), screen, &parameters);
-    } else {
-      wlr_scene_output_set_screen_effect(sceneOutput(), nullptr, nullptr);
-      registry.removeInstance(this);
-    }
-    const Cursor* pointer = m_server->cursor();
-    if (cursorPreset != nullptr && pointer != nullptr) {
-      const double lx = pointer->wlr()->x;
-      const double ly = pointer->wlr()->y;
-      const bool here = wlr_output_layout_output_at(m_server->desktopOutputs().layout(), lx, ly) == wlr();
-      fx_animation_parameters parameters{};
-      registry.fillTimeUniforms(parameters, effectSeconds(), *cursorPreset, cursor);
-      wlr_scene_output_set_cursor_effect(sceneOutput(), cursor, &parameters, cursorPreset->radius);
-      // A newly set cursor program draws nothing until the pointer is pushed after it.
-      wlr_scene_output_set_effect_time(sceneOutput(), m_server->animations().nowMsec());
-      wlr_scene_output_set_effect_pointer(sceneOutput(), lx, ly, pointer->image().visible());
-      bind(&m_cursorEffectOwner, cursor, wlr()->enabled && here && pointer->image().visible());
-    } else {
-      wlr_scene_output_set_cursor_effect(sceneOutput(), nullptr, nullptr, 0);
-      registry.removeInstance(&m_cursorEffectOwner);
-    }
   }
 
   void Output::scheduleEffectCaptureRelease() {
@@ -515,8 +360,6 @@ namespace umbriel {
   bool Output::captureExclusionPending(int captureLocks) const {
     return captureLocks > 0 && umbrielfx_scene_has_capture_exclusion(sceneOutput()->scene);
   }
-
-  unsigned Output::effectEligible() const { return m_server->effects().ledger().eligible(this); }
 
   HdrMode Output::hdrMode() const {
     const OutputRule* rule = outputRule();
@@ -1509,7 +1352,7 @@ namespace umbriel {
     } else {
       wlr_output_layout_remove(m_server->desktopOutputs().layout(), wlr());
     }
-    applyOutputEffects();
+    effects().apply();
     markDirty(Dirty::LayerArrange | Dirty::Banner);
     if (m_server->sessionState().hidden()) {
       m_server->lock().updateBlank();
@@ -1541,7 +1384,7 @@ namespace umbriel {
     } else {
       wlr_output_layout_remove(m_server->desktopOutputs().layout(), wlr());
     }
-    applyOutputEffects();
+    effects().apply();
     handleExternalConfigChange();
     kLog.info(
         "output '{}': {} by output management, power {}", wlr()->name, desktopEnabled() ? "enabled" : "disabled",
@@ -1565,7 +1408,7 @@ namespace umbriel {
       setDpmsOff(powered);
       return false;
     }
-    applyOutputEffects();
+    effects().apply();
 
     if (powered) {
       m_gammaDirty = true;
@@ -1701,21 +1544,9 @@ namespace umbriel {
   Output::~Output() {
     clearStartupFrame();
     m_server->animations().remove(m_zoom.get());
-    if (m_backgroundPopupUpdate.link.next != nullptr) {
-      wl_list_remove(&m_backgroundPopupUpdate.link);
-      m_backgroundPopupUpdate.link.next = nullptr;
-    }
-    if (m_backgroundUpdate.link.next != nullptr) {
-      wl_list_remove(&m_backgroundUpdate.link);
-      m_backgroundUpdate.link.next = nullptr;
-    }
     if (m_frameRetryTimer != nullptr) {
       wl_event_source_remove(m_frameRetryTimer);
       m_frameRetryTimer = nullptr;
-    }
-    if (m_effectFrameTimer != nullptr) {
-      wl_event_source_remove(m_effectFrameTimer);
-      m_effectFrameTimer = nullptr;
     }
     if (m_directScanoutTimer != nullptr) {
       wl_event_source_remove(m_directScanoutTimer);
@@ -1855,17 +1686,6 @@ namespace umbriel {
     self->handleFrame();
   }
 
-  void Output::onBackgroundUpdate(wl_listener* listener, void* /*data*/) {
-    Output* self;
-    self = wl_container_of(listener, self, m_backgroundUpdate);
-    self->markBlurBackgroundDirty();
-  }
-
-  void Output::onBackgroundPopupUpdate(wl_listener* listener, void* /*data*/) {
-    Output* self = wl_container_of(listener, self, m_backgroundPopupUpdate); // NOLINT(modernize-use-auto)
-    self->markBlurBackgroundDirty();
-  }
-
   void Output::onRequestState(wl_listener* listener, void* data) {
     Output* self;
     self = wl_container_of(listener, self, m_requestState);
@@ -1983,40 +1803,6 @@ namespace umbriel {
           lock->handleOutputStateChanged(*this);
         }
       }
-    }
-  }
-
-  int Output::onEffectFrameTimer(void* data) {
-    auto* output = static_cast<Output*>(data);
-    output->m_effectFrameArmed = false;
-    output->m_effectFrameDue = true;
-    wlr_output_schedule_frame(output->wlr());
-    return 0;
-  }
-
-  void Output::armEffectFrame(uint64_t nowMsec) {
-    const uint64_t delay = effectFrameDelayMs(config().effects.maxFps, nowMsec, m_lastEffectFrameMsec);
-    if (delay == 0) {
-      disarmEffectFrame();
-      m_effectFrameDue = true;
-      wlr_output_schedule_frame(wlr());
-      return;
-    }
-    if (m_effectFrameArmed) {
-      return;
-    }
-    if (m_effectFrameTimer == nullptr) {
-      m_effectFrameTimer =
-          wl_event_loop_add_timer(wl_display_get_event_loop(m_server->display()), onEffectFrameTimer, this);
-    }
-    wl_event_source_timer_update(m_effectFrameTimer, static_cast<int>(delay));
-    m_effectFrameArmed = true;
-  }
-
-  void Output::disarmEffectFrame() {
-    if (m_effectFrameArmed) {
-      wl_event_source_timer_update(m_effectFrameTimer, 0);
-      m_effectFrameArmed = false;
     }
   }
 
@@ -2157,7 +1943,7 @@ namespace umbriel {
     if (m_pendingGreeterFrame) {
       return;
     }
-    const OutputFrameScope frameScope(*m_server);
+    const EffectRegistry::FrameScope frameScope(m_server->effects());
     if (m_frameRetryTimer != nullptr) {
       wl_event_source_timer_update(m_frameRetryTimer, 0);
     }
@@ -2171,34 +1957,7 @@ namespace umbriel {
     timespec now{};
     clock_gettime(CLOCK_MONOTONIC, &now);
     const uint64_t nowMsec = static_cast<uint64_t>(now.tv_sec) * 1000 + static_cast<uint64_t>(now.tv_nsec) / 1'000'000;
-    // A frame is an effect frame when one was asked for, or when an instance here is eligible or a dynamic input
-    // change is pending and the max_fps interval has elapsed (a delay of 1 ms is the helper's "due now"), whichever
-    // timeline scheduled the frame. The output's own timer supplies the frames nothing else asks for.
-    const bool effectFrame = m_effectFrameDue
-        || (!m_server->sessionState().hidden()
-            && (effectEligible() > 0 || audioPending() || liveUniformsPending())
-            && effectFrameDelayMs(config().effects.maxFps, nowMsec, m_lastEffectFrameMsec) <= 1);
-    m_effectFrameDue = false;
-    if (effectFrame) {
-      m_lastEffectFrameMsec = nowMsec;
-      disarmEffectFrame();
-    }
-    // Effect time moves only on effect frames, which caps them at max_fps. It follows the clock while nothing here
-    // needs frames of its own, so a new instance starts from now, and while the clock is frozen, so the first frozen
-    // frame draws the frozen instant.
-    const EffectRegistry& effects = m_server->effects();
-    bool stampEffectTime =
-        effectFrame || (effectEligible() == 0 && (effects.persistentReferenced() || effects.active()));
-#ifdef UMBRIEL_HARNESS
-    stampEffectTime = stampEffectTime || m_server->animations().frozen();
-#endif
-    if (stampEffectTime) {
-      setEffectSeconds(effects.clockSeconds());
-    }
-    if (effectFrame) {
-      m_effectAudio = effects.audio();
-      wlr_scene_output_set_effect_audio(sceneOutput(), m_effectAudio.data());
-    }
+    const OutputEffects::Frame effectFrame = effects().beginFrame(nowMsec);
     // Sample animations on this output's vblank cadence rather than when the frame event got dispatched, so event-loop
     // latency and other outputs' rendering do not make motion steps uneven.
     m_server->animations().tick(latestVblankMsec(m_server->animations()));
@@ -2217,11 +1976,7 @@ namespace umbriel {
         clearStartupFrame();
       }
     }
-    // Live inputs are sampled for the target output's frame, not on the
-    // producer's clock. Also push a final unavailable state on disconnect.
-    if ((stampEffectTime && m_outputEffectsTimed) || (effectFrame && liveUniformsPending())) {
-      applyOutputEffects();
-    }
+    effects().refresh(effectFrame);
 
     if (workspaceGroup() != nullptr) {
       workspaceGroup()->refreshReveal();
@@ -2238,8 +1993,8 @@ namespace umbriel {
       }
     }
     const bool dimLayers = std::ranges::any_of(config().layerRules, dimsBehind);
-    const bool tickBackdrops = stampEffectTime
-        && effects.persistentReferenced()
+    const bool tickBackdrops = effectFrame.stamped
+        && m_server->effects().persistentReferenced()
         && std::ranges::any_of(config().layerRules,
                                [](const LayerRule& rule) { return rule.backdropEffect.has_value(); });
     if (dimLayers || tickBackdrops) {
@@ -2258,9 +2013,6 @@ namespace umbriel {
     // the first workspace-switch frame waiting on the old client, so the compositor never gets a vblank to advance the
     // slide. Keep animated outputs on the render path until their final composed frame has settled.
     const bool animationsActive = m_server->animations().activeFor(this);
-    // Persistent effects reading time keep an output drawing on their own timer, never through the animation
-    // registry: settle, tearing, and the render lock keep their meanings.
-    const bool effectsEligible = !m_server->sessionState().hidden() && effectEligible() > 0;
     if (animationsActive != m_animationRenderLocked) {
       wlr_output_lock_attach_render(wlr(), animationsActive);
       m_animationRenderLocked = animationsActive;
@@ -2306,6 +2058,7 @@ namespace umbriel {
 
     if (wlr()->width <= 0 || wlr()->height <= 0) {
       // Output not configured yet; no clients can be presenting on it either.
+      effects().endFrame(nowMsec, true);
       m_handlingFrame = false;
       return;
     }
@@ -2338,9 +2091,7 @@ namespace umbriel {
       m_inFrame = false;
       commitFailed = !committed;
       if (committed) {
-        if (effectFrame) {
-          ++m_effectFrames;
-        }
+        effects().drawn(effectFrame);
         if (stageGeometry) {
           markDirty(Dirty::LayerArrange | Dirty::Banner);
         }
@@ -2361,7 +2112,7 @@ namespace umbriel {
         && !m_gammaDirty
         && !m_vrrPending
         && !animationsActive
-        && !effectFrame
+        && !effectFrame.advances
         && !externalLocks
         && !m_effectCaptureBuilt
         && !requestTearing
@@ -2510,8 +2261,8 @@ namespace umbriel {
       wlr_output_state_finish(&state);
       m_inFrame = false;
       commitFailed = !commitOk;
-      if (commitOk && effectFrame) {
-        ++m_effectFrames;
+      if (commitOk) {
+        effects().drawn(effectFrame);
       }
     }
 
@@ -2557,11 +2308,7 @@ namespace umbriel {
       break;
     }
 
-    if ((effectsEligible || audioPending() || liveUniformsPending()) && !commitFailed) {
-      armEffectFrame(nowMsec);
-    } else {
-      disarmEffectFrame();
-    }
+    effects().endFrame(nowMsec, commitFailed);
     m_handlingFrame = false;
     if (deferCursor) {
       return;

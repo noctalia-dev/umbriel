@@ -12,9 +12,6 @@
 #include "output/session_handoff.h"
 #include "output/vrr_transition.h"
 #include "scene/desktop_output.h"
-#include "scene/effect_audio.h"
-#include "scene/effect_selection.h"
-#include "scene/live_effect_uniforms.h"
 
 #include <array>
 #include <cstdint>
@@ -94,22 +91,9 @@ namespace umbriel {
     // Like hasFullscreenView, but across every workspace of this output, active or not.
     bool hasFullscreenViewOnAnyWorkspace() const;
     void arrangeLayers();
-    // Asks for a frame on behalf of persistent effects.
-    void scheduleEffectFrame();
-    void scheduleAudioFrame();
-    void scheduleLiveUniformsFrame();
-    // Pushes the effect capture policy and the screen and cursor presets to this output's scene. Detached while
-    // effects are suspended; the instances are visible only while the output is enabled.
-    void applyOutputEffects();
-    EffectSlot& screenEffectSlot() { return m_screenEffectSlot; }
-    const EffectSlot& screenEffectSlot() const { return m_screenEffectSlot; }
     OutputZoom& zoom() { return *m_zoom; }
     // Captures are released only by a built frame: asks for one when the last frame kept effects out of a capture.
     void scheduleEffectCaptureRelease();
-    // Drawn frames that advanced persistent effects' time.
-    uint64_t effectFrames() const { return m_effectFrames; }
-    // Effect instances on this output that need frames of their own.
-    unsigned effectEligible() const;
     void onGammaChanged(wlr_gamma_control_v1* control);
     [[nodiscard]] bool applyOutputState();
     void stagePreview(const Config& candidate);
@@ -203,7 +187,6 @@ namespace umbriel {
     void handleExternalConfigChange();
 
   private:
-    bool audioPending() const;
     // Flushed at the top of handleFrame, in Dirty declaration order: layer arrange defines the usable area, which the
     // layout depends on, which the chrome over it depends on.
     void flushDirty();
@@ -211,12 +194,9 @@ namespace umbriel {
     static void onFrame(wl_listener* listener, void* data);
     static void onRequestState(wl_listener* listener, void* data);
     static void onPresent(wl_listener* listener, void* data);
-    static void onBackgroundUpdate(wl_listener* listener, void* data);
-    static void onBackgroundPopupUpdate(wl_listener* listener, void* data);
     static void onDestroy(wl_listener* listener, void* data);
     static int onStartupFrameTimeout(void* data);
     static int onFrameRetryTimer(void* data);
-    static int onEffectFrameTimer(void* data);
     static int onDirectScanoutTimer(void* data);
 
     void clearStartupFrame();
@@ -245,14 +225,11 @@ namespace umbriel {
     void armScratchRetirementIdle();
     DirectScanoutState builtDirectScanout(ScanoutSurface& candidate) const;
     void recordDirectScanout(const DirectScanoutState& state, uint32_t commitSeq);
-    void armEffectFrame(uint64_t nowMsec);
-    bool liveUniformsPending() const;
     // Render locks other than this output's animation lock.
     int externalRenderLocks() const;
     // A capture holding `captureLocks` must see frames without in-place effects.
     bool effectCapturePending(int captureLocks) const;
     bool captureExclusionPending(int captureLocks) const;
-    void disarmEffectFrame();
     wlr_output_layout_output* addToLayout();
     // The configured position, or where addToLayout would place the output automatically.
     std::array<int, 2> configuredPosition() const;
@@ -298,27 +275,15 @@ namespace umbriel {
     std::optional<uint32_t> m_handoffCommit;
     std::optional<bool> m_handoffPresented;
     bool m_trackingPresentation = false;
-    // Cadence of the last presented frame, which places this output's animation samples on its vblanks. 0 while
-    // unknown, including under adaptive sync, whose refresh varies.
     bool m_appliedConfiguredScale = false;
     wl_event_source* m_frameRetryTimer = nullptr;
     unsigned m_failedFrameCommits = 0; // frame commits failed in a row; paces armFrameRetry()
-    wl_event_source* m_effectFrameTimer = nullptr;
     wl_event_source* m_directScanoutTimer = nullptr;
     bool m_scratchRetirementPending = false;
     wl_event_source* m_scratchRetirementIdle = nullptr;
     DirectScanoutTracker m_directScanout;
     ScanoutSurface m_scanoutSurface;
-    uint64_t m_lastEffectFrameMsec = 0;
-    bool m_effectFrameDue = false;
-    bool m_effectFrameArmed = false;
-    EffectSlot m_screenEffectSlot;
     std::unique_ptr<OutputZoom> m_zoom;
-    EffectAudio m_effectAudio{}; // bands and availability latched at the last effect frame
-    uint64_t m_effectFrames = 0;
-    bool m_outputEffectsTimed = false; // a visible screen or cursor instance here reads umbriel_time
-    std::optional<LiveEffectUniforms> m_effectLiveUniforms; // values latched for the selected screen program
-    char m_cursorEffectOwner{};        // ledger identity of the cursor slot; the screen slot uses `this`
     bool m_effectCaptureBuilt = false; // the last built frame had an effect capture pending
     View* m_autoHdrOwner = nullptr;
     std::string m_hdrFallbackReason;
@@ -341,8 +306,6 @@ namespace umbriel {
     wl_listener m_frame{};
     wl_listener m_requestState{};
     wl_listener m_present{};
-    wl_listener m_backgroundUpdate{};
-    wl_listener m_backgroundPopupUpdate{};
     wl_listener m_destroy{};
   };
 

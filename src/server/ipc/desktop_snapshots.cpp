@@ -9,8 +9,9 @@
 #include "scene/desktop_outputs.h"
 #include "scene/effect_registry.h"
 #include "scene/effect_selection.h"
-#include "server/effects.h"
+#include "scene/output_effects.h"
 #include "server/output_topology.h"
+#include "view/effect_selections.h"
 #include "view/pointer_hold.h"
 #include "view/view.h"
 #include "wlr.h"
@@ -464,7 +465,7 @@ namespace umbriel {
       owners.push_back(
           {{"type", "output"},
            {"name", output->wlr()->name},
-           {"slots", {{"screen", effectSlotJson(output->screenEffectSlot())}}}}
+           {"slots", {{"screen", effectSlotJson(output->effects().screenSlot())}}}}
       );
     }
     return {

@@ -4,6 +4,7 @@
 #include "input/cursor.h"
 #include "output/output.h"
 #include "scene/desktop_outputs.h"
+#include "scene/output_effects.h"
 #include "server/ipc/subscriptions.h"
 #include "server/output_topology.h"
 #include "wlr.h"
@@ -169,8 +170,8 @@ namespace umbriel {
     for (const auto& output : topology.all()) {
       outputs.push_back({
           {"name", output->wlr()->name},
-          {"effect_frames", output->effectFrames()},
-          {"eligible", output->effectEligible()},
+          {"effect_frames", output->effects().framesDrawn()},
+          {"eligible", output->effects().eligible()},
       });
     }
     return ipcOk({{"outputs", std::move(outputs)}});

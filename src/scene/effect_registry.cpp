@@ -2,14 +2,18 @@
 
 #include "config/change.h"
 #include "config/config.h"
+#include "core/animation_clock.h"
 #include "core/easing.h"
 #include "core/log.h"
-#include "output/output.h"
+#include "scene/desktop_output.h"
+#include "scene/desktop_outputs.h"
 #include "scene/glass_shape.h"
-#include "server/server.h"
+#include "scene/output_effects.h"
+#include "scene/scene_roots.h"
 #include "wlr.h"
 
 #include <algorithm>
+#include <utility>
 
 extern "C" {
 #include <umbrielfx/render/effect.h>
@@ -156,7 +160,8 @@ vec4 animation(vec2 uv) {
     }
   } // namespace
 
-  EffectRegistry::EffectRegistry(Server& server) : m_server(&server) {}
+  EffectRegistry::EffectRegistry(const AnimationClock& clock, const DesktopOutputs& outputs, Hooks hooks)
+      : m_clock(clock), m_outputs(outputs), m_hooks(std::move(hooks)) {}
 
   EffectRegistry::~EffectRegistry() { clear(); }
 
@@ -172,9 +177,13 @@ vec4 animation(vec2 uv) {
     m_renderer = nullptr;
   }
 
+  void EffectRegistry::attachRoots(SceneRoots& roots) {
+    m_roots = &roots;
+    syncLightLayer();
+  }
+
   void EffectRegistry::updateCursorActive() {
-    m_cursorActive = preset(m_server->effectSelections().cursorSlot().effectiveName(), EffectKind::Cursor) != nullptr
-        && !m_ledger.suspended();
+    m_cursorActive = preset(cursorPreset(), EffectKind::Cursor) != nullptr && !m_ledger.suspended();
   }
 
   void EffectRegistry::setAudio(const EffectAudio& audio) {
@@ -182,8 +191,8 @@ vec4 animation(vec2 uv) {
       return;
     }
     m_audio = audio;
-    for (const auto& output : m_server->desktopOutputs().all()) {
-      Output::from(output)->scheduleAudioFrame();
+    for (DesktopOutput* output : m_outputs.all()) {
+      output->effects().audioChanged();
     }
   }
 
@@ -201,7 +210,7 @@ vec4 animation(vec2 uv) {
     } else if (m_liveUniforms.erase(&output) == 0) {
       return;
     }
-    Output::from(&output)->scheduleLiveUniformsFrame();
+    output.effects().liveUniformsChanged();
   }
 
   void EffectRegistry::setSuspended(bool suspended) {
@@ -277,7 +286,7 @@ vec4 animation(vec2 uv) {
     for (const std::string& name : configuredEffectActionRoots(settings)) {
       add(name);
     }
-    for (const std::string& name : m_server->effectSelections().runtimeSelectors()) {
+    for (const std::string& name : m_hooks.runtimeSelectors()) {
       add(name);
     }
     for (const EffectPool& pool : settings.effects.pools) {
@@ -444,14 +453,14 @@ vec4 animation(vec2 uv) {
     }
     syncLightLayer();
     applyOutputEffects();
-    for (const auto& output : m_server->desktopOutputs().all()) {
+    for (const DesktopOutput* output : m_outputs.all()) {
       wlr_output_schedule_frame(output->wlr());
     }
   }
 
   void EffectRegistry::applyOutputEffects() {
-    for (const auto& output : m_server->desktopOutputs().all()) {
-      Output::from(output)->applyOutputEffects();
+    for (DesktopOutput* output : m_outputs.all()) {
+      output->effects().apply();
     }
   }
 
@@ -459,15 +468,15 @@ vec4 animation(vec2 uv) {
     // History that starts here needs its instance re-bound so it asks for fade frames; while it lasts, those frames
     // re-bind it and drop the request once it expires.
     bool motionStarted = false;
-    for (const auto& output : m_server->desktopOutputs().all()) {
+    for (const DesktopOutput* output : m_outputs.all()) {
       wlr_scene_output* sceneOutput = output->sceneOutput();
       const bool motionBefore = wlr_scene_output_cursor_motion_active(sceneOutput);
-      wlr_scene_output_set_effect_time(sceneOutput, m_server->animations().nowMsec());
+      wlr_scene_output_set_effect_time(sceneOutput, m_clock.nowMsec());
       wlr_scene_output_set_effect_pointer(sceneOutput, lx, ly, visible);
       motionStarted = motionStarted || (!motionBefore && wlr_scene_output_cursor_motion_active(sceneOutput));
     }
     // The cursor instance's visibility follows the output under the pointer.
-    const wlr_output* under = wlr_output_layout_output_at(m_server->desktopOutputs().layout(), lx, ly);
+    const wlr_output* under = wlr_output_layout_output_at(m_outputs.layout(), lx, ly);
     if (under != m_pointerWlrOutput || visible != m_pointerVisible || motionStarted) {
       m_pointerWlrOutput = under;
       m_pointerVisible = visible;
@@ -479,9 +488,9 @@ vec4 animation(vec2 uv) {
     const unsigned before = m_ledger.eligible(state.output);
     m_ledger.update(owner, state);
     if (before == 0 && m_ledger.eligible(state.output) > 0) {
-      for (const auto& output : m_server->desktopOutputs().all()) {
+      for (DesktopOutput* output : m_outputs.all()) {
         if (output == state.output) {
-          Output::from(output)->scheduleEffectFrame();
+          output->effects().requestFrame();
         }
       }
     }
@@ -511,7 +520,9 @@ vec4 animation(vec2 uv) {
     const bool lit = std::ranges::any_of(config().effects.presets, [this](const EffectPreset& entry) {
       return entry.light && preset(entry.name, EffectKind::Border) != nullptr;
     });
-    m_server->setEffectLightLayer(lit || m_retainedLight > 0);
+    if (m_roots != nullptr) {
+      m_roots->setEffectLight(lit || m_retainedLight > 0);
+    }
   }
 
   fx_effect_shader* EffectRegistry::preset(std::string_view name, EffectKind kind) const {
@@ -581,10 +592,8 @@ vec4 animation(vec2 uv) {
   }
 
   float EffectRegistry::clockSeconds() const {
-    const uint64_t now = m_server->animations().nowMsec();
+    const uint64_t now = m_clock.nowMsec();
     if (!m_clockEpochSet) {
-      // The server isn't constructed far enough for animationClockMsec() to be safe from this
-      // registry's own constructor, so the epoch is taken lazily on first use instead.
       m_clockEpochMsec = now;
       m_clockEpochSet = true;
     }

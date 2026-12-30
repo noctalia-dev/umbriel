@@ -19,6 +19,7 @@ extern "C" {
 #include "scene/close_snapshots.h"
 #include "scene/desktop_output.h"
 #include "scene/desktop_outputs.h"
+#include "scene/output_effects.h"
 #include "wlr.h"
 
 #include <algorithm>
@@ -549,7 +550,7 @@ namespace umbriel {
     }
     fx_animation_parameters parameters{};
     registry.fillBackdropUniforms(
-        parameters, out->effectSeconds(), *registry.presetConfig(*m_rule.backdropEffect), shader,
+        parameters, out->effects().seconds(), *registry.presetConfig(*m_rule.backdropEffect), shader,
         shape != nullptr ? &m_bodies : nullptr
     );
     wlr_scene_node_set_animation(&blur->node, FX_SLOT_WINDOW, shader, &parameters);

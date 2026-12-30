@@ -9,6 +9,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -25,9 +26,19 @@ struct wlr_renderer;
 
 namespace umbriel {
 
+  class AnimationClock;
   class DesktopOutput;
+  class DesktopOutputs;
+  class SceneRoots;
   struct GlassBody;
-  class Server;
+
+  // Where the pointer is, in layout coordinates.
+  struct EffectPointer {
+    double lx = 0.0;
+    double ly = 0.0;
+    bool visible = false;
+    const wlr_output* output = nullptr;
+  };
 
   // One compiled program per referenced preset for the current renderer, plus
   // the built-in lifecycle fade. Prepares at startup, on reload with the
@@ -35,7 +46,30 @@ namespace umbriel {
   // a render callback. Failures are cached as null with a diagnostic.
   class EffectRegistry {
   public:
-    explicit EffectRegistry(Server& server);
+    // What the selections and the pointer, which live above the scene, decide.
+    struct Hooks {
+      // The preset the session's cursor slot runs.
+      std::function<std::string_view()> cursorPreset;
+      // Presets and pools chosen at run time, which need programs even when the configuration names them nowhere else.
+      std::function<std::vector<std::string>()> runtimeSelectors;
+      // Empty while there is no pointer.
+      std::function<std::optional<EffectPointer>()> pointer;
+    };
+
+    // Held while an output builds a frame. Focus and rules can change under its callbacks; an effect selection they
+    // ask for waits until the frame is done.
+    class FrameScope {
+    public:
+      explicit FrameScope(EffectRegistry& registry) : m_registry(registry) { ++m_registry.m_framesBuilding; }
+      ~FrameScope() { --m_registry.m_framesBuilding; }
+      FrameScope(const FrameScope&) = delete;
+      FrameScope& operator=(const FrameScope&) = delete;
+
+    private:
+      EffectRegistry& m_registry;
+    };
+
+    EffectRegistry(const AnimationClock& clock, const DesktopOutputs& outputs, Hooks hooks);
     ~EffectRegistry();
     EffectRegistry(const EffectRegistry&) = delete;
     EffectRegistry& operator=(const EffectRegistry&) = delete;
@@ -43,6 +77,9 @@ namespace umbriel {
     void prepare(wlr_renderer* renderer);
     void clear();
     wlr_renderer* renderer() const { return m_renderer; }
+    // The scene whose border light layer follows the programs. Programs are prepared before it exists.
+    void attachRoots(SceneRoots& roots);
+    bool buildingFrame() const { return m_framesBuilding != 0; }
 
     // The program for `name`, or null when the preset is off, inert, of another kind, or failed to compile.
     fx_effect_shader* preset(std::string_view name, EffectKind kind) const;
@@ -84,6 +121,8 @@ namespace umbriel {
     bool inPlaceReferenced() const { return m_inPlaceReferenced || m_retainedInPlace > 0; }
     // Pointer motion reaches outputs only while the selected cursor effect is active.
     bool cursorEffectActive() const { return m_cursorActive; }
+    std::string_view cursorPreset() const { return m_hooks.cursorPreset(); }
+    std::optional<EffectPointer> pointer() const { return m_hooks.pointer(); }
     EffectLedger& ledger() { return m_ledger; }
     void setSuspended(bool suspended);
     void setAudio(const EffectAudio& audio);
@@ -104,8 +143,6 @@ namespace umbriel {
     void updateInstance(const void* owner, const EffectInstanceState& state);
     void removeInstance(const void* owner);
     void removeOutput(const DesktopOutput* output);
-    // Keep the light layer while prepared programs or snapshots require it.
-    void syncLightLayer();
     void retainRequirements(const fx_effect_requirements& requirements);
     void releaseRequirements(const fx_effect_requirements& requirements);
     // Pushes the output-level effect settings to every output.
@@ -138,11 +175,17 @@ namespace umbriel {
     void compile(const EffectPreset& preset);
     void referencedNames(std::vector<std::string>& names) const;
     void updateCursorActive();
+    // Keep the light layer while prepared programs or snapshots require it.
+    void syncLightLayer();
     // Forgets the deformation program so the next prepare() that needs it compiles afresh.
     void dropDeformation();
 
-    Server* m_server = nullptr;
+    const AnimationClock& m_clock;
+    const DesktopOutputs& m_outputs;
+    Hooks m_hooks;
+    SceneRoots* m_roots = nullptr;
     wlr_renderer* m_renderer = nullptr;
+    unsigned m_framesBuilding = 0;
     std::map<std::string, Entry, std::less<>> m_programs;
     std::shared_ptr<fx_effect_shader> m_builtinFade;
     std::shared_ptr<fx_effect_shader> m_deformation; // null once compilation failed
