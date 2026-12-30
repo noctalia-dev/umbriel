@@ -1,8 +1,8 @@
 #include "workspace/scratchpad.h"
 
 #include "config/config.h"
-#include "config/keybind_parse.h"
 #include "config/resolve.h"
+#include "config/workspaces.h"
 #include "input/cursor.h"
 #include "input/seat.h"
 #include "overview/overview.h"

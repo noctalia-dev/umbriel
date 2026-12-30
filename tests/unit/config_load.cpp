@@ -1,4 +1,6 @@
 #include "check.h"
+#include "config/action_specs.h"
+#include "config/effect_actions.h"
 #include "config/overrides.h"
 #include "config/resolve.h"
 #include "config/store.h"

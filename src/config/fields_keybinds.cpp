@@ -1,8 +1,9 @@
 // [keybinds], and the warning for binds the mouse scroll button takes over.
 
+#include "config/action_parse.h"
+#include "config/chord.h"
 #include "config/fields.h"
 #include "config/global_shortcuts.h"
-#include "config/keybind_parse.h"
 #include "config/store.h"
 
 extern "C" {

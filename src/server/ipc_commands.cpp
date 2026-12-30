@@ -1,5 +1,6 @@
 #include "server/ipc_commands.h"
 
+#include "config/action_specs.h"
 #include "config/change.h"
 #include "config/config.h"
 #include "config/overrides.h"
@@ -11,7 +12,6 @@
 #include "input/input_capture.h"
 #include "layer/layer_surface.h"
 #include "output/output.h"
-#include "scene/cheatsheet_rows.h"
 #include "scene/effect_registry.h"
 #include "scene/effect_selection.h"
 #include "server/action_request.h"
@@ -1199,12 +1199,15 @@ namespace umbriel {
 
   nlohmann::json IpcCommands::actions() {
     auto list = nlohmann::json::array();
-    for (const Group group : fixedGroupOrder()) {
+    for (const ActionGroup group : actionGroups()) {
       for (const ActionSpec& spec : actionSpecs()) {
-        if (groupForAction(spec.action) == group) {
-          list.push_back(
-              {{"name", spec.name}, {"arguments", spec.param}, {"summary", spec.summary}, {"group", groupTitle(group)}}
-          );
+        if (spec.group == group) {
+          list.push_back({
+              {"name", spec.name},
+              {"arguments", actionArgSpec(spec.argKind).usage},
+              {"summary", spec.summary},
+              {"group", actionGroupTitle(group)},
+          });
         }
       }
     }

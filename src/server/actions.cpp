@@ -1,7 +1,8 @@
 #include "server/actions.h"
 
+#include "config/action_specs.h"
 #include "config/config.h"
-#include "config/keybind_parse.h"
+#include "config/keybind.h"
 #include "config/resolve.h"
 #include "core/output_identity.h"
 #include "input/cursor.h"

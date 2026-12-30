@@ -4,6 +4,7 @@
 
 #include "config/config_merge.h"
 #include "config/config_registry.h"
+#include "config/default_keybinds.h"
 #include "config/fields.h"
 #include "config/overrides.h"
 #include "config/resolve.h"

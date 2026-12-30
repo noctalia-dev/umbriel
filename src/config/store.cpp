@@ -1,7 +1,7 @@
 #include "config/store.h"
 
+#include "config/default_keybinds.h"
 #include "config/fields.h"
-#include "config/keybind_parse.h"
 #include "core/log.h"
 #include "umbriel_data_dir.h"
 

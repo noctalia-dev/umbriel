@@ -1,6 +1,6 @@
 #include "config/global_shortcuts.h"
 
-#include "config/keybind_parse.h"
+#include "config/chord.h"
 
 #include <nlohmann/json.hpp>
 #include <set>

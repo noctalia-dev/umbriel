@@ -1,4 +1,5 @@
 #include "check.h"
+#include "config/action_parse.h"
 #include "config/change.h"
 #include "config/resolve.h"
 

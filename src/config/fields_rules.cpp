@@ -1,8 +1,8 @@
 // [[scratchpad]], [[window_rule]], [[layer_rule]], and [[security_context_rule]].
 
 #include "config/fields.h"
-#include "config/keybind_parse.h"
 #include "config/store.h"
+#include "config/workspaces.h"
 
 #include <algorithm>
 #include <format>

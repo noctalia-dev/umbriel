@@ -1,7 +1,7 @@
 #include "server/screenshot.h"
 
 #include "config/config.h"
-#include "config/keybind_parse.h"
+#include "config/keybind.h"
 #include "core/log.h"
 #include "core/process.h"
 #include "input/cursor.h"

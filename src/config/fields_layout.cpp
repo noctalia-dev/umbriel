@@ -1,9 +1,9 @@
 // [layout], and [[workspace]] rules with their per-workspace layout overrides.
 
 #include "config/fields.h"
-#include "config/keybind_parse.h"
 #include "config/resolve.h"
 #include "config/store.h"
+#include "config/workspaces.h"
 #include "core/output_identity.h"
 
 #include <algorithm>
@@ -20,10 +20,10 @@ namespace umbriel {
 
   const registry::Choices<LayoutMode>& layoutModes() {
     static const registry::Choices<LayoutMode> choices{
-        {.name = "scrolling", .value = LayoutMode::Scrolling},
-        {.name = "dwindle", .value = LayoutMode::Dwindle},
-        {.name = "master", .value = LayoutMode::Master},
-        {.name = "stacking", .value = LayoutMode::Stacking},
+        {.name = layoutModeName(LayoutMode::Scrolling), .value = LayoutMode::Scrolling},
+        {.name = layoutModeName(LayoutMode::Dwindle), .value = LayoutMode::Dwindle},
+        {.name = layoutModeName(LayoutMode::Master), .value = LayoutMode::Master},
+        {.name = layoutModeName(LayoutMode::Stacking), .value = LayoutMode::Stacking},
     };
     return choices;
   }
@@ -436,8 +436,8 @@ namespace umbriel {
 
   const registry::Choices<ColumnDisplay>& columnDisplays() {
     static const registry::Choices<ColumnDisplay> choices{
-        {.name = "normal", .value = ColumnDisplay::Normal},
-        {.name = "tabbed", .value = ColumnDisplay::Tabbed},
+        {.name = columnDisplayName(ColumnDisplay::Normal), .value = ColumnDisplay::Normal},
+        {.name = columnDisplayName(ColumnDisplay::Tabbed), .value = ColumnDisplay::Tabbed},
     };
     return choices;
   }

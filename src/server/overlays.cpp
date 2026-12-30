@@ -1,7 +1,7 @@
 #include "server/overlays.h"
 
 #include "config/config_diag.h"
-#include "config/keybind_parse.h"
+#include "config/keybind.h"
 #include "input/cursor.h"
 #include "scene/cheatsheet.h"
 #include "scene/config_banner.h"

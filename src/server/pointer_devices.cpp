@@ -1,5 +1,6 @@
 #include "server/pointer_devices.h"
 
+#include "config/chord.h"
 #include "config/config.h"
 #include "core/log.h"
 #include "input/cursor.h"

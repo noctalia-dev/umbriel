@@ -1,5 +1,6 @@
 #include "server/bindings.h"
 
+#include "config/chord.h"
 #include "config/store.h"
 #include "input/cursor.h"
 #include "input/global_shortcuts_controller.h"

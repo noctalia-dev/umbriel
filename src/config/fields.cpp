@@ -1,6 +1,6 @@
 #include "config/fields.h"
 
-#include "config/keybind_parse.h"
+#include "config/effect_actions.h"
 #include "config/store.h"
 
 #include <algorithm>

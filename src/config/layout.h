@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <string_view>
 
 namespace umbriel {
 
@@ -11,6 +12,30 @@ namespace umbriel {
     Master,
     Stacking,
   };
+
+  constexpr std::string_view layoutModeName(LayoutMode mode) {
+    switch (mode) {
+    case LayoutMode::Scrolling:
+      return "scrolling";
+    case LayoutMode::Dwindle:
+      return "dwindle";
+    case LayoutMode::Master:
+      return "master";
+    case LayoutMode::Stacking:
+      return "stacking";
+    }
+    return "scrolling";
+  }
+
+  constexpr std::optional<LayoutMode> layoutModeNamed(std::string_view name) {
+    for (const LayoutMode mode :
+         {LayoutMode::Scrolling, LayoutMode::Dwindle, LayoutMode::Master, LayoutMode::Stacking}) {
+      if (name == layoutModeName(mode)) {
+        return mode;
+      }
+    }
+    return std::nullopt;
+  }
 
   enum class ScrollingDirection {
     Horizontal,
@@ -62,6 +87,19 @@ namespace umbriel {
     Normal,
     Tabbed,
   };
+
+  constexpr std::string_view columnDisplayName(ColumnDisplay display) {
+    return display == ColumnDisplay::Tabbed ? "tabbed" : "normal";
+  }
+
+  constexpr std::optional<ColumnDisplay> columnDisplayNamed(std::string_view name) {
+    for (const ColumnDisplay display : {ColumnDisplay::Normal, ColumnDisplay::Tabbed}) {
+      if (name == columnDisplayName(display)) {
+        return display;
+      }
+    }
+    return std::nullopt;
+  }
 
   // Where a window joining a tabbed column lands among its tabs.
   enum class NewTabPosition : uint8_t {

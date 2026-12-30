@@ -1,6 +1,6 @@
 #pragma once
 
-#include "config/keybind_parse.h"
+#include "config/keybind.h"
 
 #include <nlohmann/json_fwd.hpp>
 #include <optional>

@@ -1,9 +1,9 @@
 // [output.<name>] rules.
 
 #include "config/fields.h"
-#include "config/keybind_parse.h"
 #include "config/store.h"
 #include "config/value_parse.h"
+#include "config/workspaces.h"
 #include "core/output_identity.h"
 
 #include <algorithm>

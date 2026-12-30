@@ -1,8 +1,8 @@
 // [colors], [appearance], [overview], [hot_corners], [hot_edges], [general], [environment], [events], [workspaces],
 // and [screencast].
 
+#include "config/action_parse.h"
 #include "config/fields.h"
-#include "config/keybind_parse.h"
 
 #include <algorithm>
 #include <array>
@@ -130,12 +130,8 @@ namespace umbriel {
         if (!bind) {
           return nullptr;
         }
-        for (const ActionSpec& spec : actionSpecs()) {
-          if (spec.action == bind->action) {
-            return std::string(spec.name);
-          }
-        }
-        return nullptr;
+        const ActionSpec* spec = findActionSpec(bind->action);
+        return spec == nullptr ? nlohmann::ordered_json() : nlohmann::ordered_json(spec->name);
       };
       return registry::custom<T>(
           name, registry::KeyDescription("string").withFormat("action"), std::move(reader), std::move(defaultJson)

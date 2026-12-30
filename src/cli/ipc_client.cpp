@@ -1,7 +1,7 @@
 #include "cli/ipc_client.h"
 
 #include "cli/ipc_print.h"
-#include "config/keybind_parse.h"
+#include "config/action_parse.h"
 #include "server/action_request.h"
 #include "server/ipc_commands.h"
 

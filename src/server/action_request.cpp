@@ -1,11 +1,10 @@
 #include "server/action_request.h"
 
-#include "config/window_position.h"
-#include "config/window_region.h"
+#include "config/action_specs.h"
+#include "config/effect_actions.h"
 
 #include <algorithm>
 #include <format>
-#include <initializer_list>
 #include <limits>
 #include <nlohmann/json.hpp>
 #include <string_view>
@@ -42,8 +41,14 @@ namespace umbriel {
       Fields(const nlohmann::json& request, std::string& error) : m_request(request), m_error(error) {}
 
       // Every field other than cmd and action must be one the action's argument kind declares.
-      bool only(std::initializer_list<std::string_view> allowed) {
-        return onlyIf([&](std::string_view key) { return std::ranges::contains(allowed, key); });
+      bool only(const ActionArgSpec& args) {
+        return onlyIf([&](std::string_view key) {
+          // Both tables leave unused names empty.
+          return !key.empty()
+              && (std::ranges::contains(args.fields, key) || std::ranges::any_of(kActionFlags, [&](const auto& flag) {
+                    return (args.flags & flag.mask) != 0 && flag.field == key;
+                  }));
+        });
       }
 
       bool onlyIf(const auto& allowed) {
@@ -125,15 +130,11 @@ namespace umbriel {
       std::string& m_error;
     };
 
-    std::optional<WorkspaceArg> workspacePayload(Fields& fields, bool allowCreate = false, bool allowPull = false) {
+    std::optional<WorkspaceArg> workspacePayload(Fields& fields) {
       WorkspaceArg workspace;
-      if (!fields.string("output", false, workspace.output)) {
-        return std::nullopt;
-      }
-      if (allowCreate && !fields.boolean("create", workspace.create)) {
-        return std::nullopt;
-      }
-      if (allowPull && !fields.boolean("pull", workspace.pull)) {
+      if (!fields.string("output", false, workspace.output)
+          || !fields.boolean("create", workspace.create)
+          || !fields.boolean("pull", workspace.pull)) {
         return std::nullopt;
       }
       const nlohmann::json* selector = fields.raw("workspace");
@@ -166,36 +167,25 @@ namespace umbriel {
       return workspace;
     }
 
-    std::optional<KeybindPayload> effectPayload(ActionArgKind kind, Fields& fields) {
-      const bool cycle = kind == ActionArgKind::WindowEffectCycle
-          || kind == ActionArgKind::ScreenEffectCycle
-          || kind == ActionArgKind::CursorEffectCycle;
-      const bool cursor = kind == ActionArgKind::CursorEffectSet || kind == ActionArgKind::CursorEffectCycle;
-      const bool screen = kind == ActionArgKind::ScreenEffectSet || kind == ActionArgKind::ScreenEffectCycle;
-      const std::string_view nameField = cycle ? "pool" : "effect";
-      const std::string_view targetField = screen ? "output" : "window";
-      const bool allowed = cursor ? fields.only({nameField}) : fields.only({nameField, targetField});
+    std::optional<KeybindPayload> effectRequestPayload(ActionArgKind kind, Fields& fields) {
+      const ActionArgSpec args = actionArgSpec(kind);
       std::string name;
       std::string target;
-      if (!allowed || !fields.string(nameField, !cycle, name) || !fields.string(targetField, false, target)) {
+      if (!fields.string(args.fields.front(), args.minWords > 0, name)
+          || !fields.string("window", false, target)
+          || !fields.string("output", false, target)) {
         return std::nullopt;
       }
-      if (cycle && name == kEffectOff) {
+      auto payload = effectPayload(kind, std::move(name), std::move(target));
+      if (!payload) {
         fields.fail("\"pool\" cannot be off");
-        return std::nullopt;
       }
-      if (cursor) {
-        return EffectCursorArg{.name = std::move(name)};
-      }
-      if (screen) {
-        return EffectScreenArg{.name = std::move(name), .output = std::move(target)};
-      }
-      return EffectWindowArg{.name = std::move(name), .id = std::move(target)};
+      return payload;
     }
 
     std::optional<KeybindPayload> layoutPayload(Fields& fields) {
       std::string layout;
-      if (!fields.only({"layout", "cycle"}) || !fields.string("layout", true, layout)) {
+      if (!fields.string("layout", true, layout)) {
         return std::nullopt;
       }
       if (const auto mode = layoutModeNamed(layout)) {
@@ -282,25 +272,28 @@ namespace umbriel {
     }
 
     std::optional<KeybindPayload> payloadFor(const ActionSpec& spec, Fields& fields) {
+      if (spec.argKind == ActionArgKind::Screenshot || spec.argKind == ActionArgKind::ScreenshotOutput) {
+        return screenshotPayload(spec, fields);
+      }
+      if (!fields.only(actionArgSpec(spec.argKind))) {
+        return std::nullopt;
+      }
       switch (spec.argKind) {
-      case ActionArgKind::None:
-        if (!fields.only({})) {
-          return std::nullopt;
-        }
-        return std::monostate{};
       case ActionArgKind::Screenshot:
       case ActionArgKind::ScreenshotOutput:
-        return screenshotPayload(spec, fields);
+        break;
+      case ActionArgKind::None:
+        return std::monostate{};
       case ActionArgKind::Command: {
         SpawnArg arg;
-        if (!fields.only({"command"}) || !fields.string("command", true, arg.command)) {
+        if (!fields.string("command", true, arg.command)) {
           return std::nullopt;
         }
         return arg;
       }
       case ActionArgKind::Submap: {
         SubmapArg arg;
-        if (!fields.only({"submap"}) || !fields.string("submap", true, arg.name)) {
+        if (!fields.string("submap", true, arg.name)) {
           return std::nullopt;
         }
         if (!validSubmapName(arg.name)) {
@@ -311,7 +304,7 @@ namespace umbriel {
       }
       case ActionArgKind::Fraction: {
         FractionArg arg;
-        if (!fields.only({"fraction"}) || !fields.number("fraction", arg.fraction)) {
+        if (!fields.number("fraction", arg.fraction)) {
           return std::nullopt;
         }
         if (!validActionFraction(arg.fraction)) {
@@ -322,7 +315,7 @@ namespace umbriel {
       }
       case ActionArgKind::FractionDelta: {
         FractionArg arg;
-        if (!fields.only({"delta"}) || !fields.number("delta", arg.fraction)) {
+        if (!fields.number("delta", arg.fraction)) {
           return std::nullopt;
         }
         if (!validActionFractionDelta(arg.fraction)) {
@@ -331,24 +324,15 @@ namespace umbriel {
         }
         return arg;
       }
-      case ActionArgKind::Workspace: {
-        auto workspace = fields.only({"workspace", "output"}) ? workspacePayload(fields) : std::nullopt;
-        return workspace ? std::make_optional<KeybindPayload>(std::move(*workspace)) : std::nullopt;
-      }
-      case ActionArgKind::WorkspaceSwitch: {
-        auto workspace = fields.only({"workspace", "output", "create", "pull"}) ? workspacePayload(fields, true, true)
-                                                                                : std::nullopt;
-        return workspace ? std::make_optional<KeybindPayload>(std::move(*workspace)) : std::nullopt;
-      }
+      case ActionArgKind::Workspace:
+      case ActionArgKind::WorkspaceSwitch:
       case ActionArgKind::WorkspaceDestination: {
-        auto workspace =
-            fields.only({"workspace", "output", "create"}) ? workspacePayload(fields, true, false) : std::nullopt;
+        auto workspace = workspacePayload(fields);
         return workspace ? std::make_optional<KeybindPayload>(std::move(*workspace)) : std::nullopt;
       }
       case ActionArgKind::WorkspaceMoveToOutput: {
         WorkspaceMoveToOutputArg arg;
-        if (!fields.only({"destination", "workspace", "output"})
-            || !fields.string("destination", true, arg.destination)) {
+        if (!fields.string("destination", true, arg.destination)) {
           return std::nullopt;
         }
         if (!fields.has("workspace") && !fields.has("output")) {
@@ -359,7 +343,7 @@ namespace umbriel {
       }
       case ActionArgKind::WorkspaceReturnHome: {
         WorkspaceReturnHomeArg arg;
-        if (!fields.only({"workspace", "output", "all"}) || !fields.boolean("all", arg.all)) {
+        if (!fields.boolean("all", arg.all)) {
           return std::nullopt;
         }
         if (arg.all) {
@@ -381,18 +365,18 @@ namespace umbriel {
       case ActionArgKind::ScreenEffectCycle:
       case ActionArgKind::CursorEffectSet:
       case ActionArgKind::CursorEffectCycle:
-        return effectPayload(spec.argKind, fields);
+        return effectRequestPayload(spec.argKind, fields);
       case ActionArgKind::Output:
       case ActionArgKind::OptionalOutput: {
         OutputArg arg;
-        if (!fields.only({"output"}) || !fields.string("output", spec.argKind == ActionArgKind::Output, arg.output)) {
+        if (!fields.string("output", spec.argKind == ActionArgKind::Output, arg.output)) {
           return std::nullopt;
         }
         return arg;
       }
       case ActionArgKind::OptionalScratchpad: {
         ScratchpadArg arg;
-        if (!fields.only({"scratchpad"}) || !fields.string("scratchpad", false, arg.name)) {
+        if (!fields.string("scratchpad", false, arg.name)) {
           return std::nullopt;
         }
         return arg;
@@ -400,14 +384,14 @@ namespace umbriel {
       case ActionArgKind::WindowId:
       case ActionArgKind::OptionalWindowId: {
         WindowIdArg arg;
-        if (!fields.only({"window"}) || !fields.string("window", spec.argKind == ActionArgKind::WindowId, arg.id)) {
+        if (!fields.string("window", spec.argKind == ActionArgKind::WindowId, arg.id)) {
           return std::nullopt;
         }
         return arg;
       }
       case ActionArgKind::WindowRegion: {
         std::string region;
-        if (!fields.only({"region"}) || !fields.string("region", true, region)) {
+        if (!fields.string("region", true, region)) {
           return std::nullopt;
         }
         const auto named = windowRegionNamed(region);
@@ -419,18 +403,19 @@ namespace umbriel {
       }
       case ActionArgKind::ColumnDisplay: {
         std::string display;
-        if (!fields.only({"display"}) || !fields.string("display", true, display)) {
+        if (!fields.string("display", true, display)) {
           return std::nullopt;
         }
-        if (display != "normal" && display != "tabbed") {
+        const auto named = columnDisplayNamed(display);
+        if (!named) {
           fields.fail("\"display\" must be normal or tabbed");
           return std::nullopt;
         }
-        return ColumnDisplayArg{.display = display == "tabbed" ? ColumnDisplay::Tabbed : ColumnDisplay::Normal};
+        return ColumnDisplayArg{.display = *named};
       }
       case ActionArgKind::Index: {
         IndexArg arg;
-        if (!fields.only({"index"}) || !fields.integer("index", arg.index)) {
+        if (!fields.integer("index", arg.index)) {
           return std::nullopt;
         }
         if (arg.index == 0) {
@@ -441,16 +426,14 @@ namespace umbriel {
       }
       case ActionArgKind::SkipConfirmation: {
         QuitArg arg;
-        if (!fields.only({"skip_confirmation"}) || !fields.boolean("skip_confirmation", arg.skipConfirmation)) {
+        if (!fields.boolean("skip_confirmation", arg.skipConfirmation)) {
           return std::nullopt;
         }
         return arg;
       }
       case ActionArgKind::WindowSwitcher: {
         WindowSwitcherArg arg;
-        if (!fields.only({"scope", "reverse"})
-            || !fields.string("scope", false, arg.scope)
-            || !fields.boolean("reverse", arg.reverse)) {
+        if (!fields.string("scope", false, arg.scope) || !fields.boolean("reverse", arg.reverse)) {
           return std::nullopt;
         }
         if (!arg.scope.empty() && !std::ranges::contains(kSwitcherScopes, arg.scope)) {
@@ -461,7 +444,7 @@ namespace umbriel {
       }
       case ActionArgKind::OverviewMode: {
         std::string mode;
-        if (!fields.only({"mode"}) || !fields.string("mode", false, mode)) {
+        if (!fields.string("mode", false, mode)) {
           return std::nullopt;
         }
         if (!mode.empty() && mode != "workspaces" && mode != kOverviewSpreadWord) {
@@ -472,9 +455,7 @@ namespace umbriel {
       }
       case ActionArgKind::SdrWhite: {
         SdrWhiteArg arg;
-        if (!fields.only({"nits", "output"})
-            || !fields.number("nits", arg.nits)
-            || !fields.string("output", false, arg.output)) {
+        if (!fields.number("nits", arg.nits) || !fields.string("output", false, arg.output)) {
           return std::nullopt;
         }
         if (!validSdrWhiteNits(arg.nits)) {
@@ -488,7 +469,7 @@ namespace umbriel {
       case ActionArgKind::ArrangeLayout: {
         ArrangeLayoutArg arg;
         std::string layout;
-        if (!fields.only({"layout"}) || !fields.string("layout", true, layout)) {
+        if (!fields.string("layout", true, layout)) {
           return std::nullopt;
         }
         const auto mode = layoutModeNamed(layout);
@@ -502,8 +483,7 @@ namespace umbriel {
       case ActionArgKind::WindowMoveTo: {
         WindowMoveToArg arg;
         std::string anchor;
-        if (!fields.only({"anchor", "x", "y", "window"})
-            || !fields.string("anchor", true, anchor)
+        if (!fields.string("anchor", true, anchor)
             || !fields.integer("x", arg.position.x)
             || !fields.integer("y", arg.position.y)
             || !fields.string("window", false, arg.id)) {
@@ -519,8 +499,7 @@ namespace umbriel {
       }
       case ActionArgKind::WindowMoveBy: {
         WindowMoveByArg arg;
-        if (!fields.only({"dx", "dy", "window"})
-            || !fields.integer("dx", arg.deltaX)
+        if (!fields.integer("dx", arg.deltaX)
             || !fields.integer("dy", arg.deltaY)
             || !fields.string("window", false, arg.id)) {
           return std::nullopt;
@@ -528,9 +507,6 @@ namespace umbriel {
         return arg;
       }
       case ActionArgKind::WindowOpacitySet: {
-        if (!fields.only({"opacity", "reset", "window"})) {
-          return std::nullopt;
-        }
         WindowOpacitySetArg arg;
         if (!fields.string("window", false, arg.id)) {
           return std::nullopt;
@@ -565,9 +541,7 @@ namespace umbriel {
       }
       case ActionArgKind::WindowOpacityModify: {
         WindowOpacityModifyArg arg;
-        if (!fields.only({"delta", "window"})
-            || !fields.number("delta", arg.delta)
-            || !fields.string("window", false, arg.id)) {
+        if (!fields.number("delta", arg.delta) || !fields.string("window", false, arg.id)) {
           return std::nullopt;
         }
         if (!validActionOpacityDelta(arg.delta)) {
@@ -581,7 +555,7 @@ namespace umbriel {
       return std::nullopt;
     }
 
-    void putIfSet(nlohmann::json& request, const char* key, const std::string& value) {
+    void putIfSet(nlohmann::json& request, std::string_view key, const std::string& value) {
       if (!value.empty()) {
         request[key] = value;
       }
@@ -630,10 +604,9 @@ namespace umbriel {
   }
 
   nlohmann::json actionRequest(const Keybind& bind) {
-    const auto specs = actionSpecs();
-    const auto spec = std::ranges::find(specs, bind.action, &ActionSpec::action);
+    const ActionSpec* spec = findActionSpec(bind.action);
     nlohmann::json request{{"cmd", "action"}};
-    if (spec == specs.end()) {
+    if (spec == nullptr) {
       return request;
     }
     request[kActionField] = spec->name;
@@ -662,7 +635,7 @@ namespace umbriel {
           } else if constexpr (std::is_same_v<Arg, SubmapArg>) {
             request["submap"] = arg.name;
           } else if constexpr (std::is_same_v<Arg, FractionArg>) {
-            request[spec->argKind == ActionArgKind::FractionDelta ? "delta" : "fraction"] = arg.fraction;
+            request[actionArgSpec(spec->argKind).fields.front()] = arg.fraction;
           } else if constexpr (std::is_same_v<Arg, WorkspaceArg>) {
             putWorkspace(request, arg);
           } else if constexpr (std::is_same_v<Arg, WorkspaceMoveToOutputArg>) {
@@ -698,7 +671,7 @@ namespace umbriel {
           } else if constexpr (std::is_same_v<Arg, ArrangeLayoutArg>) {
             request["layout"] = layoutModeName(arg.mode);
           } else if constexpr (std::is_same_v<Arg, ColumnDisplayArg>) {
-            request["display"] = arg.display == ColumnDisplay::Tabbed ? "tabbed" : "normal";
+            request["display"] = columnDisplayName(arg.display);
           } else if constexpr (std::is_same_v<Arg, IndexArg>) {
             request["index"] = arg.index;
           } else if constexpr (std::is_same_v<Arg, QuitArg>) {
@@ -719,10 +692,7 @@ namespace umbriel {
               || std::is_same_v<Arg, EffectScreenArg>
               || std::is_same_v<Arg, EffectCursorArg>
           ) {
-            const bool cycle = spec->argKind == ActionArgKind::WindowEffectCycle
-                || spec->argKind == ActionArgKind::ScreenEffectCycle
-                || spec->argKind == ActionArgKind::CursorEffectCycle;
-            putIfSet(request, cycle ? "pool" : "effect", arg.name);
+            putIfSet(request, actionArgSpec(spec->argKind).fields.front(), arg.name);
             if constexpr (std::is_same_v<Arg, EffectWindowArg>) {
               putIfSet(request, "window", arg.id);
             } else if constexpr (std::is_same_v<Arg, EffectScreenArg>) {

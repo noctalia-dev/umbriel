@@ -6,7 +6,7 @@
 #include "scene/tab_bar_geometry.h"
 
 // clang-format off
-// See keybind_parse.cpp: <cmath> must precede the wayland chain.
+// See chord.cpp: <cmath> must precede the wayland chain.
 #include <cmath>
 #include <algorithm>
 #include <cstdint>

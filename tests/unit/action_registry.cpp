@@ -1,5 +1,5 @@
 #include "check.h"
-#include "config/keybind_parse.h"
+#include "config/keybind_action.h"
 #include "server/actions.h"
 
 #include <cstddef>

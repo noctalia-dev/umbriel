@@ -2,7 +2,7 @@
 
 #include "check.h"
 #include "cli/ipc_print.h"
-#include "config/keybind_parse.h"
+#include "config/action_parse.h"
 #include "server/action_request.h"
 #include "server/color_description.h"
 
@@ -571,6 +571,7 @@ UMBRIEL_TEST(actionRequestsRejectMalformedFieldsWithTheReason) {
       {R"({"cmd":"action","action":"screenshot-all","quality":101})", "quality must be 1 to 100"},
       {R"({"cmd":"action","action":"screenshot-all","pipe":"cat","annotate":true})", "does not apply with pipe"},
       {R"({"cmd":"action","action":"window-close","id":"w1"})", R"(unknown field "id")"},
+      {R"({"cmd":"action","action":"window-close","":"w1"})", R"(unknown field "")"},
       {R"({"cmd":"action","action":"window-focus"})", R"(missing "window")"},
       {R"({"cmd":"action","action":"window-focus","window":""})", R"("window" must be a non-empty string)"},
       {R"({"cmd":"action","action":"window-focus","window":7})", R"("window" must be a non-empty string)"},

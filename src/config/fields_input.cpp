@@ -1,7 +1,6 @@
 // [input], its device classes, and [[input.device]] rules.
 
 #include "config/fields.h"
-#include "config/keybind_parse.h"
 #include "config/store.h"
 
 // clang-format off

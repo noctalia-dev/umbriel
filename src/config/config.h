@@ -1,7 +1,7 @@
 #pragma once
 #include "config/config_diag.h"
 #include "config/effects.h"
-#include "config/keybind_parse.h"
+#include "config/keybind.h"
 #include "config/layout.h"
 #include "config/title_bar.h"
 #include "config/value_parse.h"

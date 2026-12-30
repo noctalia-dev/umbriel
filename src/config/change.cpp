@@ -1,5 +1,6 @@
 #include "config/change.h"
 
+#include "config/effect_actions.h"
 #include "core/output_identity.h"
 
 #include <algorithm>

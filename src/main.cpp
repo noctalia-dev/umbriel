@@ -1,15 +1,16 @@
 #include "cli/complete.h"
 #include "cli/ipc_client.h"
+#include "config/action_specs.h"
 #include "config/config.h"
 #include "config/config_diag.h"
 #include "config/schema.h"
+#include "config/screenshot_options.h"
 #include "core/build_info.h"
 #include "core/fdlimit.h"
 #include "core/log.h"
 #include "core/process.h"
 #include "core/scheduling.h"
 #include "lock/greeter_process.h"
-#include "scene/cheatsheet_rows.h"
 #include "server/ipc.h"
 #include "server/ipc_commands.h"
 #include "server/server.h"
@@ -219,11 +220,11 @@ namespace {
         "Arguments follow the action as separate words; `spawn` runs the remaining words as one shell command."
     );
     std::println("Available actions, grouped as the cheatsheet groups them:");
-    for (const umbriel::Group group : umbriel::fixedGroupOrder()) {
+    for (const umbriel::ActionGroup group : umbriel::actionGroups()) {
       std::vector<std::string> names;
       std::vector<std::string_view> summaries;
       for (const auto& actionSpec : umbriel::actionSpecs()) {
-        if (umbriel::groupForAction(actionSpec.action) != group) {
+        if (actionSpec.group != group) {
           continue;
         }
         names.push_back(actionSpec.usage());
@@ -239,11 +240,11 @@ namespace {
         width = std::max(width, name.size());
       }
       std::println("");
-      std::println("{}", umbriel::groupTitle(group));
+      std::println("{}", umbriel::actionGroupTitle(group));
       for (size_t i = 0; i < names.size(); ++i) {
         std::println("  {:<{}}  {}", names[i], width, summaries[i]);
       }
-      if (group == umbriel::groupForAction(umbriel::KeybindAction::ScreenshotAll)) {
+      if (group == umbriel::ActionGroup::Screenshots) {
         printScreenshotOptions();
       }
     }

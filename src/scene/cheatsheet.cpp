@@ -1,5 +1,6 @@
 #include "scene/cheatsheet.h"
 
+#include "config/action_specs.h"
 #include "config/config.h"
 #include "core/color.h"
 #include "scene/border_rect.h"
@@ -20,14 +21,11 @@
 
 namespace {
 
+  using umbriel::ActionGroup;
   using umbriel::balancedColumnHeight;
   using umbriel::cheatsheetChordColumns;
   using umbriel::CheatsheetRow;
   using umbriel::escapeMarkup;
-  using umbriel::fixedGroupOrder;
-  using umbriel::Group;
-  using umbriel::groupForAction;
-  using umbriel::groupTitle;
   using umbriel::keycapBackgroundColor;
   using umbriel::measureTextBuffer;
   using umbriel::renderTextBuffer;
@@ -190,13 +188,13 @@ namespace {
     std::vector<DisplayLine> lines;
     int groupId = 0;
 
-    for (Group grp : fixedGroupOrder()) {
+    for (const ActionGroup group : umbriel::actionGroups()) {
       std::vector<const CheatsheetRow*> groupRows;
       for (const auto& row : rows) {
         if (!row.submap.empty()) {
           continue;
         }
-        if (groupForAction(row.actionType) == grp) {
+        if (row.group == group) {
           groupRows.push_back(&row);
         }
       }
@@ -205,7 +203,7 @@ namespace {
       }
 
       ++groupId;
-      pushHeader(lines, groupId, groupTitle(grp), palette);
+      pushHeader(lines, groupId, umbriel::actionGroupTitle(group), palette);
 
       // Find max chord width in this group (character count, for padding).
       size_t maxChordLen = 0;
@@ -213,7 +211,7 @@ namespace {
         maxChordLen = std::max(maxChordLen, cheatsheetChordColumns(row->chord));
       }
 
-      if (grp == Group::Apps) {
+      if (group == ActionGroup::Apps) {
         pushAppsRows(lines, groupId, groupRows, maxChordLen, palette);
         continue;
       }
