@@ -4,7 +4,6 @@
 #include "core/fdlimit.h"
 #include "core/log.h"
 #include "core/process.h"
-#include "overview/overview.h"
 #include "scene/cairo_buffer.h"
 #include "view/view.h"
 
@@ -19,6 +18,7 @@ extern "C" {
 #include <string_view>
 #include <sys/mman.h>
 #include <unistd.h>
+#include <utility>
 #include <wayland-server-core.h>
 
 namespace umbriel {
@@ -90,7 +90,7 @@ namespace umbriel {
     }
   } // namespace
 
-  AppIcons::AppIcons(Overview& overview, wl_event_loop* loop) : m_overview(overview), m_loop(loop) {}
+  AppIcons::AppIcons(wl_event_loop* loop, std::function<void()> loaded) : m_loop(loop), m_loaded(std::move(loaded)) {}
 
   AppIcons::~AppIcons() {
     if (m_pending) {
@@ -209,7 +209,7 @@ namespace umbriel {
       self.m_received += static_cast<size_t>(count);
     }
     self.finish(self.m_received == total);
-    self.m_overview.refreshAppIcons();
+    self.m_loaded();
     return 0;
   }
 

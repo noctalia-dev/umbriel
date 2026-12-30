@@ -141,7 +141,7 @@ namespace umbriel {
     m_state = State::Idle;
   }
 
-  Gestures::SwitchPick Gestures::pickSwitchForOverview() {
+  SwipePick Gestures::pickSwitchForOverview() {
     if (m_state != State::Switch) {
       return {};
     }
@@ -192,7 +192,7 @@ namespace umbriel {
       break;
     case State::OverviewSelect:
       if (Overview* overview = m_server->overview()) {
-        overview->endNavigation(true, 0, NavigationSource::Swipe);
+        overview->navigation().end(true, 0, NavigationSource::Swipe);
       }
       m_state = State::Idle;
       break;
@@ -286,7 +286,7 @@ namespace umbriel {
       m_output = group != nullptr ? group->output() : nullptr;
       // Previews are drawn at the settled zoom, so travel over one covers that much more of the content below it.
       if (m_output == nullptr
-          || !beginScroll(workspace, 1.0 / Overview::settledZoom(), ScrollSource::OverviewPointer)) {
+          || !beginScroll(workspace, 1.0 / OverviewZoom::settled(), ScrollSource::OverviewPointer)) {
         m_output = nullptr;
         return false;
       }
@@ -386,7 +386,7 @@ namespace umbriel {
       const SwipeDirection direction = swipeDirection(m_accumX, m_accumY);
       Overview* overview = m_server->overview();
       if (overview != nullptr && overview->active()) {
-        if (overview->cardDragging()) {
+        if (overview->cardDrag().active()) {
           m_state = State::Idle;
           return;
         }
@@ -394,10 +394,10 @@ namespace umbriel {
           beginOverviewGesture(*overview, *raise, false, event->time_msec);
         } else if (swipeAction(slots, direction) == SwipeAction::Workspaces) {
           const wlr_cursor* cursor = m_server->cursor()->wlr();
-          overview->beginNavigation(event->pointer, NavigationSource::Swipe, cursor->x, cursor->y);
+          overview->navigation().begin(event->pointer, NavigationSource::Swipe, cursor->x, cursor->y);
           m_state = State::OverviewSelect;
           // Navigation has seen no travel yet: hand it what decided the direction, as it read every delta before.
-          overview->updateNavigation(
+          overview->navigation().update(
               -m_accumX * m_naturalScrollDirection, -m_accumY * m_naturalScrollDirection, event->time_msec
           );
         } else {
@@ -492,19 +492,19 @@ namespace umbriel {
 
     case State::OverviewSelect: {
       Overview* overview = m_server->overview();
-      if (overview != nullptr && overview->cardDragging()) {
+      if (overview != nullptr && overview->cardDrag().active()) {
         m_state = State::Idle;
         return;
       }
       if (overview == nullptr || !overview->interactive()) {
         // The overview started closing under the fingers; the rest of this swipe belongs to nothing.
         if (overview != nullptr) {
-          overview->cancelNavigation();
+          overview->navigation().cancel();
         }
         m_state = State::Idle;
         return;
       }
-      overview->updateNavigation(
+      overview->navigation().update(
           -event->dx * m_naturalScrollDirection, -event->dy * m_naturalScrollDirection, event->time_msec
       );
       return;
@@ -543,7 +543,7 @@ namespace umbriel {
       return;
     case State::OverviewSelect:
       if (Overview* overview = m_server->overview()) {
-        overview->endNavigation(event->cancelled, event->time_msec, NavigationSource::Swipe);
+        overview->navigation().end(event->cancelled, event->time_msec, NavigationSource::Swipe);
       }
       m_state = State::Idle;
       return;
@@ -568,7 +568,7 @@ namespace umbriel {
   // ===== Overview gesture =====
 
   void Gestures::beginOverviewGesture(Overview& overview, SwipeDirection direction, bool spread, uint32_t timeMsec) {
-    overview.cancelNavigation();
+    overview.navigation().cancel();
     m_state = State::Overview;
     m_overviewWasOpen = overview.active();
     m_overviewDirection = direction;

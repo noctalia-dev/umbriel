@@ -46,14 +46,11 @@ output -> workspace
 overview -> config
 overview -> core
 overview -> focus
-overview -> input
 overview -> layer
 overview -> layout
 overview -> scene
-overview -> server
 overview -> view
 overview -> workspace
-overview -> xwayland
 scene -> config
 scene -> core
 scene -> output
@@ -114,10 +111,6 @@ src/input/seat.cpp
 src/input/text_input.cpp
 src/input/toplevel_drag.cpp
 src/output/output.cpp
-src/overview/mirrors.cpp
-src/overview/overview.cpp
-src/overview/spread.cpp
-src/overview/switcher.cpp
 src/scene/effect_registry.cpp
 src/view/popup.cpp
 src/view/view.cpp
@@ -131,7 +124,6 @@ src/view/view_region.cpp
 src/view/view_role.cpp
 src/view/view_rules.cpp
 src/view/view_state.cpp
-src/workspace/drop_target.cpp
 src/workspace/scratchpad.cpp
 src/workspace/workspace.cpp
 src/workspace/workspace_group.cpp

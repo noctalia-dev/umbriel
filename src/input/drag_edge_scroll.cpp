@@ -3,7 +3,7 @@
 #include "config/config.h"
 #include "core/event_time.h"
 #include "layout/scrolling.h"
-#include "overview/overview.h"
+#include "overview/card_drag.h"
 #include "wlr.h"
 #include "workspace/workspace.h"
 
@@ -119,8 +119,8 @@ namespace umbriel {
           settleStrip();
           m_active.workspaceSpeed = 0;
         } else {
-          if (m_active.overview != nullptr) {
-            m_active.overview->panDragStrip(*m_active.workspace, nextScroll, true);
+          if (m_active.card != nullptr) {
+            m_active.card->scrollStrip(*m_active.workspace, nextScroll, true);
           } else {
             scrolling->setInteractiveScroll(nextScroll);
             m_active.workspace->markArrange(false);
@@ -131,7 +131,7 @@ namespace umbriel {
     if (m_active.filmstrip != nullptr) {
       const uint32_t elapsed = m_rowClock.advance(now, delay);
       if (elapsed > 0) {
-        m_active.overview->advanceFilmstripEdgeScroll(*m_active.filmstrip, m_active.filmstripSpeed, elapsed);
+        m_active.card->edgeScrollRows(*m_active.filmstrip, m_active.filmstripSpeed, elapsed);
       }
     }
     if (m_armed) {

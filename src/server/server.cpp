@@ -568,7 +568,10 @@ namespace umbriel {
         }
     );
     m_gestures = std::make_unique<Gestures>(*this);
-    m_overview.emplace(*this);
+    m_overview.emplace(
+        sessionContext(), sceneContext(), desktop, *m_focus,
+        SurfaceTraits{.colors = m_surfaceColors, .backgroundEffects = *m_backgroundEffect}, overviewHooks()
+    );
     m_isolation.emplace(
         m_sessionState, sceneContext(), *m_focus, *m_overview, *m_overlays,
         SessionIsolation::Hooks{
@@ -630,6 +633,43 @@ namespace umbriel {
 
     wlr_log(WLR_INFO, "mod key: %s (%s session)", m_nested ? "Alt" : "Super", m_nested ? "nested" : "native");
     kLog.info("mod key: {} ({} session)", m_nested ? "Alt" : "Super", m_nested ? "nested" : "native");
+  }
+
+  OverviewHooks Server::overviewHooks() {
+    return {
+        .pointer =
+            {
+                .cursorChanged = [this] { m_cursor->refreshInteractiveCursor(); },
+                .dropWheelTravel = [this] { m_cursor->resetWheelAccumulation(); },
+                .endGrab = [this] { m_cursor->grab().reset(); },
+                .releaseWindows =
+                    [this] {
+                      m_cursor->clearPointerFocus();
+                      m_cursor->constraints().clear();
+                    },
+                .warpTo = [this](View& view) { m_cursor->warpToView(view); },
+                .cardDragMoved = [this] { m_cursor->dragEdgeScroll().update(); },
+                .cardDragEnded = [this] { m_cursor->handleDataDragEnded(); },
+                .hold = m_pointerHold,
+            },
+        .stripScroll =
+            {
+                .begin = [this](double lx, double ly) { return m_gestures->beginPointerScroll(lx, ly); },
+                .update = [this](
+                              double dx, double dy, uint32_t timeMsec
+                          ) { m_gestures->updatePointerScroll(dx, dy, timeMsec); },
+                .end = [this](bool cancelled, uint32_t timeMsec) { m_gestures->endPointerScroll(cancelled, timeMsec); },
+            },
+        .takeSwipe = [this] { return m_gestures->pickSwitchForOverview(); },
+        .drawnWindowsChanged = [this] { m_clientFrames.scheduleSuspensionSync(); },
+        .windowsHidden = [this] { m_clientFrames.arm(); },
+        .runAction =
+            [this](KeybindAction action) {
+              Keybind bind;
+              bind.action = action;
+              return m_bindings.execute(bind);
+            },
+    };
   }
 
   void Server::createScreenshots() {

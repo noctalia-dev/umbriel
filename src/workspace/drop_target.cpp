@@ -6,9 +6,7 @@
 #include "layout/master.h"
 #include "layout/scrolling.h"
 #include "scene/desktop_output.h"
-#include "server/server.h"
 #include "view/view.h"
-#include "workspace/scratchpad.h"
 #include "workspace/workspace.h"
 
 // clang-format off
@@ -631,22 +629,17 @@ namespace umbriel {
     return result;
   }
 
-  void applyDrop(
-      Server& server, View& view, Workspace& target, const DropTarget& drop, const DropColumnWidth* columnWidth,
-      bool animate
-  ) {
+  bool
+  applyDrop(View& view, Workspace& target, const DropTarget& drop, const DropColumnWidth* columnWidth, bool animate) {
     // A scratchpad window drops only into its own scratchpad's layout.
-    if (server.scratchpadManager() != nullptr
-        && server.scratchpadManager()->contains(&view)
-        && &target != view.workspace()) {
-      return;
+    if (const Workspace* source = view.workspace(); source != nullptr && source->scratchpad() && source != &target) {
+      return false;
     }
     if (target.layoutMode() == LayoutMode::Stacking) {
       view.floatForStackingLayout();
       view.moveToWorkspace(&target);
       target.markArrange(animate);
-      server.focus().focusView(&view, FocusReason::DragDrop);
-      return;
+      return true;
     }
     const auto restoreSceneParent = [&view, &target] {
       const bool fullscreen = view.currentFullscreen() || view.scheduledFullscreen();
@@ -672,8 +665,7 @@ namespace umbriel {
       }
       restoreSceneParent();
       target.markArrange(animate);
-      server.focus().focusView(&view, FocusReason::DragDrop);
-      return;
+      return true;
     }
 
     if (view.workspace() != &target) {
@@ -706,7 +698,7 @@ namespace umbriel {
     }
     restoreSceneParent();
     target.markArrange(animate);
-    server.focus().focusView(&view, FocusReason::DragDrop);
+    return true;
   }
 
   void rebuildTabGroup(View& view, Workspace& workspace, std::span<View* const> tabs, std::optional<bool> bar) {

@@ -22,14 +22,6 @@ namespace umbriel {
   class View;
   struct PreviewProjection;
 
-  // The scene buffer that shows `surface` somewhere under `node`, or null.
-  wlr_scene_buffer* sceneBufferFor(wlr_scene_node* node, wlr_surface* surface);
-  // Samples `mirror` like the pixels `source` covers on the desktop, so a preview at rest matches the real window.
-  void
-  setDesktopSamplingReference(wlr_scene_buffer* mirror, wlr_scene_buffer* source, const PreviewProjection& projection);
-  // Shows a node laid out in the integer `box` at the fractional `presented` box.
-  void presentPreviewNode(wlr_scene_node* node, const wlr_box& box, const wlr_fbox& presented);
-
   // Live copies of every surface of one window and of the dialogs attached to it, scaled into a preview.
   class WindowMirror {
   public:

@@ -2,10 +2,13 @@
 
 #include "core/animatable.h"
 #include "core/animated_value.h"
+#include "core/session_context.h"
+#include "overview/preview_context.h"
 #include "scene/surface_shadow.h"
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -22,18 +25,27 @@ struct wlr_scene_tree;
 
 namespace umbriel {
 
-  class AppIcons;
   class DesktopOutput;
-  class Server;
+  class FocusManager;
   class View;
+  class ViewRegistry;
   class WindowMirror;
+  struct OverviewHooks;
 
-  // The held-modifier window list drawn over the desktop. The overview routes input and window changes here while it is
-  // open, so apart from the queries, cycle() and cancel(), every call needs isOpen().
+  // The held-modifier window list drawn over the desktop: a provisional selection in most recently used order,
+  // committed when the modifiers are let go. The overview routes input and window changes here while it is open, so
+  // apart from the queries, cycle() and cancel(), every call needs isOpen().
   class WindowSwitcher : public Animatable {
   public:
-    WindowSwitcher(Server& server, AppIcons& icons);
+    // `takeInput` is asked before every step: false while something else has a claim on the session's input. It makes
+    // room for a switcher about to open.
+    WindowSwitcher(
+        const SessionContext& session, const PreviewContext& context, const ViewRegistry& views, FocusManager& focus,
+        const OverviewHooks& hooks, std::function<bool()> takeInput
+    );
     ~WindowSwitcher() override;
+    WindowSwitcher(const WindowSwitcher&) = delete;
+    WindowSwitcher& operator=(const WindowSwitcher&) = delete;
 
     bool isOpen() const { return m_state != nullptr; }
     bool hovering() const { return isOpen() && m_state->hover != nullptr; }
@@ -127,8 +139,12 @@ namespace umbriel {
     Tile* tileAt(double lx, double ly) const;
     void hover(Tile* tile);
 
-    Server* m_server = nullptr;
-    AppIcons& m_icons;
+    SessionContext m_session;
+    PreviewContext m_context;
+    const ViewRegistry& m_views;
+    FocusManager& m_focus;
+    const OverviewHooks& m_hooks;
+    std::function<bool()> m_takeInput;
     std::unique_ptr<State> m_state;
   };
 

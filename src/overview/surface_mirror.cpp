@@ -1,14 +1,10 @@
 #include "overview/surface_mirror.h"
 
+#include "overview/preview_nodes.h"
 #include "scene/surface_colors.h"
 #include "wlr.h"
 
 namespace umbriel {
-
-  namespace {
-    // Copies are pure output: hit testing runs off the overview's own boxes.
-    bool rejectInput(wlr_scene_buffer* /*buffer*/, double* /*sx*/, double* /*sy*/) { return false; }
-  } // namespace
 
   SurfaceMirror::SurfaceMirror(wlr_surface* surface, SurfaceMirrorOwner owner) : m_surface(surface), m_owner(owner) {
     m_commit.notify = onCommit;
@@ -36,7 +32,7 @@ namespace umbriel {
     }
     wlr_scene_buffer_set_filter_mode(buffer, WLR_SCALE_FILTER_BILINEAR);
     wlr_scene_buffer_set_continuous_sampling(buffer, true);
-    buffer->point_accepts_input = rejectInput;
+    buffer->point_accepts_input = rejectPreviewInput;
     auto copy = std::make_unique<Copy>();
     copy->mirror = this;
     copy->buffer = buffer;

@@ -41,9 +41,6 @@ namespace umbriel {
   struct SsdFrameHit;
   enum class SelectionInput : uint8_t;
 
-  // Logical pixels of pointer travel that turn a press into a window drag, on the desktop and on overview cards.
-  inline constexpr double kDragThreshold = 20.0;
-
   class Cursor {
     enum class WindowDrag : uint8_t { Move, Resize };
     struct TabletToolState {

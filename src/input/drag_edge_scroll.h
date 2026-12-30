@@ -8,8 +8,8 @@ struct wl_event_source;
 
 namespace umbriel {
 
+  class CardDrag;
   class DesktopOutput;
-  class Overview;
   class Workspace;
 
   // Scrolls what lies under a drag held against an edge: a strip of columns, and the overview's workspace rows. Each
@@ -24,7 +24,7 @@ namespace umbriel {
       DesktopOutput* filmstrip = nullptr;
       double filmstripSpeed = 0;
       // Set for a card drag, whose strip the overview pans.
-      Overview* overview = nullptr;
+      CardDrag* card = nullptr;
     };
 
     // `targets` reports what the drag is against right now.

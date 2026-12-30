@@ -321,6 +321,7 @@ namespace umbriel {
     SceneContext sceneContext();
     bool startBackend();
     void createScreenshots();
+    OverviewHooks overviewHooks();
     void inputCaptureStateChanged(bool active);
     static void onSessionActive(wl_listener* listener, void* data);
 

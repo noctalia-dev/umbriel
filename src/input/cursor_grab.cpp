@@ -1,4 +1,5 @@
 #include "config/config.h"
+#include "core/drag_threshold.h"
 #include "core/event_time.h"
 #include "input/cursor.h"
 #include "input/cursor_internal.h"
@@ -912,11 +913,12 @@ namespace umbriel {
     if (target == nullptr && view != nullptr) {
       target = view->workspace();
     }
-    if (view != nullptr && view->mapped() && target != nullptr) {
-      applyDrop(
-          *m_server, *view, *target, grab->drop, grab->sourceWidth.has_value() ? &*grab->sourceWidth : nullptr,
-          /*animate=*/true
-      );
+    const DropColumnWidth* width = grab->sourceWidth.has_value() ? &*grab->sourceWidth : nullptr;
+    if (view != nullptr
+        && view->mapped()
+        && target != nullptr
+        && applyDrop(*view, *target, grab->drop, width, /*animate=*/true)) {
+      m_server->focus().focusView(view, FocusReason::DragDrop);
     }
     reset();
   }

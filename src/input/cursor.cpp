@@ -579,7 +579,7 @@ namespace umbriel {
     // pointer-scroll button press owns the motion while it runs, so the card's frozen drop row must not pair
     // with the live pointer's edge ramp; the machinery stands down until the hold is the card's alone. A card
     // drag measures from the output's edges, the other drags from the usable area's.
-    const bool cardDrag = overview != nullptr && overview->cardDragging() && !overview->pointerScrollPressed();
+    const bool cardDrag = overview != nullptr && overview->cardDrag().edgeScrolls();
     const bool tiledMove = m_grab.isDraggingIntoLayout();
     if (!edge.enabled
         || m_server->sessionState().hidden()
@@ -596,7 +596,7 @@ namespace umbriel {
       return targets;
     }
 
-    Workspace* workspace = cardDrag ? overview->dragScrollWorkspace(*output) : active;
+    Workspace* workspace = cardDrag ? overview->cardDrag().scrollWorkspace(*output) : active;
 
     wlr_box area{};
     if (cardDrag) {
@@ -606,7 +606,7 @@ namespace umbriel {
     }
     const auto edgeSpeed = [&](bool verticalAxis, double* speed) {
       *speed = 0;
-      if (cardDrag && overview->dragAxisOwner(verticalAxis) != DragScrollOwner::Idle) {
+      if (cardDrag && overview->cardDrag().axisOwner(verticalAxis) != DragScrollOwner::Idle) {
         return false;
       }
       const double origin = verticalAxis ? area.y : area.x;
@@ -642,10 +642,10 @@ namespace umbriel {
     }
 
     if (cardDrag) {
-      targets.overview = overview;
+      targets.card = &overview->cardDrag();
       const bool verticalAxis = group->workspaceAxis() == WorkspaceAxis::Vertical;
       double speed = 0;
-      if (edgeSpeed(verticalAxis, &speed) && overview->filmstripEdgeScrolling(*output, speed)) {
+      if (edgeSpeed(verticalAxis, &speed) && overview->cardDrag().canEdgeScrollRows(*output, speed)) {
         targets.filmstrip = output;
         targets.filmstripSpeed = speed;
       }
@@ -963,7 +963,7 @@ namespace umbriel {
     // The frozen frame is already captured. Settle the interrupted swipe before it loses its end event.
     m_server->gestures()->cancelActive();
     if (auto* overview = m_server->overview()) {
-      overview->cancelNavigation();
+      overview->navigation().cancel();
     }
     cancelHotCorner();
     if (!m_constraints.beginSelection()) {
@@ -1028,7 +1028,7 @@ namespace umbriel {
     const bool isVertical = event->orientation == WL_POINTER_AXIS_VERTICAL_SCROLL;
     if (Overview* overview = m_server->overview(); overview != nullptr
         && event->source == WL_POINTER_AXIS_SOURCE_FINGER
-        && overview->consumeDragTail(event->pointer, isVertical, event->delta == 0)) {
+        && overview->cardDrag().consumeTail(event->pointer, isVertical, event->delta == 0)) {
       return;
     }
     const double rawDelta = event->delta_discrete != 0 ? static_cast<double>(event->delta_discrete) : event->delta;
@@ -1081,7 +1081,7 @@ namespace umbriel {
     // The axis is not going to the filmstrip: a modifier chord, a panel underneath, or no overview at all. Whatever
     // gesture was in flight has lost its input stream.
     if (Overview* overview = m_server->overview()) {
-      overview->cancelNavigation();
+      overview->navigation().cancel();
     }
     // Arm only when a bind matches this exact direction and modifier set.
     bool armed = false;
@@ -1210,7 +1210,7 @@ namespace umbriel {
       return;
     }
     if (Overview* overview = m_server->overview()) {
-      overview->handleTouchpadFrame();
+      overview->navigation().frame();
     }
     wlr_seat_pointer_notify_frame(m_server->seat()->wlr());
   }
@@ -1244,7 +1244,7 @@ namespace umbriel {
       overview->handleMotion(m_cursor->x, m_cursor->y, timeMsec, m_cursor->x != oldX || m_cursor->y != oldY);
       if (overview->dragging()) {
         clearPointerFocus();
-        if (overview->cardDragging()) {
+        if (overview->cardDrag().active()) {
           m_dragEdgeScroll.update();
         }
         return;
