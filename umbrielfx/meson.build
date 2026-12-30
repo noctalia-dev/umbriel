@@ -27,6 +27,7 @@ endif
 umbrielfx_sources = files(
   'render/color.c',
   'render/egl.c',
+  'render/egl_gbm.c',
   'render/pixel_format.c',
   'render/fx_renderer/fx_framebuffer.c',
   'render/fx_renderer/fx_offscreen_buffers.c',
