@@ -173,6 +173,10 @@ check-stress name n="32": (_ensure-configured mode) (_enable-tests mode "yes")
         exit 1
     fi
     mapfile -t matches < <(bash tests/harness/check.sh ./build-{{mode}}/umbriel --list {{name}})
+    # An exact name wins over the longer names it is part of.
+    for match in "${matches[@]}"; do
+        [[ $match == {{name}} ]] && matches=("$match") && break
+    done
     if ((${#matches[@]} != 1)); then
         echo "check-stress: '{{name}}' must match exactly one check, matched ${#matches[@]}: ${matches[*]}" >&2
         exit 2
