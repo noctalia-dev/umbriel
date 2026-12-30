@@ -124,6 +124,7 @@ namespace umbriel {
     }
 
     m_session = std::make_unique<SessionLock>(m_server, lock, m_hint.get());
+    m_server.sessionState().setLocking(true);
     m_server.updateDrmLeaseState();
     m_session->start();
   }
@@ -209,6 +210,7 @@ namespace umbriel {
     }
     m_session.reset();
     m_greeter.lockDestroyed();
+    m_server.sessionState().setLocking(false);
     m_server.updateDrmLeaseState();
     if (!m_server.sessionState().hidden()) {
       m_server.sceneRoots().setEnabled(SceneRoot::Lock, false);

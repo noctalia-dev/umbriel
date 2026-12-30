@@ -36,7 +36,6 @@
 #include "workspace/workspace_inventory.h"
 
 #include <array>
-#include <chrono>
 #include <cstdint>
 #include <expected>
 #include <functional>
@@ -260,7 +259,6 @@ namespace umbriel {
     bool settled() const;
     Ipc* ipc() const { return m_ipc.get(); }
     HintRect& insertHint() const { return *m_insertHint; }
-    uint64_t uptimeMs() const;
     LockController& lock() { return m_lock; }
     const LockController& lock() const { return m_lock; }
     Bindings& bindings() { return m_bindings; }
@@ -452,7 +450,6 @@ namespace umbriel {
     LockController m_lock{*this};
     Bindings m_bindings{*this};
     ShortcutsInhibitors m_shortcutsInhibitors{*this};
-    std::chrono::steady_clock::time_point m_startTime;
 
     std::unique_ptr<Seat> m_seat;
     std::unique_ptr<InputMethodRelay> m_inputMethodRelay;

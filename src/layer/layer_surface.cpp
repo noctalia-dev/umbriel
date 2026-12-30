@@ -114,7 +114,9 @@ namespace umbriel {
     m_sceneDestroy.notify = onSceneDestroy;
     wl_signal_add(&m_scene->tree->node.events.destroy, &m_sceneDestroy);
 
-    m_rule = resolveLayerRules(config(), ruleText(m_layerSurface->namespace_), layerOf(layer), m_server->uptimeMs());
+    m_rule = resolveLayerRules(
+        config(), ruleText(m_layerSurface->namespace_), layerOf(layer), m_server->sessionState().uptimeMs()
+    );
     updateCaptureProtection();
     // Popups stack in the shell layer's popup tree, outside the surface's own subtree.
     (void)umbrielfx_scene_node_share_capture_policy(&m_popupTree->node, &m_scene->tree->node);
@@ -553,7 +555,8 @@ namespace umbriel {
 
   void LayerSurface::applyConfig() {
     m_rule = resolveLayerRules(
-        config(), ruleText(m_layerSurface->namespace_), layerOf(m_layerSurface->current.layer), m_server->uptimeMs()
+        config(), ruleText(m_layerSurface->namespace_), layerOf(m_layerSurface->current.layer),
+        m_server->sessionState().uptimeMs()
     );
     updateDimBehind();
     updateCaptureProtection();
@@ -562,7 +565,8 @@ namespace umbriel {
 
   void LayerSurface::refreshStartupRuleEffects() {
     m_rule = resolveLayerRules(
-        config(), ruleText(m_layerSurface->namespace_), layerOf(m_layerSurface->current.layer), m_server->uptimeMs()
+        config(), ruleText(m_layerSurface->namespace_), layerOf(m_layerSurface->current.layer),
+        m_server->sessionState().uptimeMs()
     );
     updateCaptureProtection();
     if (m_mapped) {
@@ -603,7 +607,8 @@ namespace umbriel {
   void LayerSurface::handleMap() {
     // Reloads skip unmapped surfaces, and the layer can change before the first commit.
     m_rule = resolveLayerRules(
-        config(), ruleText(m_layerSurface->namespace_), layerOf(m_layerSurface->current.layer), m_server->uptimeMs()
+        config(), ruleText(m_layerSurface->namespace_), layerOf(m_layerSurface->current.layer),
+        m_server->sessionState().uptimeMs()
     );
     updateCaptureProtection();
     m_mapped = true;
@@ -696,7 +701,8 @@ namespace umbriel {
 
     if ((m_layerSurface->current.committed & WLR_LAYER_SURFACE_V1_STATE_LAYER) != 0) {
       m_rule = resolveLayerRules(
-          config(), ruleText(m_layerSurface->namespace_), layerOf(m_layerSurface->current.layer), m_server->uptimeMs()
+          config(), ruleText(m_layerSurface->namespace_), layerOf(m_layerSurface->current.layer),
+          m_server->sessionState().uptimeMs()
       );
       updateCaptureProtection();
       updateBlur();

@@ -279,6 +279,7 @@ namespace umbriel {
   void Server::onSessionActive(wl_listener* listener, void* /*data*/) {
     Server* self;
     self = wl_container_of(listener, self, m_sessionActive);
+    self->m_sessionState.setActive(self->m_session->active);
     self->updateDrmLeaseState();
     if (!self->m_session->active) {
       self->m_screenshots->cancel();
@@ -297,12 +298,7 @@ namespace umbriel {
 
   void Server::updateDrmLeaseState() {
     if (m_drmLeaseManager != nullptr) {
-      m_drmLeaseManager->setActive(
-          !m_sessionState.stopping()
-          && !m_sessionState.hidden()
-          && m_lock.session() == nullptr
-          && (m_session == nullptr || m_session->active)
-      );
+      m_drmLeaseManager->setActive(m_sessionState.interactive());
     }
   }
 
@@ -937,7 +933,7 @@ namespace umbriel {
     if (!startBackend()) {
       return false;
     }
-    m_startTime = std::chrono::steady_clock::now();
+    m_sessionState.started();
     return m_lock.startLogin(executable);
   }
 
@@ -963,6 +959,7 @@ namespace umbriel {
     }
     m_runtime.handoff().ready();
     if (m_session != nullptr) {
+      m_sessionState.setActive(m_session->active);
       m_sessionActive.notify = onSessionActive;
       wl_signal_add(&m_session->events.active, &m_sessionActive);
     }
@@ -1109,7 +1106,7 @@ namespace umbriel {
     // the configured child environment are ready.
     m_switches->start();
 
-    m_startTime = std::chrono::steady_clock::now();
+    m_sessionState.started();
     m_startupRulesTimer = wl_event_loop_add_timer(loop, onStartupRulesTimer, this);
     if (m_startupRulesTimer != nullptr) {
       wl_event_source_timer_update(m_startupRulesTimer, kStartupRuleDurationMs);
@@ -1342,8 +1339,4 @@ namespace umbriel {
            });
   }
 
-  uint64_t Server::uptimeMs() const {
-    const auto diff = std::chrono::steady_clock::now() - m_startTime;
-    return std::chrono::duration_cast<std::chrono::milliseconds>(diff).count();
-  }
 } // namespace umbriel

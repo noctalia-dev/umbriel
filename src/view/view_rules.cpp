@@ -88,7 +88,7 @@ namespace umbriel {
          .output = identity ? &*identity : nullptr,
          .initialTitle = initialTitle(),
          .sandboxEngine = m_sandboxEngine},
-        m_server->uptimeMs()
+        m_server->sessionState().uptimeMs()
     );
   }
 
@@ -381,7 +381,7 @@ namespace umbriel {
          .output = openingOutput ? &*openingOutput : nullptr,
          .initialTitle = initialTitle(),
          .sandboxEngine = m_sandboxEngine},
-        m_server->uptimeMs()
+        m_server->sessionState().uptimeMs()
     );
     // A late title must not apply placement rules to a tool still waiting for its owner.
     if (attached() || (xwayland() && wantsAttach())) {
@@ -718,7 +718,7 @@ namespace umbriel {
          .output = outputIdentity ? &*outputIdentity : nullptr,
          .initialTitle = ruleInitialTitle,
          .sandboxEngine = m_sandboxEngine},
-        m_server->uptimeMs()
+        m_server->sessionState().uptimeMs()
     );
     m_rulesGeneration = generation;
     m_rulesState = state;

@@ -279,7 +279,7 @@ namespace umbriel {
            .output = identity ? &*identity : nullptr,
            .initialTitle = initialTitle(),
            .sandboxEngine = m_sandboxEngine},
-          m_server->uptimeMs()
+          m_server->sessionState().uptimeMs()
       );
     };
 
