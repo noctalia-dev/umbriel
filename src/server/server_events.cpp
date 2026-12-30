@@ -428,7 +428,7 @@ namespace umbriel {
     const std::vector<wlr_allocator*> oldDisplayGpuAllocators = m_displayGpuAllocators.release();
     for (const auto& output : m_outputs) {
       output->initRender();
-      wlr_output_schedule_frame(output->wlr());
+      output->scheduleFullFrame();
     }
 
     // Toplevel capture sources own private outputs bound to the old renderer; rebind them before it is destroyed.

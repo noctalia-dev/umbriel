@@ -85,6 +85,8 @@ void logical_to_buffer_pixel_centers(
 
 struct wlr_texture* scene_buffer_get_texture(struct wlr_scene_buffer* scene_buffer, struct wlr_renderer* renderer);
 
+struct wlr_buffer* scene_client_buffer_source(struct wlr_buffer* buffer);
+
 bool scene_blur_node_effective(struct wlr_scene* scene, const struct wlr_scene_blur* blur, struct blur_data* effective);
 
 bool node_in_drag_animation(struct wlr_scene_node* node);

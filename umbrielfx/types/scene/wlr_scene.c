@@ -1775,7 +1775,23 @@ struct wlr_texture* scene_buffer_get_texture(struct wlr_scene_buffer* scene_buff
 
   struct wlr_client_buffer* client_buffer = wlr_client_buffer_get(scene_buffer->buffer);
   if (client_buffer != NULL) {
-    return client_buffer->texture;
+    if (client_buffer->texture != NULL) {
+      return client_buffer->texture;
+    }
+    // In-place SHM updates keep the original client-buffer source, so prefer
+    // the latest buffer recorded by the owning surface before falling back.
+    struct wlr_buffer* source = scene_client_buffer_source(scene_buffer->buffer);
+    if (source == NULL) {
+      source = client_buffer->source;
+    }
+    if (source != NULL) {
+      struct wlr_texture* texture = wlr_texture_from_buffer(renderer, source);
+      if (texture != NULL) {
+        scene_buffer_set_texture(scene_buffer, texture);
+        return texture;
+      }
+    }
+    return NULL;
   }
 
   struct wlr_texture* texture = wlr_texture_from_buffer(renderer, scene_buffer->buffer);

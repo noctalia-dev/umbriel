@@ -97,8 +97,13 @@ int main(void) {
   assert(surface.resource);
   wl_list_init(&surface.current_outputs);
   wl_list_init(&surface.current.frame_callback_list);
+  wl_list_init(&surface.synced);
+  wl_list_init(&surface.cached);
+  wl_array_init(&surface.pending.synced);
+  wl_array_init(&surface.current.synced);
   wl_signal_init(&surface.events.destroy);
   wl_signal_init(&surface.events.commit);
+  wl_signal_init(&surface.events.client_commit);
   wlr_addon_set_init(&surface.addons);
   pixman_region32_init(&surface.opaque_region);
   struct wlr_scene_surface* real = wlr_scene_surface_create(&desktop->tree, &surface);
@@ -191,6 +196,8 @@ int main(void) {
   wlr_backend_destroy(backend);
   pixman_region32_fini(&surface.opaque_region);
   wlr_addon_set_finish(&surface.addons);
+  wl_array_release(&surface.pending.synced);
+  wl_array_release(&surface.current.synced);
   wl_display_destroy_clients(display);
   wl_display_destroy(display);
   close(sockets[1]);
