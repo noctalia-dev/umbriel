@@ -131,7 +131,7 @@ namespace umbriel {
     };
   }
 
-  enum class FloatingResizeMode { Edges, Center };
+  enum class FloatingResizeMode : std::uint8_t { Edges, Center };
 
   // Opposing edges travel the same distance. Round once, relative to the initial size.
   inline int centeredResizeExtent(int initial, double travel) {
