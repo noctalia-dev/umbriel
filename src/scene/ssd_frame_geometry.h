@@ -1,5 +1,7 @@
 #pragma once
 
+#include "config/title_bar.h"
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -11,14 +13,6 @@ extern "C" {
 }
 
 namespace umbriel {
-  enum class TitleBarButtonSide : uint8_t { Left, Right };
-  enum class TitleAlign : uint8_t {
-    Left,
-    Center,
-    Right,
-  };
-  enum class TitleBarButton : uint8_t { Minimize, Maximize, Close };
-  inline constexpr size_t kTitleBarButtonCount = 3;
   enum class SsdFramePart : uint8_t { None, TitleBar, Close, Maximize, Minimize, Resize };
 
   constexpr int kTitleBarTitlePadding = 8;
@@ -36,14 +30,6 @@ namespace umbriel {
   struct SsdFramePoint {
     SsdFramePart part = SsdFramePart::None;
     uint32_t edges = 0;
-  };
-
-  // Configured button row geometry in logical pixels. A negative `size` derives from the bar height, and a negative
-  // `padding` matches the vertical inset.
-  struct TitleBarButtonGeometry {
-    int size;
-    int gap;
-    int padding;
   };
 
   // A negative `size` derives about half the bar height, with the bar's parity so the margins above and below are whole

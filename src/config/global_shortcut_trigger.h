@@ -16,6 +16,10 @@ namespace umbriel {
   };
 
   std::optional<GlobalShortcutTrigger> parseGlobalShortcutTrigger(std::string_view text);
+  // Whether these are only Ctrl, Alt, Shift and Super.
+  bool validGlobalShortcutModifiers(uint32_t modifiers);
+  // The keysym is a lowercase, non-modifier one, and the modifiers are those a shortcut may hold.
+  bool validGlobalShortcutTrigger(const GlobalShortcutTrigger& trigger);
   bool preferredGlobalShortcutAllowed(const GlobalShortcutTrigger& trigger);
   std::string describeGlobalShortcutTrigger(const GlobalShortcutTrigger& trigger);
 

@@ -1,15 +1,17 @@
 #pragma once
 #include "config/config.h"
+#include "config/window_region.h"
 #include "core/animation.h"
+#include "layout/layout.h"
 #include "scene/chrome_attachment.h"
 #include "scene/node.h"
+#include "scene/ssd_frame_geometry.h"
 #include "view/decoration.h"
 #include "view/deferred_unfullscreen.h"
 #include "view/drag_physics.h"
 #include "view/effects.h"
 #include "view/floating.h"
 #include "view/presentation.h"
-#include "view/window_region.h"
 #include "xwayland/wm_icon.h"
 
 #include <algorithm>

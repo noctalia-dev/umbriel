@@ -1,4 +1,4 @@
-#include "input/global_shortcut_trigger.h"
+#include "config/global_shortcut_trigger.h"
 
 #include <cmath>
 extern "C" {
@@ -17,6 +17,9 @@ namespace umbriel {
         {"NUM", 0},
         {"LOGO", WLR_MODIFIER_LOGO},
     }};
+
+    constexpr uint32_t kTriggerModifiers =
+        WLR_MODIFIER_CTRL | WLR_MODIFIER_ALT | WLR_MODIFIER_SHIFT | WLR_MODIFIER_LOGO;
 
     bool identifierCharacter(char character) {
       return (character >= 'a' && character <= 'z')
@@ -82,6 +85,17 @@ namespace umbriel {
     std::array<char, 128> name{};
     return xkb_keysym_get_name(trigger.keysym, name.data(), name.size()) > 0
         && std::string_view(name.data()).starts_with("XF86");
+  }
+
+  bool validGlobalShortcutModifiers(uint32_t modifiers) { return (modifiers & ~kTriggerModifiers) == 0; }
+
+  bool validGlobalShortcutTrigger(const GlobalShortcutTrigger& trigger) {
+    std::array<char, 128> name{};
+    return trigger.keysym != XKB_KEY_NoSymbol
+        && validGlobalShortcutModifiers(trigger.modifiers)
+        && trigger.keysym == xkb_keysym_to_lower(trigger.keysym)
+        && (trigger.keysym < XKB_KEY_Shift_L || trigger.keysym > XKB_KEY_Hyper_R)
+        && xkb_keysym_get_name(trigger.keysym, name.data(), name.size()) > 0;
   }
 
   std::string describeGlobalShortcutTrigger(const GlobalShortcutTrigger& trigger) {

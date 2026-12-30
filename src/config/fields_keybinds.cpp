@@ -1,9 +1,9 @@
 // [keybinds], and the warning for binds the mouse scroll button takes over.
 
 #include "config/fields.h"
+#include "config/global_shortcuts.h"
 #include "config/keybind_parse.h"
 #include "config/store.h"
-#include "input/global_shortcuts.h"
 
 extern "C" {
 #include <wlr/types/wlr_keyboard.h>

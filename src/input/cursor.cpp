@@ -1,8 +1,8 @@
 #include "input/cursor.h"
 
 #include "config/config.h"
+#include "core/event_time.h"
 #include "input/cursor_internal.h"
-#include "input/event_time.h"
 #include "input/gestures.h"
 #include "input/hot_edge.h"
 #include "input/input_capture.h"

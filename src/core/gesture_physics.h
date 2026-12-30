@@ -1,6 +1,6 @@
 #pragma once
 
-#include "input/swipe_tracker.h"
+#include "core/swipe_tracker.h"
 
 #include <algorithm>
 #include <cmath>

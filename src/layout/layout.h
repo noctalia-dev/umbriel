@@ -1,5 +1,6 @@
 #pragma once
 
+#include "config/layout.h"
 #include "layout/tab_state.h"
 
 #include <algorithm>
@@ -18,57 +19,6 @@ namespace umbriel {
   class View;
   class Layout;
   struct ResolvedLayoutConfig;
-
-  enum class LayoutMode {
-    Scrolling,
-    Dwindle,
-    Master,
-    Stacking,
-  };
-
-  enum class ScrollingDirection {
-    Horizontal,
-    Vertical,
-  };
-
-  enum class MasterPosition {
-    Left,
-    Right,
-    Center,
-  };
-
-  enum class CenterFocusedColumn {
-    Never,
-    Always,
-    OnOverflow,
-  };
-
-  // Where a scrolling strip narrower than the viewport comes to rest. A side off the strip's axis falls back to
-  // center; Start is internal-only for center_underfull_strip = false, which aligns to the leading edge on both axes.
-  enum class UnderfullStripAlign {
-    Start,
-    Left,
-    Right,
-    Top,
-    Bottom,
-    Center,
-  };
-
-  struct LayoutStruts {
-    int left = 0;
-    int right = 0;
-    int top = 0;
-    int bottom = 0;
-    bool operator==(const LayoutStruts&) const = default;
-  };
-
-  struct LayoutStrutOverrides {
-    std::optional<int> left;
-    std::optional<int> right;
-    std::optional<int> top;
-    std::optional<int> bottom;
-    bool operator==(const LayoutStrutOverrides&) const = default;
-  };
 
   // Apply the configured tiled-layout inset after layer-shell exclusive zones.
   // Negative values deliberately expand the area beyond those bounds.
@@ -210,11 +160,6 @@ namespace umbriel {
   // Fractions this close count as the same size: looser than the ULP wobble a
   // basis accumulates, tighter than any preset difference a user can perceive.
   constexpr double kFractionEpsilon = 0.0001;
-
-  // Widest a scrolling column may span, in viewports. A constant rather than unbounded so one column cannot ask a
-  // client for an unreasonably huge buffer. Config and keybinds accept up to this; each layout clamps to what it
-  // realizes through Layout::maxExtentFraction, so shared presets stay usable in every layout.
-  constexpr double kMaxWideFraction = 4.0;
 
   // Presets a layout capped at `max` can realize. Dropping the rest keeps a cycling step from stalling on a preset
   // the layout would clamp away; the 100 % preset stays reachable.

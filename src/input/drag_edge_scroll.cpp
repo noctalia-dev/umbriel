@@ -1,7 +1,7 @@
 #include "input/drag_edge_scroll.h"
 
 #include "config/config.h"
-#include "input/event_time.h"
+#include "core/event_time.h"
 #include "layout/scrolling.h"
 #include "overview/overview.h"
 #include "wlr.h"

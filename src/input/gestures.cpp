@@ -1,9 +1,9 @@
 #include "input/gestures.h"
 
 #include "config/config.h"
+#include "core/event_time.h"
+#include "core/gesture_physics.h"
 #include "input/cursor.h"
-#include "input/event_time.h"
-#include "input/gesture_physics.h"
 #include "input/seat.h"
 #include "layout/scrolling.h"
 #include "output/output.h"

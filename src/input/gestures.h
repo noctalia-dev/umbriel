@@ -1,8 +1,8 @@
 #pragma once
 
-#include "input/gesture_physics.h"
+#include "core/gesture_physics.h"
+#include "core/swipe_tracker.h"
 #include "input/swipe_binding.h"
-#include "input/swipe_tracker.h"
 
 #include <cstdint>
 #include <wayland-server-core.h>

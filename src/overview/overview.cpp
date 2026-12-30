@@ -9,11 +9,11 @@ extern "C" {
 
 #include "config/config.h"
 #include "core/color.h"
+#include "core/event_time.h"
+#include "core/gesture_physics.h"
 #include "core/log.h"
 #include "core/tracy.h"
 #include "input/cursor.h"
-#include "input/event_time.h"
-#include "input/gesture_physics.h"
 #include "input/gestures.h"
 #include "input/seat.h"
 #include "layer/layer_surface.h"

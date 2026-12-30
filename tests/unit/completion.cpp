@@ -8,10 +8,10 @@
 #include "cli/complete.h"
 #include "config/fields.h"
 #include "config/keybind_parse.h"
+#include "config/window_region.h"
 #include "input/input_capture.h"
 #include "server/ipc.h"
 #include "server/ipc_commands.h"
-#include "view/window_region.h"
 
 #include <algorithm>
 #include <cstdlib>

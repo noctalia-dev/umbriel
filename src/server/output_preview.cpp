@@ -3,7 +3,7 @@
 #include "config/overrides.h"
 #include "config/store.h"
 #include "core/log.h"
-#include "output/identity.h"
+#include "core/output_identity.h"
 #include "output/output.h"
 #include "server/server.h"
 #include "wlr.h"

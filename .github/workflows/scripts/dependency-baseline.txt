@@ -5,13 +5,7 @@
 [modules]
 cli -> config
 cli -> server
-cli -> view
 config -> core
-config -> input
-config -> layout
-config -> output
-config -> scene
-config -> view
 input -> config
 input -> core
 input -> layer
@@ -62,7 +56,6 @@ overview -> workspace
 overview -> xwayland
 scene -> config
 scene -> core
-scene -> input
 scene -> output
 scene -> server
 server -> config
@@ -100,7 +93,6 @@ workspace -> view
 xwayland -> config
 xwayland -> core
 xwayland -> input
-xwayland -> output
 xwayland -> scene
 xwayland -> server
 xwayland -> view

@@ -2,12 +2,12 @@
 #include "config/config_diag.h"
 #include "config/effects.h"
 #include "config/keybind_parse.h"
+#include "config/layout.h"
+#include "config/title_bar.h"
 #include "config/value_parse.h"
 #include "config/window_position.h"
+#include "config/window_region.h"
 #include "core/animation.h"
-#include "layout/layout.h"
-#include "scene/ssd_frame_geometry.h"
-#include "view/window_region.h"
 
 #include <algorithm>
 #include <array>

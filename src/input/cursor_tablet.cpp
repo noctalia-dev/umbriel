@@ -1,6 +1,6 @@
+#include "core/event_time.h"
 #include "input/cursor.h"
 #include "input/cursor_internal.h"
-#include "input/event_time.h"
 #include "input/input_capture.h"
 #include "input/seat.h"
 #include "layer/layer_surface.h"

@@ -4,7 +4,7 @@
 #include "config/keybind_parse.h"
 #include "config/store.h"
 #include "config/value_parse.h"
-#include "output/identity.h"
+#include "core/output_identity.h"
 
 #include <algorithm>
 #include <array>

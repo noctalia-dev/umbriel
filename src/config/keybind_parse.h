@@ -4,9 +4,9 @@
 // config.h so the parsing can be exercised without loading a config file.
 
 #include "config/effects.h"
+#include "config/layout.h"
 #include "config/window_position.h"
-#include "layout/layout.h"
-#include "view/window_region.h"
+#include "config/window_region.h"
 
 #include <algorithm>
 #include <array>

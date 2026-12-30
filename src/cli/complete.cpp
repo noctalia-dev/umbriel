@@ -6,9 +6,9 @@
 #include "config/fields.h"
 #include "config/keybind_parse.h"
 #include "config/window_position.h"
+#include "config/window_region.h"
 #include "server/ipc.h"
 #include "server/ipc_commands.h"
-#include "view/window_region.h"
 
 #include <algorithm>
 #include <array>

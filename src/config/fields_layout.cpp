@@ -4,7 +4,7 @@
 #include "config/keybind_parse.h"
 #include "config/resolve.h"
 #include "config/store.h"
-#include "output/identity.h"
+#include "core/output_identity.h"
 
 #include <algorithm>
 #include <cmath>

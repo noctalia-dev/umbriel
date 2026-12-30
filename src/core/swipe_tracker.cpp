@@ -1,4 +1,4 @@
-#include "input/swipe_tracker.h"
+#include "core/swipe_tracker.h"
 
 #include <cmath>
 #include <ranges>

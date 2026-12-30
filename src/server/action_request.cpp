@@ -1,7 +1,7 @@
 #include "server/action_request.h"
 
 #include "config/window_position.h"
-#include "view/window_region.h"
+#include "config/window_region.h"
 
 #include <algorithm>
 #include <format>

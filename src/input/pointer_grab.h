@@ -1,6 +1,6 @@
 #pragma once
 
-#include "view/window_region.h"
+#include "config/window_region.h"
 #include "workspace/drop_target.h"
 
 #include <cstdint>

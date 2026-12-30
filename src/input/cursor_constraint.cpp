@@ -1,6 +1,6 @@
 #include "config/store.h"
+#include "core/event_time.h"
 #include "input/cursor.h"
-#include "input/event_time.h"
 #include "input/input_capture.h"
 #include "input/pointer_constraints.h"
 #include "input/seat.h"
