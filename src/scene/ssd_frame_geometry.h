@@ -59,9 +59,17 @@ namespace umbriel {
   // toward the open side when that would put the title under the buttons.
   int titleBarLabelX(const TitleBarLayout& layout, int width, int labelWidth, TitleAlign align);
   // Coordinates relative to client content; the title bar lies above y = 0.
-  SsdFramePoint ssdFramePointAt(
-      int cw, int ch, int h, int b, bool resizable, TitleBarButtonSide side, std::span<const TitleBarButton> shown,
-      const TitleBarButtonGeometry& geometry, double x, double y, int radius = 0
-  );
+  struct SsdFrameShape {
+    int contentWidth = 0;
+    int contentHeight = 0;
+    int titleBarHeight = 0;
+    int borderWidth = 0;
+    bool resizable = false;
+    TitleBarButtonSide side = TitleBarButtonSide::Right;
+    std::span<const TitleBarButton> shown;
+    TitleBarButtonGeometry geometry{};
+    int radius = 0;
+  };
+  SsdFramePoint ssdFramePointAt(const SsdFrameShape& frame, double x, double y);
   wlr_box contentBoxInTile(const wlr_box& tile, int titleBarHeight);
 } // namespace umbriel

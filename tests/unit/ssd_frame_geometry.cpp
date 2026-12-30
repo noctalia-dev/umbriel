@@ -114,15 +114,15 @@ UMBRIEL_TEST(narrowRoundedBarsDropControlsBeforeCrossingTheArc) {
 
 UMBRIEL_TEST(roundedButtonHitTargetsFollowTheirInset) {
   CHECK_EQ(
-      ssdFramePointAt(480, 300, 28, 0, true, TitleBarButtonSide::Right, kAll, kDerived, 447, -14, 50).part,
+      ssdFramePointAt({480, 300, 28, 0, true, TitleBarButtonSide::Right, kAll, kDerived, 50}, 447, -14).part,
       SsdFramePart::Close
   );
   CHECK_EQ(
-      ssdFramePointAt(480, 300, 28, 0, true, TitleBarButtonSide::Right, kAll, kDerived, 466, -14, 50).part,
+      ssdFramePointAt({480, 300, 28, 0, true, TitleBarButtonSide::Right, kAll, kDerived, 50}, 466, -14).part,
       SsdFramePart::TitleBar
   );
   CHECK_EQ(
-      ssdFramePointAt(480, 300, 28, 0, true, TitleBarButtonSide::Left, kAll, kDerived, 33, -14, 50).part,
+      ssdFramePointAt({480, 300, 28, 0, true, TitleBarButtonSide::Left, kAll, kDerived, 50}, 33, -14).part,
       SsdFramePart::Close
   );
 }
@@ -205,10 +205,10 @@ UMBRIEL_TEST(narrowBarsShrinkPaddingThenGapThenDropInnerButtons) {
   for (const auto side : {TitleBarButtonSide::Left, TitleBarButtonSide::Right}) {
     const auto parts = titleBarLayout(10, 30, side, order, kExplicit);
     CHECK(!parts.button(TitleBarButton::Close).has_value());
-    CHECK_EQ(ssdFramePointAt(10, 300, 30, 2, true, side, order, kExplicit, 5, -15).part, SsdFramePart::TitleBar);
+    CHECK_EQ(ssdFramePointAt({10, 300, 30, 2, true, side, order, kExplicit, 0}, 5, -15).part, SsdFramePart::TitleBar);
   }
   CHECK_EQ(
-      ssdFramePointAt(30, 300, 30, 2, true, TitleBarButtonSide::Right, order, kExplicit, 2, -15).part,
+      ssdFramePointAt({30, 300, 30, 2, true, TitleBarButtonSide::Right, order, kExplicit, 0}, 2, -15).part,
       SsdFramePart::TitleBar
   );
   const auto empty = titleBarLayout(20, 30, TitleBarButtonSide::Left, kNone, kExplicit);
@@ -219,7 +219,7 @@ UMBRIEL_TEST(narrowBarsShrinkPaddingThenGapThenDropInnerButtons) {
 UMBRIEL_TEST(buttonHitSpansHalfConfiguredGap) {
   static constexpr std::array one{TitleBarButton::Close};
   const auto hit = [](double x) {
-    return ssdFramePointAt(100, 300, 30, 2, true, TitleBarButtonSide::Right, one, kExplicit, x, -15).part;
+    return ssdFramePointAt({100, 300, 30, 2, true, TitleBarButtonSide::Right, one, kExplicit, 0}, x, -15).part;
   };
   CHECK_EQ(hit(71), SsdFramePart::Close);
   CHECK_EQ(hit(70), SsdFramePart::TitleBar);
@@ -229,7 +229,7 @@ UMBRIEL_TEST(buttonHitSpansHalfConfiguredGap) {
 
 UMBRIEL_TEST(oddGapHitSpansMeetWithoutOverlapping) {
   const auto hit = [](TitleBarButtonSide side, double x) {
-    return ssdFramePointAt(50, 300, 30, 2, true, side, kAll, kExplicit, x, -15).part;
+    return ssdFramePointAt({50, 300, 30, 2, true, side, kAll, kExplicit, 0}, x, -15).part;
   };
   // The 50px bar shrinks the configured 8px gap to 7px.
   CHECK_EQ(hit(TitleBarButtonSide::Left, 15), SsdFramePart::Close);
@@ -250,7 +250,7 @@ UMBRIEL_TEST(buttonsSitOnTheBarCenterAtEveryHeight) {
 
 UMBRIEL_TEST(buttonHitSpansTitleBarHeight) {
   const auto at = [](TitleBarButtonSide side, std::span<const TitleBarButton> shown, double x, double y) {
-    return ssdFramePointAt(480, 300, 28, 2, true, side, shown, kDerived, x, y).part;
+    return ssdFramePointAt({480, 300, 28, 2, true, side, shown, kDerived, 0}, x, y).part;
   };
   for (const double y : {-28.0, -14.0, -0.1}) {
     CHECK_EQ(at(TitleBarButtonSide::Right, kAll, 466, y), SsdFramePart::Close);
@@ -266,7 +266,7 @@ UMBRIEL_TEST(buttonHitSpansTitleBarHeight) {
 
 UMBRIEL_TEST(resizeBandOnlyWhenResizable) {
   const auto at = [](bool resizable, double x) {
-    return ssdFramePointAt(480, 300, 28, 2, resizable, TitleBarButtonSide::Right, kAll, kDerived, x, 100);
+    return ssdFramePointAt({480, 300, 28, 2, resizable, TitleBarButtonSide::Right, kAll, kDerived, 0}, x, 100);
   };
   CHECK_EQ(at(false, -3).part, SsdFramePart::None);
   CHECK_EQ(at(true, -3).edges, uint32_t{WLR_EDGE_LEFT});
@@ -275,7 +275,7 @@ UMBRIEL_TEST(resizeBandOnlyWhenResizable) {
 
 UMBRIEL_TEST(resizeBandWithoutTitleBar) {
   const auto at = [](bool resizable, double x, double y) {
-    return ssdFramePointAt(480, 300, 0, 2, resizable, TitleBarButtonSide::Right, kAll, kDerived, x, y);
+    return ssdFramePointAt({480, 300, 0, 2, resizable, TitleBarButtonSide::Right, kAll, kDerived, 0}, x, y);
   };
   CHECK_EQ(at(true, -3, 100).part, SsdFramePart::Resize);
   CHECK_EQ(at(true, -3, 100).edges, uint32_t{WLR_EDGE_LEFT});
@@ -292,7 +292,7 @@ UMBRIEL_TEST(resizeBandWithoutTitleBar) {
 
 UMBRIEL_TEST(cornerExtensionAddsBothEdges) {
   const auto at = [](double x, double y) {
-    return ssdFramePointAt(480, 300, 28, 2, true, TitleBarButtonSide::Right, kAll, kDerived, x, y).edges;
+    return ssdFramePointAt({480, 300, 28, 2, true, TitleBarButtonSide::Right, kAll, kDerived, 0}, x, y).edges;
   };
   CHECK_EQ(at(-3, -15), uint32_t{WLR_EDGE_LEFT | WLR_EDGE_TOP});
   CHECK_EQ(at(470, 302), uint32_t{WLR_EDGE_RIGHT | WLR_EDGE_BOTTOM});

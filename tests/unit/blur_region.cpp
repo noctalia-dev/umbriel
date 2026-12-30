@@ -52,8 +52,8 @@ UMBRIEL_TEST(clientBlurRegionKeepsTheWholeSurfaceNode) {
   const wlr_box box{0, 0, 200, 100};
   pixman_region32_t region = rect(0, 0, 100, 100);
   blur.update(
-      &scene->tree, nullptr, box, box, corner_radii_none(), nullptr, {}, 1.0F, nullptr,
-      umbriel::ClientBlurRegion{.region = &region, .source = box}
+      &scene->tree, nullptr,
+      {.node = box, .surface = box, .corners = corner_radii_none(), .client = {.region = &region, .source = box}}
   );
 
   wlr_scene_blur* node = onlyBlurChild(scene->tree);
@@ -85,8 +85,9 @@ UMBRIEL_TEST(clientBlurRegionRestrictsRuleBlur) {
   options.ignoreAlpha = 0.35F;
   pixman_region32_t region = rect(50, 0, 100, 100);
   blur.update(
-      &scene->tree, nullptr, box, box, corner_radii_none(), nullptr, options, 1.0F, nullptr,
-      umbriel::ClientBlurRegion{.region = &region, .source = box}
+      &scene->tree, nullptr,
+      {.node = box, .surface = box, .corners = corner_radii_none(), .client = {.region = &region, .source = box}},
+      options
   );
 
   wlr_scene_blur* node = onlyBlurChild(scene->tree);
@@ -123,8 +124,14 @@ UMBRIEL_TEST(blurClipKeepsTheTitleAboveShapedContent) {
   pixman_region32_t request = rect(5, 20, 55, 40);
   for (bool requested : {false, true}) {
     blur.update(
-        &scene->tree, nullptr, box, box, corner_radii_none(), nullptr, options, 0.5F, mask,
-        {.region = requested ? &request : nullptr, .source = box}
+        &scene->tree, nullptr,
+        {.node = box,
+         .surface = box,
+         .corners = corner_radii_none(),
+         .surfaceOpacity = 0.5F,
+         .mask = mask,
+         .client = {.region = requested ? &request : nullptr, .source = box}},
+        options
     );
     CHECK(blur.node() != nullptr);
     if (blur.node() == nullptr) {
@@ -161,8 +168,9 @@ UMBRIEL_TEST(emptyClientRegionSuppressesBlur) {
   pixman_region32_t region;
   pixman_region32_init(&region);
   blur.update(
-      &scene->tree, nullptr, box, box, corner_radii_none(), nullptr, options, 1.0F, nullptr,
-      umbriel::ClientBlurRegion{.region = &region, .source = box}
+      &scene->tree, nullptr,
+      {.node = box, .surface = box, .corners = corner_radii_none(), .client = {.region = &region, .source = box}},
+      options
   );
 
   CHECK(wl_list_empty(&scene->tree.children));
@@ -181,7 +189,9 @@ UMBRIEL_TEST(noRequestAndNoRuleSkipsBlur) {
 
   umbriel::SurfaceBlur blur;
   const wlr_box box{0, 0, 200, 100};
-  blur.update(&scene->tree, nullptr, box, box, corner_radii_none(), nullptr, {}, 0.5F, nullptr, {});
+  blur.update(
+      &scene->tree, nullptr, {.node = box, .surface = box, .corners = corner_radii_none(), .surfaceOpacity = 0.5F}
+  );
 
   CHECK(wl_list_empty(&scene->tree.children));
 
@@ -200,13 +210,15 @@ UMBRIEL_TEST(clearedClientRegionRemovesBlur) {
   const wlr_box box{0, 0, 200, 100};
   pixman_region32_t region = rect(0, 0, 100, 100);
   blur.update(
-      &scene->tree, nullptr, box, box, corner_radii_none(), nullptr, {}, 1.0F, nullptr,
-      umbriel::ClientBlurRegion{.region = &region, .source = box}
+      &scene->tree, nullptr,
+      {.node = box, .surface = box, .corners = corner_radii_none(), .client = {.region = &region, .source = box}}
   );
   wlr_scene_blur* node = onlyBlurChild(scene->tree);
   CHECK(node != nullptr);
 
-  blur.update(&scene->tree, nullptr, box, box, corner_radii_none(), nullptr, {}, 0.5F, nullptr, {});
+  blur.update(
+      &scene->tree, nullptr, {.node = box, .surface = box, .corners = corner_radii_none(), .surfaceOpacity = 0.5F}
+  );
   CHECK(node != nullptr);
   if (node != nullptr) {
     CHECK(!node->node.enabled);

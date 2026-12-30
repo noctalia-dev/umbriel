@@ -1850,52 +1850,63 @@ namespace umbriel {
     // reproduces the width-fraction / row-weight math from a pointer delta.
     class ScrollingResizeGrab : public ResizeGrab {
     public:
-      ScrollingResizeGrab(
-          ScrollingLayout* layout, int column, int row, uint32_t edges, bool vertical, bool clearedFullWidth,
-          double startScroll, int startColumnX, int startPrimaryPx, int startStripPrimaryPx, int upperRow, int lowerRow,
-          double startUpperWeight, double startLowerWeight
-      )
-          : m_layout(layout), m_column(column), m_row(row), m_edges(edges), m_vertical(vertical),
-            m_clearedFullWidth(clearedFullWidth), m_startScroll(startScroll),
-            m_startCenteredRest(layout->centeredRest()), m_startColumnX(startColumnX), m_startPrimaryPx(startPrimaryPx),
-            m_startStripPrimaryPx(startStripPrimaryPx), m_upperRow(upperRow), m_lowerRow(lowerRow),
-            m_startUpperWeight(startUpperWeight), m_startLowerWeight(startLowerWeight) {}
+      // The strip and the grabbed boundary as the drag began.
+      struct Start {
+        int column = 0;
+        int row = 0;
+        uint32_t edges = 0;
+        bool vertical = false;
+        bool clearedFullWidth = false;
+        double scroll = 0;
+        int columnX = 0;
+        int primaryPx = 0;
+        int stripPrimaryPx = 0;
+        // First rows of the units either side of the dragged boundary; -1 for the column's edge gap there.
+        int upperRow = -1;
+        int lowerRow = -1;
+        double upperWeight = 0;
+        double lowerWeight = 0;
+      };
+      ScrollingResizeGrab(ScrollingLayout* layout, const Start& start)
+          : m_layout(layout), m_start(start), m_startCenteredRest(layout->centeredRest()) {}
 
-      bool unmaximizeOnBegin() const override { return m_clearedFullWidth; }
+      bool unmaximizeOnBegin() const override { return m_start.clearedFullWidth; }
 
       const Layout* ownerLayout() const override { return m_layout; }
 
       void limitToViewport() override { m_maxFraction = 1.0; }
 
       void closeStartGap() override {
-        const uint32_t crossStartEdge = m_vertical ? WLR_EDGE_LEFT : WLR_EDGE_TOP;
-        if ((m_edges & crossStartEdge) == 0
-            || m_upperRow >= 0
-            || m_column < 0
-            || m_column >= static_cast<int>(m_layout->columns().size())) {
+        const uint32_t crossStartEdge = m_start.vertical ? WLR_EDGE_LEFT : WLR_EDGE_TOP;
+        if ((m_start.edges & crossStartEdge) == 0
+            || m_start.upperRow >= 0
+            || m_start.column < 0
+            || m_start.column >= static_cast<int>(m_layout->columns().size())) {
           return;
         }
-        m_layout->setBottomGapWeight(m_column, m_layout->bottomGapWeight(m_column) + m_layout->topGapWeight(m_column));
-        m_layout->setTopGapWeight(m_column, 0.0);
+        m_layout->setBottomGapWeight(
+            m_start.column, m_layout->bottomGapWeight(m_start.column) + m_layout->topGapWeight(m_start.column)
+        );
+        m_layout->setTopGapWeight(m_start.column, 0.0);
       }
 
       void applyDelta(double dx, double dy, const wlr_box& usable) override {
         ScrollingLayout& layout = *m_layout;
-        if (m_column < 0 || m_column >= static_cast<int>(layout.columns().size())) {
+        if (m_start.column < 0 || m_start.column >= static_cast<int>(layout.columns().size())) {
           return;
         }
-        const double dPrimary = m_vertical ? dy : dx;
-        const double dCross = m_vertical ? dx : dy;
-        const uint32_t primaryStartEdge = m_vertical ? WLR_EDGE_TOP : WLR_EDGE_LEFT;
-        const uint32_t primaryEndEdge = m_vertical ? WLR_EDGE_BOTTOM : WLR_EDGE_RIGHT;
-        const uint32_t crossStartEdge = m_vertical ? WLR_EDGE_LEFT : WLR_EDGE_TOP;
-        const uint32_t crossEndEdge = m_vertical ? WLR_EDGE_RIGHT : WLR_EDGE_BOTTOM;
+        const double dPrimary = m_start.vertical ? dy : dx;
+        const double dCross = m_start.vertical ? dx : dy;
+        const uint32_t primaryStartEdge = m_start.vertical ? WLR_EDGE_TOP : WLR_EDGE_LEFT;
+        const uint32_t primaryEndEdge = m_start.vertical ? WLR_EDGE_BOTTOM : WLR_EDGE_RIGHT;
+        const uint32_t crossStartEdge = m_start.vertical ? WLR_EDGE_LEFT : WLR_EDGE_TOP;
+        const uint32_t crossEndEdge = m_start.vertical ? WLR_EDGE_RIGHT : WLR_EDGE_BOTTOM;
 
         // Recompute viewport metrics live each motion so output changes are reflected.
         // Direction itself remains fixed to the value captured at grab start.
         const int edgePad = layout.layoutConfig()->edgePad;
-        const int viewportPrimary = std::max(1, (m_vertical ? usable.height : usable.width) - 2 * edgePad);
-        const int availableCross = std::max(1, (m_vertical ? usable.width : usable.height) - 2 * edgePad);
+        const int viewportPrimary = std::max(1, (m_start.vertical ? usable.height : usable.width) - 2 * edgePad);
+        const int availableCross = std::max(1, (m_start.vertical ? usable.width : usable.height) - 2 * edgePad);
         // The wide ceiling, not the viewport, bounds interactive growth unless limitToViewport lowered it (same slot
         // arithmetic as columnWidth). A client minimum floors only within one viewport, as in columnWidth.
         const int gap = layout.layoutConfig()->totalGap;
@@ -1910,14 +1921,14 @@ namespace umbriel {
           for (View* view : layout.columns()[static_cast<size_t>(columnIndex)].views) {
             if (view != nullptr) {
               const LayoutConstraints constraints = layout.constraintsFor(view);
-              minimum = std::max(minimum, m_vertical ? constraints.minHeight : constraints.minWidth);
+              minimum = std::max(minimum, m_start.vertical ? constraints.minHeight : constraints.minWidth);
             }
           }
           return std::min(minimum, viewportPrimary);
         };
         auto columnMaxPrimary = [&](int columnIndex) {
           // The ceiling stops growth; a column that started wider keeps its width.
-          int maximum = std::max(wideCeiling, m_startPrimaryPx);
+          int maximum = std::max(wideCeiling, m_start.primaryPx);
           if (columnIndex < 0 || columnIndex >= static_cast<int>(layout.columns().size())) {
             return maximum;
           }
@@ -1928,7 +1939,7 @@ namespace umbriel {
               continue;
             }
             const LayoutConstraints constraints = layout.constraintsFor(view);
-            const int hintMax = m_vertical ? constraints.maxHeight : constraints.maxWidth;
+            const int hintMax = m_start.vertical ? constraints.maxHeight : constraints.maxWidth;
             if (hintMax > 0) {
               clientMax = any ? std::min(clientMax, hintMax) : hintMax;
               any = true;
@@ -1944,55 +1955,55 @@ namespace umbriel {
           layout.setWidthFraction(columnIndex, fraction);
         };
         // A nonzero offset means a column was centered instead of the strip, so the strip's center does not apply.
-        const bool centerUnderfullStrip = m_startScroll == 0.0
-            && m_startStripPrimaryPx < viewportPrimary
-            && resolveAxisAlign(layout.layoutConfig()->scrolling.underfullStrip, m_vertical) == AxisAlign::Center;
+        const bool centerUnderfullStrip = m_start.scroll == 0.0
+            && m_start.stripPrimaryPx < viewportPrimary
+            && resolveAxisAlign(layout.layoutConfig()->scrolling.underfullStrip, m_start.vertical) == AxisAlign::Center;
         const double centeredEdgeTravel =
-            std::max(0.0, static_cast<double>(viewportPrimary - m_startStripPrimaryPx) / 2.0);
+            std::max(0.0, static_cast<double>(viewportPrimary - m_start.stripPrimaryPx) / 2.0);
         auto centeredPrimaryDelta = [centeredEdgeTravel](double edgeDelta) {
           return edgeDelta <= centeredEdgeTravel ? 2.0 * edgeDelta : edgeDelta + centeredEdgeTravel;
         };
 
-        if ((m_edges & primaryEndEdge) != 0) {
+        if ((m_start.edges & primaryEndEdge) != 0) {
           // While the strip fits, its center stays fixed. A boundary extent changes
           // by two pointer pixels for each pixel the centered outer edge moves.
           const double extentDelta = centerUnderfullStrip ? centeredPrimaryDelta(dPrimary) : dPrimary;
           const int newExtent = std::clamp(
-              m_startPrimaryPx + static_cast<int>(std::lround(extentDelta)), columnMinPrimary(m_column),
-              columnMaxPrimary(m_column)
+              m_start.primaryPx + static_cast<int>(std::lround(extentDelta)), columnMinPrimary(m_start.column),
+              columnMaxPrimary(m_start.column)
           );
-          setColumnPrimaryPx(m_column, newExtent);
+          setColumnPrimaryPx(m_start.column, newExtent);
           if (centerUnderfullStrip) {
             layout.setScroll(0.0);
           } else {
             layout.setScroll(
-                m_startScroll + static_cast<double>(layout.columnX(m_column, viewportPrimary) - m_startColumnX),
+                m_start.scroll + static_cast<double>(layout.columnX(m_start.column, viewportPrimary) - m_start.columnX),
                 m_startCenteredRest
             );
           }
-        } else if ((m_edges & primaryStartEdge) != 0) {
+        } else if ((m_start.edges & primaryStartEdge) != 0) {
           const double extentDelta = centerUnderfullStrip ? centeredPrimaryDelta(-dPrimary) : -dPrimary;
           const int newExtent = std::clamp(
-              m_startPrimaryPx + static_cast<int>(std::lround(extentDelta)), columnMinPrimary(m_column),
-              columnMaxPrimary(m_column)
+              m_start.primaryPx + static_cast<int>(std::lround(extentDelta)), columnMinPrimary(m_start.column),
+              columnMaxPrimary(m_start.column)
           );
-          setColumnPrimaryPx(m_column, newExtent);
+          setColumnPrimaryPx(m_start.column, newExtent);
           if (centerUnderfullStrip) {
             // Once the strip outgrows the viewport, its end stays at the viewport's end so the dragged edge keeps
             // following the pointer.
             layout.setScroll(layout.maxScroll(viewportPrimary));
           } else {
             layout.setScroll(
-                m_startScroll
-                    + static_cast<double>(layout.columnX(m_column, viewportPrimary) - m_startColumnX)
-                    + static_cast<double>(newExtent - m_startPrimaryPx),
+                m_start.scroll
+                    + static_cast<double>(layout.columnX(m_start.column, viewportPrimary) - m_start.columnX)
+                    + static_cast<double>(newExtent - m_start.primaryPx),
                 m_startCenteredRest
             );
           }
         }
 
-        if ((m_edges & (crossStartEdge | crossEndEdge)) != 0 && m_row >= 0) {
-          const Column& column = layout.columns()[static_cast<size_t>(m_column)];
+        if ((m_start.edges & (crossStartEdge | crossEndEdge)) != 0 && m_start.row >= 0) {
+          const Column& column = layout.columns()[static_cast<size_t>(m_start.column)];
           // A tab group is one unit of the stack, so the stack counts units and the boundary sits between units.
           const int rowCount = static_cast<int>(column.tabs.unitCount(column.views.size()));
           const int gapsTotal = std::max(0, rowCount - 1) * gap;
@@ -2006,11 +2017,11 @@ namespace umbriel {
             totalWeight = std::max(kMinWindow, totalWeight);
 
             auto minWindowWeight = [&](int row) {
-              const int minimum = unitMinCross(column, static_cast<size_t>(row), layout, m_vertical);
+              const int minimum = unitMinCross(column, static_cast<size_t>(row), layout, m_start.vertical);
               return std::max(kMinWindow, static_cast<double>(minimum) / stackCross * totalWeight);
             };
 
-            const double pair = std::max(kMinWindow, m_startUpperWeight + m_startLowerWeight);
+            const double pair = std::max(kMinWindow, m_start.upperWeight + m_start.lowerWeight);
             const double deltaWeight = dCross / static_cast<double>(stackCross) * totalWeight;
 
             auto splitWindows = [&](double startUpper, double delta, double minUpper, double minLower) {
@@ -2046,21 +2057,21 @@ namespace umbriel {
 
             // "Upper" denotes the cross-start side, which is left when vertical. A missing upper unit is the column's
             // start gap, a missing lower one its end gap.
-            if (m_upperRow < 0 && m_lowerRow >= 0) {
+            if (m_start.upperRow < 0 && m_start.lowerRow >= 0) {
               const auto [gapWeight, windowWeight] =
-                  splitGapAndWindow(m_startUpperWeight, deltaWeight, minWindowWeight(m_lowerRow));
-              layout.setTopGapWeight(m_column, gapWeight);
-              layout.setHeightWeight(m_column, m_lowerRow, windowWeight);
-            } else if (m_lowerRow < 0 && m_upperRow >= 0) {
+                  splitGapAndWindow(m_start.upperWeight, deltaWeight, minWindowWeight(m_start.lowerRow));
+              layout.setTopGapWeight(m_start.column, gapWeight);
+              layout.setHeightWeight(m_start.column, m_start.lowerRow, windowWeight);
+            } else if (m_start.lowerRow < 0 && m_start.upperRow >= 0) {
               const auto [gapWeight, windowWeight] =
-                  splitGapAndWindow(m_startLowerWeight, -deltaWeight, minWindowWeight(m_upperRow));
-              layout.setHeightWeight(m_column, m_upperRow, windowWeight);
-              layout.setBottomGapWeight(m_column, gapWeight);
-            } else if (m_upperRow >= 0 && m_lowerRow >= 0) {
+                  splitGapAndWindow(m_start.lowerWeight, -deltaWeight, minWindowWeight(m_start.upperRow));
+              layout.setHeightWeight(m_start.column, m_start.upperRow, windowWeight);
+              layout.setBottomGapWeight(m_start.column, gapWeight);
+            } else if (m_start.upperRow >= 0 && m_start.lowerRow >= 0) {
               const auto [upper, lower] = splitWindows(
-                  m_startUpperWeight, deltaWeight, minWindowWeight(m_upperRow), minWindowWeight(m_lowerRow)
+                  m_start.upperWeight, deltaWeight, minWindowWeight(m_start.upperRow), minWindowWeight(m_start.lowerRow)
               );
-              layout.setRowBoundary(m_column, m_upperRow, upper, lower);
+              layout.setRowBoundary(m_start.column, m_start.upperRow, upper, lower);
             }
           }
         }
@@ -2068,21 +2079,8 @@ namespace umbriel {
 
     private:
       ScrollingLayout* m_layout;
-      int m_column;
-      int m_row;
-      uint32_t m_edges;
-      bool m_vertical;
-      bool m_clearedFullWidth;
-      double m_startScroll;
+      Start m_start;
       bool m_startCenteredRest;
-      int m_startColumnX;
-      int m_startPrimaryPx;
-      int m_startStripPrimaryPx;
-      // First rows of the units either side of the dragged boundary; -1 for the column's edge gap there.
-      int m_upperRow;
-      int m_lowerRow;
-      double m_startUpperWeight;
-      double m_startLowerWeight;
       double m_maxFraction = kMaxWideFraction;
     };
 
@@ -2165,8 +2163,22 @@ namespace umbriel {
     }
 
     return std::make_unique<ScrollingResizeGrab>(
-        this, column, row, edges, v, clearedFullWidth, startScroll, startColumnX, startPrimaryPx,
-        totalWidth(viewportPrimary), upperRow, lowerRow, startUpperWeight, startLowerWeight
+        this,
+        ScrollingResizeGrab::Start{
+            .column = column,
+            .row = row,
+            .edges = edges,
+            .vertical = v,
+            .clearedFullWidth = clearedFullWidth,
+            .scroll = startScroll,
+            .columnX = startColumnX,
+            .primaryPx = startPrimaryPx,
+            .stripPrimaryPx = totalWidth(viewportPrimary),
+            .upperRow = upperRow,
+            .lowerRow = lowerRow,
+            .upperWeight = startUpperWeight,
+            .lowerWeight = startLowerWeight,
+        }
     );
   }
 

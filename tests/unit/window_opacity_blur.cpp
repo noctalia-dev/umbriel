@@ -40,7 +40,8 @@ UMBRIEL_TEST(windowRuleOpacityDoesNotAttenuateBlur) {
 
   const wlr_box box{0, 0, 100, 100};
   decoration.updateBlur(
-      &scene->tree, nullptr, box, box, corner_radii_none(), nullptr, 0.8F, 1.0F, decoration.blurOptions()
+      &scene->tree, nullptr, {.node = box, .surface = box, .corners = corner_radii_none(), .surfaceOpacity = 0.8F},
+      1.0F, decoration.blurOptions()
   );
 
   wlr_scene_blur* blur = onlyBlurChild(scene->tree);
@@ -68,7 +69,8 @@ UMBRIEL_TEST(transitionOpacityStillAttenuatesBlur) {
 
   const wlr_box box{0, 0, 100, 100};
   decoration.updateBlur(
-      &scene->tree, nullptr, box, box, corner_radii_none(), nullptr, 0.4F, 0.5F, decoration.blurOptions()
+      &scene->tree, nullptr, {.node = box, .surface = box, .corners = corner_radii_none(), .surfaceOpacity = 0.4F},
+      0.5F, decoration.blurOptions()
   );
 
   wlr_scene_blur* blur = onlyBlurChild(scene->tree);

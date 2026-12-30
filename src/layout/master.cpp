@@ -67,26 +67,36 @@ namespace umbriel {
 
     class MasterResizeGrab final : public ResizeGrab {
     public:
-      MasterResizeGrab(
-          Layout* layout, double* masterFraction, double fraction0, double horizontalSpan, double horizontalSign,
-          MasterStackLayout::Area* area, int upperRow, double weightSum, double upperHeight, double lowerHeight
-      )
-          : m_layout(layout), m_masterFraction(masterFraction), m_fraction0(fraction0),
-            m_horizontalSpan(horizontalSpan), m_horizontalSign(horizontalSign), m_area(area), m_upperRow(upperRow),
-            m_weightSum(weightSum), m_upperHeight(upperHeight), m_lowerHeight(lowerHeight) {}
+      // The master area's split: null fraction when the grab moves no vertical boundary.
+      struct Split {
+        double* fraction = nullptr;
+        double start = 0.0;
+        double span = 0.0;
+        double sign = 0.0;
+      };
+      // Two neighbouring rows sharing the grabbed boundary; -1 when the grab moves none.
+      struct Rows {
+        MasterStackLayout::Area* area = nullptr;
+        int upper = -1;
+        double weightSum = 0.0;
+        double upperHeight = 0.0;
+        double lowerHeight = 0.0;
+      };
+      MasterResizeGrab(Layout* layout, const Split& split, const Rows& rows)
+          : m_layout(layout), m_split(split), m_rows(rows) {}
 
       void applyDelta(double dx, double dy, const wlr_box& /*usable*/) override {
-        if (m_masterFraction != nullptr && m_horizontalSpan > 0.0) {
-          *m_masterFraction = std::clamp(m_fraction0 + m_horizontalSign * dx / m_horizontalSpan, 0.1, 0.9);
+        if (m_split.fraction != nullptr && m_split.span > 0.0) {
+          *m_split.fraction = std::clamp(m_split.start + m_split.sign * dx / m_split.span, 0.1, 0.9);
         }
-        const double pairHeight = m_upperHeight + m_lowerHeight;
-        if (m_area != nullptr
-            && m_upperRow >= 0
-            && static_cast<size_t>(m_upperRow + 1) < m_area->weights.size()
+        const double pairHeight = m_rows.upperHeight + m_rows.lowerHeight;
+        if (m_rows.area != nullptr
+            && m_rows.upper >= 0
+            && static_cast<size_t>(m_rows.upper + 1) < m_rows.area->weights.size()
             && pairHeight > 0.0) {
-          const double ratio = std::clamp((m_upperHeight + dy) / pairHeight, 0.05, 0.95);
-          m_area->weights[static_cast<size_t>(m_upperRow)] = m_weightSum * ratio;
-          m_area->weights[static_cast<size_t>(m_upperRow + 1)] = m_weightSum * (1.0 - ratio);
+          const double ratio = std::clamp((m_rows.upperHeight + dy) / pairHeight, 0.05, 0.95);
+          m_rows.area->weights[static_cast<size_t>(m_rows.upper)] = m_rows.weightSum * ratio;
+          m_rows.area->weights[static_cast<size_t>(m_rows.upper + 1)] = m_rows.weightSum * (1.0 - ratio);
         }
       }
 
@@ -94,15 +104,8 @@ namespace umbriel {
 
     private:
       Layout* m_layout;
-      double* m_masterFraction;
-      double m_fraction0;
-      double m_horizontalSpan;
-      double m_horizontalSign;
-      MasterStackLayout::Area* m_area;
-      int m_upperRow;
-      double m_weightSum;
-      double m_upperHeight;
-      double m_lowerHeight;
+      Split m_split;
+      Rows m_rows;
     };
 
   } // namespace
@@ -1064,49 +1067,43 @@ namespace umbriel {
     }
     const uint32_t allowed = edges & resizableEdges(view);
 
-    double* horizontalFraction = nullptr;
-    double horizontalSpan = 0.0;
-    double horizontalSign = 0.0;
+    MasterResizeGrab::Split split;
     if ((allowed & (WLR_EDGE_LEFT | WLR_EDGE_RIGHT)) != 0) {
-      horizontalFraction = &m_masterFrac;
+      split.fraction = &m_masterFrac;
+      split.start = masterFrac();
       if (masterIsCenter()) {
         // Both margins move together, so the master grows by twice the edge travel.
-        horizontalSpan = (contentArea(usable).width - 2 * m_config->totalGap) / 2.0;
+        split.span = (contentArea(usable).width - 2 * m_config->totalGap) / 2.0;
         if (area == &m_master) {
-          horizontalSign = (allowed & WLR_EDGE_RIGHT) != 0 ? 1.0 : -1.0;
+          split.sign = (allowed & WLR_EDGE_RIGHT) != 0 ? 1.0 : -1.0;
         } else {
-          horizontalSign = area == &m_stack ? -1.0 : 1.0;
+          split.sign = area == &m_stack ? -1.0 : 1.0;
         }
       } else {
-        horizontalSpan = static_cast<double>(contentArea(usable).width - m_config->totalGap);
-        horizontalSign = masterIsLeft() ? 1.0 : -1.0;
+        split.span = static_cast<double>(contentArea(usable).width - m_config->totalGap);
+        split.sign = masterIsLeft() ? 1.0 : -1.0;
       }
     }
 
-    double weightSum = 0.0;
-    double upperHeight = 0.0;
-    double lowerHeight = 0.0;
-    int upperRow = -1;
+    MasterResizeGrab::Rows rows{.area = area};
     const int row = rowInArea(*area, view);
     if ((allowed & WLR_EDGE_TOP) != 0 && row > 0) {
-      upperRow = row - 1;
+      rows.upper = row - 1;
     } else if ((allowed & WLR_EDGE_BOTTOM) != 0 && row + 1 < static_cast<int>(area->views.size())) {
-      upperRow = row;
+      rows.upper = row;
     }
-    if (upperRow >= 0) {
-      weightSum = area->weights[static_cast<size_t>(upperRow)] + area->weights[static_cast<size_t>(upperRow + 1)];
-      upperHeight = targetBox(area->views[static_cast<size_t>(upperRow)]).height;
-      lowerHeight = targetBox(area->views[static_cast<size_t>(upperRow + 1)]).height;
+    if (rows.upper >= 0) {
+      rows.weightSum =
+          area->weights[static_cast<size_t>(rows.upper)] + area->weights[static_cast<size_t>(rows.upper + 1)];
+      rows.upperHeight = targetBox(area->views[static_cast<size_t>(rows.upper)]).height;
+      rows.lowerHeight = targetBox(area->views[static_cast<size_t>(rows.upper + 1)]).height;
     }
 
-    if (horizontalFraction == nullptr && upperRow < 0) {
+    if (split.fraction == nullptr && rows.upper < 0) {
       return nullptr;
     }
     m_maximized = nullptr;
-    return std::make_unique<MasterResizeGrab>(
-        this, horizontalFraction, masterFrac(), horizontalSpan, horizontalSign, area, upperRow, weightSum, upperHeight,
-        lowerHeight
-    );
+    return std::make_unique<MasterResizeGrab>(this, split, rows);
   }
 
 } // namespace umbriel

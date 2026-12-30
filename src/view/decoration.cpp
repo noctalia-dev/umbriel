@@ -133,12 +133,11 @@ namespace umbriel {
 
   // Blur
   void ViewDecoration::updateBlur(
-      wlr_scene_tree* tree, wlr_surface* surface, const wlr_box& nodeBox, const wlr_box& geometry,
-      fx_corner_radii corners, const wlr_box* clip, float surfaceOpacity, float blurAlpha,
-      const SurfaceBlurOptions& options, const ClientBlurRegion& clientBlur
+      wlr_scene_tree* tree, wlr_surface* surface, const SurfaceBlur::Target& target, float blurAlpha,
+      const SurfaceBlurOptions& options
   ) {
     m_blur.setAlpha(blurAlpha);
-    m_blur.update(tree, surface, nodeBox, geometry, corners, clip, options, surfaceOpacity, nullptr, clientBlur);
+    m_blur.update(tree, surface, target, options);
   }
 
   void ViewDecoration::hideBlur() { m_blur.hide(); }

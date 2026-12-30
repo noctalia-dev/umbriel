@@ -55,10 +55,8 @@ namespace umbriel {
     return clamped(visible.x + gap, visible.y + gap);
   }
 
-  void RegionOverlay::update(
-      CaptureOverlay& overlay, const wlr_box& bounds, const wlr_box& selection, const wlr_box& output, double scale,
-      bool confirm, const wlr_box& labelOutput, double selectionScale, bool pickOutput, Shortcuts shortcuts
-  ) {
+  void RegionOverlay::update(CaptureOverlay& overlay, const Frame& frame) {
+    const auto& [bounds, selection, output, scale, labelOutput, selectionScale, confirm, pickOutput, shortcuts] = frame;
     const auto [x, y, w, h] = selection;
     const bool selected = w > 0 && h > 0;
     const int right = x + w;

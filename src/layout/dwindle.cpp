@@ -850,35 +850,33 @@ namespace umbriel {
     // horizontal/vertical edges by (delta / boundary span).
     class DwindleResizeGrab : public ResizeGrab {
     public:
-      DwindleResizeGrab(
-          DwindleLayout* layout, View* view, bool hActive, uint32_t hEdge, double hRatio, double hSpan, bool vActive,
-          uint32_t vEdge, double vRatio, double vSpan
-      )
-          : m_layout(layout), m_view(view), m_hActive(hActive), m_hEdge(hEdge), m_hRatio(hRatio), m_hSpan(hSpan),
-            m_vActive(vActive), m_vEdge(vEdge), m_vRatio(vRatio), m_vSpan(vSpan) {}
+      // A grabbed split; no edge when the grab moves none along that axis.
+      struct Boundary {
+        uint32_t edge = 0;
+        double ratio = 0;
+        double span = 0;
+      };
+      DwindleResizeGrab(DwindleLayout* layout, View* view, const Boundary& horizontal, const Boundary& vertical)
+          : m_layout(layout), m_view(view), m_horizontal(horizontal), m_vertical(vertical) {}
 
       void applyDelta(double dx, double dy, const wlr_box& /*usable*/) override {
-        if (m_hActive && m_hSpan > 0) {
-          m_layout->setResizeBoundary(m_view, m_hEdge, m_hRatio + dx / m_hSpan);
-        }
-        if (m_vActive && m_vSpan > 0) {
-          m_layout->setResizeBoundary(m_view, m_vEdge, m_vRatio + dy / m_vSpan);
-        }
+        move(m_horizontal, dx);
+        move(m_vertical, dy);
       }
 
       const Layout* ownerLayout() const override { return m_layout; }
 
     private:
+      void move(const Boundary& boundary, double travel) {
+        if (boundary.edge != 0 && boundary.span > 0) {
+          m_layout->setResizeBoundary(m_view, boundary.edge, boundary.ratio + travel / boundary.span);
+        }
+      }
+
       DwindleLayout* m_layout;
       View* m_view;
-      bool m_hActive;
-      uint32_t m_hEdge;
-      double m_hRatio;
-      double m_hSpan;
-      bool m_vActive;
-      uint32_t m_vEdge;
-      double m_vRatio;
-      double m_vSpan;
+      Boundary m_horizontal;
+      Boundary m_vertical;
     };
 
   } // namespace
@@ -896,45 +894,22 @@ namespace umbriel {
   }
 
   std::unique_ptr<ResizeGrab> DwindleLayout::beginResize(View* view, uint32_t edges, const wlr_box& /*usable*/) {
-    bool hActive = false;
-    bool vActive = false;
-    uint32_t hEdge = 0;
-    uint32_t vEdge = 0;
-    double hRatio = 0;
-    double hSpan = 0;
-    double vRatio = 0;
-    double vSpan = 0;
-    double ratio = 0;
-    double span = 0;
-    if ((edges & WLR_EDGE_LEFT) != 0 && resizeBoundary(view, WLR_EDGE_LEFT, &ratio, &span)) {
-      hActive = true;
-      hEdge = WLR_EDGE_LEFT;
-      hRatio = ratio;
-      hSpan = span;
-    } else if ((edges & WLR_EDGE_RIGHT) != 0 && resizeBoundary(view, WLR_EDGE_RIGHT, &ratio, &span)) {
-      hActive = true;
-      hEdge = WLR_EDGE_RIGHT;
-      hRatio = ratio;
-      hSpan = span;
-    }
-    if ((edges & WLR_EDGE_TOP) != 0 && resizeBoundary(view, WLR_EDGE_TOP, &ratio, &span)) {
-      vActive = true;
-      vEdge = WLR_EDGE_TOP;
-      vRatio = ratio;
-      vSpan = span;
-    } else if ((edges & WLR_EDGE_BOTTOM) != 0 && resizeBoundary(view, WLR_EDGE_BOTTOM, &ratio, &span)) {
-      vActive = true;
-      vEdge = WLR_EDGE_BOTTOM;
-      vRatio = ratio;
-      vSpan = span;
-    }
-    if (!hActive && !vActive) {
+    const auto grabbed = [&](uint32_t first, uint32_t second) {
+      for (const uint32_t edge : {first, second}) {
+        DwindleResizeGrab::Boundary boundary{.edge = edge};
+        if ((edges & edge) != 0 && resizeBoundary(view, edge, &boundary.ratio, &boundary.span)) {
+          return boundary;
+        }
+      }
+      return DwindleResizeGrab::Boundary{};
+    };
+    const auto horizontal = grabbed(WLR_EDGE_LEFT, WLR_EDGE_RIGHT);
+    const auto vertical = grabbed(WLR_EDGE_TOP, WLR_EDGE_BOTTOM);
+    if (horizontal.edge == 0 && vertical.edge == 0) {
       return nullptr;
     }
     m_maximized = nullptr;
-    return std::make_unique<DwindleResizeGrab>(
-        this, view, hActive, hEdge, hRatio, hSpan, vActive, vEdge, vRatio, vSpan
-    );
+    return std::make_unique<DwindleResizeGrab>(this, view, horizontal, vertical);
   }
 
 } // namespace umbriel

@@ -131,8 +131,12 @@ namespace umbriel {
     // its geometry origin, so that box is what the blur node shows.
     const pixman_region32_t* clientRegion = m_server->backgroundEffect()->region(m_popup->base->surface);
     m_blur.update(
-        tree, m_popup->base->surface, wlr_box{0, 0, geometry.width, geometry.height}, geometry, corner_radii_none(),
-        nullptr, blurOptions, 1.0F, nullptr, ClientBlurRegion{.region = clientRegion, .source = geometry}
+        tree, m_popup->base->surface,
+        {.node = {0, 0, geometry.width, geometry.height},
+         .surface = geometry,
+         .corners = corner_radii_none(),
+         .client = {.region = clientRegion, .source = geometry}},
+        blurOptions
     );
   }
 

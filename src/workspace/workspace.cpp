@@ -2454,8 +2454,8 @@ namespace umbriel {
         const std::optional<int> anchorY = pureMotionY ? std::optional<int>{entry.to.y} : std::nullopt;
         entry.view->presentTiledBox(
             interpolatePresentationBox(
-                entry.from, entry.to, position, size, scale, outputBox, outputPixelWidth, outputPixelHeight,
-                entry.presentedFrom ? &*entry.presentedFrom : nullptr, pureMotionX, pureMotionY
+                {entry.from, entry.to}, position, size, {outputBox, scale, outputPixelWidth, outputPixelHeight},
+                entry.presentedFrom ? &*entry.presentedFrom : nullptr, {pureMotionX, pureMotionY}
             ),
             anchorX, anchorY
         );

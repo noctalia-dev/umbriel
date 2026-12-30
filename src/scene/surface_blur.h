@@ -5,10 +5,10 @@
 #include <string>
 
 extern "C" {
+#include <umbrielfx/types/fx/clipped_region.h>
 #include <wlr/util/box.h>
 }
 
-struct fx_corner_radii;
 struct fx_effect_shader;
 struct wlr_scene_buffer;
 struct wlr_scene_blur;
@@ -45,18 +45,21 @@ namespace umbriel {
   // tree and is freed by scene-tree teardown, never by this class (no destructor).
   class SurfaceBlur {
   public:
-    // Creates/updates/disables the node to match config and surface state. nodeBox: content box in `parent` coordinates
-    // (position + size of the node). surfaceBox: content box in surface-local coordinates (opaque-region test).
-    // clipBox: optional visible subset in `parent` coordinates; nullptr = full nodeBox. surfaceOpacity: opacity applied
-    // to the surface buffers, used only to decide whether an opaque client reveals the blur. maskSource: optional scene
-    // buffer to use instead of finding the surface's regular scene buffer. clientBlur: the region the client asked for
-    // through ext_background_effect_v1; a null region means no request. A non-null region enables the blur on its own
-    // and clips it; the node box stays the whole surface so the mask keeps its alignment.
-    void update(
-        wlr_scene_tree* parent, wlr_surface* surface, const wlr_box& nodeBox, const wlr_box& surfaceBox,
-        fx_corner_radii corners, const wlr_box* clipBox = nullptr, const SurfaceBlurOptions& options = {},
-        float surfaceOpacity = 1.0F, wlr_scene_buffer* maskSource = nullptr, const ClientBlurRegion& clientBlur = {}
-    );
+    struct Target {
+      wlr_box node{};    // content box in the parent's coordinates: the node's position and size
+      wlr_box surface{}; // the same box in surface-local coordinates, for the opaque-region test
+      fx_corner_radii corners{};
+      // Opacity applied to the surface buffers, used only to decide whether an opaque client reveals the blur.
+      float surfaceOpacity = 1.0F;
+      // Overrides the surface's regular scene buffer as the transparency mask.
+      wlr_scene_buffer* mask = nullptr;
+      // A non-null region enables the blur on its own and clips it; the node box stays the whole surface so the mask
+      // keeps its alignment.
+      ClientBlurRegion client{};
+    };
+    // Creates/updates/disables the node under `parent` to match config and surface state.
+    void
+    update(wlr_scene_tree* parent, wlr_surface* surface, const Target& target, const SurfaceBlurOptions& options = {});
     // Opacity of the blur effect itself. Keep this independent from surface
     // opacity so compositor opacity matches equivalent client alpha.
     void setAlpha(float alpha);

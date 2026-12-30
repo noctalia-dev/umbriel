@@ -543,8 +543,14 @@ namespace umbriel {
       const auto blurCorners = blurOptions.frameTop > 0 ? corner_radii_all(cardSurfaceRadius)
                                                         : seamCorners(surfaceRadius, cardFrame.extension);
       card.blur.update(
-          card.tree, root->surface, {0, 0, contentW, contentH}, geometry, blurCorners, nullptr, blurOptions,
-          root->buffer->opacity, root->buffer, ClientBlurRegion{.region = clientRegion, .source = geometry}
+          card.tree, root->surface,
+          {.node = {0, 0, contentW, contentH},
+           .surface = geometry,
+           .corners = blurCorners,
+           .surfaceOpacity = root->buffer->opacity,
+           .mask = root->buffer,
+           .client = {.region = clientRegion, .source = geometry}},
+          blurOptions
       );
     } else {
       card.blur.hide();

@@ -604,8 +604,13 @@ namespace umbriel {
                               },
     };
     m_decoration.updateBlur(
-        m_contentTree, rootSurface(), nodeBox, geometry, corners, nullptr, surfaceOpacity(), surfaceBlurAlpha(),
-        options, clientBlur
+        m_contentTree, rootSurface(),
+        {.node = nodeBox,
+         .surface = geometry,
+         .corners = corners,
+         .surfaceOpacity = surfaceOpacity(),
+         .client = clientBlur},
+        surfaceBlurAlpha(), options
     );
   }
 

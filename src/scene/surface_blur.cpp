@@ -50,19 +50,13 @@ namespace umbriel {
   }
 
   void SurfaceBlur::update(
-      wlr_scene_tree* parent, wlr_surface* surface, const wlr_box& nodeBox, const wlr_box& surfaceBox,
-      fx_corner_radii corners, const wlr_box* clipBox, const SurfaceBlurOptions& options, float surfaceOpacity,
-      wlr_scene_buffer* maskSource, const ClientBlurRegion& clientBlur
+      wlr_scene_tree* parent, wlr_surface* surface, const Target& target, const SurfaceBlurOptions& options
   ) {
+    fx_corner_radii corners = target.corners;
     const Config::Appearance::Blur& cfg = config().appearance.blur;
     const pixman_region32_t* clientRegion =
-        options.clientRequests.value_or(cfg.clientRequests) ? clientBlur.region : nullptr;
-    wlr_box drawBox = nodeBox;
-    if (clipBox != nullptr
-        && (!wlr_box_intersection(&drawBox, &nodeBox, clipBox) || drawBox.width <= 0 || drawBox.height <= 0)) {
-      hide();
-      return;
-    }
+        options.clientRequests.value_or(cfg.clientRequests) ? target.client.region : nullptr;
+    wlr_box drawBox = target.node;
     // A compositor opacity below 1 makes even a client-declared opaque surface
     // reveal the backdrop, so it also requires a blur node. Its opacity does
     // not attenuate the blur itself: client-provided alpha does not either.
@@ -88,7 +82,7 @@ namespace umbriel {
     const bool want = (backdrop != nullptr || blur)
         && drawBox.width > 0
         && drawBox.height > 0
-        && (frameTop > 0 || clientArea || surfaceOpacity < 1.0F || surfaceTransparent(surface, surfaceBox));
+        && (frameTop > 0 || clientArea || target.surfaceOpacity < 1.0F || surfaceTransparent(surface, target.surface));
     if (!want) {
       hide();
       return;
@@ -104,9 +98,9 @@ namespace umbriel {
     }
 
     wlr_scene_buffer* currentMask = wlr_scene_blur_get_transparency_mask_source(m_node);
-    if (maskSource != nullptr) {
-      if (currentMask != maskSource) {
-        wlr_scene_blur_set_transparency_mask_source(m_node, maskSource);
+    if (target.mask != nullptr) {
+      if (currentMask != target.mask) {
+        wlr_scene_blur_set_transparency_mask_source(m_node, target.mask);
       }
     } else if (currentMask == nullptr) {
       if (wlr_scene_buffer* mask = findSurfaceBuffer(parent->node, surface)) {
@@ -138,7 +132,7 @@ namespace umbriel {
       wlr_scene_blur_set_alpha(m_node, m_alpha);
     }
     if (!wlr_scene_blur_set_region(
-            m_node, clientArea ? clientRegion : nullptr, clientArea ? &clientBlur.source : nullptr
+            m_node, clientArea ? clientRegion : nullptr, clientArea ? &target.client.source : nullptr
         )) {
       hide();
       return;
@@ -179,7 +173,7 @@ namespace umbriel {
       if (clientArea) {
         // Limit damage and live blur to the requested area plus filter support.
         // The sampled mask owns the edge, including fractional coverage.
-        const auto& source = clientBlur.source;
+        const auto& source = target.client.source;
         const float scaleX = static_cast<float>(drawBox.width) / source.width;
         const float scaleY = static_cast<float>(drawBox.height - frameTop) / source.height;
         pixman_region32_t work;

@@ -1340,8 +1340,14 @@ namespace umbriel {
       if (pick.mode == Mode::PickOutput) {
         std::get<RegionOverlay>(pick.controls)
             .update(
-                pick.overlay, selection.bounds, output.box, output.box, output.scale, false, output.box, output.scale,
-                true
+                pick.overlay,
+                {.bounds = selection.bounds,
+                 .selection = output.box,
+                 .output = output.box,
+                 .scale = output.scale,
+                 .labelOutput = output.box,
+                 .selectionScale = output.scale,
+                 .pickOutput = true}
             );
         return "pointer";
       }
@@ -1373,8 +1379,15 @@ namespace umbriel {
     const bool showConfirmHint = m_selection->requireConfirmation || !selection.dragging();
     std::get<RegionOverlay>(m_selection->controls)
         .update(
-            m_selection->overlay, selection.bounds, selection.box, output.box, output.scale, showConfirmHint,
-            labelOutput.box, m_selection->scaleFor(selection.box), false, m_selection->shortcuts()
+            m_selection->overlay,
+            {.bounds = selection.bounds,
+             .selection = selection.box,
+             .output = output.box,
+             .scale = output.scale,
+             .labelOutput = labelOutput.box,
+             .selectionScale = m_selection->scaleFor(selection.box),
+             .confirm = showConfirmHint,
+             .shortcuts = m_selection->shortcuts()}
         );
     return selection.cursor(x, y, m_selection->modifierState(*m_server));
   }

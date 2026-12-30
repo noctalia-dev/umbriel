@@ -94,10 +94,8 @@ namespace umbriel {
     return title.x;
   }
 
-  SsdFramePoint ssdFramePointAt(
-      int cw, int ch, int h, int b, bool resizable, TitleBarButtonSide side, std::span<const TitleBarButton> shown,
-      const TitleBarButtonGeometry& geometry, double x, double y, int radius
-  ) {
+  SsdFramePoint ssdFramePointAt(const SsdFrameShape& frame, double x, double y) {
+    const auto& [cw, ch, h, b, resizable, side, shown, geometry, radius] = frame;
     if (cw <= 0 || ch <= 0 || h < 0) {
       return {};
     }

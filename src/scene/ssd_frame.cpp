@@ -494,9 +494,16 @@ namespace umbriel {
     }
     const auto& style = m_style;
     return ssdFramePointAt(
-        m_geometry.contentWidth, m_geometry.contentHeight, m_geometry.titleBarHeight, m_geometry.borderInset,
-        m_resizable, style.buttonPosition, visibleButtons(), style.buttonGeometry(), x, y,
-        nestedRadius(m_geometry.cornerRadius, m_geometry.borderInset)
+        {.contentWidth = m_geometry.contentWidth,
+         .contentHeight = m_geometry.contentHeight,
+         .titleBarHeight = m_geometry.titleBarHeight,
+         .borderWidth = m_geometry.borderInset,
+         .resizable = m_resizable,
+         .side = style.buttonPosition,
+         .shown = visibleButtons(),
+         .geometry = style.buttonGeometry(),
+         .radius = nestedRadius(m_geometry.cornerRadius, m_geometry.borderInset)},
+        x, y
     );
   }
 

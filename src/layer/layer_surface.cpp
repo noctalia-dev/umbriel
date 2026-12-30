@@ -497,8 +497,12 @@ namespace umbriel {
     const int radius = clientRegion != nullptr ? 0 : m_rule.cornerRadius.value_or(0);
     // A layer surface is drawn 1:1 at its own origin, so the surface box is what the node shows.
     m_blur.update(
-        m_scene->tree, m_layerSurface->surface, box, box, corner_radii_all(radius), nullptr, options, 1.0F, nullptr,
-        ClientBlurRegion{.region = clientRegion, .source = box}
+        m_scene->tree, m_layerSurface->surface,
+        {.node = box,
+         .surface = box,
+         .corners = corner_radii_all(radius),
+         .client = {.region = clientRegion, .source = box}},
+        options
     );
     syncBackdrop(true);
   }
