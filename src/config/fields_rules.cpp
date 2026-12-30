@@ -525,12 +525,13 @@ namespace umbriel {
         if (effect == nullptr || !effect->is_string()) {
           return;
         }
-        addEffectReference(
-            context.effectReferences, keys.qualified(std::format("animation.{}.effect", event)),
-            {*effect->value<std::string>(), effect->source()}, EffectKind::Animation, false,
-            [&loaded, index, member] { loaded.windowRules[index].*member = std::nullopt; },
-            EffectReferenceConstraint::PresetOnly
-        );
+        context.effectReferences.push_back({
+            .context = keys.qualified(std::format("animation.{}.effect", event)),
+            .name = *effect->value<std::string>(),
+            .kind = EffectKind::Animation,
+            .source = effect->source(),
+            .clear = [&loaded, index, member] { loaded.windowRules[index].*member = std::nullopt; },
+        });
       };
       recordAnimationEffect("windows_in", &WindowRule::animationWindowsInEffect);
       recordAnimationEffect("windows_out", &WindowRule::animationWindowsOutEffect);

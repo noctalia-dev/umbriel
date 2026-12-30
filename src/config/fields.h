@@ -25,14 +25,16 @@
 
 namespace umbriel {
 
+  struct ParsedConfig;
+
   // A selector recorded while parsing and checked once every table is read, so forward and cross-include references
   // resolve.
   struct EffectReference {
     std::string context;
     std::string name;
     EffectKind kind;
-    bool allowOff;
-    EffectReferenceConstraint constraint;
+    bool allowOff = false;
+    EffectReferenceConstraint constraint = EffectReferenceConstraint::PresetOnly;
     toml::source_region source;
     std::function<void()> clear;
   };
@@ -103,12 +105,6 @@ namespace umbriel {
   // Why an effect action may not name its preset or pool, or nullopt when it may. Effects are read first.
   std::optional<std::string> effectActionError(const Config& loaded, const Keybind& binding);
 
-  void addEffectReference(
-      std::vector<EffectReference>& references, std::string context,
-      const std::pair<std::string, toml::source_region>& selector, EffectKind kind, bool allowOff,
-      std::function<void()> clear, EffectReferenceConstraint constraint = EffectReferenceConstraint::PresetOnly
-  );
-
   // Record the effect selector a rule holds under `key`, once the rule is kept.
   void recordRuleEffect(
       registry::ReadContext& context, Section& keys, std::string_view key, EffectKind kind, std::function<void()> clear,
@@ -127,11 +123,15 @@ namespace umbriel {
           }
           std::string& selected = target.*member;
           selected = *value;
-          addEffectReference(
-              context.effectReferences, path, {*value, node.source()}, kind, false, [&selected] { selected.clear(); },
-              kind == EffectKind::Animation ? EffectReferenceConstraint::PresetOnly
-                                            : EffectReferenceConstraint::PresetOrPool
-          );
+          context.effectReferences.push_back({
+              .context = path,
+              .name = *value,
+              .kind = kind,
+              .constraint = kind == EffectKind::Animation ? EffectReferenceConstraint::PresetOnly
+                                                          : EffectReferenceConstraint::PresetOrPool,
+              .source = node.source(),
+              .clear = [&selected] { selected.clear(); },
+          });
         },
         [member](const T& defaults) { return nlohmann::ordered_json(defaults.*member); }
     );
@@ -190,12 +190,8 @@ namespace umbriel {
   };
 
   // Merge `rootPath` with its includes, lay the store's runtime overrides over the result, and read every table into
-  // `out`. A null `rootPath` reads the overrides alone. `out`, `base`, `baseConfig` (the base read on its own) and
-  // `effective` (the merged document) are left alone unless the result is Loaded. The caller has already found the
-  // file and reset the store for this load.
-  ConfigParseOutcome parseConfig(
-      Config& out, toml::table& base, Config& baseConfig, toml::table& effective, const std::filesystem::path* rootPath,
-      std::vector<std::filesystem::path>* baseFiles = nullptr
-  );
+  // `out`. A null `rootPath` reads the overrides alone. Only the files read are filled in unless the result is Loaded.
+  // The caller has already found the file and reset the store for this load.
+  ConfigParseOutcome parseConfig(ParsedConfig& out, const std::filesystem::path* rootPath);
 
 } // namespace umbriel
