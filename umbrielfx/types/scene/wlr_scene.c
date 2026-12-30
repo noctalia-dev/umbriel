@@ -715,9 +715,7 @@ static bool scene_node_update_iterator(
   if (node->type == WLR_SCENE_NODE_OPTIMIZED_BLUR) {
     struct wlr_scene_optimized_blur* scene_blur = wlr_scene_optimized_blur_from_node(node);
     if (scene_blur->dirty && data->seen_optimized_blur_consumer) {
-      // Restore the visible region back to default, without any opaque
-      // regions. This ensures that all nodes below are fully re-rendered
-      // and not culled by above nodes.
+      // Restore backdrop visibility behind opaque nodes within this update region.
       pixman_region32_clear(data->visible);
       pixman_region32_copy(data->visible, data->update_region);
     }
