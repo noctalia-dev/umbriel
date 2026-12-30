@@ -78,8 +78,9 @@ namespace umbriel {
     void finishScroll(bool cancelled, uint32_t timeMsec);
     void finishSwitch(bool cancelled, uint32_t timeMsec);
     void finishOverview(bool cancelled, uint32_t timeMsec);
-    // Starts the overview swipe: travel along `direction` raises progress. `spread` picks the mode a closed overview
-    // presents.
+    // Takes over the overview from where it is. `spread` picks the mode a closed overview presents.
+    void enterOverviewGesture(bool spread);
+    // Starts the overview swipe: travel along `direction` raises progress.
     void beginOverviewGesture(SwipeDirection direction, bool spread, uint32_t timeMsec);
     void updateOverview(double travel, uint32_t timeMsec);
     [[nodiscard]] bool beginScroll(Workspace* workspace, double scale, ScrollSource source);
@@ -146,8 +147,6 @@ namespace umbriel {
     DesktopOutput* m_pinchOutput = nullptr;
     double m_pinchBase = 1.0;
     double m_pinchZoomExponent = 1.0;
-    // Absolute overview travel converted from the pinch's scale, so updates feed updateOverview() the change.
-    double m_pinchOverviewTravel = 0.0;
 
     wl_listener m_swipeBegin{};
     wl_listener m_swipeUpdate{};

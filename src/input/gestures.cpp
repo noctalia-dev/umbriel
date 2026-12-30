@@ -561,14 +561,18 @@ namespace umbriel {
 
   // ===== Overview gesture =====
 
-  void Gestures::beginOverviewGesture(SwipeDirection direction, bool spread, uint32_t timeMsec) {
+  void Gestures::enterOverviewGesture(bool spread) {
     Overview& overview = m_targets.desktop.overview;
     overview.navigation().cancel();
     m_state = State::Overview;
     m_overviewWasOpen = overview.active();
-    m_overviewDirection = direction;
     m_overviewSpread = spread;
     m_overviewTracker.reset();
+  }
+
+  void Gestures::beginOverviewGesture(SwipeDirection direction, bool spread, uint32_t timeMsec) {
+    enterOverviewGesture(spread);
+    m_overviewDirection = direction;
     // The travel that decided the direction is the first reading, so the overview follows the fingers from the start.
     updateOverview(travelAlong(direction, m_accumX, m_accumY), timeMsec);
   }
@@ -767,16 +771,10 @@ namespace umbriel {
     if (m_state != State::Idle) {
       cancelActive();
     }
-    Overview& overview = m_targets.desktop.overview;
-    if (overview.cardDrag().active()) {
+    if (m_targets.desktop.overview.cardDrag().active()) {
       return;
     }
-    overview.navigation().cancel();
-    m_state = State::Overview;
-    m_overviewWasOpen = overview.active();
-    m_overviewSpread = action == PinchAction::OverviewSpread;
-    m_overviewTracker.reset();
-    m_pinchOverviewTravel = 0.0;
+    enterOverviewGesture(action == PinchAction::OverviewSpread);
   }
 
   void Gestures::handlePinchUpdate(void* data) {
@@ -798,8 +796,7 @@ namespace umbriel {
       if (m_state == State::Overview) {
         // The event scale is absolute from the pinch start; updateOverview consumes travel increments.
         const double travel = (1.0 - event->scale) / kPinchOverviewSpan * kOverviewDistancePx;
-        updateOverview(travel - m_pinchOverviewTravel, event->time_msec);
-        m_pinchOverviewTravel = travel;
+        updateOverview(travel - m_overviewTracker.pos(), event->time_msec);
       }
       return;
     }
