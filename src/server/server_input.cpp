@@ -62,7 +62,7 @@ namespace umbriel {
     m_bindings.emplace(
         session, m_overview.ref(), m_pointerHold, *m_shortcutsInhibitors, m_keyboards.ref(),
         Bindings::Hooks{
-            .run = [this](const Keybind& bind, std::string* error) { return m_actions.run(bind, error); },
+            .run = [this](const Keybind& bind, std::string* error) { return m_actions->run(bind, error); },
             .confirmsPrompt = [this](KeybindAction action) { return m_permissions->confirmsVisibleDialog(action); },
         }
     );

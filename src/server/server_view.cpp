@@ -80,7 +80,7 @@ namespace umbriel {
             [this](KeybindAction action) {
               Keybind bind;
               bind.action = action;
-              return m_actions.run(bind);
+              return m_actions->run(bind);
             },
     };
   }

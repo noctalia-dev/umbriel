@@ -190,7 +190,7 @@ namespace umbriel {
     LockController& lock() { return *m_lock; }
     const LockController& lock() const { return *m_lock; }
     Bindings& bindings() { return *m_bindings; }
-    ActionDispatcher& actions() { return m_actions; }
+    ActionDispatcher& actions() { return *m_actions; }
     ShortcutsInhibitors& shortcutsInhibitors() { return *m_shortcutsInhibitors; }
     wlr_foreign_toplevel_manager_v1* foreignToplevelManager() const { return m_foreignToplevelManager; }
     wlr_ext_foreign_toplevel_list_v1* extForeignToplevelList() const { return m_extForeignToplevelList; }
@@ -317,7 +317,7 @@ namespace umbriel {
     Late<SessionIsolation> m_isolation;
     Late<LockController> m_lock;
 
-    ActionDispatcher m_actions{*this};
+    Late<ActionDispatcher> m_actions;
     Late<InputActivity> m_inputActivity;
     Late<InputCapture> m_inputCapture;
     Late<ShortcutsInhibitors> m_shortcutsInhibitors;

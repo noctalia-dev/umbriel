@@ -3,28 +3,24 @@
 #include "config/keybind.h"
 #include "overview/overview.h"
 #include "scene/desktop_output.h"
-#include "server/actions.h"
-#include "server/server.h"
+#include "scene/desktop_outputs.h"
 #include "workspace/scratchpad.h"
 #include "workspace/workspace.h"
 #include "workspace/workspace_group.h"
+#include "workspace/workspace_inventory.h"
+
+#include <utility>
 
 namespace umbriel {
+
+  ActionDispatcher::ActionDispatcher(const Desktop& desktop, const DesktopOutputs& outputs, Handler handler)
+      : m_desktop(desktop), m_outputs(outputs), m_handler(std::move(handler)) {}
 
   bool ActionDispatcher::run(const Keybind& bind, std::string* error) {
     if (bind.action == KeybindAction::None) {
       return false;
     }
-    const ActionHandlerFn handler = actionHandlerFor(bind.action);
-    if (handler == nullptr) {
-      if (error != nullptr) {
-        *error = "action has no handler";
-      }
-      return false;
-    }
-    Overview* overview = m_server.overview();
-    const bool handled =
-        (overview != nullptr && overview->handleKeybindAction(bind.action)) || handler(m_server, bind, error);
+    const bool handled = m_desktop.overview.handleKeybindAction(bind.action) || m_handler(bind, error);
     refreshPendingAloneRules();
     return handled;
   }
@@ -32,8 +28,8 @@ namespace umbriel {
   // An action's reply and the inspection after it see alone rules for its final layout, before the arrange that a
   // sleeping output may not run for a while. Running once per action keeps intermediate layouts out of the rules.
   void ActionDispatcher::refreshPendingAloneRules() {
-    for (const DesktopOutput* output : m_server.desktopOutputs().all()) {
-      WorkspaceGroup* group = m_server.workspaceInventory().groupOn(output);
+    for (const DesktopOutput* output : m_outputs.all()) {
+      WorkspaceGroup* group = m_desktop.workspaces.groupOn(output);
       if (group == nullptr) {
         continue;
       }
@@ -43,11 +39,9 @@ namespace umbriel {
         }
       }
     }
-    if (m_server.scratchpadManager() != nullptr) {
-      for (Workspace* workspace : m_server.scratchpadManager()->pads().workspaces()) {
-        if (workspace->arrangePending()) {
-          workspace->occupancy().refreshRules();
-        }
+    for (Workspace* workspace : m_desktop.scratchpads.pads().workspaces()) {
+      if (workspace->arrangePending()) {
+        workspace->occupancy().refreshRules();
       }
     }
   }

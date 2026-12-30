@@ -27,6 +27,7 @@
 #include "scene/scene_context.h"
 #include "scene/screenshot_selection.h"
 #include "scene/update_batch.h"
+#include "server/actions.h"
 #include "server/actions/navigation.h"
 #include "server/actions/targets.h"
 #include "server/backend_manager.h"
@@ -462,6 +463,10 @@ namespace umbriel {
     m_activation.emplace(m_display, m_desktopOutputs, sessionContext(), desktop, *m_focus);
     m_launcher.emplace(*m_activation, [this] { return m_xwayland != nullptr ? m_xwayland->displayName() : nullptr; });
 
+    m_actions.emplace(desktop, m_desktopOutputs, [this](const Keybind& bind, std::string* error) {
+      const ActionHandlerFn handler = actionHandlerFor(bind.action);
+      return handler != nullptr && handler(*this, bind, error);
+    });
     createInput(desktop);
     m_overview.emplace(
         sessionContext(), sceneContext(), desktop, *m_focus,
