@@ -16,6 +16,7 @@
 #include "overview/overview.h"
 #include "scene/hint_rect.h"
 #include "server/ipc.h"
+#include "server/output_transaction.h"
 #include "server/server.h"
 #include "view/view.h"
 #include "wlr.h"
@@ -32,33 +33,6 @@ namespace umbriel {
 
   namespace {
     constexpr Logger kLog("server");
-
-    bool outputStateMatchesCurrentBackend(const wlr_output_state& state, const wlr_output& output) {
-      if ((state.committed & WLR_OUTPUT_STATE_MODE) != 0) {
-        if (state.mode_type == WLR_OUTPUT_STATE_MODE_FIXED) {
-          if (state.mode != output.current_mode) {
-            return false;
-          }
-        } else if (
-            output.current_mode != nullptr
-            || state.custom_mode.width != output.width
-            || state.custom_mode.height != output.height
-            || state.custom_mode.refresh != output.refresh
-        ) {
-          return false;
-        }
-      }
-      if ((state.committed & WLR_OUTPUT_STATE_SCALE) != 0
-          && wl_fixed_from_double(state.scale) != wl_fixed_from_double(output.scale)) {
-        return false;
-      }
-      if ((state.committed & WLR_OUTPUT_STATE_TRANSFORM) != 0 && state.transform != output.transform) {
-        return false;
-      }
-      const bool adaptiveSyncEnabled = output.adaptive_sync_status == WLR_OUTPUT_ADAPTIVE_SYNC_ENABLED;
-      return (state.committed & WLR_OUTPUT_STATE_ADAPTIVE_SYNC_ENABLED) == 0
-          || state.adaptive_sync_enabled == adaptiveSyncEnabled;
-    }
 
     // The size a virtual output gets without a requested mode: what the backend gives the ones from
     // WLR_HEADLESS_OUTPUTS.
@@ -460,26 +434,6 @@ namespace umbriel {
       wlr_output_configuration_v1_destroy(config);
       return false;
     }
-    size_t statesLen = 0;
-    wlr_backend_output_state* states = wlr_output_configuration_v1_build_state(config, &statesLen);
-    if (states == nullptr) {
-      wlr_output_configuration_v1_send_failed(config);
-      wlr_output_configuration_v1_destroy(config);
-      return false;
-    }
-
-    if (loginSession()) {
-      // Keep every head for logical placement, but don't modeset a live display when only its neighbour changed.
-      const auto unchanged = std::ranges::partition(std::span(states, statesLen), [](const auto& state) {
-        return state.base.enabled != state.output->enabled
-            || (state.base.enabled && !outputStateMatchesCurrentBackend(state.base, *state.output));
-      });
-      for (auto& state : unchanged) {
-        wlr_output_state_finish(&state.base);
-      }
-      statesLen -= unchanged.size();
-    }
-
     struct RequestedHead {
       wlr_output_configuration_head_v1* head = nullptr;
       Output* output = nullptr;
@@ -493,257 +447,13 @@ namespace umbriel {
       }
     }
 
-    // Output management describes logical desktop membership, while DPMS is
-    // physical power. Keep an already sleeping logical output asleep. Its
-    // advertised backend properties remain available for complete client
-    // transactions, but reject changes that cannot be applied while asleep.
-    bool sleepingStateValid = true;
-    for (size_t i = 0; i < statesLen; ++i) {
-      Output* output = outputFromWlr(states[i].output);
-      if (output == nullptr || !output->desktopEnabled() || !output->dpmsOff() || !states[i].base.enabled) {
-        continue;
-      }
-      if (!outputStateMatchesCurrentBackend(states[i].base, *states[i].output)) {
-        kLog.warn("rejecting output-management property changes for DPMS-off output '{}'", states[i].output->name);
-        sleepingStateValid = false;
-        continue;
-      }
-      wlr_output_state_finish(&states[i].base);
-      wlr_output_state_init(&states[i].base);
-      wlr_output_state_set_enabled(&states[i].base, false);
-    }
-
-    std::vector<Output::FrameMask> configuredFrameMasks;
-    const auto buildSceneStates = [this, &configuredFrameMasks](
-                                      wlr_output_swapchain_manager& manager, wlr_backend_output_state* pending,
-                                      size_t pendingLen
-                                  ) {
-      configuredFrameMasks.clear();
-      for (size_t i = 0; i < pendingLen; ++i) {
-        Output* output = outputFromWlr(pending[i].output);
-        if (output == nullptr) {
-          return false;
-        }
-        const bool enabled = (pending[i].base.committed & WLR_OUTPUT_STATE_ENABLED) != 0 ? pending[i].base.enabled
-                                                                                         : pending[i].output->enabled;
-        const bool unbound = wlr_output_layout_get(m_outputLayout, pending[i].output) == nullptr;
-        if (enabled && (m_sessionLocked || unbound)) {
-          configuredFrameMasks.push_back(output->createConfiguredFrameMask(pending[i].base));
-          if (!configuredFrameMasks.back()) {
-            return false;
-          }
-        } else if (enabled && loginSession()) {
-          // The first frame at the new scale is rendered before the layout changes.
-          output->placeStartupFrame(&pending[i].base);
-        }
-        // This frame is built without the reveal pair, so resume native slide first.
-        if (WorkspaceGroup* group = output->workspaceGroup()) {
-          group->abandonReveal();
-        }
-        // The pending mode, scale or transform may resize the optimized blur cache.
-        output->markBlurBackgroundDirty();
-        wlr_scene_output_state_options options{};
-        options.defer_scratch_retirement = output->shouldDeferScratchRetirement();
-        options.swapchain = wlr_output_swapchain_manager_get_swapchain(&manager, pending[i].output);
-        // Test frames must carry the same supplied transform as regular frames
-        // or the built state silently drops SDR gamut mapping.
-        options.color_transform = output->stagedSdrGamutTransform();
-        if (!wlr_scene_output_build_state(output->sceneOutput(), &pending[i].base, &options)) {
-          kLog.error("failed to build output-management scene state for '{}'", pending[i].output->name);
-          return false;
-        }
-      }
-      return true;
-    };
-
-    const auto commitSceneStates = [this](wlr_backend_output_state* pending, size_t pendingLen) {
-      std::vector<std::unique_ptr<Output::SceneCommit>> observations;
-      observations.reserve(pendingLen);
-      for (size_t i = 0; i < pendingLen; ++i) {
-        if (Output* output = outputFromWlr(pending[i].output)) {
-          observations.push_back(std::make_unique<Output::SceneCommit>(*output, pending[i].base));
-        }
-      }
-      // Each output's successful commit event is authoritative even if a later child backend fails the group.
-      return wlr_backend_commit(m_backend, pending, pendingLen);
-    };
-
-    struct BackendSnapshot {
-      wlr_output* output = nullptr;
-      bool enabled = false;
-      wlr_output_mode* mode = nullptr;
-      int width = 0;
-      int height = 0;
-      int refresh = 0;
-      float scale = 1.0F;
-      wl_output_transform transform = WL_OUTPUT_TRANSFORM_NORMAL;
-      bool adaptiveSyncSupported = false;
-      bool adaptiveSyncEnabled = false;
-    };
-    const auto stageSnapshot = [](wlr_output_state& state, const BackendSnapshot& snapshot, bool enabled) {
-      wlr_output_state_set_enabled(&state, enabled);
-      if (!enabled) {
-        return;
-      }
-      if (snapshot.mode != nullptr) {
-        wlr_output_state_set_mode(&state, snapshot.mode);
-      } else {
-        wlr_output_state_set_custom_mode(&state, snapshot.width, snapshot.height, snapshot.refresh);
-      }
-      wlr_output_state_set_scale(&state, snapshot.scale);
-      wlr_output_state_set_transform(&state, snapshot.transform);
-      if (snapshot.adaptiveSyncSupported) {
-        wlr_output_state_set_adaptive_sync_enabled(&state, snapshot.adaptiveSyncEnabled);
-      }
-    };
-
-    wlr_output_swapchain_manager swapchainManager{};
-    wlr_output_swapchain_manager_init(&swapchainManager, m_backend);
-    bool swapchainManagerFinished = false;
-    bool ok = sleepingStateValid
-        && (statesLen == 0 || wlr_output_swapchain_manager_prepare(&swapchainManager, states, statesLen));
-    bool commitAttempted = false;
-    std::vector<BackendSnapshot> snapshots;
-    std::vector<wlr_backend_output_state> rollbackStates;
-    if (ok && !testOnly) {
-      snapshots.resize(statesLen);
-      rollbackStates.resize(statesLen);
-      for (size_t i = 0; i < statesLen; ++i) {
-        wlr_output* output = states[i].output;
-        BackendSnapshot& snapshot = snapshots[i];
-        snapshot = {
-            .output = output,
-            .enabled = output->enabled,
-            .mode = output->current_mode,
-            .width = output->width,
-            .height = output->height,
-            .refresh = output->refresh,
-            .scale = output->scale,
-            .transform = output->transform,
-            .adaptiveSyncSupported = output->adaptive_sync_supported,
-            .adaptiveSyncEnabled = output->adaptive_sync_status == WLR_OUTPUT_ADAPTIVE_SYNC_ENABLED,
-        };
-        wlr_backend_output_state& rollback = rollbackStates[i];
-        rollback.output = output;
-        wlr_output_state_init(&rollback.base);
-        stageSnapshot(rollback.base, snapshot, snapshot.enabled);
-      }
-
-      ok = buildSceneStates(swapchainManager, states, statesLen);
-      if (ok) {
-        // Commits can synchronously emit layout changes for mode, scale, and
-        // transform updates. Suppress those partial configurations until the
-        // logical layout transaction is complete.
-        m_deferOutputManagerConfig = true;
-        commitAttempted = true;
-        ok = statesLen == 0 || commitSceneStates(states, statesLen);
-        if (ok) {
-          wlr_output_swapchain_manager_apply(&swapchainManager);
-        }
-      }
-
-      if (!ok && commitAttempted) {
-        wlr_output_swapchain_manager_finish(&swapchainManager);
-        swapchainManagerFinished = true;
-        for (size_t i = 0; i < statesLen; ++i) {
-          wlr_output_state_finish(&states[i].base);
-          wlr_output_state_init(&states[i].base);
-        }
-
-        wlr_output_swapchain_manager rollbackManager{};
-        wlr_output_swapchain_manager_init(&rollbackManager, m_backend);
-        bool restoredAsGroup =
-            wlr_output_swapchain_manager_prepare(&rollbackManager, rollbackStates.data(), rollbackStates.size());
-        if (restoredAsGroup) {
-          restoredAsGroup = buildSceneStates(rollbackManager, rollbackStates.data(), rollbackStates.size())
-              && commitSceneStates(rollbackStates.data(), rollbackStates.size());
-        }
-        if (restoredAsGroup) {
-          wlr_output_swapchain_manager_apply(&rollbackManager);
-        }
-        wlr_output_swapchain_manager_finish(&rollbackManager);
-
-        // Release any buffers built from the grouped rollback swapchains
-        // before trying a one-output recovery path.
-        for (wlr_backend_output_state& rollback : rollbackStates) {
-          wlr_output_state_finish(&rollback.base);
-        }
-        rollbackStates.clear();
-
-        const auto restoreEnabled = [this, &buildSceneStates, &commitSceneStates,
-                                     &stageSnapshot](const BackendSnapshot& snapshot) {
-          wlr_backend_output_state restore{};
-          restore.output = snapshot.output;
-          wlr_output_state_init(&restore.base);
-          stageSnapshot(restore.base, snapshot, true);
-
-          wlr_output_swapchain_manager manager{};
-          wlr_output_swapchain_manager_init(&manager, m_backend);
-          bool restored = wlr_output_swapchain_manager_prepare(&manager, &restore, 1);
-          if (restored) {
-            restored = buildSceneStates(manager, &restore, 1) && commitSceneStates(&restore, 1);
-          }
-          if (restored) {
-            wlr_output_swapchain_manager_apply(&manager);
-          }
-          wlr_output_swapchain_manager_finish(&manager);
-          wlr_output_state_finish(&restore.base);
-          return restored;
-        };
-
-        // A successful child-backend commit can change the remembered mode of
-        // an output which was disabled before the transaction. Restore each
-        // such head alone and disable it immediately, avoiding resource
-        // pressure from temporarily enabling several dormant heads at once.
-        const auto restoreDormant = [&restoreEnabled, &stageSnapshot](const BackendSnapshot& snapshot) {
-          wlr_output_state expected{};
-          wlr_output_state_init(&expected);
-          stageSnapshot(expected, snapshot, true);
-          bool restored = (snapshot.mode == nullptr && (snapshot.width <= 0 || snapshot.height <= 0))
-              || outputStateMatchesCurrentBackend(expected, *snapshot.output)
-              || restoreEnabled(snapshot);
-          wlr_output_state_finish(&expected);
-
-          if (snapshot.output->enabled) {
-            wlr_output_state disabled{};
-            wlr_output_state_init(&disabled);
-            wlr_output_state_set_enabled(&disabled, false);
-            restored = wlr_output_commit_state(snapshot.output, &disabled) && restored;
-            wlr_output_state_finish(&disabled);
-          }
-          return restored;
-        };
-
-        bool restoredIndividually = restoredAsGroup;
-        if (restoredAsGroup) {
-          for (const BackendSnapshot& snapshot : snapshots) {
-            if (!snapshot.enabled && !restoreDormant(snapshot)) {
-              restoredIndividually = false;
-            }
-          }
-        } else {
-          restoredIndividually = true;
-          for (const BackendSnapshot& snapshot : snapshots) {
-            if (!snapshot.enabled && !restoreDormant(snapshot)) {
-              restoredIndividually = false;
-            }
-          }
-          for (const BackendSnapshot& snapshot : snapshots) {
-            if (snapshot.enabled && !restoreEnabled(snapshot)) {
-              restoredIndividually = false;
-            }
-          }
-        }
-
-        if (restoredIndividually) {
-          if (!restoredAsGroup) {
-            kLog.warn("restored a partial output-management commit one output at a time");
-          }
-        } else {
-          kLog.error("failed to restore all outputs after a partial output-management commit");
-        }
-      }
-    }
+    OutputTransaction transaction(
+        m_backend, m_outputLayout, config, {.loginSession = loginSession(), .maskFrames = m_sessionLocked}
+    );
+    // Commits can synchronously emit layout changes for mode, scale, and transform updates. Suppress those partial
+    // configurations until the logical layout transaction is complete.
+    m_deferOutputManagerConfig = !testOnly;
+    const bool ok = testOnly ? transaction.test() : transaction.commit();
 
     if (ok && !testOnly) {
       // Make logical enablement authoritative before any callback can refresh
@@ -800,20 +510,8 @@ namespace umbriel {
       m_focus.refocus();
       refreshSurfaceScales();
     }
-    if (commitAttempted) {
-      m_deferOutputManagerConfig = false;
-    }
+    m_deferOutputManagerConfig = false;
 
-    if (!swapchainManagerFinished) {
-      wlr_output_swapchain_manager_finish(&swapchainManager);
-    }
-    for (size_t i = 0; i < statesLen; ++i) {
-      wlr_output_state_finish(&states[i].base);
-    }
-    for (wlr_backend_output_state& rollback : rollbackStates) {
-      wlr_output_state_finish(&rollback.base);
-    }
-    free(states);
     if (ok) {
       wlr_output_configuration_v1_send_succeeded(config);
     } else {
@@ -821,7 +519,7 @@ namespace umbriel {
     }
     wlr_output_configuration_v1_destroy(config);
 
-    if (commitAttempted) {
+    if (transaction.attempted()) {
       updateOutputManagerConfig();
     }
     return ok;
