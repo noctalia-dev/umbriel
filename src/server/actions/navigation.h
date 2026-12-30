@@ -32,9 +32,11 @@ namespace umbriel {
     // Focuses a window a focus step reached, bringing it out from under a fullscreen tile.
     void focusWindow(View& view);
     enum class Pointer : uint8_t { Follows, Warps };
-    // Focuses a window picked by name or history, showing the workspace or scratchpad it is on. `Warps` takes the
-    // pointer there whatever the configuration says.
+    // Focuses a window picked by name or history, showing the workspace it is on. One in a hidden scratchpad is out of
+    // reach until revealWindow(). `Warps` takes the pointer there whatever the configuration says.
     void activateWindow(View& view, Pointer pointer = Pointer::Follows);
+    // Shows the scratchpad holding `view`, if it is hidden, without choosing focus.
+    void revealWindow(View& view);
     void focusOutput(DesktopOutput& output);
     // Switches to a workspace. Selecting the active one switches back to the previous, as workspace-switch does.
     void selectWorkspace(Workspace& workspace);

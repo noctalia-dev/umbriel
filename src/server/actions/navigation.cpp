@@ -21,14 +21,16 @@ namespace umbriel {
     pointerToWindow(&view);
   }
 
-  void Navigation::activateWindow(View& view, Pointer pointer) {
-    if (m_desktop.scratchpads.contains(&view) && !view.onActiveWorkspace()) {
-      // Hidden scratchpad entries fail FocusManager's visibility gate. Summon their pad using the normal pointer-output
-      // policy, then select the exact requested entry below without briefly focusing its remembered window first.
-      if (DesktopOutput* output = m_outputs.preferred()) {
-        m_desktop.scratchpads.summon(m_desktop.scratchpads.nameFor(&view), output, &view);
-      }
+  void Navigation::revealWindow(View& view) {
+    // Hidden scratchpad entries fail FocusManager's visibility gate. Summon their pad using the normal pointer-output
+    // policy, so the caller can focus the exact requested entry without the pad first focusing its remembered window.
+    DesktopOutput* output = m_outputs.preferred();
+    if (output != nullptr && m_desktop.scratchpads.contains(&view) && !view.onActiveWorkspace()) {
+      m_desktop.scratchpads.summon(m_desktop.scratchpads.nameFor(&view), output, &view);
     }
+  }
+
+  void Navigation::activateWindow(View& view, Pointer pointer) {
     m_focus.focusView(&view, FocusReason::ForeignActivation);
     if (pointer == Pointer::Warps) {
       m_cursor.warpToView(view);

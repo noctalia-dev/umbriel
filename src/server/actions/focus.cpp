@@ -43,6 +43,7 @@ namespace umbriel::actions {
       if (!target) {
         return decline(error, target.error());
       }
+      server.navigation().revealWindow(**target);
       server.navigation().activateWindow(**target, pointer);
       return true;
     }
