@@ -7,9 +7,6 @@
 #include "input/pending_releases.h"
 #include "input/shortcuts_inhibit.h"
 #include "lock/greeter_process.h"
-#include "output/connector_hdr_state.h"
-#include "output/enable_overrides.h"
-#include "output/greeter_layout.h"
 #include "output/session_handoff.h"
 #include "scene/border_rect.h"
 #include "scene/effect_registry.h"
@@ -17,6 +14,7 @@
 #include "scene/surface_shadow.h"
 #include "server/display_gpu_allocators.h"
 #include "server/focus.h"
+#include "server/output_topology.h"
 #include "server/permissions.h"
 #include "server/scene_roots.h"
 #include "server/screenshot.h"
@@ -201,6 +199,7 @@ namespace umbriel {
     void requestSessionExit();
     bool stopping() const { return m_stopping; }
     bool loginSession() const { return m_loginSession; }
+    bool greeterLogin() const { return m_greeter.login(); }
 
     wl_display* display() const { return m_display; }
     wlr_compositor* compositor() const { return m_compositor; }
@@ -250,7 +249,6 @@ namespace umbriel {
     // Advertise keyboard and touch to clients when such devices exist.
     void updateSeatCapabilities();
     void addEmulatedPointer(wlr_input_device* device);
-    wlr_output_layout* outputLayout() const { return m_outputLayout; }
     wlr_scene_output_layout* sceneLayout() const { return m_sceneLayout; }
     InputMethodRelay* inputMethodRelay() const { return m_inputMethodRelay.get(); }
     Seat* seat() const { return m_seat.get(); }
@@ -305,7 +303,8 @@ namespace umbriel {
     void registerAnimatable(Animatable* animatable);
     void unregisterAnimatable(Animatable* animatable);
     [[nodiscard]] HintRect& insertHint();
-    void hideInsertHint();
+    // Hides the hint, or only when it is on `only`.
+    void hideInsertHint(const Output* only = nullptr);
     uint64_t uptimeMs() const;
     enum class LockState : uint8_t { Unlocked, Pending, Locked };
     uint64_t lockCycle() const { return m_lockCycle; }
@@ -313,7 +312,6 @@ namespace umbriel {
     const char* lockHintOwner() const;
     [[nodiscard]] bool requestSessionLock(std::string* error);
     SessionLock* sessionLock() const { return m_sessionLock.get(); }
-    ConnectorHdrState& connectorHdrState() { return m_connectorHdrState; }
     bool sessionLocked() const { return m_sessionLocked; }
     const std::string& activeSubmap() const {
       static const std::string empty;
@@ -341,7 +339,8 @@ namespace umbriel {
 
     // Read-only iteration over the registries. These replace the friend list: callers can walk the registry without
     // reaching into Server's internals or being able to add to and remove from it.
-    std::span<const std::unique_ptr<Output>> outputs() const { return m_outputs; }
+    OutputTopology& outputs() { return m_outputs; }
+    const OutputTopology& outputs() const { return m_outputs; }
     std::span<const std::unique_ptr<View>> views() const { return m_registry.all(); }
     ViewRegistry& registry() { return m_registry; }
     std::span<const std::unique_ptr<LayerSurface>> layerSurfaces() const { return m_layerSurfaces; }
@@ -423,33 +422,8 @@ namespace umbriel {
     void armModifierTap(const void* source, uint32_t keycode, std::span<const uint32_t> keysyms, uint32_t modifiers);
     // Other input cancels modifier-only binds; explicit release bindings stay armed.
     void cancelModifierTap() { m_pendingReleases.cancelForInput(); }
-    void arrangeLayers(wlr_output* output);
-    // Re-send every surface's output scale (views, layer surfaces, popups). Run after anything that changes an output's
-    // scale or moves surfaces between outputs outside setWorkspace; the notifies dedup, so extra calls are cheap.
-    void refreshSurfaceScales();
-    // Re-evaluate each output's policy after keyboard focus or a dynamic window rule changes.
-    void refreshOutputPolicies();
-    wlr_output* preferredOutput() const;
-    Output* outputFromWlr(wlr_output* output) const;
-    Output* outputFromName(const std::string& name) const;
-    // The output holding keyboard focus, or nullptr when focus is not on any
-    // output (no surface, or an unmapped workspace).
-    Output* focusedOutput() const;
     WorkspaceInventory& workspaceInventory() { return m_workspaceInventory; }
     WorkspaceDisplacement& workspaceDisplacement() { return *m_displacement; }
-    wlr_box usableAreaAt(double lx, double ly) const;
-    void updateOutputManagerConfig();
-    // Change logical desktop membership through the same atomic transaction as
-    // wlr-output-management. Unlike DPMS, this displaces and restores views.
-    bool setOutputEnabled(Output& output, bool enabled);
-
-    // Create and destroy headless outputs at runtime, which is how a test drives a monitor being unplugged and coming
-    // back. `mode` sizes the new output and paces its frames; without one it starts at 1280x720. Returns the new
-    // output's name, or an empty string with `error` set.
-    std::string createHeadlessOutput(const std::string& name, std::optional<OutputMode> mode, std::string* error);
-    bool destroyOutput(const std::string& name, std::string* error);
-
-    void removeOutput(Output* output);
     void removeView(View* view);
     void removeLayerSurface(LayerSurface* layerSurface, wlr_output* output);
     void removeSessionLock(SessionLock* lock);
@@ -461,9 +435,6 @@ namespace umbriel {
     // outputs that were powered off through a DPMS action.
     void notifyIdleActivity();
     void notifyInputActivity();
-    // Input wake applies only when every configured output is powered off. A named DPMS action therefore remains in
-    // effect while another configured output is still awake.
-    void wakeDpmsOutputs();
     // Pass the subtree of copied buffers as `content` (the tree itself for layers, the presentation tree for cards).
     // A positive box supplies the captured dimensions for close styles that shrink the snapshot.
     [[nodiscard]] CloseSnapshotId animateCloseSnapshot(
@@ -485,6 +456,8 @@ namespace umbriel {
     // Move a snapshot's trees under `parent`, keeping its canvas coordinates. Used when the owner's tree is about to
     // be destroyed.
     void reparentCloseSnapshot(CloseSnapshotId id, wlr_scene_tree* parent);
+    // Destroys the snapshots on an output that is going away.
+    void dropCloseSnapshots(const Output& output);
     // False once the snapshot has been reaped.
     bool closeSnapshotAlive(CloseSnapshotId id) const;
     // True while the snapshot is held: it shows its captured frame with no lifecycle, so its owner must release it.
@@ -495,8 +468,6 @@ namespace umbriel {
 
   private:
     bool startBackend();
-    void finishGreeterLayout();
-    bool applyGreeterLayout(const GreeterLayout& layout);
     void inputCaptureStateChanged(bool active);
     void updateBackdrop();
     static void onSessionActive(wl_listener* listener, void* data);
@@ -532,9 +503,6 @@ namespace umbriel {
     void refreshScreenCastEffect(wlr_output* output);
     static void onWorkspaceCommit(wl_listener* listener, void* data);
     static void onSetGamma(wl_listener* listener, void* data);
-    static void onOutputManagerApply(wl_listener* listener, void* data);
-    static void onOutputManagerTest(wl_listener* listener, void* data);
-    static void onOutputLayoutChange(wl_listener* listener, void* data);
     static void onToplevelCaptureRequest(wl_listener* listener, void* data);
     static void onRendererLost(wl_listener* listener, void* data);
     static void onRendererRecoveryIdle(void* data);
@@ -547,7 +515,6 @@ namespace umbriel {
     static void onKeyboardFocusChange(wl_listener* listener, void* data);
     static void onSuspensionSyncIdle(void* data);
 
-    void addOutput(wlr_output* output);
     struct PendingVirtualKeyboard {
       Server* server = nullptr;
       wlr_keyboard* keyboard = nullptr;
@@ -563,10 +530,6 @@ namespace umbriel {
     void setLockBlankEnabled(bool enabled);
     void handleWorkspaceCommit(void* data);
     Workspace* workspaceFromHandle(wlr_ext_workspace_handle_v1* handle) const;
-    bool applyOutputManagerConfig(wlr_output_configuration_v1* config, bool testOnly);
-    bool commitOutputEnabled(Output& target, bool enabled);
-    bool initialOutputEnabled(const Output& output);
-    void rememberOutputEnableOverride(const Output& output, bool enabled);
     WorkspaceGroup* workspaceGroupFromHandle(wlr_ext_workspace_group_handle_v1* handle) const;
 
     struct IdleInhibitorWatch {
@@ -604,7 +567,6 @@ namespace umbriel {
     wlr_allocator* m_allocator = nullptr;
     DisplayGpuAllocators m_displayGpuAllocators;
     wlr_compositor* m_compositor = nullptr;
-    wlr_output_layout* m_outputLayout = nullptr;
     wlr_scene* m_scene = nullptr;
     wlr_content_type_manager_v1* m_contentTypeManager = nullptr;
     wlr_security_context_manager_v1* m_securityContextManager = nullptr;
@@ -636,6 +598,7 @@ namespace umbriel {
     wlr_tearing_control_manager_v1* m_tearingControlManager = nullptr;
     wlr_ext_workspace_manager_v1* m_workspaceManager = nullptr;
     wlr_session_lock_manager_v1* m_sessionLockManager = nullptr;
+    OutputTopology m_outputs{*this};
     WorkspaceInventory m_workspaceInventory;
     wlr_pointer_constraints_v1* m_pointerConstraints = nullptr;
     wlr_relative_pointer_manager_v1* m_relativePointerManager = nullptr;
@@ -649,10 +612,6 @@ namespace umbriel {
     bool m_idleInhibited = false;
     std::unique_ptr<Activation> m_activation;
     wlr_gamma_control_manager_v1* m_gammaManager = nullptr;
-    wlr_output_manager_v1* m_outputManager = nullptr;
-    // Layout mutations emit synchronously. Hold manager publication until a
-    // multi-output transaction has reached its final logical state.
-    bool m_deferOutputManagerConfig = false;
     std::unique_ptr<SceneRoots> m_sceneRoots;
     wlr_scene_rect* m_lockBlank = nullptr;
     wlr_scene_rect* m_backdrop = nullptr;
@@ -821,8 +780,6 @@ namespace umbriel {
     bool m_nested = false;
     bool m_stopping = false;
     bool m_loginSession = false;
-    std::optional<GreeterLayout> m_greeterLayout;
-    wl_event_source* m_greeterLayoutIdle = nullptr;
     bool m_applicationScopesRequired = false;
     bool m_sessionShutdownAvailable = false;
     bool m_sessionExitRequested = false;
@@ -855,8 +812,6 @@ namespace umbriel {
     // Coalesces renderer-loss notifications until their signal dispatch and
     // active render calls have unwound.
     wl_event_source* m_rendererRecoveryIdle = nullptr;
-    // Name to give the next output the backend hands over, set while createHeadlessOutput is adding one.
-    std::string m_pendingOutputName;
     // SIGINT / SIGTERM, delivered on the event loop rather than in a signal
     // handler, so shutdown runs ordinary code instead of async-signal-safe code.
     wl_event_source* m_signalSources[2]{};
@@ -884,15 +839,11 @@ namespace umbriel {
     std::vector<std::unique_ptr<ImageCopySessionWatch>> m_imageCopySessions;
     wl_listener m_workspaceCommit{};
     wl_listener m_setGamma{};
-    wl_listener m_outputManagerApply{};
-    wl_listener m_outputManagerTest{};
-    wl_listener m_outputLayoutChange{};
     wl_listener m_toplevelCaptureRequest{};
     wl_listener m_rendererLost{};
     // Keyboard focus drives the IPC layer listing and which window may hold a pointer constraint.
     wl_listener m_keyboardFocusChange{};
 
-    std::vector<std::unique_ptr<Output>> m_outputs;
     std::unique_ptr<Keyboards> m_keyboards;
     std::vector<std::unique_ptr<ShortcutsInhibitorWatch>> m_shortcutsInhibitors;
     ManualShortcutsInhibit m_manualShortcutsInhibit;
@@ -901,12 +852,6 @@ namespace umbriel {
     std::unique_ptr<TouchDevices> m_touchDevices;
     std::unique_ptr<TabletDevices> m_tabletDevices;
     std::unique_ptr<Switches> m_switches;
-    // Output-management choices are session state. Preserve them across
-    // backend object recreation, without transferring a choice between
-    // different identified monitors. An output-policy config reload clears
-    // them.
-    OutputEnableOverrides m_outputEnableOverrides;
-    ConnectorHdrState m_connectorHdrState;
     Dirty m_dirty = Dirty::None;
     ViewRegistry m_registry;
     FocusManager m_focus{*this};

@@ -460,7 +460,7 @@ namespace umbriel {
     if (connection.deadline != nullptr) {
       wl_event_source_timer_update(connection.deadline, kFrameWaitTimeoutMs);
     }
-    for (const auto& output : m_server->outputs()) {
+    for (const auto& output : m_server->outputs().all()) {
       if (output->wlr()->enabled) {
         connection.waitOutputs.emplace_back(output->wlr()->name);
         // An idle output draws no frame on its own, and the reply waits for one from each.
@@ -490,7 +490,8 @@ namespace umbriel {
       }
       // Outputs destroyed during the wait never draw again.
       std::erase_if(connection->waitOutputs, [this, &output](const std::string& name) {
-        return name == output.wlr()->name || std::ranges::none_of(m_server->outputs(), [&name](const auto& candidate) {
+        return name == output.wlr()->name
+            || std::ranges::none_of(m_server->outputs().all(), [&name](const auto& candidate) {
                  return candidate->wlr()->enabled && name == candidate->wlr()->name;
                });
       });
@@ -525,7 +526,7 @@ namespace umbriel {
       return;
     }
     // A window off screen draws nothing when it commits, so ask for the frame that checks the wait again.
-    for (const auto& output : m_server->outputs()) {
+    for (const auto& output : m_server->outputs().all()) {
       if (output->wlr()->enabled) {
         wlr_output_schedule_frame(output->wlr());
       }
@@ -628,7 +629,7 @@ namespace umbriel {
         return R"({"err":"live effect input unavailable while locked or inactive"})";
       }
       Output* target = nullptr;
-      for (const auto& output : m_server->outputs()) {
+      for (const auto& output : m_server->outputs().all()) {
         if (output->wlr()->name != nullptr && snapshot->output == output->wlr()->name && output->wlr()->enabled) {
           target = output.get();
           break;

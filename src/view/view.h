@@ -607,6 +607,10 @@ namespace umbriel {
     bool tickAnimations(double nowMsec) override;
     bool hasActiveAnimations() const override;
     bool animatesOn(const Output* output) const override;
+    // Push the current output's scale to every surface of this toplevel (fractional-scale + preferred buffer scale,
+    // popups included). Scale-aware clients size and map pointer coordinates by this, so it must follow the view across
+    // outputs and track scale changes.
+    void notifyOutputScale();
 
   private:
     void placementFactsChanged() const {
@@ -990,10 +994,6 @@ namespace umbriel {
     // Apply subsurface clip to the toplevel surface only, not xdg popup children.
     void setSurfaceTreeClip(const wlr_box* clip);
     void unconstrainPopup(wlr_xdg_popup* popup);
-    // Push the current output's scale to every surface of this toplevel (fractional-scale + preferred buffer scale,
-    // popups included). Scale-aware clients size and map pointer coordinates by this, so it must follow the view across
-    // outputs and track scale changes.
-    void notifyOutputScale();
     // Keep floats visually at the last requested size while client geometry lags.
     void syncFloatingSurfaceClip();
     void beginFloatingResize(uint32_t edges);

@@ -75,7 +75,7 @@ namespace umbriel {
     }
 
     m_server->keyboards().notifyEnter(surface);
-    m_server->refreshOutputPolicies();
+    m_server->outputs().refreshPolicies();
   }
 
   void LockSurface::configure() {
@@ -96,7 +96,7 @@ namespace umbriel {
 
     if (m_sceneTree != nullptr) {
       wlr_box layoutBox{};
-      wlr_output_layout_get_box(m_server->outputLayout(), output, &layoutBox);
+      wlr_output_layout_get_box(m_server->outputs().layout(), output, &layoutBox);
       wlr_scene_node_set_position(&m_sceneTree->node, layoutBox.x, layoutBox.y);
     }
   }
@@ -310,7 +310,7 @@ namespace umbriel {
     syncOutputPresentations();
     for (OutputPresentation& presentation : m_outputPresentations) {
       if (!presentation.presented && !presentation.hasCommit) {
-        if (Output* output = m_server->outputFromWlr(presentation.output)) {
+        if (Output* output = m_server->outputs().fromWlr(presentation.output)) {
           output->scheduleFullFrame();
         }
       }
@@ -413,7 +413,7 @@ namespace umbriel {
     m_outputPresentations.clear();
     syncOutputPresentations();
     for (OutputPresentation& presentation : m_outputPresentations) {
-      if (Output* output = m_server->outputFromWlr(presentation.output)) {
+      if (Output* output = m_server->outputs().fromWlr(presentation.output)) {
         output->scheduleFullFrame();
       }
     }
@@ -423,10 +423,10 @@ namespace umbriel {
 
   void SessionLock::syncOutputPresentations() {
     std::erase_if(m_outputPresentations, [this](const OutputPresentation& presentation) {
-      Output* output = m_server->outputFromWlr(presentation.output);
+      Output* output = m_server->outputs().fromWlr(presentation.output);
       return output == nullptr || !outputActive(*output);
     });
-    for (const std::unique_ptr<Output>& output : m_server->outputs()) {
+    for (const std::unique_ptr<Output>& output : m_server->outputs().all()) {
       if (!outputActive(*output) || presentationFor(output->wlr()) != nullptr) {
         continue;
       }
@@ -460,14 +460,14 @@ namespace umbriel {
       return;
     }
     const auto surface = std::ranges::find_if(m_surfaces, [this](const std::unique_ptr<LockSurface>& entry) {
-      Output* output = m_server->outputFromWlr(entry->output());
+      Output* output = m_server->outputs().fromWlr(entry->output());
       return entry->mapped() && output != nullptr && outputActive(*output);
     });
     if (surface != m_surfaces.end()) {
       (*surface)->focus();
     } else {
       m_server->keyboards().notifyClearFocus();
-      m_server->refreshOutputPolicies();
+      m_server->outputs().refreshPolicies();
     }
   }
 
@@ -487,7 +487,7 @@ namespace umbriel {
   }
 
   bool SessionLock::surfacesReady() const {
-    return std::ranges::all_of(m_server->outputs(), [this](const std::unique_ptr<Output>& output) {
+    return std::ranges::all_of(m_server->outputs().all(), [this](const std::unique_ptr<Output>& output) {
       if (!outputActive(*output)) {
         return true;
       }

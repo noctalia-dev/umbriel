@@ -30,7 +30,7 @@ namespace umbriel {
       return key.size() == 3
           && key.front() == "output"
           && std::ranges::contains(fields, key.back())
-          && std::ranges::any_of(server.outputs(), [&](const auto& output) {
+          && std::ranges::any_of(server.outputs().all(), [&](const auto& output) {
                return outputNameMatch(output->identity(), key[1]) != OutputNameMatch::None;
              });
     }
@@ -84,7 +84,7 @@ namespace umbriel {
     }
     m_pending = std::move(pending);
     bool visible = false;
-    for (const auto& output : m_server.outputs()) {
+    for (const auto& output : m_server.outputs().all()) {
       output->stagePreview(candidate);
       if (output->configuredEnabled() && !output->dpmsOff()) {
         visible = true;
@@ -94,7 +94,7 @@ namespace umbriel {
       clear();
       return {{"err", "at least one display must remain on"}};
     }
-    if (!m_server.applyOutputPreview() || std::ranges::none_of(m_server.outputs(), [](const auto& output) {
+    if (!m_server.applyOutputPreview() || std::ranges::none_of(m_server.outputs().all(), [](const auto& output) {
           return output->desktopEnabled() && output->wlr()->enabled;
         })) {
       return {{"err", cancel() ? "failed to apply the output preview" : kRestoreFailed}};
@@ -134,7 +134,7 @@ namespace umbriel {
   }
 
   void OutputPreview::clear() {
-    for (const auto& output : m_server.outputs()) {
+    for (const auto& output : m_server.outputs().all()) {
       output->finishPreview();
     }
     m_pending.reset();
@@ -144,7 +144,7 @@ namespace umbriel {
     if (!active()) {
       return true;
     }
-    for (const auto& output : m_server.outputs()) {
+    for (const auto& output : m_server.outputs().all()) {
       output->stageRollback();
     }
     const bool restored = m_server.applyOutputPreview();

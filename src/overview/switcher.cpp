@@ -111,7 +111,7 @@ namespace umbriel {
     }
     const bool opening = !switching();
     if (opening) {
-      auto* output = m_server->outputFromWlr(m_server->preferredOutput());
+      auto* output = m_server->outputs().preferred();
       if (output == nullptr || !output->wlr()->enabled) {
         return;
       }
@@ -312,7 +312,7 @@ namespace umbriel {
     const int selected = static_cast<int>(s.selected);
     assert(selected >= 0 && selected < count);
     wlr_box output{};
-    wlr_output_layout_get_box(m_server->outputLayout(), s.output->wlr(), &output);
+    wlr_output_layout_get_box(m_server->outputs().layout(), s.output->wlr(), &output);
     PreviewProjection projection{.outputBox = output, .outputScale = s.output->wlr()->scale};
     wlr_output_transformed_resolution(s.output->wlr(), &projection.outputPixelWidth, &projection.outputPixelHeight);
     const auto aligned = [&](const wlr_box& box) {
@@ -541,7 +541,7 @@ namespace umbriel {
     presentSwitchChild(tile, &card.surfaceTree->node, preview);
     PreviewMetrics metrics{};
     Output* output = m_switcher->output;
-    wlr_output_layout_get_box(m_server->outputLayout(), output->wlr(), &metrics.outputBox);
+    wlr_output_layout_get_box(m_server->outputs().layout(), output->wlr(), &metrics.outputBox);
     metrics.outputScale = output->wlr()->scale;
     wlr_output_transformed_resolution(output->wlr(), &metrics.outputPixelWidth, &metrics.outputPixelHeight);
     card.box = clip;

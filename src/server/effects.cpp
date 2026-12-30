@@ -25,7 +25,7 @@ namespace umbriel {
         }
       }
     } else if (pool.kind == EffectKind::Screen) {
-      for (const auto& output : outputs()) {
+      for (const auto& output : m_outputs.all()) {
         slots.push_back(&output->screenEffectSlot());
       }
     } else if (pool.kind == EffectKind::Cursor) {
@@ -48,7 +48,7 @@ namespace umbriel {
         }
       }
     }
-    for (const auto& output : outputs()) {
+    for (const auto& output : m_outputs.all()) {
       add(output->screenEffectSlot());
     }
     add(m_cursorEffectSlot);
@@ -121,7 +121,7 @@ namespace umbriel {
       }
     }
     std::vector<Output*> sorted;
-    for (const auto& output : outputs()) {
+    for (const auto& output : m_outputs.all()) {
       prune(output->screenEffectSlot(), EffectKind::Screen, "output " + std::string(output->identity().connector));
       sorted.push_back(output.get());
     }

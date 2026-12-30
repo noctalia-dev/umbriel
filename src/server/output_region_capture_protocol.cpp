@@ -84,7 +84,8 @@ namespace umbriel {
         return;
       }
       const wlr_box box = clippedLogical(source);
-      const wlr_output_layout_output* placement = wlr_output_layout_get(source->server->outputLayout(), source->output);
+      const wlr_output_layout_output* placement =
+          wlr_output_layout_get(source->server->outputs().layout(), source->output);
       const bool visible = source->output->enabled && placement != nullptr && !wlr_box_empty(&box);
       wlr_scene_node_set_enabled(&source->frame->node, visible);
       if (!visible) {
@@ -447,7 +448,7 @@ namespace umbriel {
           source->outputDestroy.notify = onOutputDestroy;
           wl_signal_add(&output->events.destroy, &source->outputDestroy);
           source->layoutChange.notify = onLayoutChange;
-          wl_signal_add(&server->outputLayout()->events.change, &source->layoutChange);
+          wl_signal_add(&server->outputs().layout()->events.change, &source->layoutChange);
           updateConstraints(source);
         }
       }

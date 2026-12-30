@@ -140,7 +140,7 @@ namespace {
       } else if (action == "output-mode") {
         int width = 0;
         int height = 0;
-        auto* output = m_server.outputFromWlr(m_server.preferredOutput());
+        auto* output = m_server.outputs().preferred();
         if (!(words >> width >> height) || width <= 0 || height <= 0 || output == nullptr) {
           throw std::runtime_error("could not apply the isolated output mode");
         }

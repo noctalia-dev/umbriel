@@ -184,12 +184,12 @@ namespace umbriel {
         }
       }
       if (wlr_box_empty(&region) && (cfg.mapToFocusedWindow || cfg.mapToFocusedOutput)) {
-        if (Output* out = m_server.focusedOutput()) {
+        if (Output* out = m_server.outputs().focused()) {
           output = out->wlr();
         }
       }
       if (wlr_box_empty(&region) && output == nullptr && !cfg.mapToOutput.empty()) {
-        if (Output* out = m_server.outputFromName(cfg.mapToOutput)) {
+        if (Output* out = m_server.outputs().named(cfg.mapToOutput)) {
           output = out->wlr();
         }
       }

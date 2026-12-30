@@ -271,7 +271,7 @@ namespace umbriel {
       previous.mode = OutputMode{m_output->width, m_output->height, m_output->refresh};
     }
     previous.position.reset();
-    if (const auto* lo = wlr_output_layout_get(m_server->outputLayout(), m_output)) {
+    if (const auto* lo = wlr_output_layout_get(m_server->outputs().layout(), m_output)) {
       if (lo->auto_configured) {
         preview->automaticX = lo->x;
       } else {
@@ -341,9 +341,9 @@ namespace umbriel {
       }
     }
     applyCursorConfig();
-    m_desktopEnabled = m_server->initialOutputEnabled(*this);
-    if (m_desktopEnabled && server.m_greeterLayout) {
-      const auto head = matchGreeterHead(*server.m_greeterLayout, identity(), output);
+    m_desktopEnabled = m_server->outputs().initialEnabled(*this);
+    if (m_desktopEnabled && server.outputs().greeterLayout()) {
+      const auto head = matchGreeterHead(*server.outputs().greeterLayout(), identity(), output);
       m_pendingGreeterFrame = head && head->deferFirstFrame(*output, configuredPosition());
     }
     if (!m_pendingGreeterFrame && !applyConfiguredState()) {
@@ -503,7 +503,7 @@ namespace umbriel {
     if (cursorPreset != nullptr && pointer != nullptr) {
       const double lx = pointer->wlr()->x;
       const double ly = pointer->wlr()->y;
-      const bool here = wlr_output_layout_output_at(m_server->outputLayout(), lx, ly) == m_output;
+      const bool here = wlr_output_layout_output_at(m_server->outputs().layout(), lx, ly) == m_output;
       fx_animation_parameters parameters{};
       registry.fillTimeUniforms(parameters, m_effectSeconds, *cursorPreset, cursor);
       wlr_scene_output_set_cursor_effect(m_sceneOutput, cursor, &parameters, cursorPreset->radius);
@@ -541,7 +541,7 @@ namespace umbriel {
   wlr_box Output::layoutBox() const {
     wlr_box box{.x = m_arrangedLayoutX, .y = m_arrangedLayoutY, .width = 0, .height = 0};
     wlr_output_effective_resolution(m_output, &box.width, &box.height);
-    if (const wlr_output_layout_output* layoutOutput = wlr_output_layout_get(m_server->outputLayout(), m_output)) {
+    if (const wlr_output_layout_output* layoutOutput = wlr_output_layout_get(m_server->outputs().layout(), m_output)) {
       box.x = layoutOutput->x;
       box.y = layoutOutput->y;
     }
@@ -1070,7 +1070,7 @@ namespace umbriel {
     }
 
     const bool hdrWasActive =
-        hdrActive() || m_server->connectorHdrState().mayHoldHdr(m_output->backend, m_output->name);
+        hdrActive() || m_server->outputs().connectorHdrState().mayHoldHdr(m_output->backend, m_output->name);
     const bool hdrRequested = this->hdrRequested();
 
     // Stage geometry.
@@ -1321,7 +1321,7 @@ namespace umbriel {
     m_pageFlipRetry.reset();
     m_hdrTransition.recordCommit(enabled, hdrRequested, anyCommitted);
     if (anyCommitted) {
-      m_server->connectorHdrState().recordCommit(
+      m_server->outputs().connectorHdrState().recordCommit(
           m_output->backend, m_output->name, imageDescriptionCommitted, hdrActive()
       );
     }
@@ -1419,7 +1419,7 @@ namespace umbriel {
     }
 
     FrameMask secureMask;
-    const bool unbound = wlr_output_layout_get(m_server->outputLayout(), m_output) == nullptr;
+    const bool unbound = wlr_output_layout_get(m_server->outputs().layout(), m_output) == nullptr;
     if (stageGeometry && (m_server->sessionLocked() || unbound)) {
       // An unbound scene output still samples the scene origin, and a
       // locked geometry change can outgrow the permanent blank until the
@@ -1620,15 +1620,15 @@ namespace umbriel {
   wlr_output_layout_output* Output::addToLayout() {
     const OutputRule* rule = outputRule();
     if (rule != nullptr && rule->position) {
-      return wlr_output_layout_add(m_server->outputLayout(), m_output, (*rule->position)[0], (*rule->position)[1]);
+      return wlr_output_layout_add(m_server->outputs().layout(), m_output, (*rule->position)[0], (*rule->position)[1]);
     }
-    auto* layout = m_server->outputLayout();
+    auto* layout = m_server->outputs().layout();
     // wlroots places automatic heads in list order. Reinsert a disabled head before its original
     // right neighbour so a rollback preserves both the order and future automatic reflow (output/preview).
     if (m_preview && m_preview->restoring && m_preview->automaticX && !wlr_output_layout_get(layout, m_output)) {
       wlr_output_layout_output* next = nullptr;
       wl_list_for_each(next, &layout->outputs, link) {
-        const auto* other = m_server->outputFromWlr(next->output);
+        const auto* other = m_server->outputs().fromWlr(next->output);
         if (other && other->m_preview && other->m_preview->automaticX > m_preview->automaticX) {
           auto* restored = wlr_output_layout_add(layout, m_output, *m_preview->automaticX, next->y);
           wl_list_remove(&restored->link);
@@ -1650,7 +1650,7 @@ namespace umbriel {
     int x = INT_MIN;
     int y = 0;
     wlr_output_layout_output* placed = nullptr;
-    wl_list_for_each(placed, &m_server->outputLayout()->outputs, link) {
+    wl_list_for_each(placed, &m_server->outputs().layout()->outputs, link) {
       int width = 0;
       int height = 0;
       wlr_output_effective_resolution(placed->output, &width, &height);
@@ -1662,7 +1662,7 @@ namespace umbriel {
     if (x == INT_MIN) {
       x = 0;
     }
-    wl_list_for_each(placed, &m_server->outputLayout()->outputs, link) {
+    wl_list_for_each(placed, &m_server->outputs().layout()->outputs, link) {
       if (placed->output != m_output && placed->auto_configured) {
         int width = 0;
         int height = 0;
@@ -1734,7 +1734,7 @@ namespace umbriel {
       // No-op while it is still bound.
       wlr_scene_output_layout_add_output(m_server->sceneLayout(), layoutOutput, m_sceneOutput);
     } else {
-      wlr_output_layout_remove(m_server->outputLayout(), m_output);
+      wlr_output_layout_remove(m_server->outputs().layout(), m_output);
     }
     applyOutputEffects();
     markDirty(Dirty::LayerArrange | Dirty::Banner);
@@ -1763,10 +1763,10 @@ namespace umbriel {
 
   void Output::applyOutputManagerLayout(int x, int y) {
     if (desktopEnabled()) {
-      wlr_output_layout_output* layoutOutput = wlr_output_layout_add(m_server->outputLayout(), m_output, x, y);
+      wlr_output_layout_output* layoutOutput = wlr_output_layout_add(m_server->outputs().layout(), m_output, x, y);
       wlr_scene_output_layout_add_output(m_server->sceneLayout(), layoutOutput, m_sceneOutput);
     } else {
-      wlr_output_layout_remove(m_server->outputLayout(), m_output);
+      wlr_output_layout_remove(m_server->outputs().layout(), m_output);
     }
     applyOutputEffects();
     handleExternalConfigChange();
@@ -1808,7 +1808,7 @@ namespace umbriel {
     if (SessionLock* lock = m_server->sessionLock()) {
       lock->handleOutputStateChanged(*this);
     }
-    m_server->updateOutputManagerConfig();
+    m_server->outputs().publish();
     return true;
   }
 
@@ -2717,7 +2717,7 @@ namespace umbriel {
         if (stageGeometry) {
           markDirty(Dirty::LayerArrange | Dirty::Banner);
         }
-        m_server->updateOutputManagerConfig();
+        m_server->outputs().publish();
       }
     }
     // An extra flip just to move the cursor restarts the VRR interval and delays the next game frame.
@@ -2848,7 +2848,7 @@ namespace umbriel {
         if (vrrChange) {
           if (commitOk) {
             kLog.info("output '{}': VRR {}", m_output->name, *vrrChange ? "enabled" : "disabled");
-            m_server->updateOutputManagerConfig();
+            m_server->outputs().publish();
           } else {
             m_vrrPending = true;
           }
@@ -3145,7 +3145,7 @@ namespace umbriel {
       wlr_scene_node_destroy(&m_optimizedBlur->node);
     }
     m_optimizedBlur = nullptr;
-    m_server->removeOutput(this);
+    m_server->outputs().remove(this);
   }
 
   Output* findEnabledOutput(std::span<const std::unique_ptr<Output>> outputs, std::string_view name) {

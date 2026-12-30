@@ -190,7 +190,7 @@ vec4 animation(vec2 uv) {
       return;
     }
     m_audio = audio;
-    for (const auto& output : m_server->outputs()) {
+    for (const auto& output : m_server->outputs().all()) {
       output->scheduleAudioFrame();
     }
   }
@@ -452,13 +452,13 @@ vec4 animation(vec2 uv) {
     }
     syncLightLayer();
     applyOutputEffects();
-    for (const auto& output : m_server->outputs()) {
+    for (const auto& output : m_server->outputs().all()) {
       wlr_output_schedule_frame(output->wlr());
     }
   }
 
   void EffectRegistry::applyOutputEffects() {
-    for (const auto& output : m_server->outputs()) {
+    for (const auto& output : m_server->outputs().all()) {
       output->applyOutputEffects();
     }
   }
@@ -467,7 +467,7 @@ vec4 animation(vec2 uv) {
     // History that starts here needs its instance re-bound so it asks for fade frames; while it lasts, those frames
     // re-bind it and drop the request once it expires.
     bool motionStarted = false;
-    for (const auto& output : m_server->outputs()) {
+    for (const auto& output : m_server->outputs().all()) {
       wlr_scene_output* sceneOutput = output->sceneOutput();
       const bool motionBefore = wlr_scene_output_cursor_motion_active(sceneOutput);
       wlr_scene_output_set_effect_time(sceneOutput, m_server->animationClockMsec());
@@ -475,7 +475,7 @@ vec4 animation(vec2 uv) {
       motionStarted = motionStarted || (!motionBefore && wlr_scene_output_cursor_motion_active(sceneOutput));
     }
     // The cursor instance's visibility follows the output under the pointer.
-    const wlr_output* under = wlr_output_layout_output_at(m_server->outputLayout(), lx, ly);
+    const wlr_output* under = wlr_output_layout_output_at(m_server->outputs().layout(), lx, ly);
     if (under != m_pointerWlrOutput || visible != m_pointerVisible || motionStarted) {
       m_pointerWlrOutput = under;
       m_pointerVisible = visible;
@@ -487,7 +487,7 @@ vec4 animation(vec2 uv) {
     const unsigned before = m_ledger.eligible(state.output);
     m_ledger.update(owner, state);
     if (before == 0 && m_ledger.eligible(state.output) > 0) {
-      for (const auto& output : m_server->outputs()) {
+      for (const auto& output : m_server->outputs().all()) {
         if (output.get() == state.output) {
           output->scheduleEffectFrame();
         }

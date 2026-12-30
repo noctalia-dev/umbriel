@@ -106,7 +106,7 @@ namespace umbriel {
     const PreviewProjection owner = previewProjection(metrics);
     PreviewProjection landing = owner;
     if (Output* destination = cardOutput(card); card.spread.included && destination != card.owner->output) {
-      wlr_output_layout_get_box(m_server->outputLayout(), destination->wlr(), &landing.outputBox);
+      wlr_output_layout_get_box(m_server->outputs().layout(), destination->wlr(), &landing.outputBox);
       landing.outputScale = destination->wlr()->scale;
       wlr_output_transformed_resolution(destination->wlr(), &landing.outputPixelWidth, &landing.outputPixelHeight);
     }
@@ -223,7 +223,7 @@ namespace umbriel {
 
   SpreadBox Overview::spreadCardOrigin(const Card& card) const {
     wlr_box output{};
-    wlr_output_layout_get_box(m_server->outputLayout(), card.owner->output->wlr(), &output);
+    wlr_output_layout_get_box(m_server->outputs().layout(), card.owner->output->wlr(), &output);
     const WorkspaceGroup* group = card.owner->output->workspaceGroup();
     const double active = group != nullptr && group->active() != nullptr
         ? static_cast<double>(group->active()->index())

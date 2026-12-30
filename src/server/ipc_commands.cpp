@@ -1128,7 +1128,7 @@ namespace umbriel {
       });
     }
     std::vector<const Output*> outputs;
-    for (const auto& output : server.outputs()) {
+    for (const auto& output : server.outputs().all()) {
       outputs.push_back(output.get());
     }
     std::ranges::sort(outputs, {}, [](const Output* output) { return std::string_view(output->wlr()->name); });
@@ -1176,8 +1176,8 @@ namespace umbriel {
 
   nlohmann::json IpcCommands::workspaces(Server& server, IpcArgs /*args*/) {
     nlohmann::json workspaces = nlohmann::json::array();
-    const Output* preferred = server.outputFromWlr(server.preferredOutput());
-    for (const auto& output : server.outputs()) {
+    const Output* preferred = server.outputs().preferred();
+    for (const auto& output : server.outputs().all()) {
       WorkspaceGroup* group = output->workspaceGroup();
       if (group == nullptr) {
         continue;
@@ -1297,8 +1297,8 @@ namespace umbriel {
 
   nlohmann::json IpcCommands::outputs(Server& server, IpcArgs /*args*/) {
     nlohmann::json outputs = nlohmann::json::array();
-    const Output* preferred = server.outputFromWlr(server.preferredOutput());
-    for (const auto& output : server.outputs()) {
+    const Output* preferred = server.outputs().preferred();
+    for (const auto& output : server.outputs().all()) {
       wlr_output* wlrOutput = output->wlr();
       nlohmann::json modes = nlohmann::json::array();
       wlr_output_mode* mode = nullptr;
@@ -1381,7 +1381,7 @@ namespace umbriel {
 
   nlohmann::json IpcCommands::color(Server& server, IpcArgs /*args*/) {
     nlohmann::json outputs = nlohmann::json::array();
-    for (const auto& output : server.outputs()) {
+    for (const auto& output : server.outputs().all()) {
       const wlr_output* wlrOutput = output->wlr();
       const wlr_output_image_description* description = wlrOutput->image_description;
       const bool hdrRequested = output->hdrRequested();
@@ -1508,7 +1508,7 @@ namespace umbriel {
 
   nlohmann::json IpcCommands::tearing(Server& server, IpcArgs /*args*/) {
     nlohmann::json outputs = nlohmann::json::array();
-    for (const auto& output : server.outputs()) {
+    for (const auto& output : server.outputs().all()) {
       const bool requested = output->tearingRequested();
       nlohmann::json entry = {
           {"name", output->wlr()->name},
@@ -1607,7 +1607,7 @@ namespace umbriel {
     if (!parseOutputCreateArgs(args, name, mode, error)) {
       return nlohmann::json{{"err", error}};
     }
-    const std::string created = server.createHeadlessOutput(name, mode, &error);
+    const std::string created = server.outputs().createHeadless(name, mode, &error);
     if (!error.empty()) {
       return nlohmann::json{{"err", error}};
     }
@@ -1619,7 +1619,7 @@ namespace umbriel {
       return nlohmann::json{{"err", "usage: output-destroy <name>"}};
     }
     std::string error;
-    if (!server.destroyOutput(args.front(), &error)) {
+    if (!server.outputs().destroy(args.front(), &error)) {
       return nlohmann::json{{"err", error}};
     }
     return nlohmann::json{{"ok", nullptr}};
@@ -1841,7 +1841,7 @@ namespace umbriel {
       wlr_pointer_swipe_end_event event{.pointer = nullptr, .time_msec = time, .cancelled = cancelled != 0};
       wl_signal_emit_mutable(&cursor->events.swipe_end, &event);
     }
-    Output* output = server.outputFromWlr(server.preferredOutput());
+    Output* output = server.outputs().preferred();
     WorkspaceGroup* group = output != nullptr ? output->workspaceGroup() : nullptr;
     return nlohmann::json{
         {"ok",
@@ -1863,7 +1863,7 @@ namespace umbriel {
       return nlohmann::json{{"err", "expected on or off"}};
     }
     fx_renderer_split_blur_composite_for_test(server.renderer(), args.front() == "on");
-    for (const auto& output : server.outputs()) {
+    for (const auto& output : server.outputs().all()) {
       output->scheduleFullFrame();
     }
     return nlohmann::json{{"ok", nullptr}};
@@ -1893,7 +1893,7 @@ namespace umbriel {
 
   nlohmann::json IpcCommands::effectFrames(Server& server, IpcArgs /*args*/) {
     nlohmann::json outputs = nlohmann::json::array();
-    for (const auto& output : server.outputs()) {
+    for (const auto& output : server.outputs().all()) {
       outputs.push_back({
           {"name", output->wlr()->name},
           {"effect_frames", output->effectFrames()},

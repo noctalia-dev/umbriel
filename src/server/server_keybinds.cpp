@@ -118,7 +118,7 @@ namespace umbriel {
   // An action's reply and the inspection after it see alone rules for its final layout, before the arrange that a
   // sleeping output may not run for a while. Running once per action keeps intermediate layouts out of the rules.
   void Server::refreshPendingAloneRules() {
-    for (const auto& output : m_outputs) {
+    for (const auto& output : m_outputs.all()) {
       WorkspaceGroup* group = output->workspaceGroup();
       if (group == nullptr) {
         continue;

@@ -60,7 +60,7 @@ namespace umbriel {
     if (m_workspace != nullptr && m_workspace->group() != nullptr && m_workspace->group()->output() != nullptr) {
       output = m_workspace->group()->output();
     } else {
-      output = m_server->outputFromWlr(m_server->preferredOutput());
+      output = m_server->outputs().preferred();
     }
     enterForeignOutput(output);
   }
@@ -365,7 +365,7 @@ namespace umbriel {
     if (m_server->xwayland() != nullptr) {
       m_server->xwayland()->refreshCaptureProtection();
     }
-    for (const auto& output : m_server->outputs()) {
+    for (const auto& output : m_server->outputs().all()) {
       output->scheduleFullFrame();
     }
     m_server->scheduleSuspensionSync();

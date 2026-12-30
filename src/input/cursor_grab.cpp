@@ -567,8 +567,8 @@ namespace umbriel {
     if (grab->target != DragTarget::Tiled) {
       return;
     }
-    wlr_output* wlrOutput = wlr_output_layout_output_at(m_server->outputLayout(), m_cursor->x, m_cursor->y);
-    Output* output = m_server->outputFromWlr(wlrOutput);
+    wlr_output* wlrOutput = wlr_output_layout_output_at(m_server->outputs().layout(), m_cursor->x, m_cursor->y);
+    Output* output = m_server->outputs().fromWlr(wlrOutput);
     if (output == nullptr || output->workspaceGroup() == nullptr || output->workspaceGroup()->active() == nullptr) {
       return;
     }
@@ -640,8 +640,7 @@ namespace umbriel {
       clearDropZonePreview();
       return;
     }
-    Output* output =
-        m_server->outputFromWlr(wlr_output_layout_output_at(m_server->outputLayout(), m_cursor->x, m_cursor->y));
+    Output* output = m_server->outputs().at(m_cursor->x, m_cursor->y);
     if (output == nullptr || output->workspaceGroup() == nullptr) {
       clearDropZonePreview();
       return;
@@ -656,7 +655,7 @@ namespace umbriel {
     const wlr_box area = output->layoutBox();
     uint32_t shared = 0;
     const auto adjacent = [&](double x, double y) {
-      wlr_output* other = wlr_output_layout_output_at(m_server->outputLayout(), x, y);
+      wlr_output* other = wlr_output_layout_output_at(m_server->outputs().layout(), x, y);
       return other != nullptr && other != output->wlr();
     };
     if (m_cursor->x - area.x < kDropZoneEdge && adjacent(area.x - 1, m_cursor->y)) {
@@ -739,8 +738,7 @@ namespace umbriel {
     // State first, placement second: a window that refused the drag's target
     // (a fullscreen window cannot be pinned) is still tiled here and drops back
     // into the layout rather than staying detached.
-    Output* destination =
-        m_server->outputFromWlr(wlr_output_layout_output_at(m_server->outputLayout(), m_cursor->x, m_cursor->y));
+    Output* destination = m_server->outputs().at(m_cursor->x, m_cursor->y);
     Workspace* workspace = dropWorkspace(*m_server, *view, destination);
     if (grab->target == DragTarget::Tiled && workspace != nullptr && workspace->layoutMode() == LayoutMode::Stacking) {
       view->floatForStackingLayout();
@@ -814,8 +812,8 @@ namespace umbriel {
       return;
     }
 
-    wlr_output* wlrOutput = wlr_output_layout_output_at(m_server->outputLayout(), m_cursor->x, m_cursor->y);
-    Output* output = m_server->outputFromWlr(wlrOutput);
+    wlr_output* wlrOutput = wlr_output_layout_output_at(m_server->outputs().layout(), m_cursor->x, m_cursor->y);
+    Output* output = m_server->outputs().fromWlr(wlrOutput);
     if (ScratchpadManager* scratchpad = m_server->scratchpadManager();
         scratchpad != nullptr && scratchpad->contains(view)) {
       scratchpad->finishMove(view, output);
@@ -1028,8 +1026,7 @@ namespace umbriel {
     if (cursor_detail::tabBarHitAt(*m_server, m_cursor->x, m_cursor->y, surface, under, layer)) {
       return std::nullopt;
     }
-    const Output* output =
-        m_server->outputFromWlr(wlr_output_layout_output_at(m_server->outputLayout(), m_cursor->x, m_cursor->y));
+    const Output* output = m_server->outputs().at(m_cursor->x, m_cursor->y);
     const wlr_scene_node* cover = wlr_scene_node_at(&m_server->scene()->tree.node, m_cursor->x, m_cursor->y, &sx, &sy);
     const auto hitWorkspace = [this, under, surface, cover](Workspace* workspace) -> std::optional<TiledEdgeHit> {
       if (workspace == nullptr || !tilesUncoveredBy(*m_server, *workspace, cover)) {

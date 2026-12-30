@@ -993,7 +993,7 @@ namespace umbriel {
     if (m_mapped) {
       // Static effects and frozen clocks may never trigger another animation tick.
       syncAnimationEffects();
-      m_server->refreshOutputPolicies();
+      m_server->outputs().refreshPolicies();
     }
   }
 } // namespace umbriel

@@ -213,7 +213,7 @@ namespace umbriel {
         return requested;
       }
     }
-    return m_server->outputFromWlr(m_server->preferredOutput());
+    return m_server->outputs().preferred();
   }
 
   Output* View::predictedRuleOutput(const ResolvedWindowRule& rule) const {
@@ -524,7 +524,7 @@ namespace umbriel {
         && !launchRuleOverride
         && (assignedLaunchScratchpad
             || (!assignedScratchpad && m_workspace != nullptr && m_workspace->id() == m_launchWorkspaceId));
-    Output* preferredOutput = m_server->outputFromWlr(m_server->preferredOutput());
+    Output* preferredOutput = m_server->outputs().preferred();
     Workspace* preferredWorkspace = preferredOutput != nullptr && preferredOutput->workspaceGroup() != nullptr
         ? preferredOutput->workspaceGroup()->active()
         : nullptr;
@@ -1238,9 +1238,9 @@ namespace umbriel {
           setFullscreenState(true);
         }
         wlr_box fullArea{};
-        wlr_output* initialOutput = targetOutput != nullptr ? targetOutput->wlr() : m_server->preferredOutput();
+        wlr_output* initialOutput = targetOutput != nullptr ? targetOutput->wlr() : m_server->outputs().preferredWlr();
         if (initialOutput != nullptr) {
-          wlr_output_layout_get_box(m_server->outputLayout(), initialOutput, &fullArea);
+          wlr_output_layout_get_box(m_server->outputs().layout(), initialOutput, &fullArea);
         }
         if (fullArea.width > 0 && fullArea.height > 0) {
           configureSize(fullArea.width, fullArea.height);

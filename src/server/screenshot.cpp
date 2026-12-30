@@ -611,7 +611,7 @@ namespace umbriel {
     bool captureLive(Server& server) {
       job.count = 0;
       job.when = std::time(nullptr);
-      for (const auto& output : server.outputs()) {
+      for (const auto& output : server.outputs().all()) {
         if (!output->wlr()->enabled || !output->sceneOutput()) {
           continue;
         }
@@ -638,7 +638,7 @@ namespace umbriel {
         return;
       }
       const auto* seatCursor = cursor->wlr();
-      auto* output = wlr_output_layout_output_at(server.outputLayout(), seatCursor->x, seatCursor->y);
+      auto* output = wlr_output_layout_output_at(server.outputs().layout(), seatCursor->x, seatCursor->y);
       if (!output) {
         return;
       }
@@ -789,7 +789,8 @@ namespace umbriel {
       return capture(server, bind, error);
     }
     if (arg->pick
-        && std::ranges::count_if(server.outputs(), [](const auto& output) { return output->wlr()->enabled; }) == 1) {
+        && std::ranges::count_if(server.outputs().all(), [](const auto& output) { return output->wlr()->enabled; })
+            == 1) {
       // Nothing to choose from.
       Keybind direct = bind;
       std::get<ScreenshotArg>(direct.payload).pick = false;
@@ -916,11 +917,9 @@ namespace umbriel {
       windowPosition = view->fractionalPresentedBox();
       targets.push_back(view->currentOutput());
     } else if (bind.action == KeybindAction::ScreenshotOutput && mode != Mode::PickOutput) {
-      targets.push_back(
-          arg->output.empty() ? server.outputFromWlr(server.preferredOutput()) : server.outputFromName(arg->output)
-      );
+      targets.push_back(arg->output.empty() ? server.outputs().preferred() : server.outputs().named(arg->output));
     } else {
-      for (const auto& output : server.outputs()) {
+      for (const auto& output : server.outputs().all()) {
         if (output->wlr()->enabled) {
           targets.push_back(output.get());
         }
@@ -1156,7 +1155,7 @@ namespace umbriel {
       frame = job.frames[pending->selected];
       job.count = 1;
       if (pending->live) {
-        auto* output = m_server->outputFromName(pending->outputs[pending->selected].output);
+        auto* output = m_server->outputs().named(pending->outputs[pending->selected].output);
         if (!output || !output->sceneOutput() || !pending->snapshot(*output, nullptr, frame)) {
           fail();
           return;

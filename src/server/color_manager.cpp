@@ -1442,7 +1442,7 @@ namespace umbriel {
     }
 
     ColorDescription descriptionForOutput(wlr_output* output) const {
-      const Output* managedOutput = server.outputFromWlr(output);
+      const Output* managedOutput = server.outputs().fromWlr(output);
       const float sdrWhite = managedOutput != nullptr ? managedOutput->sdrWhite() : kDefaultSdrWhite;
       const bool automaticHdr = managedOutput != nullptr && managedOutput->automaticHdrAvailable();
       // The description must name the encoding the frame is actually written
@@ -1494,7 +1494,7 @@ namespace umbriel {
         }
       }
       if (selected == nullptr) {
-        selected = preferred != nullptr ? preferred : server.preferredOutput();
+        selected = preferred != nullptr ? preferred : server.outputs().preferredWlr();
       }
       ColorDescription description = selected != nullptr ? descriptionForOutput(selected) : workingDescription();
       // Composing directly in a display LUT's encoded space is unnecessary:

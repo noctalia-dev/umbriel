@@ -63,7 +63,7 @@ namespace umbriel {
   LayerSurface::LayerSurface(Server& server, wlr_layer_surface_v1* layerSurface)
       : SceneNode(SceneNodeKind::LayerSurface), m_server(&server), m_layerSurface(layerSurface) {
     if (m_layerSurface->output == nullptr) {
-      m_layerSurface->output = m_server->preferredOutput();
+      m_layerSurface->output = m_server->outputs().preferredWlr();
     }
     if (m_layerSurface->output == nullptr) {
       kLog.error("no output for layer surface, destroying");
@@ -385,7 +385,7 @@ namespace umbriel {
 
     // Give the layer seat keyboard focus so clients (e.g. Noctalia) receive Escape.
     m_server->keyboards().notifyEnter(surface);
-    m_server->refreshOutputPolicies();
+    m_server->outputs().refreshPolicies();
   }
 
   void LayerSurface::focusForPopupGrab() {
@@ -400,7 +400,7 @@ namespace umbriel {
     m_server->focus().deactivateViews(nullptr);
     // focus() would end the popup's keyboard grab, and wlroots answers that by dismissing the popup. Enter past it.
     m_server->keyboards().notifyEnter(m_layerSurface->surface, Keyboards::Grab::Bypass);
-    m_server->refreshOutputPolicies();
+    m_server->outputs().refreshPolicies();
   }
 
   SurfaceBlurOptions LayerSurface::blurOptions() const {

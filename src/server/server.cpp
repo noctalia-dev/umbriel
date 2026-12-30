@@ -452,10 +452,10 @@ namespace umbriel {
   Server::Server()
       : m_effects(*this),
         m_workspaceInventory(
-            m_outputs,
+            m_outputs.all(),
             {
-                .focusedOutput = [this] { return focusedOutput(); },
-                .preferredOutput = [this] { return outputFromWlr(preferredOutput()); },
+                .focusedOutput = [this] { return m_outputs.focused(); },
+                .preferredOutput = [this] { return m_outputs.preferred(); },
                 .createParked =
                     [this](std::string id, ResolvedWorkspace resolved, WorkspaceDeclaration declaration) {
                       wlr_ext_workspace_handle_v1* handle = createWorkspaceHandle(m_workspaceManager, id);
@@ -485,7 +485,7 @@ namespace umbriel {
       throw std::runtime_error("failed to create wlr_backend");
     }
     m_backendManager->setDrmBackendRemovedHandler([this](const wlr_backend* backend) {
-      m_connectorHdrState.forgetBackend(backend);
+      m_outputs.connectorHdrState().forgetBackend(backend);
     });
     m_backend = m_backendManager->backend();
     m_session = m_backendManager->session();
@@ -574,8 +574,7 @@ namespace umbriel {
       throw std::runtime_error("failed to create legacy data-control manager");
     }
 
-    m_outputLayout = wlr_output_layout_create(m_display);
-    wlr_xdg_output_manager_v1_create(m_display, m_outputLayout);
+    m_outputs.createLayout();
     // A scene helper served by libwlroots allocates nodes too small for
     // umbrielfx's trailing fields, which renders every surface black instead of
     // failing. Refuse to build a scene on top of that.
@@ -607,7 +606,7 @@ namespace umbriel {
         m_scene, blur.passes, blur.radius, static_cast<float>(blur.noise), static_cast<float>(blur.brightness),
         static_cast<float>(blur.contrast), static_cast<float>(blur.saturation)
     );
-    m_sceneLayout = wlr_scene_attach_output_layout(m_scene, m_outputLayout);
+    m_sceneLayout = wlr_scene_attach_output_layout(m_scene, m_outputs.layout());
     wlr_scene_set_background_color(m_scene, config().colors.backdrop.data());
 
     m_backdrop = wlr_scene_rect_create(&m_scene->tree, 0, 0, config().colors.backdrop.data());
@@ -616,10 +615,10 @@ namespace umbriel {
     wlr_scene_node_lower_to_bottom(&m_backdrop->node);
     m_scratchpadManager = std::make_unique<ScratchpadManager>(*this, m_sceneRoots->tree(SceneRoot::Scratchpads));
     m_displacement = std::make_unique<WorkspaceDisplacement>(
-        wl_display_get_event_loop(m_display), m_outputs, m_registry, m_workspaceInventory, *m_scratchpadManager,
+        wl_display_get_event_loop(m_display), m_outputs.all(), m_registry, m_workspaceInventory, *m_scratchpadManager,
         WorkspaceDisplacement::Hooks{
-            .preferredOutput = [this] { return outputFromWlr(preferredOutput()); },
-            .refreshSurfaceScales = [this] { refreshSurfaceScales(); },
+            .preferredOutput = [this] { return m_outputs.preferred(); },
+            .refreshSurfaceScales = [this] { m_outputs.refreshSurfaceScales(); },
             .refocus = [this] { m_focus.refocus(); },
             .windowsChanged = [this] { scheduleIpcWindowsEvent(); },
         }
@@ -746,20 +745,12 @@ namespace umbriel {
     m_outputRegionCaptureProtocol = std::make_unique<OutputRegionCaptureProtocol>(*this);
     m_toplevelIconProtocol = std::make_unique<ToplevelIconProtocol>(m_display);
 
-    // Create the manager so apply/test listeners stay wired, but leave heads empty (see updateOutputManagerConfig).
-    // Advertising a full configuration on bind currently takes down the desktop shell from this flake.
-    m_outputManager = wlr_output_manager_v1_create(m_display);
-    m_outputManagerApply.notify = onOutputManagerApply;
-    wl_signal_add(&m_outputManager->events.apply, &m_outputManagerApply);
-    m_outputManagerTest.notify = onOutputManagerTest;
-    wl_signal_add(&m_outputManager->events.test, &m_outputManagerTest);
+    m_outputs.connectManager();
 
     m_activation = std::make_unique<Activation>(*this, m_display);
 
     m_cursor = std::make_unique<Cursor>(*this);
-    // Registered after the cursor attaches to the layout: wlr_cursor's own listener clamps the pointer first.
-    m_outputLayoutChange.notify = onOutputLayoutChange;
-    wl_signal_add(&m_outputLayout->events.change, &m_outputLayoutChange);
+    m_outputs.watchLayout();
     m_seat = std::make_unique<Seat>(*this);
     m_tabletDevices = std::make_unique<TabletDevices>(*this);
     m_inputMethodRelay = std::make_unique<InputMethodRelay>(*this);
@@ -861,9 +852,6 @@ namespace umbriel {
     if (m_sessionActive.link.next != nullptr) {
       wl_list_remove(&m_sessionActive.link);
     }
-    if (m_greeterLayoutIdle != nullptr) {
-      wl_event_source_remove(m_greeterLayoutIdle);
-    }
     if (m_cursor != nullptr) {
       m_cursor->finishToplevelDrag(false);
     }
@@ -915,15 +903,13 @@ namespace umbriel {
     m_activation.reset();
     wl_list_remove(&m_workspaceCommit.link);
     wl_list_remove(&m_setGamma.link);
-    wl_list_remove(&m_outputManagerApply.link);
-    wl_list_remove(&m_outputManagerTest.link);
-    wl_list_remove(&m_outputLayoutChange.link);
+    m_outputs.disconnect();
     wl_list_remove(&m_rendererLost.link);
     wl_list_remove(&m_toplevelCaptureRequest.link);
     wl_list_remove(&m_keyboardFocusChange.link);
     // Scratchpad workspaces reference their output's group and their windows; park them while both still exist.
     if (m_scratchpadManager != nullptr) {
-      for (const auto& output : m_outputs) {
+      for (const auto& output : m_outputs.all()) {
         m_scratchpadManager->releaseOutput(output.get());
       }
     }
@@ -1070,7 +1056,7 @@ namespace umbriel {
 
   bool Server::startGreeter(const char* executable) {
     m_loginSession = true;
-    m_greeterLayout = readGreeterLayout(std::getenv("UMBRIEL_GREETER_OUTPUTS"));
+    m_outputs.setGreeterLayout(readGreeterLayout(std::getenv("UMBRIEL_GREETER_OUTPUTS")));
     unsetenv("UMBRIEL_GREETER_OUTPUTS");
     wl_display_set_global_filter(
         m_display,
@@ -1099,10 +1085,10 @@ namespace umbriel {
       return false;
     }
     m_backendManager->markStarted();
-    if (m_greeterLayout) {
-      finishGreeterLayout();
+    if (m_outputs.greeterLayout()) {
+      m_outputs.finishGreeterLayout();
     }
-    if (m_handoff.connected() && (!m_session->active || std::ranges::none_of(m_outputs, [](const auto& output) {
+    if (m_handoff.connected() && (!m_session->active || std::ranges::none_of(m_outputs.all(), [](const auto& output) {
           return output->wlr() && output->wlr()->enabled;
         }))) {
       kLog.error("no active output for login handoff");
@@ -1173,13 +1159,13 @@ namespace umbriel {
     }
 
     // Move the mouse cursor to the first output with "focus_at_startup" enabled, if any.
-    for (const auto& output : m_outputs) {
+    for (const auto& output : m_outputs.all()) {
       const OutputRule* rule = findOutputRule(config(), output->identity());
       if (rule == nullptr || !rule->focusAtStartup || !output->desktopEnabled()) {
         continue;
       }
       wlr_box box{};
-      wlr_output_layout_get_box(m_outputLayout, output->wlr(), &box);
+      wlr_output_layout_get_box(m_outputs.layout(), output->wlr(), &box);
       if (box.width <= 0 || box.height <= 0) {
         continue;
       }
@@ -1368,7 +1354,7 @@ namespace umbriel {
     m_dirty |= what;
     // Recording is only useful if a frame follows, so ask for one. Marking work
     // that nothing then flushes would simply never happen.
-    for (const auto& output : m_outputs) {
+    for (const auto& output : m_outputs.all()) {
       if (output->wlr() != nullptr) {
         wlr_output_schedule_frame(output->wlr());
       }
@@ -1414,7 +1400,7 @@ namespace umbriel {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(250);
     while (m_session == nullptr || (m_backendManager->session() != nullptr && m_session->active)) {
       bool complete = true;
-      for (const auto& output : m_outputs) {
+      for (const auto& output : m_outputs.all()) {
         if (!output->advanceHandoff()) {
           complete = false;
         }
@@ -1424,7 +1410,7 @@ namespace umbriel {
       if (complete
           || remaining.count() <= 0
           || wl_event_loop_dispatch(wl_display_get_event_loop(m_display), static_cast<int>(remaining.count())) < 0) {
-        for (const auto& output : m_outputs) {
+        for (const auto& output : m_outputs.all()) {
           output->finishHandoff();
         }
         m_handoff.retire(wl_display_get_event_loop(m_display));
@@ -1458,7 +1444,7 @@ namespace umbriel {
       m_sessionLocked = true;
       m_focus.clearNormalFocus();
       m_handoff.prepareExit();
-      for (const auto& output : m_outputs) {
+      for (const auto& output : m_outputs.all()) {
         (void)output->advanceHandoff();
       }
     }
@@ -1552,8 +1538,8 @@ namespace umbriel {
     return *m_insertHint;
   }
 
-  void Server::hideInsertHint() {
-    if (m_insertHint != nullptr) {
+  void Server::hideInsertHint(const Output* only) {
+    if (m_insertHint != nullptr && (only == nullptr || m_insertHint->output() == only)) {
       m_insertHint->hideImmediate();
     }
   }
@@ -2218,7 +2204,7 @@ namespace umbriel {
     // The frozen instant may equal the last tick's; ticking it once more lets views re-sync their effects'
     // clockAdvancing on the next frame instead of skipping it as a repeat.
     m_lastAnimTickMsec = 0;
-    for (const auto& output : m_outputs) {
+    for (const auto& output : m_outputs.all()) {
       wlr_output_schedule_frame(output->wlr());
     }
   }
@@ -2230,7 +2216,7 @@ namespace umbriel {
     // An action taken while frozen may have left its arrange for the next frame; run it now so the motion it starts
     // belongs to this instant. Every frame since the freeze ticked the same instant, which the tick skips as a repeat,
     // so an animation that began meanwhile has no start time yet. Tick once more at that instant to give it one.
-    for (const auto& output : m_outputs) {
+    for (const auto& output : m_outputs.all()) {
       if (WorkspaceGroup* group = output->workspaceGroup()) {
         group->flushArrange();
       }
@@ -2238,7 +2224,7 @@ namespace umbriel {
     m_lastAnimTickMsec = 0;
     tickAnimations(static_cast<double>(*m_frozenAnimationClockMsec));
     *m_frozenAnimationClockMsec += ms;
-    for (const auto& output : m_outputs) {
+    for (const auto& output : m_outputs.all()) {
       wlr_output_schedule_frame(output->wlr());
     }
     return true;
@@ -2250,7 +2236,7 @@ namespace umbriel {
           static_cast<int64_t>(*m_frozenAnimationClockMsec) - static_cast<int64_t>(monotonicClockMsec());
       m_frozenAnimationClockMsec.reset();
     }
-    for (const auto& output : m_outputs) {
+    for (const auto& output : m_outputs.all()) {
       wlr_output_schedule_frame(output->wlr());
     }
   }
@@ -2279,7 +2265,7 @@ namespace umbriel {
       hotspotX = 0;
       hotspotY = 0;
     }
-    for (const auto& output : m_outputs) {
+    for (const auto& output : m_outputs.all()) {
       if (name != output->wlr()->name) {
         continue;
       }
@@ -2308,7 +2294,7 @@ namespace umbriel {
         return false;
       }
     }
-    for (const auto& output : m_outputs) {
+    for (const auto& output : m_outputs.all()) {
       const WorkspaceGroup* group = output->workspaceGroup();
       if (group == nullptr) {
         continue;
@@ -2395,6 +2381,17 @@ namespace umbriel {
         return;
       }
     }
+  }
+
+  void Server::dropCloseSnapshots(const Output& output) {
+    // Dropping the snapshot unregisters it and destroys its scene tree.
+    std::erase_if(m_closeSnapshots, [this, &output](const std::unique_ptr<CloseSnapshot>& snap) {
+      if (!snap->animatesOn(&output)) {
+        return false;
+      }
+      unregisterAnimatable(snap.get());
+      return true;
+    });
   }
 
   bool Server::closeSnapshotAlive(CloseSnapshotId id) const {

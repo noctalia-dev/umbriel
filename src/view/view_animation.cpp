@@ -1764,9 +1764,9 @@ namespace umbriel {
     if (output == nullptr) {
       output = currentOutput();
     }
-    wlr_output* wlrOutput = output != nullptr ? output->wlr() : m_server->preferredOutput();
+    wlr_output* wlrOutput = output != nullptr ? output->wlr() : m_server->outputs().preferredWlr();
     wlr_box fullArea{};
-    wlr_output_layout_get_box(m_server->outputLayout(), wlrOutput, &fullArea);
+    wlr_output_layout_get_box(m_server->outputs().layout(), wlrOutput, &fullArea);
     return fullArea;
   }
 

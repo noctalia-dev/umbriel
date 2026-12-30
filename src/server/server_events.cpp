@@ -378,7 +378,7 @@ namespace umbriel {
     wl_list_remove(&m_rendererLost.link);
     wl_signal_add(&newRenderer->events.lost, &m_rendererLost);
 
-    for (const auto& output : m_outputs) {
+    for (const auto& output : m_outputs.all()) {
       if (auto* group = output->workspaceGroup()) {
         group->cancelReveal();
       }
@@ -410,7 +410,7 @@ namespace umbriel {
     // Re-init every output's render pipeline with the new renderer/allocator, and force
     // a fresh frame so damage tracking rebuilds from scratch.
     const std::vector<wlr_allocator*> oldDisplayGpuAllocators = m_displayGpuAllocators.release();
-    for (const auto& output : m_outputs) {
+    for (const auto& output : m_outputs.all()) {
       output->initRender();
       wlr_output_schedule_frame(output->wlr());
     }
@@ -460,7 +460,14 @@ namespace umbriel {
   void Server::onNewOutput(wl_listener* listener, void* data) {
     Server* self;
     self = wl_container_of(listener, self, m_newOutput);
-    self->addOutput(static_cast<wlr_output*>(data));
+    auto* output = static_cast<wlr_output*>(data);
+    if (output->non_desktop) {
+      if (self->m_drmLeaseManager == nullptr || !self->m_drmLeaseManager->offerOutput(output)) {
+        kLog.warn("non-desktop output {} is unavailable for DRM leasing", output->name);
+      }
+      return;
+    }
+    self->m_outputs.add(output);
   }
 
   void Server::onNewInput(wl_listener* listener, void* data) {
@@ -709,7 +716,7 @@ namespace umbriel {
     std::erase_if(server->m_imageCopySessions, [watch](const std::unique_ptr<ImageCopySessionWatch>& entry) {
       return entry.get() == watch;
     });
-    for (const auto& output : server->m_outputs) {
+    for (const auto& output : server->m_outputs.all()) {
       output->scheduleEffectCaptureRelease();
     }
     server->scheduleSuspensionSync();
@@ -719,7 +726,7 @@ namespace umbriel {
 
   // `effects.screen_cast` follows the sessions on an output source; only that output rebinds.
   void Server::refreshScreenCastEffect(wlr_output* output) {
-    Output* target = outputFromWlr(output);
+    Output* target = m_outputs.fromWlr(output);
     if (target == nullptr) {
       return;
     }
@@ -777,7 +784,7 @@ namespace umbriel {
     Server* self;
     self = wl_container_of(listener, self, m_setGamma);
     auto* event = static_cast<wlr_gamma_control_manager_v1_set_gamma_event*>(data);
-    if (Output* out = self->outputFromWlr(event->output)) {
+    if (Output* out = self->outputs().fromWlr(event->output)) {
       out->onGammaChanged(event->control);
     }
   }
@@ -882,27 +889,13 @@ namespace umbriel {
   void Server::notifyIdleActivity() { wlr_idle_notifier_v1_notify_activity(m_idleNotifier, m_seat->wlr()); }
 
   void Server::notifyInputActivity() {
-    wakeDpmsOutputs();
+    m_outputs.wake();
     notifyIdleActivity();
-  }
-
-  void Server::wakeDpmsOutputs() {
-    const bool anyPowered = std::ranges::any_of(m_outputs, [](const std::unique_ptr<Output>& output) {
-      return output->desktopEnabled() && !output->dpmsOff();
-    });
-    if (anyPowered) {
-      return;
-    }
-    for (const auto& output : m_outputs) {
-      if (output->dpmsOff()) {
-        (void)output->setPowered(true);
-      }
-    }
   }
 
   void Server::updateBackdrop() {
     wlr_box layoutBox{};
-    wlr_output_layout_get_box(m_outputLayout, nullptr, &layoutBox);
+    wlr_output_layout_get_box(m_outputs.layout(), nullptr, &layoutBox);
     if (layoutBox.width <= 0 || layoutBox.height <= 0) {
       return;
     }
@@ -910,55 +903,9 @@ namespace umbriel {
     wlr_scene_rect_set_color(m_backdrop, config().colors.backdrop.data());
     wlr_scene_rect_set_size(m_backdrop, layoutBox.width, layoutBox.height);
     wlr_scene_node_set_position(&m_backdrop->node, layoutBox.x, layoutBox.y);
-    for (const auto& output : m_outputs) {
+    for (const auto& output : m_outputs.all()) {
       output->markBlurBackgroundDirty();
     }
-  }
-
-  void Server::addOutput(wlr_output* output) {
-    if (output->non_desktop) {
-      if (m_drmLeaseManager == nullptr || !m_drmLeaseManager->offerOutput(output)) {
-        kLog.warn("non-desktop output {} is unavailable for DRM leasing", output->name);
-      }
-      return;
-    }
-    if (!m_pendingOutputName.empty()) {
-      // Before the Output exists: adding it to the layout advertises the name to clients, and it cannot change after.
-      wlr_output_set_name(output, m_pendingOutputName.c_str());
-    }
-    if (m_ipc) {
-      m_ipc->cancelOutputPreview();
-    }
-    m_outputs.push_back(std::make_unique<Output>(*this, output));
-    // DRM reports resumed connectors one at a time. Validate the whole batch before the first frame.
-    if (m_greeterLayout && m_greeter.login() && !m_greeterLayoutIdle) {
-      m_greeterLayoutIdle = wl_event_loop_add_idle(
-          wl_display_get_event_loop(m_display),
-          [](void* data) {
-            auto* server = static_cast<Server*>(data);
-            server->m_greeterLayoutIdle = nullptr;
-            if (!server->stopping()) {
-              server->finishGreeterLayout();
-            }
-          },
-          this
-      );
-      if (!m_greeterLayoutIdle) {
-        finishGreeterLayout();
-      }
-    }
-    m_workspaceInventory.reconcileDeclared();
-    m_displacement->scheduleRestore();
-    markDirty(Dirty::Backdrop | Dirty::Banner | Dirty::Cheatsheet | Dirty::QuitConfirm);
-    if (m_sessionLocked) {
-      updateLockBlank();
-      m_sceneRoots->raiseLock();
-    }
-    if (m_sessionLock != nullptr) {
-      m_sessionLock->outputsChanged();
-    }
-    updateOutputManagerConfig();
-    refreshSurfaceScales();
   }
 
   void Server::notifyOverviewChanged() {
@@ -1011,7 +958,7 @@ namespace umbriel {
     if (view == nullptr) {
       return;
     }
-    for (const auto& output : m_outputs) {
+    for (const auto& output : m_outputs.all()) {
       output->forgetHdrView(view);
     }
     const bool hadKeyboardFocus = m_seat->wlr()->keyboard_state.focused_surface == view->rootSurface();
@@ -1051,7 +998,9 @@ namespace umbriel {
     std::erase_if(m_layerSurfaces, [layerSurface](const std::unique_ptr<LayerSurface>& entry) {
       return entry.get() == layerSurface;
     });
-    arrangeLayers(output);
+    if (Output* arranged = m_outputs.fromWlr(output)) {
+      arranged->markDirty(Dirty::LayerArrange);
+    }
     scheduleIpcLayersEvent();
   }
 

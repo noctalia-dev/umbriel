@@ -182,7 +182,7 @@ namespace umbriel {
       if (entry->toplevel() == toplevel) {
         const std::optional<bool> rulePolicy = entry->resolvedRules().focusOnActivate;
         const bool focusOnActivate = rulePolicy.value_or(trusted || config().general.focusOnActivate);
-        Output* preferredOutput = self->outputFromWlr(self->preferredOutput());
+        Output* preferredOutput = self->outputs().preferred();
         Workspace* preferredWorkspace = preferredOutput != nullptr && preferredOutput->workspaceGroup() != nullptr
             ? preferredOutput->workspaceGroup()->active()
             : nullptr;
@@ -262,8 +262,7 @@ namespace umbriel {
 
     Workspace* launchWorkspace = nullptr;
     if (compositorIssued) {
-      if (Output* output = m_server.outputFromWlr(m_server.preferredOutput());
-          output != nullptr && output->workspaceGroup() != nullptr) {
+      if (Output* output = m_server.outputs().preferred(); output != nullptr && output->workspaceGroup() != nullptr) {
         launchWorkspace = output->workspaceGroup()->active();
         if (const ScratchpadManager* scratchpad = m_server.scratchpadManager()) {
           watch->launchScratchpad = scratchpad->launchDestination(scratchpad->activeOn(output));
@@ -325,7 +324,7 @@ namespace umbriel {
     if (watch->launchScratchpad.empty()
         && watch->pointerBacked
         && sameWaylandClient(token->surface, view.rootSurface())) {
-      Output* output = m_server.outputFromWlr(m_server.preferredOutput());
+      Output* output = m_server.outputs().preferred();
       Workspace* pointerWorkspace =
           output != nullptr && output->workspaceGroup() != nullptr ? output->workspaceGroup()->active() : nullptr;
       if (pointerWorkspace != nullptr

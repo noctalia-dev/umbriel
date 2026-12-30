@@ -85,7 +85,7 @@ namespace umbriel {
     std::expected<Workspace*, std::string> resolveWorkspaceSelector(
         Server& server, const WorkspaceArg& selector, bool allowMaterialize = false, bool allowUnattached = false
     ) {
-      Output* preferred = server.outputFromWlr(server.preferredOutput());
+      Output* preferred = server.outputs().preferred();
       WorkspaceGroup* group = preferred != nullptr ? preferred->workspaceGroup() : nullptr;
       if (const auto* name = std::get_if<WorkspaceName>(&selector.reference)) {
         if (Workspace* existing = server.workspaceInventory().findByName(name->value)) {
@@ -105,7 +105,7 @@ namespace umbriel {
         return plan ? server.workspaceInventory().materialize(*plan) : std::unexpected(plan.error());
       }
       if (!selector.output.empty()) {
-        Output* output = server.outputFromName(selector.output);
+        Output* output = server.outputs().named(selector.output);
         if (output == nullptr) {
           return std::unexpected("unknown output: " + selector.output);
         }
@@ -137,7 +137,8 @@ namespace umbriel {
         return view->workspace();
       }
       if (ScratchpadManager* scratchpad = server.scratchpadManager()) {
-        if (const std::string_view name = scratchpad->activeOn(server.outputFromWlr(server.preferredOutput()));
+        if (const std::string_view name =
+                scratchpad->activeOn(server.outputs().fromWlr(server.outputs().preferredWlr()));
             !name.empty() && seatFocusedWindow(server) == nullptr) {
           return scratchpad->workspaceOf(name);
         }
@@ -439,7 +440,7 @@ namespace umbriel {
     // Adjacent to `reference`, or the pointer output when unspecified. No wrap-around.
     Output* adjacentOutput(Server& server, wlr_direction direction, std::string* error, Output* reference = nullptr) {
       if (reference == nullptr) {
-        reference = server.outputFromWlr(server.preferredOutput());
+        reference = server.outputs().preferred();
       }
       if (reference == nullptr) {
         if (error != nullptr) {
@@ -473,9 +474,9 @@ namespace umbriel {
       std::vector<OutputBox> boxes;
       size_t referenceIndex = 0;
       bool foundReference = false;
-      for (const auto& output : server.outputs()) {
+      for (const auto& output : server.outputs().all()) {
         wlr_box box{};
-        wlr_output_layout_get_box(server.outputLayout(), output->wlr(), &box);
+        wlr_output_layout_get_box(server.outputs().layout(), output->wlr(), &box);
         if (box.width <= 0 || box.height <= 0) {
           continue;
         }
@@ -489,7 +490,7 @@ namespace umbriel {
 
       double refX = server.cursor()->wlr()->x;
       double refY = server.cursor()->wlr()->y;
-      if (foundReference && reference != server.outputFromWlr(server.preferredOutput())) {
+      if (foundReference && reference != server.outputs().preferred()) {
         const OutputBox& box = boxes[referenceIndex];
         refX = box.x + box.width / 2.0;
         refY = box.y + box.height / 2.0;
@@ -536,7 +537,7 @@ namespace umbriel {
     // both ends. Null with a message when this session has only one output.
     Output* cycledOutput(Server& server, int step, std::string* error, Output* reference = nullptr) {
       if (reference == nullptr) {
-        reference = server.outputFromWlr(server.preferredOutput());
+        reference = server.outputs().preferred();
       }
       if (reference == nullptr) {
         if (error != nullptr) {
@@ -549,9 +550,9 @@ namespace umbriel {
       std::vector<OutputBox> boxes;
       size_t referenceIndex = 0;
       bool foundReference = false;
-      for (const auto& output : server.outputs()) {
+      for (const auto& output : server.outputs().all()) {
         wlr_box box{};
-        wlr_output_layout_get_box(server.outputLayout(), output->wlr(), &box);
+        wlr_output_layout_get_box(server.outputs().layout(), output->wlr(), &box);
         if (box.width <= 0 || box.height <= 0) {
           continue;
         }
@@ -635,7 +636,7 @@ namespace umbriel {
     // Direction > 0 zooms in, < 0 out, 0 resets; on the output under the pointer.
     template <int Direction> bool actionZoom(Server& server, const Keybind& /*bind*/, std::string* error) {
       const wlr_cursor* cursor = server.cursor()->wlr();
-      const wlr_output* under = wlr_output_layout_output_at(server.outputLayout(), cursor->x, cursor->y);
+      const wlr_output* under = wlr_output_layout_output_at(server.outputs().layout(), cursor->x, cursor->y);
       if (under == nullptr) {
         return reject(error, "no output under the pointer");
       }
@@ -653,7 +654,7 @@ namespace umbriel {
       const std::string requested = arg != nullptr ? arg->output : std::string{};
       bool found = false;
       bool changed = false;
-      for (const auto& output : server.outputs()) {
+      for (const auto& output : server.outputs().all()) {
         const char* name = output->wlr()->name;
         if (!requested.empty() && outputNameMatch(output->identity(), requested) == OutputNameMatch::None) {
           continue;
@@ -682,7 +683,7 @@ namespace umbriel {
     std::expected<Output*, std::string> resolveOutputSelector(Server& server, const std::string& requested) {
       Output* target = nullptr;
       OutputNameMatch targetMatch = OutputNameMatch::None;
-      for (const auto& output : server.outputs()) {
+      for (const auto& output : server.outputs().all()) {
         const OutputNameMatch match = outputNameMatch(output->identity(), requested);
         if (match == OutputNameMatch::None) {
           continue;
@@ -728,7 +729,7 @@ namespace umbriel {
       if constexpr (Action == OutputEnableAction::Toggle) {
         enabled = !target->desktopEnabled();
       }
-      if (!server.setOutputEnabled(*target, enabled)) {
+      if (!server.outputs().setEnabled(*target, enabled)) {
         return reject(error, "failed to change logical output state: " + arg->output);
       }
       return true;
@@ -742,9 +743,9 @@ namespace umbriel {
 
       Output* output = nullptr;
       if (arg->output.empty()) {
-        output = server.outputFromWlr(server.preferredOutput());
+        output = server.outputs().preferred();
       } else {
-        for (const auto& candidate : server.outputs()) {
+        for (const auto& candidate : server.outputs().all()) {
           if (outputNameMatch(candidate->identity(), arg->output) != OutputNameMatch::None) {
             output = candidate.get();
             break;
@@ -818,8 +819,8 @@ namespace umbriel {
 
     bool actionScreenCastSetOutput(Server& server, const Keybind& bind, std::string* error) {
       const auto* arg = payloadIf<OutputArg>(bind);
-      Output* output = arg != nullptr && !arg->output.empty() ? server.outputFromName(arg->output)
-                                                              : server.outputFromWlr(server.preferredOutput());
+      Output* output =
+          arg != nullptr && !arg->output.empty() ? server.outputs().named(arg->output) : server.outputs().preferred();
       if (output == nullptr) {
         return reject(
             error, arg != nullptr && !arg->output.empty() ? "unknown output: " + arg->output : "no focused output"
@@ -856,7 +857,7 @@ namespace umbriel {
         return;
       }
       Output* destination = focused.currentOutput();
-      if (destination != nullptr && destination != server.outputFromWlr(server.preferredOutput())) {
+      if (destination != nullptr && destination != server.outputs().preferred()) {
         warpToOutputCenter(server, *destination);
       }
     }
@@ -1667,7 +1668,7 @@ namespace umbriel {
         // their pad using the normal pointer-output policy, then select the
         // exact requested entry below without briefly focusing its remembered
         // window first.
-        if (Output* output = server.outputFromWlr(server.preferredOutput()); output != nullptr) {
+        if (Output* output = server.outputs().preferred(); output != nullptr) {
           scratchpad->summon(scratchpad->nameFor(view), output, view);
         }
       }
@@ -1708,7 +1709,7 @@ namespace umbriel {
       if (target == nullptr || target == current || target->group() == nullptr) {
         return true;
       }
-      Output* preferred = server.outputFromWlr(server.preferredOutput());
+      Output* preferred = server.outputs().preferred();
       WorkspaceGroup* targetGroup = target->group();
       targetGroup->select(target);
       if (Output* destination = targetGroup->output(); destination != nullptr && destination != preferred) {
@@ -1778,7 +1779,7 @@ namespace umbriel {
         WorkspaceGroup* group = (*target)->group();
         group->select(*target);
         if (Output* destination = group->output();
-            destination != nullptr && destination != server.outputFromWlr(server.preferredOutput())) {
+            destination != nullptr && destination != server.outputs().preferred()) {
           warpToOutputCenter(server, *destination);
         }
         return true;
@@ -1801,7 +1802,7 @@ namespace umbriel {
       }
       Workspace* destinationWs = *target;
       WorkspaceGroup* targetGroup = destinationWs->group();
-      Output* preferred = server.outputFromWlr(server.preferredOutput());
+      Output* preferred = server.outputs().preferred();
       WorkspaceGroup* focusedGroup = preferred != nullptr ? preferred->workspaceGroup() : nullptr;
       const bool pull = std::holds_alternative<WorkspaceName>(selector->reference)
           && (selector->pull || config().workspaces.crossOutputSwitch == CrossOutputSwitch::Pull);
@@ -2081,7 +2082,7 @@ namespace umbriel {
         return reject(error, "action carries no workspace transfer target");
       }
       const auto target = arg->destination == kCurrentOutputWord
-          ? std::expected<Output*, std::string>(server.outputFromWlr(server.preferredOutput()))
+          ? std::expected<Output*, std::string>(server.outputs().fromWlr(server.outputs().preferredWlr()))
           : resolveOutputSelector(server, arg->destination);
       if (!target) {
         return reject(error, target.error());
@@ -2316,10 +2317,7 @@ namespace umbriel {
       if (View* focused = destination->focusedView(); focused != nullptr && focused->mapped()) {
         server.focus().focusView(focused, FocusReason::Gesture);
         finishWorkspaceTransfer(server, *focused);
-      } else if (
-          Output* output = group->output();
-          output != nullptr && output != server.outputFromWlr(server.preferredOutput())
-      ) {
+      } else if (Output* output = group->output(); output != nullptr && output != server.outputs().preferred()) {
         warpToOutputCenter(server, *output);
       }
       return true;
@@ -2332,7 +2330,7 @@ namespace umbriel {
       if (target == nullptr) {
         return reject(error, std::move(message));
       }
-      return swapActiveWorkspaceWindows(server, server.outputFromWlr(server.preferredOutput()), target, error);
+      return swapActiveWorkspaceWindows(server, server.outputs().preferred(), target, error);
     }
 
     template <int Step>
@@ -2342,7 +2340,7 @@ namespace umbriel {
       if (target == nullptr) {
         return reject(error, std::move(message));
       }
-      return swapActiveWorkspaceWindows(server, server.outputFromWlr(server.preferredOutput()), target, error);
+      return swapActiveWorkspaceWindows(server, server.outputs().preferred(), target, error);
     }
 
     // Overlays
@@ -2404,7 +2402,7 @@ namespace umbriel {
     // Scratchpad
     bool actionMoveToScratchpad(Server& server, const Keybind& bind, std::string* error) {
       const auto name = scratchpadName(server, bind, error);
-      Output* output = server.outputFromWlr(server.preferredOutput());
+      Output* output = server.outputs().preferred();
       if (!name || output == nullptr) {
         return false;
       }
@@ -2415,7 +2413,7 @@ namespace umbriel {
 
     bool actionScratchpadToggle(Server& server, const Keybind& bind, std::string* error) {
       const auto name = scratchpadName(server, bind, error);
-      Output* output = server.outputFromWlr(server.preferredOutput());
+      Output* output = server.outputs().preferred();
       if (!name || output == nullptr) {
         return false;
       }
@@ -2426,7 +2424,7 @@ namespace umbriel {
     template <int Direction>
     bool actionScratchpadWindowShowStep(Server& server, const Keybind& bind, std::string* error) {
       const auto name = scratchpadName(server, bind, error);
-      Output* output = server.outputFromWlr(server.preferredOutput());
+      Output* output = server.outputs().preferred();
       if (!name || output == nullptr) {
         return false;
       }
@@ -2436,7 +2434,7 @@ namespace umbriel {
 
     template <int Direction> bool actionScratchpadWindowCycle(Server& server, const Keybind& bind, std::string* error) {
       const auto name = scratchpadName(server, bind, error);
-      Output* output = server.outputFromWlr(server.preferredOutput());
+      Output* output = server.outputs().preferred();
       if (!name || output == nullptr) {
         return false;
       }
@@ -2456,7 +2454,7 @@ namespace umbriel {
     // Restores the focused window if it is the scratchpad's focused entry, otherwise moves it into the scratchpad.
     bool actionToggleScratchpad(Server& server, const Keybind& bind, std::string* error) {
       const auto name = scratchpadName(server, bind, error);
-      Output* output = server.outputFromWlr(server.preferredOutput());
+      Output* output = server.outputs().preferred();
       if (!name || output == nullptr) {
         return false;
       }
@@ -2536,10 +2534,10 @@ namespace umbriel {
         slot = &view->effectSlot(Kind);
       } else if constexpr (Kind == EffectKind::Screen) {
         if (target.empty()) {
-          output = server.outputFromWlr(server.preferredOutput());
+          output = server.outputs().preferred();
         } else {
           // Explicit effect targets include disabled outputs, which retain their slots.
-          for (const auto& candidate : server.outputs()) {
+          for (const auto& candidate : server.outputs().all()) {
             if (outputNameMatch(candidate->identity(), target) != OutputNameMatch::None) {
               output = candidate.get();
               break;
@@ -2798,7 +2796,7 @@ namespace umbriel {
   } // namespace
 
   bool activateWorkspaceById(Server& server, std::string_view id, const std::string& output) {
-    Output* target = server.outputFromName(output);
+    Output* target = server.outputs().named(output);
     if (target == nullptr || output != target->wlr()->name || target->workspaceGroup() == nullptr) {
       return false;
     }
@@ -2814,7 +2812,7 @@ namespace umbriel {
       } else {
         server.focus().refocus(target);
       }
-      if (target->wlr() != server.preferredOutput()) {
+      if (target->wlr() != server.outputs().preferredWlr()) {
         warpToOutputCenter(server, *target);
       }
       return true;

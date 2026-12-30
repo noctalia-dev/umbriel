@@ -154,7 +154,7 @@ namespace umbriel {
     }
     m_effects.setSuspended(false);
     m_effects.applyOutputEffects();
-    for (const auto& output : m_outputs) {
+    for (const auto& output : m_outputs.all()) {
       if (output->effectEligible() > 0) {
         output->scheduleEffectFrame();
       }
@@ -164,7 +164,7 @@ namespace umbriel {
     // The cursor need not sit on the output that had focus, so restore the
     // remembered one. refocus() then keeps that output's active workspace, which
     // is what makes unlocking on an empty workspace stay there.
-    Output* output = m_lockFocusOutput.empty() ? nullptr : outputFromName(m_lockFocusOutput);
+    Output* output = m_lockFocusOutput.empty() ? nullptr : m_outputs.named(m_lockFocusOutput);
     m_lockFocusOutput.clear();
     m_focus.refocus(output);
     setLockState(LockState::Unlocked);
@@ -197,7 +197,7 @@ namespace umbriel {
   // expose content that the lock exists to hide.
   void Server::updateLockBlank() {
     wlr_box layoutBox{};
-    wlr_output_layout_get_box(m_outputLayout, nullptr, &layoutBox);
+    wlr_output_layout_get_box(m_outputs.layout(), nullptr, &layoutBox);
     if (layoutBox.width <= 0 || layoutBox.height <= 0) {
       return;
     }

@@ -40,7 +40,7 @@ namespace umbriel {
   void Server::acceptOutputPreview(ConfigReloadResult result) {
     // The preview has already committed the display modes. Apply the remaining reload effects once.
     if (result.effects.outputState) {
-      m_outputEnableOverrides.clear();
+      m_outputs.clearEnableOverrides();
       result.effects.outputState = false;
     }
     handleConfigReload(result);
@@ -56,7 +56,7 @@ namespace umbriel {
     if (effects.workspaceLayout || effects.workspaceInventory || effects.outputState) {
       m_cursor->cancelLayoutInteraction();
       m_gestures->cancelForLayoutChange();
-      for (const auto& output : m_outputs) {
+      for (const auto& output : m_outputs.all()) {
         if (WorkspaceGroup* group = output->workspaceGroup()) {
           group->slideFinish();
         }
@@ -70,7 +70,7 @@ namespace umbriel {
     }
     if (effects.effects) {
       // The next frame re-arms the effect timer from the new max_fps.
-      for (const auto& output : m_outputs) {
+      for (const auto& output : m_outputs.all()) {
         if (output->effectEligible() > 0) {
           output->scheduleEffectFrame();
         }
@@ -84,7 +84,7 @@ namespace umbriel {
           static_cast<float>(blur.contrast), static_cast<float>(blur.saturation)
       );
       m_backgroundEffect->setBlurAvailable(config().clientBlurAvailable());
-      for (const auto& output : m_outputs) {
+      for (const auto& output : m_outputs.all()) {
         output->markDirty(Dirty::LayerArrange);
       }
     }
@@ -96,7 +96,7 @@ namespace umbriel {
       m_touchDevices->applyConfig();
       m_seat->applyConfig();
       m_cursor->applyConfig();
-      for (const auto& output : m_outputs) {
+      for (const auto& output : m_outputs.all()) {
         output->applyCursorConfig();
       }
     }
@@ -108,48 +108,22 @@ namespace umbriel {
       // temporary output-management choices, including overrides retained for
       // a currently disconnected monitor.
       if (!preview) {
-        m_outputEnableOverrides.clear();
+        m_outputs.clearEnableOverrides();
       }
-      m_deferOutputManagerConfig = true;
-      for (const auto& output : m_outputs) {
-        if (!output->applyOutputState()) {
-          applied = false;
-        }
-      }
-      m_deferOutputManagerConfig = false;
-      for (const auto& output : m_outputs) {
-        if (output->desktopEnabled()) {
-          continue;
-        }
-        Output* fallback = nullptr;
-        for (const auto& candidate : m_outputs) {
-          if (candidate.get() != output.get() && candidate->desktopEnabled() && candidate->wlr()->enabled) {
-            fallback = candidate.get();
-            break;
-          }
-        }
-        m_displacement->evacuate(*output, fallback);
-      }
-      m_displacement->scheduleRestore();
-      updateOutputManagerConfig();
-      // A disabled output must not keep keyboard focus: pull it onto a live one.
-      m_focus.refocus();
-      // Scale may have changed; every surface must hear about it or scale-aware
-      // clients keep mapping input with the stale scale.
-      refreshSurfaceScales();
+      applied = m_outputs.applyConfig();
     }
     if (effects.tearingPolicy) {
-      for (const auto& output : m_outputs) {
+      for (const auto& output : m_outputs.all()) {
         output->resetTearingState();
       }
     }
     if (effects.directScanoutPolicy) {
-      for (const auto& output : m_outputs) {
+      for (const auto& output : m_outputs.all()) {
         output->applyDirectScanoutConfig();
       }
     }
     if (effects.workspaceInventory) {
-      for (const auto& output : m_outputs) {
+      for (const auto& output : m_outputs.all()) {
         if (WorkspaceGroup* group = output->workspaceGroup()) {
           group->reconcileInventory();
         }
@@ -157,7 +131,7 @@ namespace umbriel {
       m_workspaceInventory.reconcileDeclared();
     }
     if (effects.workspaceLayout) {
-      for (const auto& output : m_outputs) {
+      for (const auto& output : m_outputs.all()) {
         if (WorkspaceGroup* group = output->workspaceGroup()) {
           group->refreshLayouts();
         }
@@ -261,7 +235,7 @@ namespace umbriel {
             m_renderer,
             config().appearance.cornerShape == CornerShape::Circular ? FX_CORNER_SHAPE_CIRCULAR : FX_CORNER_SHAPE_SMOOTH
         );
-        for (const auto& output : m_outputs) {
+        for (const auto& output : m_outputs.all()) {
           output->scheduleFullFrame();
         }
       }

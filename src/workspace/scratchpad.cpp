@@ -40,7 +40,7 @@ namespace umbriel {
       }
       wlr_box area = output->usableArea();
       if (area.width <= 0 || area.height <= 0) {
-        wlr_output_layout_get_box(server.outputLayout(), output->wlr(), &area);
+        wlr_output_layout_get_box(server.outputs().layout(), output->wlr(), &area);
       }
       return area;
     }
@@ -415,7 +415,7 @@ namespace umbriel {
 
   Output* ScratchpadManager::restoreOutputFor(const View* view) const {
     const Entry* entry = view != nullptr ? findEntry(view->placementRoot()) : nullptr;
-    return entry != nullptr ? m_server->outputFromName(entry->returnOutput) : nullptr;
+    return entry != nullptr ? m_server->outputs().named(entry->returnOutput) : nullptr;
   }
 
   bool ScratchpadManager::moveToScratchpad(View* view, std::string_view name, Output* invokingOutput) {
@@ -972,7 +972,7 @@ namespace umbriel {
     const auto blurStrength = static_cast<float>(config().animation.scratchpad.blurStrength);
 
     wlr_box box{};
-    wlr_output_layout_get_box(m_server->outputLayout(), output->wlr(), &box);
+    wlr_output_layout_get_box(m_server->outputs().layout(), output->wlr(), &box);
 
     const SceneUpdateBatch batch(m_server->scene());
     if (wlr_scene_rect* rect = dimRectFor(output)) {
@@ -1009,7 +1009,7 @@ namespace umbriel {
 
   void ScratchpadManager::updateStacking() {
     bool anyOverFullscreen = false;
-    for (const auto& output : m_server->outputs()) {
+    for (const auto& output : m_server->outputs().all()) {
       const bool fading = animatesOn(output.get());
       bool topLayerOverScratchpad = false;
       for (const auto& [name, scratchpad] : m_scratchpads) {
@@ -1476,7 +1476,7 @@ namespace umbriel {
     view->cancelFadeAnimation();
     view->setInScratchpad(false);
     Output* restoreOutput = target != nullptr && target->attached() ? target->group()->output()
-                                                                    : m_server->outputFromName(entry.returnOutput);
+                                                                    : m_server->outputs().named(entry.returnOutput);
     if (restoreOutput == nullptr) {
       restoreOutput = scratchpadOutput;
     }
@@ -1484,7 +1484,7 @@ namespace umbriel {
     const auto origin = target == nullptr ? entry.returnDisplacedWorkspace : nullptr;
     bool homeAvailable = false;
     if (origin) {
-      Output* homeOutput = m_server->outputFromName(origin->outputName);
+      Output* homeOutput = m_server->outputs().named(origin->outputName);
       WorkspaceGroup* homeGroup = homeOutput != nullptr ? homeOutput->workspaceGroup() : nullptr;
       homeAvailable = homeGroup != nullptr;
       if (homeAvailable) {
@@ -1803,7 +1803,7 @@ namespace umbriel {
         continue;
       }
       Output* home =
-          scratchpad->displacedOutput.empty() ? nullptr : m_server->outputFromName(scratchpad->displacedOutput);
+          scratchpad->displacedOutput.empty() ? nullptr : m_server->outputs().named(scratchpad->displacedOutput);
       Output* target = home != nullptr ? home : (scratchpad->output == nullptr ? fallback : nullptr);
       if (target == nullptr) {
         continue;

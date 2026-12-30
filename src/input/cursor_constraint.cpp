@@ -178,7 +178,7 @@ namespace umbriel {
     const auto reachable = [&](double targetSx, double targetSy) {
       const double lx = oldX + ((targetSx - seat->pointer_state.sx) / scale);
       const double ly = oldY + ((targetSy - seat->pointer_state.sy) / scale);
-      if (!wlr_output_layout_contains_point(m_server->outputLayout(), nullptr, lx, ly)) {
+      if (!wlr_output_layout_contains_point(m_server->outputs().layout(), nullptr, lx, ly)) {
         return false;
       }
       wlr_surface* hitSurface = nullptr;
@@ -529,7 +529,7 @@ namespace umbriel {
     };
     const double lx = snap(m_cursor->x + ((sx - fromSx) / scale));
     const double ly = snap(m_cursor->y + ((sy - fromSy) / scale));
-    if (!wlr_output_layout_contains_point(m_server->outputLayout(), nullptr, lx, ly)) {
+    if (!wlr_output_layout_contains_point(m_server->outputs().layout(), nullptr, lx, ly)) {
       return;
     }
     if (const auto bounds = ruleConfinementBounds(); bounds && !wlr_box_contains_point(&*bounds, lx, ly)) {

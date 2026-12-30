@@ -909,7 +909,7 @@ namespace umbriel {
       return false;
     }
     wlr_box box{};
-    wlr_output_layout_get_box(m_server->outputLayout(), m_output->wlr(), &box);
+    wlr_output_layout_get_box(m_server->outputs().layout(), m_output->wlr(), &box);
     const double extent = m_workspaceAxis == WorkspaceAxis::Horizontal ? box.width : box.height;
     if (extent <= 0) {
       return false;
@@ -1111,7 +1111,7 @@ namespace umbriel {
       return;
     }
     wlr_box box{};
-    wlr_output_layout_get_box(m_server->outputLayout(), m_output->wlr(), &box);
+    wlr_output_layout_get_box(m_server->outputs().layout(), m_output->wlr(), &box);
     const double extent = m_workspaceAxis == WorkspaceAxis::Horizontal ? box.width : box.height;
     if (extent <= 0) {
       m_previous = m_active;
@@ -1149,7 +1149,7 @@ namespace umbriel {
     if (m_active == workspace
         && config().workspaces.backAndForth
         && m_output != nullptr
-        && m_output == m_server->outputFromWlr(m_server->preferredOutput())) {
+        && m_output == m_server->outputs().preferred()) {
       Workspace* last = m_server->workspaceInventory().lastFocused();
       if (last != nullptr && last != workspace && last->group() == this) {
         selected = last;

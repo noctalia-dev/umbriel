@@ -66,8 +66,8 @@ namespace umbriel {
   }
 
   bool QuitConfirm::updateShortcutLayout() {
-    wlr_output* output = m_server.preferredOutput();
-    const Output* owner = m_server.outputFromWlr(output);
+    wlr_output* output = m_server.outputs().preferredWlr();
+    const Output* owner = m_server.outputs().fromWlr(output);
     if (output == nullptr || owner == nullptr || !output->enabled) {
       m_shortcutLayout.reset();
       m_shortcutPage = 0;
@@ -143,14 +143,14 @@ namespace umbriel {
     }
 
     // Determine output scale and dimensions.
-    wlr_output* output = m_server.preferredOutput();
+    wlr_output* output = m_server.outputs().preferredWlr();
     double scale = 1.0;
     int outputLogicalWidth = 0;
     wlr_box outputBox{};
     bool haveOutput = false;
     if (output != nullptr) {
       scale = std::max(1.0, std::ceil(static_cast<double>(output->scale)));
-      wlr_output_layout_get_box(m_server.outputLayout(), output, &outputBox);
+      wlr_output_layout_get_box(m_server.outputs().layout(), output, &outputBox);
       outputLogicalWidth = outputBox.width;
       haveOutput = true;
     }

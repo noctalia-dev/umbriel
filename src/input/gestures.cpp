@@ -291,7 +291,7 @@ namespace umbriel {
       }
       return true;
     }
-    Output* output = m_server->outputFromWlr(m_server->preferredOutput());
+    Output* output = m_server->outputs().preferred();
     WorkspaceGroup* group = output != nullptr ? output->workspaceGroup() : nullptr;
     return beginPointerScroll(group != nullptr ? group->active() : nullptr);
   }
@@ -450,8 +450,8 @@ namespace umbriel {
       case SwipeAction::Workspaces:
         break;
       }
-      wlr_output* wlrOut = m_server->preferredOutput();
-      Output* out = m_server->outputFromWlr(wlrOut);
+      wlr_output* wlrOut = m_server->outputs().preferredWlr();
+      Output* out = m_server->outputs().fromWlr(wlrOut);
       if (out == nullptr || out->workspaceGroup() == nullptr) {
         m_state = State::Idle;
         return;
@@ -504,7 +504,7 @@ namespace umbriel {
 
     case State::Switch: {
       // slideApply needs a live slide. Another workspace change (a switch, a reorder) can settle it under the fingers.
-      Output* out = m_server->outputFromWlr(m_server->preferredOutput());
+      Output* out = m_server->outputs().preferred();
       if (out == nullptr || out->workspaceGroup() != m_switchGroup || !m_switchGroup->slideActive()) {
         m_switchGroup->slideFinish();
         m_switchGroup = nullptr;

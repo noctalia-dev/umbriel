@@ -162,7 +162,7 @@ namespace umbriel {
       m_hoverRaiseView = view;
       armHoverRaise();
     }
-    m_server.refreshOutputPolicies();
+    m_server.outputs().refreshPolicies();
     if (overviewActive) {
       m_server.overview()->onFocusChanged();
     }
@@ -280,7 +280,7 @@ namespace umbriel {
     if (Workspace* workspace = view->workspace(); workspace != nullptr && (!view->pinned() || workspace->active())) {
       workspace->setFocusedView(view, true, false);
     }
-    m_server.refreshOutputPolicies();
+    m_server.outputs().refreshPolicies();
   }
 
   void FocusManager::xwaylandHintsChanged(View* view) {
@@ -366,7 +366,7 @@ namespace umbriel {
     const auto outputIsUsable = [this](Output* output) {
       return output != nullptr
           && output->wlr()->enabled
-          && wlr_output_layout_get(m_server.outputLayout(), output->wlr()) != nullptr;
+          && wlr_output_layout_get(m_server.outputs().layout(), output->wlr()) != nullptr;
     };
 
     if (View* view = View::fromSurface(focusedSurface)) {
@@ -399,7 +399,7 @@ namespace umbriel {
       if (Workspace* workspace = view->workspace(); workspace != nullptr && (!view->pinned() || workspace->active())) {
         workspace->setFocusedView(view->placementRoot(), m_lastRaise, false);
       }
-      m_server.refreshOutputPolicies();
+      m_server.outputs().refreshPolicies();
       return true;
     }
 
@@ -407,7 +407,7 @@ namespace umbriel {
         layer != nullptr && layer->acceptsKeyboard() && outputIsUsable(layer->output())) {
       // Preserve an on-demand layer and any popup grab it currently owns.
       deactivateViews(nullptr);
-      m_server.refreshOutputPolicies();
+      m_server.outputs().refreshPolicies();
       return true;
     }
     return false;
@@ -423,7 +423,7 @@ namespace umbriel {
         // Infrastructure changes must not replace this layer's popup with its
         // root surface. Explicit interactions still call focus() directly.
         deactivateViews(nullptr);
-        m_server.refreshOutputPolicies();
+        m_server.outputs().refreshPolicies();
         return;
       }
       layer->focus();
@@ -441,13 +441,13 @@ namespace umbriel {
       return;
     }
     if (ScratchpadManager* pad = m_server.scratchpadManager();
-        pad != nullptr && pad->refocusActive(m_server.outputFromWlr(m_server.preferredOutput()))) {
+        pad != nullptr && pad->refocusActive(m_server.outputs().fromWlr(m_server.outputs().preferredWlr()))) {
       return;
     }
     // Focus that last sat on a scratchpad still visible on the pointer output
     // returns there, e.g. when an exclusive layer releases the seat.
     if (ScratchpadManager* pad = m_server.scratchpadManager()) {
-      if (View* view = pad->focusedOn(m_server.outputFromWlr(m_server.preferredOutput()))) {
+      if (View* view = pad->focusedOn(m_server.outputs().fromWlr(m_server.outputs().preferredWlr()))) {
         focusView(view);
         return;
       }
@@ -502,7 +502,7 @@ namespace umbriel {
         && pad->outputFor(focused) == preferred) {
       return;
     }
-    Output* scratchpadOutput = preferred != nullptr ? preferred : m_server.outputFromWlr(m_server.preferredOutput());
+    Output* scratchpadOutput = preferred != nullptr ? preferred : m_server.outputs().preferred();
     if (pad != nullptr && pad->refocusActive(scratchpadOutput)) {
       return;
     }
@@ -513,7 +513,7 @@ namespace umbriel {
     if (m_server.sessionLocked()) {
       return;
     }
-    Output* output = preferred != nullptr ? preferred : m_server.outputFromWlr(m_server.preferredOutput());
+    Output* output = preferred != nullptr ? preferred : m_server.outputs().preferred();
     if (ScratchpadManager* pad = m_server.scratchpadManager()) {
       // A modal scratchpad owns its output's input, so explicit focus lands in it rather than behind it.
       if (exclusiveKeyboardLayer() == nullptr && pad->modalOn(output) && pad->focusOn(output)) {
@@ -569,7 +569,7 @@ namespace umbriel {
       return;
     }
 
-    Output* underCursor = m_server.outputFromWlr(m_server.preferredOutput());
+    Output* underCursor = m_server.outputs().preferred();
     if (focusMappedOn(underCursor)) {
       return;
     }
@@ -605,7 +605,7 @@ namespace umbriel {
       wlr_seat_keyboard_end_grab(seat);
     }
     m_server.keyboards().notifyClearFocus();
-    m_server.refreshOutputPolicies();
+    m_server.outputs().refreshPolicies();
   }
 
   void FocusManager::clearNormalFocus() {
@@ -631,7 +631,9 @@ namespace umbriel {
     return pad != nullptr
         && !view->pinned()
         && !pad->contains(view)
-        && pad->modalOn(m_server.outputFromWlr(wlr_output_layout_output_at(m_server.outputLayout(), hit.lx, hit.ly)));
+        && pad->modalOn(
+            m_server.outputs().fromWlr(wlr_output_layout_output_at(m_server.outputs().layout(), hit.lx, hit.ly))
+        );
   }
 
   std::optional<SsdFrameHit> FocusManager::ssdFrameAt(const SceneHit& hit) const {
@@ -734,7 +736,7 @@ namespace umbriel {
   }
 
   Workspace* activeWorkspace(Server& server) {
-    Output* output = server.outputFromWlr(server.preferredOutput());
+    Output* output = server.outputs().preferred();
     if (output == nullptr || output->workspaceGroup() == nullptr) {
       return nullptr;
     }
@@ -758,7 +760,7 @@ namespace umbriel {
     ScratchpadManager* scratchpad = server.scratchpadManager();
     return seatFocusedWindow(server) == nullptr
         && scratchpad != nullptr
-        && !scratchpad->activeOn(server.outputFromWlr(server.preferredOutput())).empty();
+        && !scratchpad->activeOn(server.outputs().fromWlr(server.outputs().preferredWlr())).empty();
   }
 
   View* focusedWindow(Server& server) {

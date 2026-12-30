@@ -101,8 +101,8 @@ namespace umbriel {
       if (reported == nullptr && wlr_input_device_is_libinput(touch->device)) {
         reported = libinput_device_get_output_name(wlr_libinput_get_device_handle(touch->device));
       }
-      Output* target = !cfg.mapToOutput.empty() ? m_server.outputFromName(cfg.mapToOutput)
-                                                : defaultTouchOutput(m_server.outputs(), reported);
+      Output* target = !cfg.mapToOutput.empty() ? m_server.outputs().named(cfg.mapToOutput)
+                                                : defaultTouchOutput(m_server.outputs().all(), reported);
       wlr_cursor_map_input_to_output(
           m_server.cursor()->wlr(), touch->device, target != nullptr ? target->wlr() : nullptr
       );

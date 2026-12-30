@@ -511,8 +511,8 @@ namespace umbriel {
     if (m_toplevel == nullptr || !m_toplevel->requested.fullscreen) {
       return nullptr;
     }
-    Output* output = m_server->outputFromWlr(m_toplevel->requested.fullscreen_output);
-    if (output == nullptr || wlr_output_layout_get(m_server->outputLayout(), output->wlr()) == nullptr) {
+    Output* output = m_server->outputs().fromWlr(m_toplevel->requested.fullscreen_output);
+    if (output == nullptr || wlr_output_layout_get(m_server->outputs().layout(), output->wlr()) == nullptr) {
       return nullptr;
     }
     return output;

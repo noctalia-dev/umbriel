@@ -57,7 +57,7 @@ namespace umbriel {
         return output->usableArea();
       }
     }
-    return m_server->usableAreaAt(layoutX(), layoutY());
+    return m_server->outputs().usableAreaAt(layoutX(), layoutY());
   }
 
   namespace {
@@ -78,7 +78,7 @@ namespace umbriel {
           || pointer == nullptr
           || output.hasFullscreenView()
           || (server.overview() != nullptr && server.overview()->active())
-          || wlr_output_layout_output_at(server.outputLayout(), pointer->x, pointer->y) != output.wlr()) {
+          || wlr_output_layout_output_at(server.outputs().layout(), pointer->x, pointer->y) != output.wlr()) {
         return std::nullopt;
       }
       wlr_surface* surface = nullptr;
@@ -141,14 +141,14 @@ namespace umbriel {
   wlr_box View::openingUsableArea(Output* targetOutput) const {
     const wlr_cursor* cursor = m_server->cursor()->wlr();
     if (targetOutput == nullptr) {
-      return m_server->usableAreaAt(cursor->x, cursor->y);
+      return m_server->outputs().usableAreaAt(cursor->x, cursor->y);
     }
     wlr_box usable = targetOutput->usableArea();
     if (usable.width <= 0 || usable.height <= 0) {
-      wlr_output_layout_get_box(m_server->outputLayout(), targetOutput->wlr(), &usable);
+      wlr_output_layout_get_box(m_server->outputs().layout(), targetOutput->wlr(), &usable);
     }
     if (usable.width <= 0 || usable.height <= 0) {
-      usable = m_server->usableAreaAt(cursor->x, cursor->y);
+      usable = m_server->outputs().usableAreaAt(cursor->x, cursor->y);
     }
     return usable;
   }

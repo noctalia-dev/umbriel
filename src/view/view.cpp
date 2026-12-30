@@ -136,9 +136,9 @@ namespace umbriel {
               existing != nullptr && existing->attached()) {
             return existing->onPoweredOutput() ? existing->group() : fallback;
           }
-          Output* preferred = fallback != nullptr ? fallback->output() : server.outputFromWlr(server.preferredOutput());
+          Output* preferred = fallback != nullptr ? fallback->output() : server.outputs().preferred();
           if (rule.defaultOutput) {
-            if (Output* explicitOut = server.outputFromName(*rule.defaultOutput)) {
+            if (Output* explicitOut = server.outputs().named(*rule.defaultOutput)) {
               preferred = explicitOut;
             }
           }
@@ -149,7 +149,7 @@ namespace umbriel {
             }
           }
           if (rule.defaultOutput) {
-            if (Output* output = server.outputFromName(*rule.defaultOutput); output != nullptr) {
+            if (Output* output = server.outputs().named(*rule.defaultOutput); output != nullptr) {
               return output->workspaceGroup();
             }
           }
@@ -158,14 +158,14 @@ namespace umbriel {
       }
       Output* targetOutput = nullptr;
       if (rule.defaultOutput) {
-        targetOutput = server.outputFromName(*rule.defaultOutput);
+        targetOutput = server.outputs().named(*rule.defaultOutput);
       } else if (rule.defaultWorkspace) {
         const OutputRule* owner = nullptr;
         if (const auto* position = std::get_if<WorkspaceIndex>(&*rule.defaultWorkspace)) {
           owner = uniqueFixedWorkspaceOwner(config(), position->value - 1);
         }
         if (owner != nullptr) {
-          targetOutput = server.outputFromName(owner->name);
+          targetOutput = server.outputs().named(owner->name);
         }
       }
       return targetOutput != nullptr && targetOutput->workspaceGroup() != nullptr ? targetOutput->workspaceGroup()
@@ -1398,15 +1398,15 @@ namespace umbriel {
       }
     }
     // Other floating views with no workspace use their scene coordinates.
-    if (m_sceneTree != nullptr && m_server != nullptr && m_server->outputLayout() != nullptr) {
+    if (m_sceneTree != nullptr && m_server != nullptr && m_server->outputs().layout() != nullptr) {
       wlr_output* wlrOut = wlr_output_layout_output_at(
-          m_server->outputLayout(), layoutX() + (currentSize().width / 2), layoutY() + (currentSize().height / 2)
+          m_server->outputs().layout(), layoutX() + (currentSize().width / 2), layoutY() + (currentSize().height / 2)
       );
       if (wlrOut != nullptr) {
-        return m_server->outputFromWlr(wlrOut);
+        return m_server->outputs().fromWlr(wlrOut);
       }
     }
-    return m_server->outputFromWlr(m_server->preferredOutput());
+    return m_server->outputs().preferred();
   }
 
   void View::notifyOutputScale() {
@@ -1494,7 +1494,7 @@ namespace umbriel {
     }
 
     wlr_box outputBox{};
-    wlr_output_layout_get_box(m_server->outputLayout(), output->wlr(), &outputBox);
+    wlr_output_layout_get_box(m_server->outputs().layout(), output->wlr(), &outputBox);
     if (outputBox.width <= 0 || outputBox.height <= 0) {
       return;
     }

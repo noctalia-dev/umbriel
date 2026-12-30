@@ -937,7 +937,7 @@ namespace umbriel {
           && output != nullptr
           && pointer != nullptr
           && (overview == nullptr || !overview->active())
-          && wlr_output_layout_output_at(m_server->outputLayout(), pointer->x, pointer->y) == output->wlr()) {
+          && wlr_output_layout_output_at(m_server->outputs().layout(), pointer->x, pointer->y) == output->wlr()) {
         dwindle->insertViewToward(view, layoutAttachIndex(view), pointer->x, pointer->y);
       } else {
         dwindle->insertView(view, layoutAttachIndex(view));
@@ -1663,7 +1663,7 @@ namespace umbriel {
     Output* output = m_group->output();
     wlr_box usable = output->usableArea();
     if (usable.width <= 0 || usable.height <= 0) {
-      wlr_output_layout_get_box(m_server->outputLayout(), output->wlr(), &usable);
+      wlr_output_layout_get_box(m_server->outputs().layout(), output->wlr(), &usable);
     }
     if (usable.width <= 0 || usable.height <= 0) {
       return;
@@ -1714,7 +1714,7 @@ namespace umbriel {
       }
       if (view->scheduledFullscreen()) {
         wlr_box fullArea{};
-        wlr_output_layout_get_box(m_server->outputLayout(), output->wlr(), &fullArea);
+        wlr_output_layout_get_box(m_server->outputs().layout(), output->wlr(), &fullArea);
         if (fullArea.width > 0
             && fullArea.height > 0
             && (view->scheduledSize().width != fullArea.width || view->scheduledSize().height != fullArea.height)) {
@@ -1772,7 +1772,7 @@ namespace umbriel {
     }
     Output* output = m_group->output();
     wlr_box outputBox{};
-    wlr_output_layout_get_box(m_server->outputLayout(), output->wlr(), &outputBox);
+    wlr_output_layout_get_box(m_server->outputs().layout(), output->wlr(), &outputBox);
     wlr_box usable = output->usableArea();
     if (usable.width <= 0 || usable.height <= 0) {
       usable = outputBox;
@@ -1841,7 +1841,7 @@ namespace umbriel {
     }
     Output* output = m_group->output();
     wlr_box outputBox{};
-    wlr_output_layout_get_box(m_server->outputLayout(), output->wlr(), &outputBox);
+    wlr_output_layout_get_box(m_server->outputs().layout(), output->wlr(), &outputBox);
     wlr_box usable = output->usableArea();
     if (usable.width <= 0 || usable.height <= 0) {
       usable = outputBox;
@@ -2605,7 +2605,7 @@ namespace umbriel {
     if (m_group == nullptr || m_group->output() == nullptr) {
       return outputBox;
     }
-    wlr_output_layout_get_box(m_server->outputLayout(), m_group->output()->wlr(), &outputBox);
+    wlr_output_layout_get_box(m_server->outputs().layout(), m_group->output()->wlr(), &outputBox);
     const Layout& source = layout != nullptr ? *layout : *m_layout;
     const auto* scrolling =
         source.mode() == LayoutMode::Scrolling ? static_cast<const ScrollingLayout*>(&source) : nullptr;
@@ -3596,7 +3596,7 @@ namespace umbriel {
     m_inSwitchTransition = true;
     wlr_box clip{};
     if (m_group != nullptr && m_group->output() != nullptr) {
-      wlr_output_layout_get_box(m_server->outputLayout(), m_group->output()->wlr(), &clip);
+      wlr_output_layout_get_box(m_server->outputs().layout(), m_group->output()->wlr(), &clip);
     }
     const wlr_box* usedClip = clip.width > 0 && clip.height > 0 ? &clip : nullptr;
     if (m_tree != nullptr) {

@@ -901,7 +901,7 @@ namespace umbriel {
 
   void InputCapture::updateOutputs() {
     std::vector<InputCaptureZone> zones;
-    for (const auto& output : m_impl->server.outputs()) {
+    for (const auto& output : m_impl->server.outputs().all()) {
       if (!output->desktopEnabled() || !output->wlr()->enabled) {
         continue;
       }
