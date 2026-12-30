@@ -1008,6 +1008,8 @@ core_sources = files(
   'src/server/server_keybinds.cpp',
   'src/server/server_lock.cpp',
   'src/server/animation_clock.cpp',
+  'src/server/application_launcher.cpp',
+  'src/server/session_runtime.cpp',
   'src/server/close_snapshots.cpp',
   'src/server/output_topology.cpp',
   'src/server/output_transaction.cpp',

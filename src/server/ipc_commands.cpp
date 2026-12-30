@@ -180,7 +180,9 @@ namespace umbriel {
     if (resolveExecutable(editor).empty()) {
       return {{"err", "global shortcut editor is not installed; install xdg-desktop-portal-umbriel with the picker"}};
     }
-    server.spawn(editor, "global shortcut editor", true, true);
+    server.launcher().spawn(
+        {.command = editor, .description = "global shortcut editor", .activationToken = true, .floating = true}
+    );
     return {{"ok", true}};
   }
 

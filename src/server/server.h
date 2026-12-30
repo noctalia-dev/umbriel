@@ -2,7 +2,6 @@
 #include "config/change.h"
 #include "config/value_parse.h"
 #include "core/animation.h"
-#include "core/application_scope.h"
 #include "core/dirty.h"
 #include "input/pending_releases.h"
 #include "input/shortcuts_inhibit.h"
@@ -13,6 +12,7 @@
 #include "scene/effect_selection.h"
 #include "scene/surface_shadow.h"
 #include "server/animation_clock.h"
+#include "server/application_launcher.h"
 #include "server/close_snapshots.h"
 #include "server/display_gpu_allocators.h"
 #include "server/focus.h"
@@ -20,6 +20,7 @@
 #include "server/permissions.h"
 #include "server/scene_roots.h"
 #include "server/screenshot.h"
+#include "server/session_runtime.h"
 #include "view/registry.h"
 #include "workspace/workspace_inventory.h"
 
@@ -182,7 +183,11 @@ namespace umbriel {
     bool startGreeter(const char* executable);
     void run();
     void stop();
-    void requestSessionExit();
+    SessionRuntime& runtime() { return m_runtime; }
+    // Hides the session and starts handing the display over, when a login manager takes it back.
+    void beginExitHandoff();
+    // The Wayland display name, empty until the socket exists.
+    const std::string& socketName() const { return m_socketName; }
     bool stopping() const { return m_stopping; }
     bool loginSession() const { return m_loginSession; }
     bool greeterLogin() const { return m_greeter.login(); }
@@ -326,10 +331,7 @@ namespace umbriel {
     // Runs after the output's own layer and layout work, since the chrome sits over the result.
     void flushChrome(Dirty fromOutput);
     Screenshots& screenshots() { return m_screenshots; }
-    void spawn(
-        const char* command, const char* description = nullptr, bool withActivationToken = false, bool floating = false,
-        std::string_view scratchpad = {}, int stdinFd = -1
-    );
+    ApplicationLauncher& launcher() { return m_launcher; }
     void handleConfigReload(const ConfigReloadResult& result);
     [[nodiscard]] bool applyOutputPreview();
     void acceptOutputPreview(ConfigReloadResult result);
@@ -596,22 +598,9 @@ namespace umbriel {
     bool m_nested = false;
     bool m_stopping = false;
     bool m_loginSession = false;
-    bool m_applicationScopesRequired = false;
-    bool m_sessionShutdownAvailable = false;
-    bool m_sessionExitRequested = false;
-    int m_sessionExitResultFd = -1;
-    wl_event_source* m_sessionExitResultSource = nullptr;
+    SessionRuntime m_runtime{*this};
+    ApplicationLauncher m_launcher{*this};
     std::string m_socketName;
-    std::string m_systemdRunExecutable;
-    std::string m_systemctlExecutable;
-    std::string m_dinitControlCommand;
-    std::function<bool()> m_clearActivationEnvironment;
-    std::string m_applicationScopePartOfProperty;
-    std::string m_applicationScopeBindsToProperty;
-    std::string m_applicationScopeAfterProperty;
-    SystemdControlEnvironment m_systemdControlEnvironment;
-    ApplicationScopeEnvironmentArguments m_applicationScopeEnvironmentArguments;
-    uint64_t m_nextApplicationScopeId = 1;
 
     std::unique_ptr<Xwayland> m_xwayland;
     std::unique_ptr<EisInput> m_eisInput;

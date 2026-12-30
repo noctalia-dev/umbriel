@@ -2520,7 +2520,7 @@ namespace umbriel {
     if (!outputFrameAllowed(m_server->stopping(), m_server->session())) {
       return;
     }
-    if (m_server->m_handoff.connected() && m_server->m_sessionExitRequested) {
+    if (m_server->m_handoff.connected() && m_server->runtime().exitRequested()) {
       (void)advanceHandoff();
       return;
     }

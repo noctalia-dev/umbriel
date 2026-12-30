@@ -588,9 +588,11 @@ namespace umbriel {
 
     bool actionSpawn(Server& server, const Keybind& bind, std::string* /*error*/) {
       const auto* arg = payloadIf<SpawnArg>(bind);
-      server.spawn(
-          arg != nullptr ? arg->command.c_str() : "", nullptr, true, bind.action == KeybindAction::SpawnFloating
-      );
+      server.launcher().spawn({
+          .command = arg != nullptr ? arg->command.c_str() : "",
+          .activationToken = true,
+          .floating = bind.action == KeybindAction::SpawnFloating,
+      });
       return true;
     }
 
@@ -613,7 +615,7 @@ namespace umbriel {
           return reject(error, "another confirmation is active");
         }
       }
-      server.requestSessionExit();
+      server.runtime().requestExit();
       return true;
     }
 

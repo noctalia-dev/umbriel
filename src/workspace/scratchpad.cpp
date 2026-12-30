@@ -1161,7 +1161,12 @@ namespace umbriel {
     if (!hasEntries(name) && (!scratchpad->pendingSpawn || !scratchpad->pendingSpawn->live())) {
       if (definition != nullptr && !definition->spawnWhenEmpty.empty()) {
         scratchpad->pendingSpawn = PendingSpawn{.expiresAt = std::chrono::steady_clock::now() + kSpawnTimeout};
-        m_server->spawn(definition->spawnWhenEmpty.c_str(), "scratchpad.spawn_when_empty", true, false, name);
+        m_server->launcher().spawn({
+            .command = definition->spawnWhenEmpty.c_str(),
+            .description = "scratchpad.spawn_when_empty",
+            .activationToken = true,
+            .scratchpad = name,
+        });
       }
     }
     return true;

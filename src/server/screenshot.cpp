@@ -1398,7 +1398,7 @@ namespace umbriel {
       if (m_delegated) {
         m_protocol.image(m_resultFd, m_frames, m_pointer, m_action);
       } else if (!m_command.empty()) {
-        m_server->spawn(m_command.c_str(), nullptr, true, false, {}, m_resultFd);
+        m_server->launcher().spawn({.command = m_command.c_str(), .activationToken = true, .stdinFd = m_resultFd});
       } else if (m_copy) {
         setClipboard(*m_server, std::exchange(m_resultFd, -1));
       }

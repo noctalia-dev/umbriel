@@ -51,7 +51,6 @@
 #include "server/tablet_devices.h"
 #include "server/toplevel_icon_protocol.h"
 #include "server/touch_devices.h"
-#include "umbriel_session_services.h"
 #include "view/view.h"
 #include "wlr.h"
 #include "workspace/scratchpad.h"
@@ -218,131 +217,12 @@ namespace umbriel {
       return true;
     }
 
-    std::string shellQuote(std::string_view value) {
-      std::string quoted("'");
-      for (const char character : value) {
-        if (character == '\'') {
-          quoted += "'\\''";
-        } else {
-          quoted += character;
-        }
-      }
-      quoted += '\'';
-      return quoted;
-    }
-
     void applyConfiguredEnvironment() {
       for (const auto& [name, value] : config().environment.variables) {
         if (setenv(name.c_str(), value.c_str(), 1) != 0) {
           kLog.warn("failed to export environment variable {}", name);
         }
       }
-    }
-
-    const std::string kSessionVariables =
-        "WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP XDG_SESSION_TYPE "
-        "XCURSOR_THEME XCURSOR_SIZE UMBRIEL_SOCKET";
-
-    std::string activationCommand(const std::string& arguments) {
-      // Autolaunch over X11 would block on Xwayland while the event loop is stopped.
-      return "if [ -z \"${DBUS_SESSION_BUS_ADDRESS:-}\" ] && [ -S \"${XDG_RUNTIME_DIR:-}/bus\" ]; then "
-             "export DBUS_SESSION_BUS_ADDRESS=\"unix:path=$XDG_RUNTIME_DIR/bus\"; fi; "
-             "if [ -n \"${DBUS_SESSION_BUS_ADDRESS:-}\" ] "
-             "&& command -v dbus-update-activation-environment >/dev/null 2>&1; then "
-             "dbus-update-activation-environment"
-          + arguments
-          + " || { echo 'umbriel: failed to update the D-Bus activation environment' >&2; exit 1; }; fi; ";
-    }
-
-    bool activationSetting(std::string_view name) {
-      // The login session owns the bus and service manager connections.
-      return !std::ranges::contains(kSystemdControlEnvironmentVariables, name)
-          && name != "DBUS_SYSTEM_BUS_ADDRESS"
-          && name != "DINIT_SOCKET_PATH";
-    }
-
-    std::string graphicalActivationArguments(bool desktop, bool clear) {
-      std::string arguments;
-      std::istringstream names(kSessionVariables);
-      for (std::string name; names >> name;) {
-        // Explicit cursor settings take precedence. Send each name only once, including at logout.
-        if (desktop && std::ranges::contains(config().environment.variables | std::views::keys, name)) {
-          continue;
-        }
-        arguments += ' ' + name;
-        if (clear) {
-          arguments += '=';
-        }
-      }
-      return arguments;
-    }
-
-    std::function<bool()> activationCleanup(bool desktop) {
-      std::string arguments = graphicalActivationArguments(desktop, true);
-      // Keep the original importer environment across configuration reloads. The
-      // activation API can only replace values, so clear previously absent ones.
-      std::vector<EnvironmentEntry> original;
-      for (const auto& [name, value] : config().environment.variables) {
-        const char* previous = std::getenv(name.c_str());
-        original.emplace_back(name, previous ? std::optional<std::string>(previous) : std::nullopt);
-        if (desktop && activationSetting(name)) {
-          arguments += " " + name + (previous ? "" : "=");
-        }
-      }
-      return [command = activationCommand(arguments), original = std::move(original)] {
-        return runShellCommand(command, original);
-      };
-    }
-
-    std::string sessionEnvironmentCommand(bool managedReadiness, const std::string& dinitControl, bool desktop) {
-      std::string configuredAssignments;
-      std::string activation = graphicalActivationArguments(desktop, false);
-      for (const auto& [name, value] : config().environment.variables) {
-        const auto assignment = ' ' + shellQuote(std::format("{}={}", name, value));
-        configuredAssignments += assignment;
-        if (desktop && activationSetting(name)) {
-          activation += assignment;
-        }
-      }
-
-      const std::string publishConfigured =
-          configuredAssignments.empty() ? "" : " && systemctl --user set-environment" + configuredAssignments;
-      // A direct launch cannot start packaged systemd services when they were omitted at build time.
-      const bool publishSystemd = UMBRIEL_SYSTEMD_SESSION_SERVICES != 0 || managedReadiness;
-      std::string command = "variables='" + kSessionVariables + "'; ";
-      if (!dinitControl.empty()) {
-        std::string assignments;
-        std::istringstream names(kSessionVariables);
-        for (std::string name; names >> name;) {
-          if (const char* value = std::getenv(name.c_str()); value != nullptr) {
-            assignments += ' ' + shellQuote(name + '=' + value);
-          }
-        }
-        command += dinitControl
-            + " unsetenv $variables && "
-            + dinitControl
-            + " setenv"
-            + assignments
-            + configuredAssignments
-            + " || { echo 'umbriel: failed to publish the session environment' >&2; exit 1; }; ";
-      } else if (publishSystemd) {
-        command += "systemd_ready=false; "
-                   "if command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then "
-                   "if systemctl --user import-environment $variables";
-        command += publishConfigured;
-        command += "; then systemd_ready=true; else "
-                   "echo 'umbriel: failed to publish the session environment' >&2; exit 1; fi; fi; ";
-      }
-      command += activationCommand(activation);
-      if (!dinitControl.empty() || !publishSystemd) {
-        return command;
-      }
-      if (managedReadiness) {
-        command += "$systemd_ready";
-      } else {
-        command += "if $systemd_ready; then systemctl --user start --no-block umbriel-session.target; fi";
-      }
-      return command;
     }
 
   } // namespace
@@ -834,9 +714,7 @@ namespace umbriel {
   }
 
   Server::~Server() {
-    if (m_clearActivationEnvironment && !m_clearActivationEnvironment()) {
-      kLog.warn("failed to clear the D-Bus display environment");
-    }
+    m_runtime.clearEnvironment();
     m_greeter.stop();
     m_screenshots.cancel();
     m_stopping = true;
@@ -855,12 +733,7 @@ namespace umbriel {
     if (m_cursor != nullptr) {
       m_cursor->finishToplevelDrag(false);
     }
-    if (m_sessionExitResultSource != nullptr) {
-      wl_event_source_remove(m_sessionExitResultSource);
-    }
-    if (m_sessionExitResultFd >= 0) {
-      close(m_sessionExitResultFd);
-    }
+    m_runtime.stopWatchingExit();
     if (m_rendererRecoveryIdle != nullptr) {
       wl_event_source_remove(m_rendererRecoveryIdle);
       m_rendererRecoveryIdle = nullptr;
@@ -1121,32 +994,8 @@ namespace umbriel {
       return false;
     }
 
-    ServiceReadyPipe dinitReady("UMBRIEL_DINIT_READY_FD");
-    if (!m_nested && dinitReady.present()) {
-      if (!dinitReady.valid()) {
-        kLog.error("invalid session readiness pipe: {}", std::strerror(errno));
-        return false;
-      }
-      const std::string executable = resolveExecutable("dinitctl");
-      const char* socketPath = std::getenv("DINIT_SOCKET_PATH");
-      const char* runtime = std::getenv("XDG_RUNTIME_DIR");
-      const char* home = std::getenv("HOME");
-      const std::string controlSocket = socketPath != nullptr && socketPath[0] != '\0' ? socketPath
-          : runtime != nullptr && runtime[0] != '\0' ? std::string(runtime) + "/dinitctl"
-          : home != nullptr                          ? std::string(home) + "/.dinitctl"
-                                                     : "";
-      if (executable.empty() || controlSocket.empty()) {
-        kLog.error("cannot locate the dinit session controller");
-        return false;
-      }
-      m_dinitControlCommand = shellQuote(executable) + " --user --socket-path " + shellQuote(controlSocket);
-      m_sessionShutdownAvailable = true;
-    }
-    // Capture login values before startup replaces the cursor and consumes NOTIFY_SOCKET.
-    // Standalone dinit sessions leave the graphical cleanup to the launcher.
-    std::function<bool()> clearActivation;
-    if (!m_nested && (m_dinitControlCommand.empty() || !desktopId.empty())) {
-      clearActivation = activationCleanup(!desktopId.empty());
+    if (!m_runtime.prepare(desktopId)) {
+      return false;
     }
     const char* socket = wl_display_add_socket_auto(m_display);
     if (socket == nullptr) {
@@ -1174,31 +1023,10 @@ namespace umbriel {
     }
 
     wl_event_loop* loop = wl_display_get_event_loop(m_display);
-    m_applicationScopesRequired =
-        !m_nested && m_dinitControlCommand.empty() && isDirectSystemdService(getpid(), std::getenv("SYSTEMD_EXEC_PID"));
-    const char* inheritedNotifySocket = std::getenv("NOTIFY_SOCKET");
-    const std::string notifySocket =
-        m_applicationScopesRequired && inheritedNotifySocket != nullptr ? inheritedNotifySocket : "";
-    unsetenv("NOTIFY_SOCKET");
-    if (m_applicationScopesRequired) {
-      m_systemdRunExecutable = resolveExecutable("systemd-run");
-      m_systemctlExecutable = resolveExecutable("systemctl");
-      m_systemdControlEnvironment = captureSystemdControlEnvironment();
-      const std::string ownerUnit = currentSystemdUnit();
-      const std::string expectedUnit = desktopId.empty() ? "umbriel.service" : "umbriel@" + desktopId + ".service";
-      m_sessionShutdownAvailable = ownerUnit == expectedUnit && !m_systemctlExecutable.empty();
-      if (m_systemdRunExecutable.empty()) {
-        kLog.warn("application scope isolation unavailable: systemd-run was not found on PATH");
-      } else if (ownerUnit.empty()) {
-        kLog.warn("application scope isolation unavailable: cannot identify the compositor unit");
-      } else {
-        m_applicationScopePartOfProperty = "--property=PartOf=umbriel-session.target";
-        m_applicationScopeBindsToProperty = "--property=BindsTo=" + ownerUnit;
-        m_applicationScopeAfterProperty = "--property=After=" + ownerUnit;
-        m_applicationScopeEnvironmentArguments = applicationScopeEnvironmentArguments(config().environment.variables);
-        kLog.info("application processes will use transient scopes under app.slice");
-      }
+    if (!m_nested) {
+      m_runtime.detectServiceManager(m_launcher);
     }
+    unsetenv("NOTIFY_SOCKET");
 
     // Point new clients at us. Drop WAYLAND_SOCKET so children do not keep the
     // parent compositor connection (libwayland prefers it over WAYLAND_DISPLAY).
@@ -1279,17 +1107,8 @@ namespace umbriel {
     // Wait before applying configured values locally, so the importer keeps
     // the inherited PATH and bus addresses. Readiness and autostart must not
     // release session services until these imports have completed.
-    if (!m_nested) {
-      const std::string command =
-          sessionEnvironmentCommand(!notifySocket.empty(), m_dinitControlCommand, !desktopId.empty());
-      if (!runShellCommand(command)) {
-        kLog.error("session environment synchronization failed: {}", std::strerror(errno));
-        if (!notifySocket.empty() || !m_dinitControlCommand.empty()) {
-          return false;
-        }
-      } else {
-        m_clearActivationEnvironment = std::move(clearActivation);
-      }
+    if (!m_nested && !m_runtime.publishEnvironment()) {
+      return false;
     }
     if (!m_nested && m_session != nullptr && m_backendManager->native()) {
       m_lockedHint = std::make_unique<LockedHint>(loop);
@@ -1323,15 +1142,14 @@ namespace umbriel {
     }
     m_overlays->start(config().general.showCheatsheet);
     showConfigDiagnostics();
-    if (!notifyServiceReady(notifySocket) || (!m_nested && !dinitReady.notify())) {
-      kLog.error("failed to report session readiness: {}", std::strerror(errno));
+    if (!m_runtime.reportReady()) {
       return false;
     }
     if (startupCmd != nullptr) {
-      spawn(startupCmd);
+      m_launcher.spawn({.command = startupCmd});
     }
     for (const std::string& command : config().general.autostart) {
-      spawn(command.c_str());
+      m_launcher.spawn({.command = command.c_str()});
     }
     return true;
   }
@@ -1393,7 +1211,7 @@ namespace umbriel {
       // Ignore client input while dispatching device releases on the outgoing seat.
       m_sessionLocked = true;
       m_focus.clearNormalFocus();
-      if (!m_sessionExitRequested) {
+      if (!m_runtime.exitRequested()) {
         m_handoff.prepareExit();
       }
     }
@@ -1431,85 +1249,16 @@ namespace umbriel {
     wl_display_terminate(m_display);
   }
 
-  void Server::requestSessionExit() {
-    if (m_stopping || m_sessionExitRequested) {
+  void Server::beginExitHandoff() {
+    if (!m_handoff.connected()) {
       return;
     }
-    if (!m_sessionShutdownAvailable) {
-      stop();
-      return;
+    m_sessionLocked = true;
+    m_focus.clearNormalFocus();
+    m_handoff.prepareExit();
+    for (const auto& output : m_outputs.all()) {
+      (void)output->advanceHandoff();
     }
-    // Managed shutdown can unmap the desktop before the compositor receives SIGTERM.
-    if (m_handoff.connected()) {
-      m_sessionLocked = true;
-      m_focus.clearNormalFocus();
-      m_handoff.prepareExit();
-      for (const auto& output : m_outputs.all()) {
-        (void)output->advanceHandoff();
-      }
-    }
-    m_sessionExitRequested = true;
-    int resultPipe[2]{-1, -1};
-    if (pipe2(resultPipe, O_CLOEXEC | O_NONBLOCK) != 0) {
-      kLog.error("cannot create session shutdown pipe: {}", std::strerror(errno));
-      stop();
-      return;
-    }
-    m_sessionExitResultSource = wl_event_loop_add_fd(
-        wl_display_get_event_loop(m_display), resultPipe[0], WL_EVENT_READABLE,
-        [](int fd, uint32_t mask, void* data) {
-          auto* server = static_cast<Server*>(data);
-          char result = 0;
-          ssize_t size = 0;
-          do {
-            size = read(fd, &result, sizeof(result));
-          } while (size < 0 && errno == EINTR);
-          if (size < 0 && errno == EAGAIN && (mask & (WL_EVENT_HANGUP | WL_EVENT_ERROR)) == 0) {
-            return 0;
-          }
-          wl_event_source_remove(server->m_sessionExitResultSource);
-          server->m_sessionExitResultSource = nullptr;
-          close(fd);
-          server->m_sessionExitResultFd = -1;
-          if (size != 1 || result != 'x') {
-            kLog.error("session shutdown request failed; stopping the compositor directly");
-            server->stop();
-          }
-          return 0;
-        },
-        this
-    );
-    if (m_sessionExitResultSource == nullptr) {
-      close(resultPipe[0]);
-      close(resultPipe[1]);
-      kLog.error("cannot monitor the session shutdown request");
-      stop();
-      return;
-    }
-    m_sessionExitResultFd = resultPipe[0];
-    const std::string command = m_dinitControlCommand.empty()
-        ? shellQuote(m_systemctlExecutable)
-            + " --user start --job-mode=replace-irreversibly --no-block umbriel-shutdown.target 1>&2 && printf x"
-        : m_dinitControlCommand + " stop --force --no-wait umbriel 1>&2 && printf x";
-    const pid_t pid = fork();
-    if (pid == 0) {
-      resetChildSignalState();
-      restoreFileDescriptorLimit();
-      close(resultPipe[0]);
-      if (dup2(resultPipe[1], STDOUT_FILENO) < 0
-          || fcntl(STDOUT_FILENO, F_SETFD, 0) < 0
-          || !closeChildFileDescriptors()
-          || (m_dinitControlCommand.empty() && !restoreSystemdControlEnvironment(m_systemdControlEnvironment))) {
-        _exit(1);
-      }
-      execl("/bin/sh", "/bin/sh", "-c", command.c_str(), nullptr);
-      _exit(1);
-    }
-    if (pid < 0) {
-      kLog.error("cannot fork the session shutdown request: {}", std::strerror(errno));
-      stop();
-    }
-    close(resultPipe[1]);
   }
 
   uint32_t Server::modKey() const { return config().general.modMask(); }
@@ -1549,118 +1298,6 @@ namespace umbriel {
     if (m_sceneRoots != nullptr) {
       m_sceneRoots->setEffectLight(present);
     }
-  }
-
-  void Server::spawn(
-      const char* command, const char* description, bool withActivationToken, bool floating,
-      std::string_view scratchpad, int stdinFd
-  ) {
-    if (m_socketName.empty()) {
-      kLog.error("cannot spawn before the Wayland socket exists");
-      return;
-    }
-
-    const bool scopeRequired = m_applicationScopesRequired;
-    if (scopeRequired
-        && (m_systemdRunExecutable.empty()
-            || m_applicationScopePartOfProperty.empty()
-            || m_applicationScopeBindsToProperty.empty()
-            || m_applicationScopeAfterProperty.empty())) {
-      kLog.error("cannot launch application because systemd scope isolation is unavailable");
-      return;
-    }
-    const std::string scopeUnitName = scopeRequired
-        ? "app-umbriel-" + std::to_string(getpid()) + "-" + std::to_string(m_nextApplicationScopeId++) + ".scope"
-        : "";
-    const std::string scopeUnitArgument = scopeRequired ? "--unit=" + scopeUnitName : "";
-
-    wlr_xdg_activation_token_v1* launchToken = nullptr;
-    std::string launchTokenName;
-    if (withActivationToken && m_activation != nullptr) {
-      launchToken = m_activation->createLaunchToken();
-      if (launchToken != nullptr) {
-        const char* name = wlr_xdg_activation_token_v1_get_name(launchToken);
-        if (name != nullptr) {
-          launchTokenName = name;
-        }
-      }
-    }
-
-    pid_t pid = fork();
-    if (pid < 0) {
-      if (launchToken != nullptr) {
-        wlr_xdg_activation_token_v1_destroy(launchToken);
-      }
-      kLog.error("cannot launch application: fork failed");
-      return;
-    }
-    if (pid == 0) {
-      resetChildSignalState();
-      restoreFileDescriptorLimit();
-      if (stdinFd >= 0 && dup2(stdinFd, STDIN_FILENO) < 0) {
-        _exit(1);
-      }
-      if (scopeRequired
-          && (!closeChildFileDescriptors() || !restoreSystemdControlEnvironment(m_systemdControlEnvironment))) {
-        _exit(1);
-      }
-      setenv("WAYLAND_DISPLAY", m_socketName.c_str(), 1);
-      unsetenv("WAYLAND_SOCKET");
-      // The input emulation endpoint is for Xwayland only.
-      unsetenv("LIBEI_SOCKET");
-      if (m_xwayland != nullptr) {
-        setenv("DISPLAY", m_xwayland->displayName(), 1);
-      } else {
-        // Avoid X11/XWayland fallback into the parent session.
-        unsetenv("DISPLAY");
-      }
-      if (!launchTokenName.empty()) {
-        setenv("XDG_ACTIVATION_TOKEN", launchTokenName.c_str(), 1);
-        setenv("DESKTOP_STARTUP_ID", launchTokenName.c_str(), 1);
-        setenv(kLaunchTokenEnvironment.data(), launchTokenName.c_str(), 1);
-      } else {
-        unsetenv("XDG_ACTIVATION_TOKEN");
-        unsetenv("DESKTOP_STARTUP_ID");
-        unsetenv(kLaunchTokenEnvironment.data());
-      }
-      if (scopeRequired) {
-        execApplicationInScope(
-            m_systemdRunExecutable.c_str(), scopeUnitArgument.c_str(), m_applicationScopePartOfProperty.c_str(),
-            m_applicationScopeBindsToProperty.c_str(), m_applicationScopeAfterProperty.c_str(),
-            m_applicationScopeEnvironmentArguments, command
-        );
-      }
-      execl("/bin/sh", "/bin/sh", "-c", command, nullptr);
-      _exit(1);
-    }
-
-    if (launchToken != nullptr) {
-      m_activation->track(launchToken, true, pid, floating, scratchpad);
-    }
-    // Bound the label and the command so a long one cannot push the pid and unit past the log line cap; those two
-    // are the only trace a program that starts nothing leaves. Bytes, not display width: a run of zero-width
-    // characters has no width to count but still fills the line.
-    constexpr std::size_t kMaxLabelBytes = 1024;
-    const auto bounded = [](const char* text) {
-      std::string_view view = text;
-      if (view.size() <= kMaxLabelBytes) {
-        return std::string(view);
-      }
-      std::size_t end = kMaxLabelBytes;
-      while (end > 0 && (static_cast<unsigned char>(view[end]) & 0xC0U) == 0x80U) {
-        --end;
-      }
-      return std::string(view.substr(0, end)) + "…";
-    };
-    const char* label = description == nullptr ? command : description;
-    const std::string boundedLabel = bounded(label);
-    const std::string commandField =
-        description == nullptr ? std::string() : std::format(", command '{}'", bounded(command));
-    const std::string ownerUnit = scopeRequired ? std::format(", unit {}", scopeUnitName) : std::string();
-    kLog.info(
-        "launch requested for '{}' (pid {}{}{}) on WAYLAND_DISPLAY={}", boundedLabel, pid, ownerUnit, commandField,
-        m_socketName
-    );
   }
 
   void Server::addEmulatedKeyboard(wlr_input_device* device) {

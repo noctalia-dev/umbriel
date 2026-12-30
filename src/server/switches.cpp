@@ -109,12 +109,12 @@ namespace umbriel {
     if (*transition == LidState::Closed) {
       kLog.info("lid closed");
       if (!config().events.lidClose.empty()) {
-        m_server.spawn(config().events.lidClose.c_str(), "events.lid_close");
+        m_server.launcher().spawn({.command = config().events.lidClose.c_str(), .description = "events.lid_close"});
       }
     } else {
       kLog.info("lid opened");
       if (!config().events.lidOpen.empty()) {
-        m_server.spawn(config().events.lidOpen.c_str(), "events.lid_open");
+        m_server.launcher().spawn({.command = config().events.lidOpen.c_str(), .description = "events.lid_open"});
       }
     }
   }

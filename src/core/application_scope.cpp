@@ -104,10 +104,7 @@ namespace umbriel {
     return arguments;
   }
 
-  void execApplicationInScope(
-      const char* systemdRun, const char* unitArgument, const char* partOfProperty, const char* bindsToProperty,
-      const char* afterProperty, const ApplicationScopeEnvironmentArguments& environmentArguments, const char* command
-  ) {
+  void execApplicationInScope(const ApplicationScope& scope, const char* unitArgument, const char* command) {
     std::array<char*, 22> arguments{};
     size_t argumentCount = 0;
     const auto append = [&arguments, &argumentCount](const char* argument) {
@@ -126,10 +123,10 @@ namespace umbriel {
     // default stop timeout; systemd sends SIGKILL once it expires.
     append("--property=TimeoutStopSec=5s");
     append(unitArgument);
-    append(partOfProperty);
-    append(bindsToProperty);
-    append(afterProperty);
-    for (const std::string& argument : environmentArguments) {
+    append(scope.partOf.c_str());
+    append(scope.bindsTo.c_str());
+    append(scope.after.c_str());
+    for (const std::string& argument : scope.environment) {
       if (!argument.empty()) {
         append(argument.c_str());
       }
@@ -138,7 +135,7 @@ namespace umbriel {
     append("/bin/sh");
     append("-c");
     append(command);
-    execv(systemdRun, arguments.data());
+    execv(scope.systemdRun.c_str(), arguments.data());
     _exit(1);
   }
 

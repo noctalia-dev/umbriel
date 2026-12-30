@@ -31,7 +31,7 @@ namespace umbriel {
   void Permissions::confirmDialog(bool rememberCapture) {
     switch (confirmation()->kind()) {
     case QuitConfirm::Kind::SessionQuit:
-      m_server.requestSessionExit();
+      m_server.runtime().requestExit();
       return;
     case QuitConfirm::Kind::ScreenCastDynamic:
       confirmScreenCastDynamic();
