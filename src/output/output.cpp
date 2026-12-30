@@ -313,7 +313,7 @@ namespace umbriel {
     m_directScanoutTimer =
         wl_event_loop_add_timer(wl_display_get_event_loop(m_server->display()), onDirectScanoutTimer, this);
 
-    m_startupFrame = server.handoff().startupFrame(&server.scene()->tree, output->name);
+    m_startupFrame = server.runtime().handoff().startupFrame(&server.scene()->tree, output->name);
     if (m_startupFrame.node) {
       wlr_scene_node_place_above(m_startupFrame.node, &server.backdrop()->node);
       // The greeter keeps its public background for prompt recovery. A desktop may never start a wallpaper client.
@@ -2151,7 +2151,7 @@ namespace umbriel {
     if (!outputFrameAllowed(m_server->sessionState().stopping(), m_server->session())) {
       return;
     }
-    if (m_server->handoff().connected() && m_server->runtime().exitRequested()) {
+    if (m_server->runtime().handoff().connected() && m_server->runtime().exitRequested()) {
       (void)advanceHandoff();
       return;
     }
@@ -2631,7 +2631,7 @@ namespace umbriel {
     wlr_output_state_init(&state);
     bool submitted = false;
     const std::unique_ptr<wlr_texture, decltype(&wlr_texture_destroy)> frame(
-        m_server->handoff().exitFrame(m_server->renderer(), wlr()->name), wlr_texture_destroy
+        m_server->runtime().handoff().exitFrame(m_server->renderer(), wlr()->name), wlr_texture_destroy
     );
     auto* pass = frame ? wlr_scene_output_begin_final_pass(sceneOutput(), &state) : nullptr;
     // A failed color pass can still show the public image on SDR. Never send raw SDR pixels to a PQ output.

@@ -374,6 +374,23 @@ namespace umbriel {
                     },
                 .changed = [this] { m_stateEvents.changed(StateEvent::Workspaces); },
             }
+        ),
+        m_runtime(
+            m_sessionState,
+            {
+                .stop = [this] { stop(); },
+                .hideDesktop =
+                    [this] {
+                      m_sessionState.hide();
+                      m_focus->clearNormalFocus();
+                    },
+                .showExitFrame =
+                    [this] {
+                      for (const auto& output : m_outputs.all()) {
+                        (void)output->advanceHandoff();
+                      }
+                    },
+            }
         ) {
     m_nested = nestedSession();
 
@@ -657,6 +674,7 @@ namespace umbriel {
     m_outputs.connectManager();
 
     m_activation = std::make_unique<Activation>(*this, m_display);
+    m_launcher.emplace(*m_activation, [this] { return m_xwayland != nullptr ? m_xwayland->displayName() : nullptr; });
 
     m_cursor = std::make_unique<Cursor>(*this);
     m_desktopOutputs.setPointer(m_cursor->wlr());
@@ -718,7 +736,7 @@ namespace umbriel {
             .focusedWindow = [this] { return m_focus->window(); },
             .pipe = [this](
                         const std::string& command, int image
-                    ) { m_launcher.spawn({.command = command.c_str(), .activationToken = true, .stdinFd = image}); },
+                    ) { m_launcher->spawn({.command = command.c_str(), .activationToken = true, .stdinFd = image}); },
             .copy = [this](int image) { setClipboardImage(m_seat->wlr(), m_display, image); },
             .admits = [this](
                           const wl_client* client
@@ -904,7 +922,7 @@ namespace umbriel {
 
   bool Server::startBackend() {
     if (!m_nested && m_session != nullptr && m_backendManager->native()) {
-      m_handoff.connectManager();
+      m_runtime.handoff().connectManager();
     }
     m_keyboards->refreshSystemKeymap();
     if (!wlr_backend_start(m_backend)) {
@@ -915,13 +933,14 @@ namespace umbriel {
     if (m_outputs.greeterLayout()) {
       m_outputs.finishGreeterLayout();
     }
-    if (m_handoff.connected() && (!m_session->active || std::ranges::none_of(m_outputs.all(), [](const auto& output) {
-          return output->wlr() && output->wlr()->enabled;
-        }))) {
+    if (m_runtime.handoff().connected()
+        && (!m_session->active || std::ranges::none_of(m_outputs.all(), [](const auto& output) {
+             return output->wlr() && output->wlr()->enabled;
+           }))) {
       kLog.error("no active output for login handoff");
       return false;
     }
-    m_handoff.ready();
+    m_runtime.handoff().ready();
     if (m_session != nullptr) {
       m_sessionActive.notify = onSessionActive;
       wl_signal_add(&m_session->events.active, &m_sessionActive);
@@ -948,7 +967,8 @@ namespace umbriel {
       return false;
     }
 
-    if (!m_runtime.prepare(desktopId)) {
+    wl_event_loop* loop = wl_display_get_event_loop(m_display);
+    if (!m_runtime.prepare(loop, m_nested, desktopId)) {
       return false;
     }
     const char* socket = wl_display_add_socket_auto(m_display);
@@ -956,7 +976,7 @@ namespace umbriel {
       wlr_log(WLR_ERROR, "failed to add Wayland socket");
       return false;
     }
-    m_socketName = socket;
+    m_launcher->setWaylandDisplay(socket);
     if (!startBackend()) {
       return false;
     }
@@ -976,24 +996,23 @@ namespace umbriel {
       break;
     }
 
-    wl_event_loop* loop = wl_display_get_event_loop(m_display);
     if (!m_nested) {
-      m_runtime.detectServiceManager(m_launcher);
+      m_runtime.detectServiceManager(*m_launcher);
     }
     unsetenv("NOTIFY_SOCKET");
 
     // Point new clients at us. Drop WAYLAND_SOCKET so children do not keep the
     // parent compositor connection (libwayland prefers it over WAYLAND_DISPLAY).
-    setenv("WAYLAND_DISPLAY", m_socketName.c_str(), true);
+    setenv("WAYLAND_DISPLAY", socket, true);
     unsetenv("WAYLAND_SOCKET");
-    kLog.info("running on WAYLAND_DISPLAY={}", m_socketName);
+    kLog.info("running on WAYLAND_DISPLAY={}", socket);
 
     m_clientFrames.start();
     setenv(
-        "UMBRIEL_SOCKET",
-        (std::string(std::getenv("XDG_RUNTIME_DIR") ?: "") + "/umbriel-" + m_socketName + ".sock").c_str(), true
+        "UMBRIEL_SOCKET", (std::string(std::getenv("XDG_RUNTIME_DIR") ?: "") + "/umbriel-" + socket + ".sock").c_str(),
+        true
     );
-    m_ipc = std::make_unique<Ipc>(*this, m_socketName);
+    m_ipc = std::make_unique<Ipc>(*this, socket);
     m_stateEvents.setListener([this](StateEvent what) { m_ipc->stateChanged(what); });
     setenv("XDG_CURRENT_DESKTOP", desktopId.empty() ? "umbriel" : (desktopId + ":umbriel").c_str(), 1);
     setenv("XDG_SESSION_DESKTOP", desktopId.empty() ? "umbriel" : desktopId.c_str(), 1);
@@ -1095,10 +1114,10 @@ namespace umbriel {
       return false;
     }
     if (startupCmd != nullptr) {
-      m_launcher.spawn({.command = startupCmd});
+      m_launcher->spawn({.command = startupCmd});
     }
     for (const std::string& command : config().general.autostart) {
-      m_launcher.spawn({.command = command.c_str()});
+      m_launcher->spawn({.command = command.c_str()});
     }
     return true;
   }
@@ -1156,14 +1175,8 @@ namespace umbriel {
     if (!m_sessionState.stopping()) {
       return;
     }
-    if (m_handoff.connected()) {
-      // Ignore client input while dispatching device releases on the outgoing seat.
-      m_sessionState.hide();
-      m_focus->clearNormalFocus();
-      if (!m_runtime.exitRequested()) {
-        m_handoff.prepareExit();
-      }
-    }
+    // Ignore client input while dispatching device releases on the outgoing seat.
+    m_runtime.handOver();
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(250);
     while (m_session == nullptr || (m_backendManager->session() != nullptr && m_session->active)) {
       bool complete = true;
@@ -1180,7 +1193,7 @@ namespace umbriel {
         for (const auto& output : m_outputs.all()) {
           output->finishHandoff();
         }
-        m_handoff.retire(wl_display_get_event_loop(m_display));
+        m_runtime.handoff().retire(wl_display_get_event_loop(m_display));
         break;
       }
     }
@@ -1196,18 +1209,6 @@ namespace umbriel {
     }
     updateDrmLeaseState();
     wl_display_terminate(m_display);
-  }
-
-  void Server::beginExitHandoff() {
-    if (!m_handoff.connected()) {
-      return;
-    }
-    m_sessionState.hide();
-    m_focus->clearNormalFocus();
-    m_handoff.prepareExit();
-    for (const auto& output : m_outputs.all()) {
-      (void)output->advanceHandoff();
-    }
   }
 
   uint32_t Server::modKey() const { return config().general.modMask(); }

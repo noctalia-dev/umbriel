@@ -3,8 +3,8 @@
 #include "config/store.h"
 #include "core/fdlimit.h"
 #include "core/log.h"
+#include "core/session_state.h"
 #include "server/application_launcher.h"
-#include "server/server.h"
 #include "umbriel_session_services.h"
 
 #include <algorithm>
@@ -145,11 +145,13 @@ namespace umbriel {
     }
   } // namespace
 
-  bool SessionRuntime::prepare(const std::string& desktopId) {
+  bool SessionRuntime::prepare(wl_event_loop* loop, bool nested, const std::string& desktopId) {
+    m_loop = loop;
+    m_nested = nested;
     m_desktopId = desktopId;
     // Consumes the variable, which must not reach applications started from a nested session either.
     m_dinitReady.emplace("UMBRIEL_DINIT_READY_FD");
-    if (m_server.nested()) {
+    if (m_nested) {
       return true;
     }
     if (m_dinitReady->present()) {
@@ -207,7 +209,7 @@ namespace umbriel {
   }
 
   bool SessionRuntime::reportReady() {
-    if (!notifyServiceReady(m_notifySocket) || (!m_server.nested() && !m_dinitReady->notify())) {
+    if (!notifyServiceReady(m_notifySocket) || (!m_nested && !m_dinitReady->notify())) {
       kLog.error("failed to report session readiness: {}", std::strerror(errno));
       return false;
     }
@@ -222,24 +224,27 @@ namespace umbriel {
   }
 
   void SessionRuntime::requestExit() {
-    if (m_server.sessionState().stopping() || m_exitRequested) {
+    if (m_state.stopping() || m_exitRequested) {
       return;
     }
     if (!m_shutdownAvailable) {
-      m_server.stop();
+      m_hooks.stop();
       return;
     }
     // Managed shutdown can unmap the desktop before the compositor receives SIGTERM.
-    m_server.beginExitHandoff();
+    if (m_handoff.connected()) {
+      handOver();
+      m_hooks.showExitFrame();
+    }
     m_exitRequested = true;
     int resultPipe[2]{-1, -1};
     if (pipe2(resultPipe, O_CLOEXEC | O_NONBLOCK) != 0) {
       kLog.error("cannot create session shutdown pipe: {}", std::strerror(errno));
-      m_server.stop();
+      m_hooks.stop();
       return;
     }
     m_exitSource = wl_event_loop_add_fd(
-        wl_display_get_event_loop(m_server.display()), resultPipe[0], WL_EVENT_READABLE,
+        m_loop, resultPipe[0], WL_EVENT_READABLE,
         [](int fd, uint32_t mask, void* data) {
           auto* self = static_cast<SessionRuntime*>(data);
           char result = 0;
@@ -256,7 +261,7 @@ namespace umbriel {
           self->m_exitFd = -1;
           if (size != 1 || result != 'x') {
             kLog.error("session shutdown request failed; stopping the compositor directly");
-            self->m_server.stop();
+            self->m_hooks.stop();
           }
           return 0;
         },
@@ -266,7 +271,7 @@ namespace umbriel {
       close(resultPipe[0]);
       close(resultPipe[1]);
       kLog.error("cannot monitor the session shutdown request");
-      m_server.stop();
+      m_hooks.stop();
       return;
     }
     m_exitFd = resultPipe[0];
@@ -290,9 +295,20 @@ namespace umbriel {
     }
     if (pid < 0) {
       kLog.error("cannot fork the session shutdown request: {}", std::strerror(errno));
-      m_server.stop();
+      m_hooks.stop();
     }
     close(resultPipe[1]);
+  }
+
+  void SessionRuntime::handOver() {
+    if (!m_handoff.connected()) {
+      return;
+    }
+    m_hooks.hideDesktop();
+    // A requested exit already asked for the image, and asking again drops it.
+    if (!m_exitRequested) {
+      m_handoff.prepareExit();
+    }
   }
 
   void SessionRuntime::stopWatchingExit() {

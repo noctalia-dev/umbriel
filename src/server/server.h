@@ -9,7 +9,6 @@
 #include "focus/focus_manager.h"
 #include "focus/hit_test.h"
 #include "layer/layer_surfaces.h"
-#include "output/session_handoff.h"
 #include "overview/overview.h"
 #include "scene/border_rect.h"
 #include "scene/close_snapshots.h"
@@ -183,10 +182,6 @@ namespace umbriel {
     void run();
     void stop();
     SessionRuntime& runtime() { return m_runtime; }
-    // Hides the session and starts handing the display over, when a login manager takes it back.
-    void beginExitHandoff();
-    // The Wayland display name, empty until the socket exists.
-    const std::string& socketName() const { return m_socketName; }
     SessionState& sessionState() { return m_sessionState; }
     const SessionState& sessionState() const { return m_sessionState; }
     StateEvents& stateEvents() { return m_stateEvents; }
@@ -222,7 +217,6 @@ namespace umbriel {
     ShellMaterial& shellMaterial() const { return *m_shellMaterial; }
     SceneRoots& sceneRoots() const { return *m_sceneRoots; }
     wlr_scene_rect* backdrop() const { return m_backdrop; }
-    SessionHandoff& handoff() { return m_handoff; }
     ScratchpadManager* scratchpadManager() { return m_scratchpadManager.alive() ? &*m_scratchpadManager : nullptr; }
     const ScratchpadManager* scratchpadManager() const {
       return m_scratchpadManager.alive() ? &*m_scratchpadManager : nullptr;
@@ -306,7 +300,7 @@ namespace umbriel {
     Screenshots& screenshots() const { return *m_screenshots; }
     // The modal choice of an area, output or color, which input is handed to while it is up.
     ScreenshotSelection& screenshotSelection() const { return *m_screenshotSelection; }
-    ApplicationLauncher& launcher() { return m_launcher; }
+    ApplicationLauncher& launcher() { return *m_launcher; }
     void handleConfigReload(const ConfigReloadResult& result);
     [[nodiscard]] bool applyOutputPreview();
     void acceptOutputPreview(ConfigReloadResult result);
@@ -398,7 +392,6 @@ namespace umbriel {
     std::unique_ptr<BackendManager> m_backendManager;
     std::unique_ptr<DrmLeaseManager> m_drmLeaseManager;
     wlr_backend* m_backend = nullptr;
-    SessionHandoff m_handoff;
     wlr_session* m_session = nullptr;
     wl_listener m_sessionActive{};
     wlr_renderer* m_renderer = nullptr;
@@ -474,9 +467,8 @@ namespace umbriel {
     std::unique_ptr<Permissions> m_permissions;
 
     bool m_nested = false;
-    SessionRuntime m_runtime{*this};
-    ApplicationLauncher m_launcher{*this};
-    std::string m_socketName;
+    SessionRuntime m_runtime;
+    Late<ApplicationLauncher> m_launcher;
 
     std::unique_ptr<Xwayland> m_xwayland;
     std::unique_ptr<EisInput> m_eisInput;

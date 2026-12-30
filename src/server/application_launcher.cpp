@@ -5,9 +5,7 @@
 #include "core/log.h"
 #include "core/process.h"
 #include "server/activation.h"
-#include "server/server.h"
 #include "wlr.h"
-#include "xwayland/xwayland.h"
 
 #include <cstdlib>
 #include <format>
@@ -45,7 +43,7 @@ namespace umbriel {
 
   void ApplicationLauncher::spawn(const Launch& launch) {
     const auto& [command, description, activationToken, floating, scratchpad, stdinFd] = launch;
-    if (m_server.socketName().empty()) {
+    if (m_waylandDisplay.empty()) {
       kLog.error("cannot spawn before the Wayland socket exists");
       return;
     }
@@ -62,7 +60,7 @@ namespace umbriel {
     wlr_xdg_activation_token_v1* launchToken = nullptr;
     std::string launchTokenName;
     if (activationToken) {
-      launchToken = m_server.activation().createLaunchToken();
+      launchToken = m_activation.createLaunchToken();
       if (launchToken != nullptr) {
         const char* name = wlr_xdg_activation_token_v1_get_name(launchToken);
         if (name != nullptr) {
@@ -71,6 +69,7 @@ namespace umbriel {
       }
     }
 
+    const char* x11Display = m_x11Display();
     pid_t pid = fork();
     if (pid < 0) {
       if (launchToken != nullptr) {
@@ -89,12 +88,12 @@ namespace umbriel {
           && (!closeChildFileDescriptors() || !restoreSystemdControlEnvironment(m_controlEnvironment))) {
         _exit(1);
       }
-      setenv("WAYLAND_DISPLAY", m_server.socketName().c_str(), 1);
+      setenv("WAYLAND_DISPLAY", m_waylandDisplay.c_str(), 1);
       unsetenv("WAYLAND_SOCKET");
       // The input emulation endpoint is for Xwayland only.
       unsetenv("LIBEI_SOCKET");
-      if (m_server.xwayland() != nullptr) {
-        setenv("DISPLAY", m_server.xwayland()->displayName(), 1);
+      if (x11Display != nullptr) {
+        setenv("DISPLAY", x11Display, 1);
       } else {
         // Avoid X11/XWayland fallback into the parent session.
         unsetenv("DISPLAY");
@@ -116,7 +115,7 @@ namespace umbriel {
     }
 
     if (launchToken != nullptr) {
-      m_server.activation().track(launchToken, true, pid, floating, scratchpad);
+      m_activation.track(launchToken, true, pid, floating, scratchpad);
     }
     // Bound the label and the command so a long one cannot push the pid and unit past the log line cap; those two
     // are the only trace a program that starts nothing leaves. Bytes, not display width: a run of zero-width
@@ -140,7 +139,7 @@ namespace umbriel {
     const std::string ownerUnit = m_scopeRequired ? std::format(", unit {}", scopeUnitName) : std::string();
     kLog.info(
         "launch requested for '{}' (pid {}{}{}) on WAYLAND_DISPLAY={}", boundedLabel, pid, ownerUnit, commandField,
-        m_server.socketName()
+        m_waylandDisplay
     );
   }
 
