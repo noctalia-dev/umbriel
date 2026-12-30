@@ -52,7 +52,8 @@ namespace umbriel {
     // effects are suspended; the instances are visible only while the output is enabled.
     void apply();
 
-    // The steps of one frame, in order.
+    // The steps of one frame, in order. Between the first and the last, requestFrame does nothing: endFrame decides.
+    void enterFrame() { m_inFrame = true; }
     [[nodiscard]] Frame beginFrame(uint64_t nowMsec);
     // Rebinds the presets with the inputs of this frame, once the animation clock has ticked.
     void refresh(const Frame& frame);

@@ -173,7 +173,6 @@ namespace umbriel {
   }
 
   OutputEffects::Frame OutputEffects::beginFrame(uint64_t nowMsec) {
-    m_inFrame = true;
     // A frame advances effects when one was asked for, or when an instance here is eligible or a dynamic input change
     // is pending and the max_fps interval has elapsed, whichever timeline scheduled the frame. The output's own timer
     // supplies the frames nothing else asks for.

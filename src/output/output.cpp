@@ -370,6 +370,7 @@ namespace umbriel {
     const EffectRegistry::FrameScope frameScope(m_scene.effects);
     m_retry.frameBegan();
     m_handlingFrame = true;
+    effects().enterFrame();
 
     m_desktop.flush(*this);
     applyDeferredMode();
