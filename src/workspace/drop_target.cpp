@@ -211,18 +211,23 @@ namespace umbriel {
           && primaryWorld <= static_cast<double>(edge + kScrollingEdgeDropWidth);
     }
 
+    struct WorldPoint {
+      double x = 0;
+      double y = 0;
+    };
+
     ScrollingTarget computeScrollingTarget(
         const Workspace& workspace, const ScrollingLayout& layout, const wlr_box& usable, const wlr_box& visible,
-        double scroll, double worldX, double worldY, const DropTargetOptions& options
+        const WorldPoint& pointer, const DropTargetOptions& options
     ) {
       const bool v = workspace.scrollingVertical();
       const int edgePad = workspace.layoutConfig().edgePad;
       const int totalGap = workspace.layoutConfig().totalGap;
       const int viewportPrimary = workspace.scrollViewportExtent();
       const int columnCount = static_cast<int>(layout.columns().size());
-      const double primaryWorld = v ? worldY : worldX;
+      const double primaryWorld = v ? pointer.y : pointer.x;
       const int primaryOrigin = v ? usable.y : usable.x;
-      const double crossWorld = v ? worldX : worldY;
+      const double crossWorld = v ? pointer.x : pointer.y;
       const int crossOrigin = v ? usable.x : usable.y;
       const int crossExtent = v ? usable.width : usable.height;
 
@@ -240,7 +245,7 @@ namespace umbriel {
         }
       }
 
-      const double layoutPrimary = primaryWorld - primaryOrigin - edgePad + scroll;
+      const double layoutPrimary = primaryWorld - primaryOrigin - edgePad + layout.scroll();
 
       for (int columnIndex = 0; columnIndex < columnCount; ++columnIndex) {
         const int columnPrimary = layout.columnX(columnIndex, viewportPrimary);
@@ -556,7 +561,7 @@ namespace umbriel {
       const ScrollingLayout& layout = *scrolling;
       const double scroll = layout.scroll();
       const ScrollingTarget target =
-          computeScrollingTarget(workspace, layout, usable, visible, scroll, worldX, worldY, options);
+          computeScrollingTarget(workspace, layout, usable, visible, {.x = worldX, .y = worldY}, options);
       result.column = target.column;
       result.row = target.row;
       if (target.row >= 0) {
