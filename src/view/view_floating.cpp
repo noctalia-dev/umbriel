@@ -447,10 +447,10 @@ namespace umbriel {
         && !position
         && transientParent() == nullptr
         && useFramePlacement
-        && !m_initialRules.defaultFloatingWidth
-        && !m_initialRules.defaultFloatingWidthPx
-        && !m_initialRules.defaultFloatingHeight
-        && !m_initialRules.defaultFloatingHeightPx
+        && !m_opening.rules.defaultFloatingWidth
+        && !m_opening.rules.defaultFloatingWidthPx
+        && !m_opening.rules.defaultFloatingHeight
+        && !m_opening.rules.defaultFloatingHeightPx
         && !scheduledFullscreen()
         && !scheduledMaximized();
     if (automatic) {

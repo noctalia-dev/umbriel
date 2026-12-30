@@ -579,6 +579,8 @@ namespace umbriel {
 
     void beginDrag();
     void updateDrag(double lx, double ly);
+    // Ends a drag whose card or output is going away, without a drop.
+    void abandonDrag(bool closing);
     void endDrag(bool drop, bool animate = true);
     // Edge scroll can leave a filmstrip between rows under a held card. Once the drag ends, every output's rows not
     // already headed to its active workspace animate there.
@@ -668,11 +670,15 @@ namespace umbriel {
     double m_dragPointerY = 0;
     double m_dragOffsetX = 0;
     double m_dragOffsetY = 0;
-    Workspace* m_dragSourceWorkspace = nullptr;
-    int m_dragSourceColumn = -1;
-    int m_dragSourceRow = -1;
-    std::optional<DropColumnWidth> m_dragSourceWidth;
-    ColumnHeights m_dragSourceHeights;
+    // Where the dragged tile goes back to without a drop.
+    struct DragSource {
+      Workspace* workspace = nullptr;
+      int column = -1;
+      int row = -1;
+      std::optional<DropColumnWidth> width = std::nullopt; // NOLINT(readability-redundant-member-init)
+      ColumnHeights heights = {};                          // NOLINT(readability-redundant-member-init)
+    };
+    DragSource m_dragSource;
     // A dragged card that is a tab carries its whole group.
     LiftedTabGroup m_dragTabGroup;
     DropTarget m_drop{};

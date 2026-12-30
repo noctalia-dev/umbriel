@@ -33,7 +33,7 @@ namespace umbriel {
     AnimationEvent event = AnimationEvent::WindowsOut;
     // windows_out animation preset override; nullopt keeps [animation.windows_out] effect, "" clears it.
     std::optional<std::string> effect = std::nullopt;
-    // Show the captured frame unchanged, without any lifecycle, until releaseCloseSnapshot or kMaxCloseHoldMs.
+    // Show the captured frame unchanged, without any lifecycle, until release() or kMaxCloseHoldMs.
     bool held = false;
     // The content subtree already contains the complete card, including chrome, inside a fixed output clip.
     bool overviewCard = false;

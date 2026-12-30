@@ -468,46 +468,47 @@ namespace umbriel {
     if (m_mapped
         && !m_tiled
         && m_workspace != nullptr
-        && (m_pendingFloatingWidthPx
-            || m_pendingFloatingHeightPx
-            || m_pendingFloatingWidth
-            || m_pendingFloatingHeight
-            || m_pendingFloatingPosition)) {
+        && (m_pendingFloating.widthPx
+            || m_pendingFloating.heightPx
+            || m_pendingFloating.width
+            || m_pendingFloating.height
+            || m_pendingFloating.position)) {
       auto [width, height] = floatingSize();
       const wlr_box usable = floatingUsableArea();
       const SizeHints hints = sizeHints();
-      if (m_pendingFloatingWidthPx) {
-        width = clampWidth(*m_pendingFloatingWidthPx, hints);
-        m_pendingFloatingWidthPx.reset();
-        m_pendingFloatingWidth.reset();
-      } else if (m_pendingFloatingWidth && usable.width > 0) {
+      if (m_pendingFloating.widthPx) {
+        width = clampWidth(*m_pendingFloating.widthPx, hints);
+        m_pendingFloating.widthPx.reset();
+        m_pendingFloating.width.reset();
+      } else if (m_pendingFloating.width && usable.width > 0) {
         width = clampWidth(
-            floatingFractionSize(*m_pendingFloatingWidth, usable.width, 2 * m_decoration.totalBorderWidth()), hints
+            floatingFractionSize(*m_pendingFloating.width, usable.width, 2 * m_decoration.totalBorderWidth()), hints
         );
-        m_pendingFloatingWidth.reset();
+        m_pendingFloating.width.reset();
       }
-      if (m_pendingFloatingHeightPx) {
-        height = clampHeight(*m_pendingFloatingHeightPx, hints);
-        m_pendingFloatingHeightPx.reset();
-        m_pendingFloatingHeight.reset();
-      } else if (m_pendingFloatingHeight && usable.height > 0) {
+      if (m_pendingFloating.heightPx) {
+        height = clampHeight(*m_pendingFloating.heightPx, hints);
+        m_pendingFloating.heightPx.reset();
+        m_pendingFloating.height.reset();
+      } else if (m_pendingFloating.height && usable.height > 0) {
         height = clampHeight(
             floatingFractionSize(
-                *m_pendingFloatingHeight, usable.height, 2 * m_decoration.totalBorderWidth() + titleBarHeight()
+                *m_pendingFloating.height, usable.height, 2 * m_decoration.totalBorderWidth() + titleBarHeight()
             ),
             hints
         );
-        m_pendingFloatingHeight.reset();
+        m_pendingFloating.height.reset();
       }
       if (width > 0 && height > 0 && (scheduledSize().width != width || scheduledSize().height != height)) {
         requestFloatingSize(width, height);
         beginResizeAnimation(width, height);
       }
-      if (m_pendingFloatingPosition) {
-        if (const auto positioned = getFloatingPosition(usable, m_pendingFloatingPosition, std::array{width, height})) {
+      if (m_pendingFloating.position) {
+        if (const auto positioned =
+                getFloatingPosition(usable, m_pendingFloating.position, std::array{width, height})) {
           animateTo(positioned->x, positioned->y);
           m_floating.rememberPositionFraction(*positioned, usable);
-          m_pendingFloatingPosition.reset();
+          m_pendingFloating.position.reset();
         }
       }
     }
@@ -896,9 +897,9 @@ namespace umbriel {
     if (!m_mapped
         || scratchpad == nullptr
         || scratchpad->contains(this)
-        || m_initialRules.defaultScratchpad
-        || m_initialRules.defaultWorkspace
-        || m_initialRules.defaultPinned.value_or(false)) {
+        || m_opening.rules.defaultScratchpad
+        || m_opening.rules.defaultWorkspace
+        || m_opening.rules.defaultPinned.value_or(false)) {
       return false;
     }
     View* parent = shellParent();

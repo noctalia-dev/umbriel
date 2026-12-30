@@ -259,8 +259,7 @@ namespace umbriel {
     }
     // Alone-owned maximize is compositor policy. Clients that closed unmaximized (Firefox) re-assert that after map
     // and would otherwise undo the is_alone default_maximize flash.
-    if (m_aloneEffectsActive
-        && (m_aloneAction == AloneAction::Maximize || m_aloneAction == AloneAction::MaximizeToEdges)) {
+    if (m_alone.active && (m_alone.action == AloneAction::Maximize || m_alone.action == AloneAction::MaximizeToEdges)) {
       m_consumeRestoredMaximizeRequest = false;
       if (requestedMaximized() != scheduledMaximized()) {
         setMaximizedState(scheduledMaximized());
@@ -606,7 +605,7 @@ namespace umbriel {
     }
     if (m_mapped && !attached()) {
       if (inheritScratchpadFromParent(m_tiled)) {
-        placeInUsableArea(m_initialRules.defaultPosition);
+        placeInUsableArea(m_opening.rules.defaultPosition);
         syncOwnedPresentation();
       }
       raiseToTop();
@@ -939,23 +938,23 @@ namespace umbriel {
       if (usable.height > 0) {
         keepHeight = std::min(keepHeight, clampHeight(usable.height - 2 * border - titleBarHeight(), hints));
       }
-      if (m_pendingFloatingWidthPx) {
-        keepWidth = clampWidth(*m_pendingFloatingWidthPx, hints);
-        m_pendingFloatingWidthPx.reset();
-        m_pendingFloatingWidth.reset();
-      } else if (m_pendingFloatingWidth && usable.width > 0) {
-        keepWidth = clampWidth(floatingFractionSize(*m_pendingFloatingWidth, usable.width, 2 * border), hints);
-        m_pendingFloatingWidth.reset();
+      if (m_pendingFloating.widthPx) {
+        keepWidth = clampWidth(*m_pendingFloating.widthPx, hints);
+        m_pendingFloating.widthPx.reset();
+        m_pendingFloating.width.reset();
+      } else if (m_pendingFloating.width && usable.width > 0) {
+        keepWidth = clampWidth(floatingFractionSize(*m_pendingFloating.width, usable.width, 2 * border), hints);
+        m_pendingFloating.width.reset();
       }
-      if (m_pendingFloatingHeightPx) {
-        keepHeight = clampHeight(*m_pendingFloatingHeightPx, hints);
-        m_pendingFloatingHeightPx.reset();
-        m_pendingFloatingHeight.reset();
-      } else if (m_pendingFloatingHeight && usable.height > 0) {
+      if (m_pendingFloating.heightPx) {
+        keepHeight = clampHeight(*m_pendingFloating.heightPx, hints);
+        m_pendingFloating.heightPx.reset();
+        m_pendingFloating.height.reset();
+      } else if (m_pendingFloating.height && usable.height > 0) {
         keepHeight = clampHeight(
-            floatingFractionSize(*m_pendingFloatingHeight, usable.height, 2 * border + titleBarHeight()), hints
+            floatingFractionSize(*m_pendingFloating.height, usable.height, 2 * border + titleBarHeight()), hints
         );
-        m_pendingFloatingHeight.reset();
+        m_pendingFloating.height.reset();
       }
       // Do not clear xdg tiled edges: GTK/Qt often resize (CSD / preferred size) when
       // tiled state is dropped. Floating is a compositor layout concern.
@@ -968,12 +967,12 @@ namespace umbriel {
       int floatX = keepX + 50;
       int floatY = keepY + 50;
       bool usedPendingPosition = false;
-      if (m_pendingFloatingPosition) {
+      if (m_pendingFloating.position) {
         if (const auto positioned =
-                getFloatingPosition(usable, m_pendingFloatingPosition, std::array{keepWidth, keepHeight})) {
+                getFloatingPosition(usable, m_pendingFloating.position, std::array{keepWidth, keepHeight})) {
           floatX = positioned->x;
           floatY = positioned->y;
-          m_pendingFloatingPosition.reset();
+          m_pendingFloating.position.reset();
           usedPendingPosition = true;
         }
       }

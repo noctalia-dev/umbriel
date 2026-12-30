@@ -371,21 +371,21 @@ namespace umbriel {
 
     // Resolve opening rules before startup focus and placement can change
     // state-based matches. Dynamic rules use the live state later.
-    m_initialRuleState = ruleState();
-    m_initialRuleState.focused = false;
-    m_initialRuleState.alone = false;
-    ResolvedWindowRule rule = resolveRulesForOpening(m_initialRuleState);
+    m_opening.state = ruleState();
+    m_opening.state.focused = false;
+    m_opening.state.alone = false;
+    ResolvedWindowRule rule = resolveRulesForOpening(m_opening.state);
     // spawn-floating acts as a default_floating rule; an explicit default_floating rule decides instead.
     if (m_launchFloating && !rule.defaultFloating) {
       rule.defaultFloating = true;
     }
-    m_initialRules = rule;
-    m_initialRuleHistory.clear();
-    m_initialRuleHistory.push_back(rule);
-    m_initialRulesAppId = ruleText(appId());
-    m_initialRulesTitle = ruleText(title());
-    m_initialRulesXdgTag = m_xdgTag;
-    m_initialRulesContentType = m_contentType;
+    m_opening.rules = rule;
+    m_opening.history.clear();
+    m_opening.history.push_back(rule);
+    m_opening.appId = ruleText(appId());
+    m_opening.title = ruleText(title());
+    m_opening.xdgTag = m_xdgTag;
+    m_opening.contentType = m_contentType;
     m_namedScrollingColumnName = rule.defaultScrollingColumn;
     m_namedScrollingColumnOrder = rule.defaultScrollingColumnOrder;
     m_ruleColumnDisplay = rule.defaultColumnDisplay;
@@ -402,8 +402,8 @@ namespace umbriel {
     }
     // Unsettled when any rule uses a title pattern: the first handleSetTitle after map re-applies disruptive effects
     // with the real title, even if the client mapped with a placeholder.
-    m_initialTitleRulesSettled = !anyWindowRuleHasTitlePattern(config());
-    m_initialContentTypeRulesSettled = m_contentType != ContentType::None
+    m_opening.titleSettled = !anyWindowRuleHasTitlePattern(config());
+    m_opening.contentTypeSettled = m_contentType != ContentType::None
         || std::ranges::none_of(config().windowRules,
                                 [](const WindowRule& candidate) { return candidate.matchContentType.has_value(); });
 
@@ -959,16 +959,8 @@ namespace umbriel {
     if (!m_server->cursor()->isPassthrough() && (carried == nullptr || carried == this)) {
       m_server->cursor()->resetMode();
     }
-    m_initialTitleRulesSettled = false;
-    m_initialContentTypeRulesSettled = false;
-    m_initialRules = {};
+    m_opening = {};
     m_openingFloatingRuleSize = {};
-    m_initialRuleHistory.clear();
-    m_initialRuleState = {};
-    m_initialRulesAppId.reset();
-    m_initialRulesTitle.reset();
-    m_initialRulesXdgTag.reset();
-    m_initialRulesContentType = ContentType::None;
     m_namedScrollingColumnName.reset();
     m_namedScrollingColumnOrder.reset();
     m_ownsNamedScrollingColumnExtent = false;
@@ -979,18 +971,10 @@ namespace umbriel {
     m_appliedRuleState = {};
     m_appliedRuleOutput = nullptr;
     // An unmapped window keeps no layout state. The detach released its alone effect when the column survives it.
-    m_aloneEffectsActive = false;
-    m_aloneAction = AloneAction::None;
-    m_lastAloneDelta = {};
-    m_aloneSavedWidthFrac.reset();
-    m_aloneOpeningSeed = AloneSeed::None;
+    m_alone = {};
     m_maximizeRestoreBox.reset();
     clearFloatingSizeRequest();
-    m_pendingFloatingWidthPx.reset();
-    m_pendingFloatingHeightPx.reset();
-    m_pendingFloatingWidth.reset();
-    m_pendingFloatingHeight.reset();
-    m_pendingFloatingPosition.reset();
+    m_pendingFloating = {};
     m_savedScrollingExtent = {};
     if (m_windowedFullscreen && roleInitialized()) {
       sendClientFullscreen(false);
@@ -1044,9 +1028,9 @@ namespace umbriel {
     m_contentType = next;
     m_server->scheduleIpcWindowsEvent();
     if (m_mapped) {
-      if (!m_initialContentTypeRulesSettled && next != ContentType::None) {
-        m_initialContentTypeRulesSettled = true;
-        m_initialRulesContentType = next;
+      if (!m_opening.contentTypeSettled && next != ContentType::None) {
+        m_opening.contentTypeSettled = true;
+        m_opening.contentType = next;
         applyWindowRules();
         return;
       }
@@ -1158,9 +1142,9 @@ namespace umbriel {
         // usual and the restore is ignored (and consumed after map if the client re-asserts it).
         const bool clientOwnsRestoredMaximize = config().general.honorRestoredMaximize && requestedMaximized();
         if (seedFullscreen && !requestedFullscreen()) {
-          m_aloneOpeningSeed = AloneSeed::Fullscreen;
+          m_alone.openingSeed = AloneSeed::Fullscreen;
         } else if (seedMaximized && !requestedFullscreen() && !clientOwnsRestoredMaximize) {
-          m_aloneOpeningSeed = seedMaximizeToEdges ? AloneSeed::MaximizeToEdges : AloneSeed::Maximize;
+          m_alone.openingSeed = seedMaximizeToEdges ? AloneSeed::MaximizeToEdges : AloneSeed::Maximize;
         }
         if (openingSoleTiled) {
           rule.defaultFullscreen = alone.defaultFullscreen;
@@ -1294,11 +1278,11 @@ namespace umbriel {
         }
 
         // Keep floating defaults symbolic until the first float transition, when the target usable area is known.
-        m_pendingFloatingWidthPx = rule.defaultFloatingWidthPx;
-        m_pendingFloatingHeightPx = rule.defaultFloatingHeightPx;
-        m_pendingFloatingWidth = rule.defaultFloatingWidth;
-        m_pendingFloatingHeight = rule.defaultFloatingHeight;
-        m_pendingFloatingPosition = rule.defaultPosition;
+        m_pendingFloating.widthPx = rule.defaultFloatingWidthPx;
+        m_pendingFloating.heightPx = rule.defaultFloatingHeightPx;
+        m_pendingFloating.width = rule.defaultFloatingWidth;
+        m_pendingFloating.height = rule.defaultFloatingHeight;
+        m_pendingFloating.position = rule.defaultPosition;
       } else {
         if (wantMaximized) {
           const int barHeight = wantsTitleBar(rule.titleBar.value_or(config().appearance.titleBar.mode))

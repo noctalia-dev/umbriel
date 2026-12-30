@@ -177,7 +177,7 @@ namespace umbriel {
       m_remaximizeOnTile = false;
       m_maximizedToEdges = false;
       m_restoreMaximizedToEdges = false;
-      m_aloneOpeningSeed = AloneSeed::None;
+      m_alone.openingSeed = AloneSeed::None;
       cancelPositionAnimation();
     }
 

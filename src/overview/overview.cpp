@@ -2709,9 +2709,7 @@ namespace umbriel {
     m_pressWorkspace = nullptr;
     m_pressTab = nullptr;
     m_dragCard = nullptr;
-    m_dragSourceWorkspace = nullptr;
-    m_dragSourceWidth.reset();
-    m_dragSourceHeights = {};
+    m_dragSource = {};
     m_drop = {};
     m_dropWorkspaceGroup = nullptr;
     m_server->cursor()->refreshInteractiveCursor();
@@ -2857,19 +2855,7 @@ namespace umbriel {
         hideDropHint();
       }
       if (m_dragCard == card) {
-        if (!m_dragTabGroup.tabs.empty()) {
-          landTabGroup(*view, std::exchange(m_dragTabGroup, {}), /*closing=*/false);
-        }
-        hideDropHint();
-        finishDragNavigation(false);
-        m_dragCard = nullptr;
-        settleRowsOnActiveWorkspace();
-        m_dragSourceWorkspace = nullptr;
-        m_dragSourceWidth.reset();
-        m_dragSourceHeights = {};
-        m_drop = {};
-        m_dropWorkspaceGroup = nullptr;
-        m_server->cursor()->refreshInteractiveCursor();
+        abandonDrag(/*closing=*/false);
       }
       std::erase_if(m_shortcutAssignments, [view](const ShortcutAssignment& assignment) {
         return assignment.view == view;
@@ -2931,22 +2917,10 @@ namespace umbriel {
     // the rest back where the group was.
     if (m_dragCard != nullptr && m_dragCard->view != view) {
       std::erase(m_dragTabGroup.tabs, view);
-      std::ranges::replace(m_dragSourceHeights.views, view, nullptr);
+      std::ranges::replace(m_dragSource.heights.views, view, nullptr);
     }
     if (m_dragCard != nullptr && m_dragCard->view == view) {
-      if (!m_dragTabGroup.tabs.empty()) {
-        landTabGroup(*view, std::exchange(m_dragTabGroup, {}), /*closing=*/true);
-      }
-      hideDropHint();
-      finishDragNavigation(false);
-      m_dragCard = nullptr;
-      settleRowsOnActiveWorkspace();
-      m_dragSourceWorkspace = nullptr;
-      m_dragSourceWidth.reset();
-      m_dragSourceHeights = {};
-      m_drop = {};
-      m_dropWorkspaceGroup = nullptr;
-      m_server->cursor()->refreshInteractiveCursor();
+      abandonDrag(/*closing=*/true);
     }
     Workspace* workspace = view->workspace();
     OutputState* state = stateForWorkspace(workspace);
@@ -3210,19 +3184,7 @@ namespace umbriel {
       m_dropWorkspaceGroup = nullptr;
     }
     if (m_dragCard != nullptr && m_dragCard->owner == it->get()) {
-      if (!m_dragTabGroup.tabs.empty()) {
-        landTabGroup(*m_dragCard->view, std::exchange(m_dragTabGroup, {}), /*closing=*/false);
-      }
-      hideDropHint();
-      finishDragNavigation(false);
-      m_dragCard = nullptr;
-      settleRowsOnActiveWorkspace();
-      m_dragSourceWorkspace = nullptr;
-      m_dragSourceWidth.reset();
-      m_dragSourceHeights = {};
-      m_drop = {};
-      m_dropWorkspaceGroup = nullptr;
-      m_server->cursor()->refreshInteractiveCursor();
+      abandonDrag(/*closing=*/false);
     }
     if (m_pressCard != nullptr && m_pressCard->owner == it->get()) {
       m_pressCard = nullptr;
@@ -4427,25 +4389,21 @@ namespace umbriel {
     m_dragPointerY = m_pressY;
     m_dragOffsetX = m_pressX - card->presentedBox.x;
     m_dragOffsetY = m_pressY - card->presentedBox.y;
-    m_dragSourceWorkspace = view->workspace();
-    m_dragSourceColumn = -1;
-    m_dragSourceRow = -1;
-    m_dragSourceWidth.reset();
-    m_dragSourceHeights = {};
+    m_dragSource = {.workspace = view->workspace()};
     m_drop = {};
     m_dropWorkspaceGroup = nullptr;
 
-    if (m_dragSourceWorkspace != nullptr && view->tiled()) {
-      m_dragSourceHeights = captureColumnHeights(*m_dragSourceWorkspace, *view);
+    if (m_dragSource.workspace != nullptr && view->tiled()) {
+      m_dragSource.heights = captureColumnHeights(*m_dragSource.workspace, *view);
       // Lifted first, so the source position and width below are those of the group.
-      m_dragTabGroup = liftTabGroup(*m_dragSourceWorkspace, *view);
-      m_dragSourceColumn = m_dragSourceWorkspace->layout().columnOf(view);
-      m_dragSourceRow = m_dragSourceWorkspace->layout().rowOf(view);
-      m_dragSourceWidth = captureDropColumnWidth(*m_dragSourceWorkspace, view);
-      if (m_dragSourceColumn >= 0) {
+      m_dragTabGroup = liftTabGroup(*m_dragSource.workspace, *view);
+      m_dragSource.column = m_dragSource.workspace->layout().columnOf(view);
+      m_dragSource.row = m_dragSource.workspace->layout().rowOf(view);
+      m_dragSource.width = captureDropColumnWidth(*m_dragSource.workspace, view);
+      if (m_dragSource.column >= 0) {
         // Detach so the source row closes the gap live, exactly like a normal
         // tile drag; arrange() re-lays that output's cards through the hook.
-        m_dragSourceWorkspace->layoutDetach(view, true);
+        m_dragSource.workspace->layoutDetach(view, true);
       }
     }
     wlr_scene_node_reparent(&card->tree->node, m_tree);
@@ -4581,6 +4539,20 @@ namespace umbriel {
     scheduleFrames();
   }
 
+  void Overview::abandonDrag(bool closing) {
+    if (!m_dragTabGroup.tabs.empty()) {
+      landTabGroup(*m_dragCard->view, std::exchange(m_dragTabGroup, {}), closing);
+    }
+    hideDropHint();
+    finishDragNavigation(false);
+    m_dragCard = nullptr;
+    settleRowsOnActiveWorkspace();
+    m_dragSource = {};
+    m_drop = {};
+    m_dropWorkspaceGroup = nullptr;
+    m_server->cursor()->refreshInteractiveCursor();
+  }
+
   void Overview::endDrag(bool drop, bool animate) {
     Card* card = m_dragCard;
     if (card == nullptr) {
@@ -4643,7 +4615,7 @@ namespace umbriel {
     }
     if (target != nullptr && view->tiled()) {
       applyDrop(
-          *m_server, *view, *target, targetDrop, m_dragSourceWidth.has_value() ? &*m_dragSourceWidth : nullptr,
+          *m_server, *view, *target, targetDrop, m_dragSource.width.has_value() ? &*m_dragSource.width : nullptr,
           /*animate=*/animate
       );
     } else if (target != nullptr && dropState != nullptr && insertedWorkspace) {
@@ -4687,15 +4659,16 @@ namespace umbriel {
         // Cards are laid out from the presented box, which setPosition does not refresh.
         target->syncViewPresentation(view);
       }
-    } else if (m_dragSourceWorkspace != nullptr && view->tiled() && m_dragSourceColumn >= 0) {
+    } else if (m_dragSource.workspace != nullptr && view->tiled() && m_dragSource.column >= 0) {
       // Cancelled or dropped on nothing: put the tile back where it came from.
       returnTile(
-          *m_dragSourceWorkspace, *view, m_dragSourceColumn, m_dragSourceRow, m_dragSourceWidth, m_dragSourceHeights
+          *m_dragSource.workspace, *view, m_dragSource.column, m_dragSource.row, m_dragSource.width,
+          m_dragSource.heights
       );
       if (animate) {
-        m_dragSourceWorkspace->markArrange(true);
+        m_dragSource.workspace->markArrange(true);
       } else {
-        m_dragSourceWorkspace->arrange(false);
+        m_dragSource.workspace->arrange(false);
       }
     } else if (animate && view->floating() && view->workspace() != nullptr) {
       wlr_fbox worldStart{};
@@ -4711,7 +4684,7 @@ namespace umbriel {
       landTabGroup(*view, std::exchange(m_dragTabGroup, {}), /*closing=*/false);
     }
     if (Workspace* landed = view->workspace(); landed != nullptr) {
-      restoreColumnHeights(*landed, *view, m_dragSourceHeights, /*animate=*/animate);
+      restoreColumnHeights(*landed, *view, m_dragSource.heights, /*animate=*/animate);
       const auto& animation = config().animation;
       const bool animateMove =
           animate && animation.enabled && animation.windowsMove.enabled && animation.windowsMove.durationMs > 0;
@@ -4731,11 +4704,7 @@ namespace umbriel {
       }
     }
 
-    m_dragSourceWorkspace = nullptr;
-    m_dragSourceColumn = -1;
-    m_dragSourceRow = -1;
-    m_dragSourceWidth.reset();
-    m_dragSourceHeights = {};
+    m_dragSource = {};
     // The card moved rows and scene parents; rebuilding is cheaper to reason
     // about than rebinding its surface listeners in place.
     rebuildCard(view);

@@ -637,7 +637,7 @@ namespace umbriel {
     void refreshConfigChrome();
     SurfaceBlurOptions blurOptions() const;
     SurfaceBlurOptions popupBlurOptions() const { return m_decoration.popupBlurOptions(); }
-    // A frozen copy of this view's content and border, held over it until CloseSnapshots::release. The live view
+    // A frozen copy of this view's content and border, held over it until its close snapshot is released. The live view
     // stays under it at the same box and keeps drawing its own shadow, so the copy takes none.
     [[nodiscard]] CloseSnapshotId captureHeldSnapshot();
     // Refresh presentation through whichever owner currently holds the view.
@@ -1164,7 +1164,6 @@ namespace umbriel {
     Output* m_appliedRuleOutput = nullptr;
     // Alone effects: one of the four size effects applies while the window is alone, and the window remembers which
     // one to undo once it is not alone anymore.
-    bool m_aloneEffectsActive = false;
     enum class AloneAction {
       None,
       Fullscreen,
@@ -1172,9 +1171,6 @@ namespace umbriel {
       Maximize,
       Width,
     };
-    AloneAction m_aloneAction = AloneAction::None;
-    ResolvedWindowRule m_lastAloneDelta;
-    std::optional<double> m_aloneSavedWidthFrac;
     // What the opening configure seeded from an alone-only rule, so map can hand that state to the alone effect and
     // drop it if the window does not end up alone (or, for the two output-covering states, sole in its column).
     enum class AloneSeed : uint8_t {
@@ -1183,18 +1179,32 @@ namespace umbriel {
       MaximizeToEdges,
       Maximize,
     };
-    AloneSeed m_aloneOpeningSeed = AloneSeed::None;
+    struct AloneEffects {
+      bool active = false;
+      AloneAction action = AloneAction::None;
+      ResolvedWindowRule lastDelta;
+      std::optional<double> savedWidthFrac;
+      AloneSeed openingSeed = AloneSeed::None;
+    };
+    AloneEffects m_alone;
     // Latest settled opening rules, plus every earlier resolution considered. The history keeps an earlier one-shot
     // value from replaying when independent identity signals temporarily remove and then restore it.
-    ResolvedWindowRule m_initialRules;
+    struct OpeningRules {
+      ResolvedWindowRule rules;
+      std::vector<ResolvedWindowRule> history;
+      WindowRuleState state;
+      std::optional<std::string> appId;
+      std::optional<std::string> title;
+      std::optional<std::string> xdgTag;
+      ContentType contentType = ContentType::None;
+      // Opening identity can settle independently. The first title and first
+      // non-none content type each get one chance to add one-shot rule effects.
+      bool titleSettled = false;
+      bool contentTypeSettled = false;
+    };
+    OpeningRules m_opening;
     // Rule dimensions sent in the opening floating configure; zero leaves that axis to the client.
     std::array<int, 2> m_openingFloatingRuleSize{};
-    std::vector<ResolvedWindowRule> m_initialRuleHistory;
-    WindowRuleState m_initialRuleState;
-    std::optional<std::string> m_initialRulesAppId;
-    std::optional<std::string> m_initialRulesTitle;
-    std::optional<std::string> m_initialRulesXdgTag;
-    ContentType m_initialRulesContentType = ContentType::None;
     std::optional<std::string> m_namedScrollingColumnName;
     std::optional<int> m_namedScrollingColumnOrder;
     // True for the member that created its current named scrolling column.
@@ -1432,10 +1442,6 @@ namespace umbriel {
     float m_fadeAlpha = 1.0F;
     bool m_borderFocusedState = false;
     std::optional<bool> m_deferredBorderFocus;
-    // Opening identity can settle independently. The first title and first
-    // non-none content type each get one chance to add one-shot rule effects.
-    bool m_initialTitleRulesSettled = false;
-    bool m_initialContentTypeRulesSettled = false;
     AnimatedValue m_ruleOpacity{1.0};
     std::optional<double> m_opacityOverride;
     AnimatedValue m_ruleBlur{0.0};
@@ -1453,11 +1459,14 @@ namespace umbriel {
     wlr_box m_floatingMaximizedBox{};
     FloatingGeometry m_floating;
     // Unapplied floating defaults stay in their configured units until the first float transition.
-    std::optional<int> m_pendingFloatingWidthPx;
-    std::optional<int> m_pendingFloatingHeightPx;
-    std::optional<double> m_pendingFloatingWidth;
-    std::optional<double> m_pendingFloatingHeight;
-    std::optional<WindowPosition> m_pendingFloatingPosition;
+    struct PendingFloating {
+      std::optional<int> widthPx;
+      std::optional<int> heightPx;
+      std::optional<double> width;
+      std::optional<double> height;
+      std::optional<WindowPosition> position;
+    };
+    PendingFloating m_pendingFloating;
     SavedScrollingExtent m_savedScrollingExtent;
 
     wl_listener m_map{};
