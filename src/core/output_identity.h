@@ -27,8 +27,8 @@ namespace umbriel {
 
   bool outputNamesEqual(std::string_view left, std::string_view right);
 
-  // Virtual output names use ASCII letters, digits, '-', '_' and '.', so they fit the "<workspace>/<output>"
-  // action targets.
+  // Virtual output names use ASCII letters, digits, '-', '_' and '.', so they need no quoting where an output is
+  // named.
   bool validVirtualOutputName(std::string_view name);
 
   // Return which configured output-name form refers to this identity.
