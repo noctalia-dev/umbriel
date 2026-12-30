@@ -589,6 +589,7 @@ namespace umbriel {
     m_cursor->grab().finishToplevelDrag(false);
     m_runtime.stopWatchingExit();
     m_rendererRecovery.reset();
+    m_displacement->stop();
     m_clientFrames->stop();
     wl_list_remove(&m_newOutput.link);
     wl_list_remove(&m_newInput.link);
