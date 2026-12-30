@@ -6,6 +6,7 @@
 #include "output/output_topology.h"
 #include "scene/desktop_outputs.h"
 #include "scene/output_effects.h"
+#include "scene/quit_confirm.h"
 #include "server/ipc/subscriptions.h"
 #include "wlr.h"
 #include "workspace/workspace.h"
@@ -204,6 +205,14 @@ namespace umbriel {
       return ipcError("output-preview-timeout needs '<ms>'");
     }
     preview.setTimeoutForTest(ms);
+    return ipcOk();
+  }
+
+  nlohmann::json confirmationFail(QuitConfirm& dialog, IpcArgs args) {
+    if (!onOrOff(args)) {
+      return ipcError("expected on or off");
+    }
+    dialog.setFailForTest(args.front() == "on");
     return ipcOk();
   }
 

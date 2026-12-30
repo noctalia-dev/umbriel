@@ -56,8 +56,8 @@ namespace umbriel {
     void stopFollowingScreenCast() { overrideScreenCast(ScreenCastCommandKind::FollowStop); }
 
     // Ends the session once confirmed: the first request asks, a second one answers. `skipConfirmation` ends it at
-    // once. False while the dialog asks something else.
-    [[nodiscard]] bool requestSessionQuit(bool skipConfirmation);
+    // once. False with the reason in `error` while the dialog asks something else, or when it cannot be shown.
+    [[nodiscard]] bool requestSessionQuit(bool skipConfirmation, std::string* error = nullptr);
     [[nodiscard]] bool requestGlobalShortcutEdit(GlobalShortcutEdit edit);
 
     // A client asks for approval, which its requester hears about, or takes the request back.
@@ -112,7 +112,7 @@ namespace umbriel {
     bool inputPromptAllowed() const;
 
     // Show the dialog for `prompt`. False when it cannot be drawn, which refuses the prompt.
-    template <typename T> bool ask(T prompt);
+    template <typename T> [[nodiscard]] bool ask(T prompt);
     bool askShortcuts(
         PermissionPrompt prompt, std::string_view application, std::span<const GlobalShortcutRegistration> shortcuts,
         bool editing

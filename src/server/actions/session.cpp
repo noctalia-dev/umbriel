@@ -20,7 +20,7 @@ namespace umbriel::actions {
   bool quitSession(Server& server, const Keybind& bind, std::string* error) {
     const auto* arg = payloadIf<QuitArg>(bind);
     const bool skip = arg != nullptr && arg->skipConfirmation;
-    return server.permissions().requestSessionQuit(skip) || reject(error, "another confirmation is active");
+    return server.permissions().requestSessionQuit(skip, error);
   }
 
   bool reloadConfiguration(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {

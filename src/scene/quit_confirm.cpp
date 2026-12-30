@@ -130,6 +130,11 @@ namespace umbriel {
 
   void QuitConfirm::render() {
     destroyPanel();
+#ifdef UMBRIEL_HARNESS
+    if (m_failForTest) {
+      return;
+    }
+#endif
     if (auto* review = std::get_if<ShortcutReview>(&m_content)) {
       renderReview(*review);
     } else {

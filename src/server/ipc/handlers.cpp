@@ -9,6 +9,7 @@
 #include "input/cursor.h"
 #include "input/global_shortcuts_controller.h"
 #include "output/color_manager.h"
+#include "scene/overlays.h"
 #include "server/actions/navigation.h"
 #include "server/actions/targets.h"
 #include "server/ipc.h"
@@ -250,6 +251,10 @@ namespace umbriel {
         {IpcCommand::OutputPreviewTimeout,
          [](Server& server, const IpcRequest& request) {
            return outputPreviewTimeout(server.outputs().preview(), request.args);
+         }},
+        {IpcCommand::ConfirmationFail,
+         [](Server& server, const IpcRequest& request) {
+           return confirmationFail(server.overlays().confirmation(), request.args);
          }},
         {IpcCommand::EffectFrames, [](Server& server, const IpcRequest&) { return effectFrames(server.outputs()); }},
         {IpcCommand::CursorState, [](Server& server, const IpcRequest&) { return cursorState(*server.cursor()); }},

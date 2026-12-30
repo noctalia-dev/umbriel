@@ -21,6 +21,13 @@ namespace umbriel {
     constexpr Logger kLog("server");
     constexpr size_t kMaxApplicationName = 256;
 
+    bool reject(std::string* error, const char* message) {
+      if (error != nullptr) {
+        *error = message;
+      }
+      return false;
+    }
+
     template <typename... Ts> struct Overloaded : Ts... {
       using Ts::operator()...;
     };
@@ -107,16 +114,15 @@ namespace umbriel {
     m_dialog.hide();
   }
 
-  bool Permissions::requestSessionQuit(bool skipConfirmation) {
+  bool Permissions::requestSessionQuit(bool skipConfirmation, std::string* error) {
     // While locked the dialog would be hidden behind the lock surface, so quit directly; the lock client's own UI is
     // the confirmation there. The login screen has no session to lose.
     if (!skipConfirmation && !m_session.state.hidden() && !m_session.state.login()) {
       if (!m_prompt) {
-        ask(SessionQuitPrompt{});
-        return true;
+        return ask(SessionQuitPrompt{}) || reject(error, "the confirmation cannot be shown");
       }
       if (!asks<SessionQuitPrompt>()) {
-        return false;
+        return reject(error, "another confirmation is active");
       }
     }
     m_endSession();
@@ -172,14 +178,8 @@ namespace umbriel {
   }
 
   bool Permissions::requestScreenCastCommand(ScreenCastCommandKind kind, std::string value, std::string* error) {
-    const auto reject = [error](const char* message) {
-      if (error != nullptr) {
-        *error = message;
-      }
-      return false;
-    };
     if (!m_screenCastActive) {
-      return reject("no active screencast");
+      return reject(error, "no active screencast");
     }
 
     // Repeating a target change while its warning is up confirms it.
@@ -194,13 +194,13 @@ namespace umbriel {
     }
 
     if (m_session.state.hidden()) {
-      return reject("screencast target change confirmation is unavailable");
+      return reject(error, "screencast target change confirmation is unavailable");
     }
     if (m_prompt) {
-      return reject("another confirmation is active");
+      return reject(error, "another confirmation is active");
     }
-    ask(ScreenCastPrompt{.kind = kind, .value = std::move(value)});
-    return true;
+    return ask(ScreenCastPrompt{.kind = kind, .value = std::move(value)})
+        || reject(error, "the confirmation cannot be shown");
   }
 
   bool Permissions::setScreenCastOutput(const DesktopOutput& output, std::string* error) {
@@ -210,10 +210,7 @@ namespace umbriel {
   bool Permissions::setScreenCastWindow(const View& view, std::string* error) {
     const char* identifier = view.foreign().identifier();
     if (identifier == nullptr) {
-      if (error != nullptr) {
-        *error = "window has no capture identifier";
-      }
-      return false;
+      return reject(error, "window has no capture identifier");
     }
     return requestScreenCastCommand(ScreenCastCommandKind::SetWindow, identifier, error);
   }
@@ -241,7 +238,7 @@ namespace umbriel {
       return;
     }
     kLog.info("input permission requested id={} app='{}'", id, printableApplication(application));
-    ask(InputEmulationPrompt{.id = id, .application = std::move(application)});
+    (void)ask(InputEmulationPrompt{.id = id, .application = std::move(application)});
   }
 
   void Permissions::confirmInputEmulation() {
@@ -266,7 +263,7 @@ namespace umbriel {
       m_capture.authorizeSession(id, false);
       return;
     }
-    ask(InputCapturePrompt{.id = id, .application = std::string(name), .persistMode = persistMode});
+    (void)ask(InputCapturePrompt{.id = id, .application = std::string(name), .persistMode = persistMode});
   }
 
   void Permissions::confirmInputCapture(bool remember) {

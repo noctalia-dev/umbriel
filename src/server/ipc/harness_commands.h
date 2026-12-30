@@ -13,6 +13,7 @@ namespace umbriel {
   class DesktopOutputs;
   class OutputPreview;
   class OutputTopology;
+  class QuitConfirm;
   class WorkspaceInventory;
 
   // Commands that exist only in builds with the test harness: they inject what a headless session cannot produce and
@@ -28,6 +29,7 @@ namespace umbriel {
   nlohmann::json planeCursor(const OutputTopology& topology, IpcArgs args);
   nlohmann::json outputCommitFail(const OutputTopology& topology, IpcArgs args);
   nlohmann::json outputPreviewTimeout(OutputPreview& preview, IpcArgs args);
+  nlohmann::json confirmationFail(QuitConfirm& dialog, IpcArgs args);
   nlohmann::json effectFrames(const OutputTopology& topology);
   nlohmann::json cursorState(const Cursor& cursor);
 

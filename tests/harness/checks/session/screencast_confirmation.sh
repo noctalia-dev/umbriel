@@ -61,6 +61,15 @@ output = json.loads(
 )[0]["name"]
 set_output = ["screencast-set-output", output]
 
+# A question that cannot be drawn is an error, and asks nothing that a later request could confirm.
+subprocess.run([umbriel, "confirmation-fail", "on"], check=True, capture_output=True, timeout=5)
+for words in (set_output, set_output, ["session-quit"], ["session-quit"]):
+    refused = subprocess.run([umbriel, "msg", *words], capture_output=True, text=True, timeout=5)
+    if refused.returncode == 0 or "the confirmation cannot be shown" not in refused.stderr:
+        raise SystemExit(f"{words[0]} hid that it could not ask: {refused!r}")
+expect_no_event(client, "a target change nobody could be asked about")
+subprocess.run([umbriel, "confirmation-fail", "off"], check=True, capture_output=True, timeout=5)
+
 # The first request opens the warning and publishes nothing. A click dismisses
 # it, so the next request must open a fresh warning instead of being treated as
 # approval.

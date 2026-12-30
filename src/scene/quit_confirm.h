@@ -51,6 +51,10 @@ namespace umbriel {
     // Re-renders if visible (output add/remove/scale change). Returns true when the dialog no longer fits anywhere and
     // disappeared.
     bool relayout();
+#ifdef UMBRIEL_HARNESS
+    // Draws nothing while set, as when no buffer can be allocated.
+    void setFailForTest(bool fail) { m_failForTest = fail; }
+#endif
 
   private:
     struct ShortcutReview {
@@ -77,6 +81,9 @@ namespace umbriel {
     wlr_scene_tree* m_tree = nullptr;
     std::variant<Question, ShortcutReview> m_content;
     SurfaceShadow m_shadow;
+#ifdef UMBRIEL_HARNESS
+    bool m_failForTest = false;
+#endif
   };
 
 } // namespace umbriel
