@@ -428,8 +428,20 @@ namespace umbriel {
   // -: landing
 
   void CardDrag::abandon(bool closing) {
+    View& view = m_card->view();
     if (!m_tabGroup.tabs.empty()) {
-      landTabGroup(m_card->view(), std::exchange(m_tabGroup, {}), closing);
+      landTabGroup(view, std::exchange(m_tabGroup, {}), closing);
+    } else if (
+        !closing
+        && view.placement().tiled()
+        && m_source.column >= 0
+        && view.workspace() == m_source.workspace
+        && m_source.workspace->layout().columnOf(&view) < 0
+    ) {
+      // Still the tile the drag lifted: back in its row, it goes wherever its workspace does.
+      returnTile(*m_source.workspace, view, m_source.column, m_source.row, m_source.width, m_source.heights);
+      restoreColumnHeights(*m_source.workspace, view, m_source.heights, /*animate=*/false);
+      m_source.workspace->markArrange(false);
     }
     hideHint();
     finishScrolling(false);
