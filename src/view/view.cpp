@@ -705,7 +705,7 @@ namespace umbriel {
       }
       m_decoration.setShadowEnabled(shown);
     }
-    m_server->scheduleSuspensionSync();
+    m_server->clientFrames().scheduleSuspensionSync();
     if (!m_mapped) {
       return;
     }
@@ -785,7 +785,7 @@ namespace umbriel {
     wlr_scene_node_set_enabled(&m_sceneTree->node, enabled);
     m_decoration.setShadowEnabled(enabled);
     m_server->updateIdleInhibit();
-    m_server->scheduleSuspensionSync();
+    m_server->clientFrames().scheduleSuspensionSync();
   }
 
   void View::raiseToTop() {

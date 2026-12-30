@@ -1436,7 +1436,7 @@ namespace umbriel {
       applyPinnedOpacity(m_spread ? 1.0F : chrome);
       m_server->sceneRoots().setEnabled(SceneRoot::Pinned, !m_spread && chrome > 0.0F);
       // Hiding the root hides its windows without a suspension sync.
-      m_server->armBackgroundFrameTimer();
+      m_server->clientFrames().arm();
     }
     scheduleFrames();
   }
@@ -1556,7 +1556,7 @@ namespace umbriel {
 
     // Animation schedules the first output frame. The passive card buffers then
     // pace clients from frames where their content was actually sampled.
-    m_server->scheduleSuspensionSync();
+    m_server->clientFrames().scheduleSuspensionSync();
     return raw;
   }
 
@@ -1820,7 +1820,7 @@ namespace umbriel {
       card->surfaceTree = nullptr;
     }
     card->border = nullptr;
-    m_server->scheduleSuspensionSync();
+    m_server->clientFrames().scheduleSuspensionSync();
   }
 
   void Overview::dropCard(View* view) {
@@ -2726,7 +2726,7 @@ namespace umbriel {
     m_shortcutAssignments.clear();
     m_shortcutLabelCapacity = 0;
     m_server->workspaceInventory().reconcileDynamic();
-    m_server->scheduleSuspensionSync();
+    m_server->clientFrames().scheduleSuspensionSync();
   }
 
   // -: gesture

@@ -98,7 +98,7 @@ namespace umbriel {
     const bool castOverridden = rule != nullptr && rule->screenCastEffect.has_value();
     const std::string& cast = castOverridden ? *rule->screenCastEffect : config().effects.screenCast;
     // Swapped in the selector, not at bind time, so a pool keeps its pick per selector and IPC shows what runs.
-    if (!cast.empty() && cast != kEffectOff && outputCaptured(output.wlr())) {
+    if (!cast.empty() && cast != kEffectOff && m_captureSessions.captures(output.wlr())) {
       slot.configuredSelector = cast;
       slot.configuredSource = castOverridden ? EffectSelectorSource::Rule : EffectSelectorSource::Default;
     }

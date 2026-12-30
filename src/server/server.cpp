@@ -571,9 +571,6 @@ namespace umbriel {
 
     m_foreignToplevelManager = wlr_foreign_toplevel_manager_v1_create(m_display);
     m_extForeignToplevelList = wlr_ext_foreign_toplevel_list_v1_create(m_display, 1);
-    m_toplevelCaptureSourceManager = wlr_ext_foreign_toplevel_image_capture_source_manager_v1_create(m_display, 1);
-    m_toplevelCaptureRequest.notify = onToplevelCaptureRequest;
-    wl_signal_add(&m_toplevelCaptureSourceManager->events.new_request, &m_toplevelCaptureRequest);
 
     m_workspaceManager = wlr_ext_workspace_manager_v1_create(m_display, 1);
     m_workspaceCommit.notify = onWorkspaceCommit;
@@ -607,13 +604,7 @@ namespace umbriel {
     wlr_screencopy_manager_v1_create(m_display);
     m_screenshots.initialize(*this);
     wlr_ext_output_image_capture_source_manager_v1_create(m_display, 1);
-    wlr_ext_image_copy_capture_manager_v1* imageCopyManager =
-        wlr_ext_image_copy_capture_manager_v1_create(m_display, 1);
-    if (imageCopyManager == nullptr) {
-      throw std::runtime_error("failed to create image-copy-capture manager");
-    }
-    m_newImageCopySession.notify = onNewImageCopySession;
-    wl_signal_add(&imageCopyManager->events.new_session, &m_newImageCopySession);
+    m_captureSessions.start();
     m_captureScaleProtocol = std::make_unique<CaptureScaleProtocol>(*this);
     m_outputRegionCaptureProtocol = std::make_unique<OutputRegionCaptureProtocol>(*this);
     m_toplevelIconProtocol = std::make_unique<ToplevelIconProtocol>(m_display);
@@ -644,68 +635,6 @@ namespace umbriel {
     wlr_log(WLR_INFO, "mod key: %s (%s session)", m_nested ? "Alt" : "Super", m_nested ? "nested" : "native");
     kLog.info("mod key: {} ({} session)", m_nested ? "Alt" : "Super", m_nested ? "nested" : "native");
   }
-  namespace {
-    // wlroots never announces ext-image-copy-capture cursor sessions and their struct is private, so the only
-    // public trace of "this client asked for cursor metadata for this source" is the update listener the session
-    // attaches to that source's cursor. Probing it per source keeps a cursor session bound to output A from
-    // pacing the same client's pixel-only capture of output B. The seat is only what the interface takes; the
-    // output source ignores it.
-    constexpr std::string_view kSourceInterface = "ext_image_capture_source_v1";
-
-    struct CursorSessionProbe {
-      const wlr_output* output = nullptr;
-      wlr_seat* seat = nullptr;
-      bool found = false;
-    };
-
-    wl_iterator_result probeCursorSession(wl_resource* resource, void* data) {
-      auto* probe = static_cast<CursorSessionProbe*>(data);
-      const char* klass = wl_resource_get_class(resource);
-      if (klass == nullptr || std::string_view(klass) != kSourceInterface) {
-        return WL_ITERATOR_CONTINUE;
-      }
-      wlr_ext_image_capture_source_v1* source = wlr_ext_image_capture_source_v1_from_resource(resource);
-      if (source == nullptr || wlr_output_try_from_ext_image_capture_source_v1(source) != probe->output) {
-        return WL_ITERATOR_CONTINUE;
-      }
-      // Only a live cursor session for exactly this source has a listener here; its destroy path removes it.
-      const wlr_ext_image_capture_source_v1_cursor* cursor = source->impl->get_pointer_cursor(source, probe->seat);
-      if (cursor != nullptr && !wl_list_empty(&cursor->events.update.listener_list)) {
-        probe->found = true;
-        return WL_ITERATOR_STOP;
-      }
-      return WL_ITERATOR_CONTINUE;
-    }
-  } // namespace
-
-  bool Server::outputCaptured(const wlr_output* output) const {
-    return output != nullptr
-        && std::ranges::any_of(m_imageCopySessions, [output](const std::unique_ptr<ImageCopySessionWatch>& watch) {
-             return watch->session != nullptr && watch->output == output;
-           });
-  }
-
-  bool Server::hasCopyCaptureFor(const wlr_output* output) const {
-    if (output == nullptr) {
-      return false;
-    }
-    for (const auto& watch : m_imageCopySessions) {
-      if (watch->session == nullptr || watch->output != output) {
-        continue;
-      }
-      wl_client* client = wl_resource_get_client(watch->session->resource);
-      if (client == nullptr) {
-        continue;
-      }
-      CursorSessionProbe probe{.output = output, .seat = m_seat != nullptr ? m_seat->wlr() : nullptr};
-      wl_client_for_each_resource(client, probeCursorSession, &probe);
-      if (probe.found) {
-        return true;
-      }
-    }
-    return false;
-  }
-
   Server::~Server() {
     m_runtime.clearEnvironment();
     m_lock.stopGreeter();
@@ -731,10 +660,7 @@ namespace umbriel {
       wl_event_source_remove(m_rendererRecoveryIdle);
       m_rendererRecoveryIdle = nullptr;
     }
-    if (m_suspensionSyncIdle != nullptr) {
-      wl_event_source_remove(m_suspensionSyncIdle);
-      m_suspensionSyncIdle = nullptr;
-    }
+    m_clientFrames.stop();
     if (m_protocolLogger != nullptr) {
       wl_protocol_logger_destroy(m_protocolLogger);
       m_protocolLogger = nullptr;
@@ -756,22 +682,12 @@ namespace umbriel {
     wl_list_remove(&m_newVirtualPointer.link);
     wl_list_remove(&m_newIdleInhibitor.link);
     m_shortcutsInhibitors.disconnect();
-    wl_list_remove(&m_newImageCopySession.link);
-    // The manager listener is gone, so no new track can appear. Unlink each
-    // session's destroy listener before freeing its track: otherwise a session
-    // that outlives this point in teardown still holds a wl_listener pointing
-    // into memory we're about to free, and its destroy signal firing later is a
-    // use-after-free.
-    for (const auto& track : m_imageCopySessions) {
-      wl_list_remove(&track->destroy.link);
-    }
-    m_imageCopySessions.clear();
+    m_captureSessions.disconnect();
     m_activation.reset();
     wl_list_remove(&m_workspaceCommit.link);
     wl_list_remove(&m_setGamma.link);
     m_outputs.disconnect();
     wl_list_remove(&m_rendererLost.link);
-    wl_list_remove(&m_toplevelCaptureRequest.link);
     wl_list_remove(&m_keyboardFocusChange.link);
     // Scratchpad workspaces reference their output's group and their windows; park them while both still exist.
     if (m_scratchpadManager != nullptr) {
@@ -809,14 +725,6 @@ namespace umbriel {
     m_gestures.reset();
     m_cursor.reset();
 
-    if (m_backgroundFrameTimer != nullptr) {
-      wl_event_source_remove(m_backgroundFrameTimer);
-      m_backgroundFrameTimer = nullptr;
-    }
-    if (m_backgroundRenderTimer != nullptr) {
-      wl_event_source_remove(m_backgroundRenderTimer);
-      m_backgroundRenderTimer = nullptr;
-    }
     if (m_startupRulesTimer != nullptr) {
       wl_event_source_remove(m_startupRulesTimer);
       m_startupRulesTimer = nullptr;
@@ -1026,13 +934,7 @@ namespace umbriel {
     unsetenv("WAYLAND_SOCKET");
     kLog.info("running on WAYLAND_DISPLAY={}", m_socketName);
 
-    // Keep clients on hidden workspaces receiving wl_surface.frame ticks
-    // (see kBackgroundFrameIntervalMs and Server::onBackgroundFrameTimer).
-    m_backgroundFrameTimer =
-        wl_event_loop_add_timer(wl_display_get_event_loop(m_display), onBackgroundFrameTimer, this);
-    // Armed only while a window no output draws has a background_render rule.
-    m_backgroundRenderTimer =
-        wl_event_loop_add_timer(wl_display_get_event_loop(m_display), onBackgroundRenderTimer, this);
+    m_clientFrames.start();
     setenv(
         "UMBRIEL_SOCKET",
         (std::string(std::getenv("XDG_RUNTIME_DIR") ?: "") + "/umbriel-" + m_socketName + ".sock").c_str(), true

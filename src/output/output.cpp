@@ -1689,7 +1689,7 @@ namespace umbriel {
     // Only an output whose capture source carries a live cursor-metadata
     // session is paced. The session bookkeeping and the source mapping live
     // in Server; screencopy never registers there.
-    return m_server->hasCopyCaptureFor(m_output);
+    return m_server->captureSessions().readsCursor(m_output);
   }
 
   void Output::applyCursorConfig() {
@@ -2506,7 +2506,7 @@ namespace umbriel {
         cursor->refreshPointerContents(this);
       }
       // Scrolling or covering a window, unlocking, and powering on can each leave a window that no output draws.
-      m_server->armBackgroundFrameTimer();
+      m_server->clientFrames().arm();
     }
     // HDR transitions and page-flip-deferred applies both run at the frame boundary
     // after the previous flip has completed.

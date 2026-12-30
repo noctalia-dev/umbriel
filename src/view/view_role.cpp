@@ -174,7 +174,7 @@ namespace umbriel {
     if (!m_mapped || m_tiledOpeningDeferred) {
       return;
     }
-    setSuspendedState(!presented() && !m_server->viewRenderedOffscreen(*this));
+    setSuspendedState(!presented() && !m_server->clientFrames().rendersOffscreen(*this));
   }
 
   void View::setFullscreenState(bool fullscreen) {

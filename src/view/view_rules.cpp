@@ -674,7 +674,7 @@ namespace umbriel {
         .alone = isAloneInLayout(),
         .onlyWindow = isOnlyWindowOnWorkspace(),
         .dialog = shellParent() != nullptr,
-        .castTarget = m_server->viewCaptured(*this),
+        .castTarget = m_server->captureSessions().captures(*this),
         .layout = m_workspace != nullptr ? std::optional{m_workspace->layoutMode()} : std::nullopt,
         .workspaceName = ruleWorkspace != nullptr && !ruleWorkspace->scratchpad() && ruleWorkspace->named()
             ? std::optional{ruleWorkspace->name()}
@@ -992,7 +992,7 @@ namespace umbriel {
     refreshCaptureProtection();
     if (const bool backgroundRender = rule.backgroundRender.value_or(false); backgroundRender != m_backgroundRender) {
       m_backgroundRender = backgroundRender;
-      m_server->scheduleSuspensionSync();
+      m_server->clientFrames().scheduleSuspensionSync();
     }
     m_presentation.setFullscreenOpaque(fullscreenOpaque());
     updateDimBehind();

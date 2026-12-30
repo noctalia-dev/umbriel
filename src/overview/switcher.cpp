@@ -199,7 +199,7 @@ namespace umbriel {
     }
     m_server->cursor()->resetWheelAccumulation();
     m_server->cursor()->refreshInteractiveCursor();
-    m_server->scheduleSuspensionSync();
+    m_server->clientFrames().scheduleSuspensionSync();
     m_server->notifyOverviewChanged();
     if (target != nullptr && target->mapped()) {
       m_server->focus().focusView(target, FocusReason::ForeignActivation);
@@ -504,7 +504,7 @@ namespace umbriel {
       s.motion.snap(1);
     }
     present();
-    m_server->scheduleSuspensionSync();
+    m_server->clientFrames().scheduleSuspensionSync();
     wlr_output_schedule_frame(s.output->wlr());
   }
 

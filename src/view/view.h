@@ -117,7 +117,7 @@ namespace umbriel {
     bool presented() const;
     void updateDimBehind();
     // Suspends a mapped window that is neither presented nor drawn off the scene, and resumes it otherwise. Callers
-    // schedule it through Server::scheduleSuspensionSync.
+    // schedule it through ClientFrames::scheduleSuspensionSync.
     void syncSuspendedState();
     void setFullscreenState(bool fullscreen);
     // `present` as in applyDynamicRules.

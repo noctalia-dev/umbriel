@@ -11,6 +11,8 @@
 #include "server/animation_clock.h"
 #include "server/application_launcher.h"
 #include "server/bindings.h"
+#include "server/capture_sessions.h"
+#include "server/client_frames.h"
 #include "server/close_snapshots.h"
 #include "server/display_gpu_allocators.h"
 #include "server/focus.h"
@@ -48,9 +50,6 @@ struct wlr_content_type_manager_v1;
 struct wlr_image_description_v1_data;
 struct wlr_ext_foreign_toplevel_handle_v1;
 struct wlr_ext_foreign_toplevel_list_v1;
-struct wlr_ext_foreign_toplevel_image_capture_source_manager_v1;
-struct wlr_ext_image_copy_capture_session_v1;
-struct wlr_ext_image_capture_source_v1;
 struct wlr_foreign_toplevel_manager_v1;
 struct wlr_idle_inhibit_manager_v1;
 struct wlr_idle_notifier_v1;
@@ -105,12 +104,6 @@ namespace umbriel {
   enum class ContentType;
   struct ConfigEffects;
 
-  // Slow tick that ferries wl_surface.frame callbacks to mapped toplevels that are off the rendered scene but could not
-  // be told they are suspended (X11 windows and xdg clients older than version 6). wlroots' scene helper only walks
-  // enabled scene nodes, so such a view otherwise never receives another frame_done and a client that gates its
-  // game/network loop on the frame callback stalls. A suspended view gets none: clients such as Firefox detect
-  // occlusion only from a long callback gap, and a slow tick reads as a slow display that drops video frames.
-  inline constexpr int kBackgroundFrameIntervalMs = 100;
   // Longest a resizing reflow holds for its clients' redraw before it moves on without them.
   inline constexpr double kRedrawWaitMs = 150.0;
 
@@ -209,10 +202,6 @@ namespace umbriel {
     // The security-context metadata for a restricted client, or null for a
     // client on the ordinary socket.
     const wlr_security_context_v1_state* clientSecurityContext(const wl_client* client) const;
-    // True while a live cursor session is attached to a capture source of this output.
-    bool hasCopyCaptureFor(const wlr_output* output) const;
-    // True while a live image-copy session reads `output` as a whole.
-    bool outputCaptured(const wlr_output* output) const;
     wlr_tearing_control_manager_v1* tearingControlManager() const { return m_tearingControlManager; }
     // True when any surface in the tree, subsurfaces included, carries the async tearing-control hint.
     bool surfaceTreeTearingAsync(wlr_surface* surface) const;
@@ -321,17 +310,6 @@ namespace umbriel {
     // Re-evaluate application idle inhibitors after a surface's presentation
     // visibility changes.
     void updateIdleInhibit();
-    // Re-derive every toplevel's suspended state once the current dispatch settles, so a transition that hides and
-    // shows a window within one dispatch never reaches the client.
-    void scheduleSuspensionSync();
-    // Start the background frame tick after a change that can leave a window waiting on it. It stops by itself once no
-    // window does.
-    void armBackgroundFrameTimer();
-    // True while `view`'s client must keep drawing although its frame is hidden: an overview card or a toplevel capture
-    // draws its content off the shared scene, or a `background_render` rule asks for it.
-    bool viewRenderedOffscreen(const View& view) const;
-    // True while a live image-copy session reads `view`'s toplevel capture source.
-    bool viewCaptured(const View& view) const;
     // Lock the next group on one physical keyboard, then synchronize matching
     // named layouts across the remaining keyboards.
     void notifyOverviewChanged();
@@ -348,6 +326,9 @@ namespace umbriel {
     void scheduleIpcOutputsEvent();
 
     FocusManager& focus() { return m_focus; }
+    ClientFrames& clientFrames() { return m_clientFrames; }
+    CaptureSessions& captureSessions() { return m_captureSessions; }
+    const CaptureSessions& captureSessions() const { return m_captureSessions; }
     WorkspaceInventory& workspaceInventory() { return m_workspaceInventory; }
     WorkspaceDisplacement& workspaceDisplacement() { return *m_displacement; }
     void removeView(View* view);
@@ -384,23 +365,13 @@ namespace umbriel {
     static void onNewVirtualPointer(wl_listener* listener, void* data);
     static void onNewIdleInhibitor(wl_listener* listener, void* data);
     static void onIdleInhibitorDestroy(wl_listener* listener, void* data);
-    static void onNewImageCopySession(wl_listener* listener, void* data);
-    static void onImageCopySessionDestroy(wl_listener* listener, void* data);
-    void refreshCaptureRuleEffects(const wlr_ext_image_capture_source_v1* source);
-    void refreshScreenCastEffect(wlr_output* output);
     static void onWorkspaceCommit(wl_listener* listener, void* data);
     static void onSetGamma(wl_listener* listener, void* data);
-    static void onToplevelCaptureRequest(wl_listener* listener, void* data);
     static void onRendererLost(wl_listener* listener, void* data);
     static void onRendererRecoveryIdle(void* data);
-    static int onBackgroundFrameTimer(void* data);
-    static int onBackgroundRenderTimer(void* data);
-    // Send due callbacks and arm the shared timer for the earliest remaining deadline.
-    void dispatchBackgroundFrames();
     static int onStartupRulesTimer(void* data);
     static int onTerminateSignal(int signal, void* data);
     static void onKeyboardFocusChange(wl_listener* listener, void* data);
-    static void onSuspensionSyncIdle(void* data);
 
     struct PendingVirtualKeyboard {
       Server* server = nullptr;
@@ -418,16 +389,6 @@ namespace umbriel {
 
     struct IdleInhibitorWatch {
       Server* server = nullptr;
-      wl_listener destroy{};
-    };
-    struct ImageCopySessionWatch {
-      Server* server = nullptr;
-      // Owned by wlroots; freed at the end of session_destroy, after the destroy
-      // signal has been emitted. This listener runs during that emission and erases
-      // the watch, so the pointer stays valid for every use below.
-      wlr_ext_image_copy_capture_session_v1* session = nullptr;
-      // Identity only; never dereferenced, so output teardown order cannot dangle.
-      wlr_output* output = nullptr;
       wl_listener destroy{};
     };
 
@@ -471,11 +432,12 @@ namespace umbriel {
     wlr_layer_shell_v1* m_layerShell = nullptr;
     wlr_foreign_toplevel_manager_v1* m_foreignToplevelManager = nullptr;
     wlr_ext_foreign_toplevel_list_v1* m_extForeignToplevelList = nullptr;
-    wlr_ext_foreign_toplevel_image_capture_source_manager_v1* m_toplevelCaptureSourceManager = nullptr;
     wlr_tearing_control_manager_v1* m_tearingControlManager = nullptr;
     wlr_ext_workspace_manager_v1* m_workspaceManager = nullptr;
     AnimationClock m_animations{*this};
     CloseSnapshots m_closeSnapshots{*this};
+    ClientFrames m_clientFrames{*this};
+    CaptureSessions m_captureSessions{*this};
     OutputTopology m_outputs{*this};
     WorkspaceInventory m_workspaceInventory;
     wlr_pointer_constraints_v1* m_pointerConstraints = nullptr;
@@ -521,13 +483,8 @@ namespace umbriel {
     std::unique_ptr<InputCapture> m_inputCapture;
     std::unique_ptr<GlobalShortcuts> m_globalShortcuts;
     uint32_t m_inputCaptureCapabilities = 0;
-    wl_event_source* m_backgroundFrameTimer = nullptr;
-    bool m_backgroundFrameTimerArmed = false;
-    // Paces `background_render` windows no output draws at their output's refresh rate; disarmed while there is none.
-    wl_event_source* m_backgroundRenderTimer = nullptr;
     // One-shot refresh when dynamic startup rules expire.
     wl_event_source* m_startupRulesTimer = nullptr;
-    wl_event_source* m_suspensionSyncIdle = nullptr;
     // Coalesces renderer-loss notifications until their signal dispatch and
     // active render calls have unwound.
     wl_event_source* m_rendererRecoveryIdle = nullptr;
@@ -550,13 +507,8 @@ namespace umbriel {
     wl_listener m_newVirtualKeyboard{};
     wl_listener m_newVirtualPointer{};
     wl_listener m_newIdleInhibitor{};
-    wl_listener m_newImageCopySession{};
-    // Live ext-image-copy-capture sessions, the cursor-metadata pacing gate reads them per output, then
-    // per client, to find the cursor session attached to that output's source.
-    std::vector<std::unique_ptr<ImageCopySessionWatch>> m_imageCopySessions;
     wl_listener m_workspaceCommit{};
     wl_listener m_setGamma{};
-    wl_listener m_toplevelCaptureRequest{};
     wl_listener m_rendererLost{};
     // Keyboard focus drives the IPC layer listing and which window may hold a pointer constraint.
     wl_listener m_keyboardFocusChange{};

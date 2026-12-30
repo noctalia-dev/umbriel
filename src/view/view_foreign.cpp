@@ -376,7 +376,7 @@ namespace umbriel {
     for (const auto& output : m_server->outputs().all()) {
       output->scheduleFullFrame();
     }
-    m_server->scheduleSuspensionSync();
+    m_server->clientFrames().scheduleSuspensionSync();
   }
 
 } // namespace umbriel

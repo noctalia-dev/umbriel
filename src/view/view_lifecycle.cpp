@@ -166,7 +166,7 @@ namespace umbriel {
   void View::onConfigure(wl_listener* listener, void* /*data*/) {
     View* self = wl_container_of(listener, self, m_configure);
     // A client that draws only on frame callbacks needs one to commit the new state, even while nothing draws it.
-    self->m_server->armBackgroundFrameTimer();
+    self->m_server->clientFrames().arm();
   }
 
   void View::onViewSurfaceCommit(wl_listener* listener, void* /*data*/) {
@@ -339,7 +339,7 @@ namespace umbriel {
     m_initialTitle = ruleText(title());
     m_mapped = true;
     // A remap can keep its hidden place, so no visibility change would schedule this.
-    m_server->scheduleSuspensionSync();
+    m_server->clientFrames().scheduleSuspensionSync();
     if (m_workspace != nullptr && m_workspace->group() != nullptr) {
       m_workspace->group()->restoreLaunchWorkspace(*m_workspace);
     }

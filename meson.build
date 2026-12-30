@@ -1010,6 +1010,8 @@ core_sources = files(
   'src/server/shortcuts_inhibitors.cpp',
   'src/server/application_launcher.cpp',
   'src/server/session_runtime.cpp',
+  'src/server/capture_sessions.cpp',
+  'src/server/client_frames.cpp',
   'src/server/close_snapshots.cpp',
   'src/server/lock_controller.cpp',
   'src/server/output_topology.cpp',
