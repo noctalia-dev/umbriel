@@ -16,6 +16,7 @@
 #include "wlr.h"
 #include "workspace/window_transfer.h"
 #include "workspace/workspace.h"
+#include "workspace/workspace_group.h"
 
 #include <algorithm>
 #include <cmath>

@@ -62,6 +62,7 @@
 #include "workspace/scratchpad.h"
 #include "workspace/workspace_displacement.h"
 #include "workspace/workspace_inventory.h"
+#include "workspace/workspace_protocol.h"
 
 #include <array>
 #include <cstdint>
@@ -118,9 +119,6 @@ struct wlr_xdg_shell;
 struct wlr_xdg_toplevel_icon_manager_v1;
 struct wlr_xdg_toplevel_tag_manager_v1;
 struct wlr_server_decoration_manager;
-struct wlr_ext_workspace_group_handle_v1;
-struct wlr_ext_workspace_handle_v1;
-struct wlr_ext_workspace_manager_v1;
 struct wlr_gamma_control_manager_v1;
 struct wlr_output_manager_v1;
 struct wlr_output_configuration_v1;
@@ -130,9 +128,6 @@ struct wlr_virtual_pointer_manager_v1;
 struct wlr_virtual_pointer_v1;
 
 namespace umbriel {
-
-  // Longest a resizing reflow holds for its clients' redraw before it moves on without them.
-  inline constexpr double kRedrawWaitMs = 150.0;
 
   struct Keybind;
 
@@ -161,7 +156,6 @@ namespace umbriel {
   struct OutputIdentity;
   struct WorkspaceLaunchAnchor;
   class ScratchpadManager;
-  class WorkspaceDisplacement;
   struct PopupServices;
   class Screenshots;
   class Ipc;
@@ -245,7 +239,6 @@ namespace umbriel {
     ShortcutsInhibitors& shortcutsInhibitors() { return *m_shortcutsInhibitors; }
     wlr_foreign_toplevel_manager_v1* foreignToplevelManager() const { return m_foreignToplevelManager; }
     wlr_ext_foreign_toplevel_list_v1* extForeignToplevelList() const { return m_extForeignToplevelList; }
-    wlr_ext_workspace_manager_v1* workspaceManager() const { return m_workspaceManager; }
     wlr_gamma_control_manager_v1* gammaManager() const { return m_gammaManager; }
     Gestures* gestures() { return m_gestures.alive() ? &*m_gestures : nullptr; }
     bool nested() const { return m_nested; }
@@ -280,8 +273,8 @@ namespace umbriel {
     const LayerSurfaces& layers() const { return *m_layers; }
     ClientFrames& clientFrames() { return *m_clientFrames; }
     const CaptureSessions& captureSessions() const { return *m_captureSessions; }
-    WorkspaceInventory& workspaceInventory() { return m_workspaceInventory; }
-    const WorkspaceInventory& workspaceInventory() const { return m_workspaceInventory; }
+    WorkspaceInventory& workspaceInventory() { return *m_workspaceInventory; }
+    const WorkspaceInventory& workspaceInventory() const { return *m_workspaceInventory; }
     WorkspaceDisplacement& workspaceDisplacement() { return *m_displacement; }
     void removeView(View* view);
     // Offers leasable connectors only while the session can show them.
@@ -318,7 +311,6 @@ namespace umbriel {
     static void onNewXdgPopup(wl_listener* listener, void* data);
     static void onNewXdgDecoration(wl_listener* listener, void* data);
     static void onNewLegacyDecoration(wl_listener* listener, void* data);
-    static void onWorkspaceCommit(wl_listener* listener, void* data);
     static void onSetGamma(wl_listener* listener, void* data);
     static int onStartupRulesTimer(void* data);
     static int onTerminateSignal(int signal, void* data);
@@ -329,9 +321,6 @@ namespace umbriel {
     std::unique_ptr<Output> createOutput(wlr_output* output);
     void outputStateChanged(DesktopOutput& output);
     void showConfigDiagnostics();
-    void handleWorkspaceCommit(void* data);
-    Workspace* workspaceFromHandle(wlr_ext_workspace_handle_v1* handle) const;
-    WorkspaceGroup* workspaceGroupFromHandle(wlr_ext_workspace_group_handle_v1* handle) const;
 
     SessionState m_sessionState;
     StateEvents m_stateEvents;
@@ -374,14 +363,14 @@ namespace umbriel {
     wlr_foreign_toplevel_manager_v1* m_foreignToplevelManager = nullptr;
     wlr_ext_foreign_toplevel_list_v1* m_extForeignToplevelList = nullptr;
     wlr_tearing_control_manager_v1* m_tearingControlManager = nullptr;
-    wlr_ext_workspace_manager_v1* m_workspaceManager = nullptr;
     AnimationClock m_animations;
     CloseSnapshots m_closeSnapshots;
     Late<ClientFrames> m_clientFrames;
     Late<CaptureSessions> m_captureSessions;
     Late<CaptureProtection> m_captureProtection;
     DesktopOutputs m_desktopOutputs;
-    WorkspaceInventory m_workspaceInventory;
+    Late<WorkspaceProtocol> m_workspaceProtocol;
+    Late<WorkspaceInventory> m_workspaceInventory;
     std::unique_ptr<DesktopFrame> m_desktopFrame;
     Late<OutputTopology> m_outputs;
     Late<IdleInhibitors> m_idleInhibitors;
@@ -441,7 +430,6 @@ namespace umbriel {
     wl_listener m_newXdgPopup{};
     wl_listener m_newXdgDecoration{};
     wl_listener m_newLegacyDecoration{};
-    wl_listener m_workspaceCommit{};
     wl_listener m_setGamma{};
     // Keyboard focus drives the IPC layer listing.
     wl_listener m_keyboardFocusChange{};

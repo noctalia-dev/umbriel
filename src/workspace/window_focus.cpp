@@ -6,6 +6,7 @@
 #include "view/registry.h"
 #include "view/view.h"
 #include "workspace/workspace.h"
+#include "workspace/workspace_group.h"
 
 #include <algorithm>
 #include <cstddef>

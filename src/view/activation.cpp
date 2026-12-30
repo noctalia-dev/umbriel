@@ -15,6 +15,7 @@
 #include "wlr.h"
 #include "workspace/scratchpad.h"
 #include "workspace/workspace.h"
+#include "workspace/workspace_group.h"
 #include "workspace/workspace_inventory.h"
 
 #include <chrono>

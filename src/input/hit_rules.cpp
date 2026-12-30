@@ -7,6 +7,7 @@
 #include "scene/surface_hit.h"
 #include "wlr.h"
 #include "workspace/workspace.h"
+#include "workspace/workspace_group.h"
 #include "workspace/workspace_inventory.h"
 
 namespace umbriel {

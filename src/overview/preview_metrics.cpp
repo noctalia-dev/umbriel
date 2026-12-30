@@ -5,6 +5,7 @@
 #include "scene/desktop_outputs.h"
 #include "wlr.h"
 #include "workspace/workspace.h"
+#include "workspace/workspace_group.h"
 
 namespace umbriel {
 

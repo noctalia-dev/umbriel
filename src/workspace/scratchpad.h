@@ -2,10 +2,12 @@
 
 #include "core/animatable.h"
 #include "core/animated_value.h"
+#include "workspace/workspace_context.h"
 
 #include <array>
 #include <chrono>
 #include <cstddef>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -25,14 +27,21 @@ struct wlr_scene_blur;
 namespace umbriel {
 
   class DesktopOutput;
-  class Server;
   class View;
   class Workspace;
+  class WorkspaceDisplacement;
   struct DisplacedWorkspace;
   struct WorkspaceLaunchAnchor;
   class ScratchpadManager : public Animatable {
   public:
-    ScratchpadManager(Server& server, wlr_scene_tree* root);
+    struct Hooks {
+      // Starts the command that fills an empty scratchpad.
+      std::function<void(const char* command, std::string_view scratchpad)> launch;
+      // The window the pointer is moving is leaving its scratchpad.
+      std::function<void()> abandonGrab;
+    };
+
+    ScratchpadManager(WorkspaceContext context, WorkspaceDisplacement& displacement, Hooks hooks);
     ~ScratchpadManager() override;
 
     AnimationPhase animationPhase() const override { return AnimationPhase::Overlays; }
@@ -236,8 +245,10 @@ namespace umbriel {
     wlr_scene_blur* blurNodeFor(DesktopOutput* output);
     void updateDimAndBlur(DesktopOutput* output);
 
-    Server* m_server = nullptr;
-    wlr_scene_tree* m_root = nullptr;
+    const WorkspaceContext m_context;
+    WorkspaceDisplacement& m_displacement;
+    Hooks m_hooks;
+    wlr_scene_tree* m_root;
     std::map<std::string, Scratchpad, std::less<>> m_scratchpads;
     std::vector<Entry> m_entries;
     // Views mid fade-out on hide, still enabled until tickAnimations disables the node once the fade completes.

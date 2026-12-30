@@ -12,6 +12,7 @@
 #include "wlr.h"
 #include "workspace/scratchpad.h"
 #include "workspace/workspace.h"
+#include "workspace/workspace_group.h"
 
 extern "C" {
 #include <umbrielfx/render/effect.h>

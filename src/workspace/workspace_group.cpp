@@ -1,22 +1,28 @@
+#include "workspace/workspace_group.h"
+
 #include "config/config.h"
 #include "config/resolve_layout.h"
 #include "config/resolve_outputs.h"
 #include "config/resolve_workspaces.h"
 #include "config/store.h"
+#include "core/animation_clock.h"
 #include "core/animation_transition.h"
 #include "core/easing.h"
 #include "core/log.h"
-#include "input/cursor.h"
+#include "core/session_state.h"
+#include "core/state_events.h"
+#include "focus/focus_manager.h"
 #include "overview/overview.h"
 #include "scene/desktop_output.h"
+#include "scene/desktop_outputs.h"
 #include "scene/effect_registry.h"
 #include "scene/update_batch.h"
-#include "server/server.h"
 #include "view/view.h"
 #include "workspace/scratchpad.h"
 #include "workspace/workspace.h"
-#include "workspace/workspace_displacement.h"
+#include "workspace/workspace_context.h"
 #include "workspace/workspace_inventory.h"
+#include "workspace/workspace_protocol.h"
 // clang-format off
 #include <algorithm>
 #include <cassert>
@@ -43,8 +49,6 @@ namespace umbriel {
   namespace {
     constexpr Logger kLog("workspace");
 
-    constexpr uint32_t kGroupCaps = EXT_WORKSPACE_GROUP_HANDLE_V1_GROUP_CAPABILITIES_CREATE_WORKSPACE;
-
     bool displacedLayoutCurrent(const DisplacedWorkspace& origin) {
       return origin.transferredLayout ? origin.configGeneration >= configStore().workspaceLayoutGeneration()
                                       : origin.configGeneration == configStore().generation();
@@ -63,7 +67,9 @@ namespace umbriel {
       return layout;
     }
 
-    ResolvedLayoutConfig workspaceLayout(const Workspace& workspace, size_t index, bool preserveTransfer = true) {
+    ResolvedLayoutConfig workspaceLayout(
+        const WorkspaceInventory& inventory, const Workspace& workspace, size_t index, bool preserveTransfer = true
+    ) {
       if (preserveTransfer && workspace.transferred()) {
         return workspace.layoutConfig();
       }
@@ -72,20 +78,19 @@ namespace umbriel {
       }
       const DesktopOutput* output = workspace.group()->output();
       if (workspace.named()) {
-        const OutputIdentity identity =
-            workspace.group()->server()->workspaceInventory().layoutIdentity(workspace.homeOutput(), output);
+        const OutputIdentity identity = inventory.layoutIdentity(workspace.homeOutput(), output);
         return resolveWorkspaceLayout(config(), identity, workspace.name(), index);
       }
       return resolveUnnamedWorkspaceLayout(config(), output->identity(), index);
     }
   } // namespace
 
-  WorkspaceGroup::WorkspaceGroup(Server& server, DesktopOutput& output) : m_server(&server), m_output(&output) {
-    m_server->animations().add(this);
-    wlr_ext_workspace_manager_v1* manager = m_server->workspaceManager();
-    m_handle = wlr_ext_workspace_group_handle_v1_create(manager, kGroupCaps);
-    m_handle->data = this;
-    wlr_ext_workspace_group_handle_v1_output_enter(m_handle, m_output->wlr());
+  WorkspaceGroup::WorkspaceGroup(
+      const WorkspaceContext& context, const WorkspaceProtocol& protocol, DesktopOutput& output
+  )
+      : m_context(context), m_output(&output), m_handle(protocol.manager(), *this) {
+    m_context.scene.clock.add(this);
+    m_handle.enter(m_output->wlr());
 
     const OutputIdentity identity = m_output->identity();
     m_workspaceAxis = resolveWorkspaceAxis(config(), identity);
@@ -114,35 +119,26 @@ namespace umbriel {
   }
 
   WorkspaceGroup::~WorkspaceGroup() {
-    m_server->animations().remove(this);
+    m_context.scene.clock.remove(this);
     slideFinish();
     m_active = nullptr;
     m_previous = nullptr;
-    if (m_handle != nullptr && m_output != nullptr && m_output->wlr() != nullptr) {
-      wlr_ext_workspace_group_handle_v1_output_leave(m_handle, m_output->wlr());
+    if (m_output->wlr() != nullptr) {
+      m_handle.leave(m_output->wlr());
     }
     m_workspaces.clear();
     m_reservedWorkspaces.clear();
-    if (m_handle != nullptr) {
-      if (m_handle->data == this) {
-        m_handle->data = nullptr;
-      }
-      wlr_ext_workspace_group_handle_v1_destroy(m_handle);
-      m_handle = nullptr;
-    }
-    m_server->stateEvents().changed(StateEvent::Workspaces);
+    m_context.session.events.changed(StateEvent::Workspaces);
   }
 
   std::unique_ptr<Workspace> WorkspaceGroup::createConfiguredWorkspace(
       ResolvedWorkspace workspace, size_t index, WorkspaceDeclaration declaration
   ) {
-    std::string id = m_server->workspaceInventory().nextId();
-    wlr_ext_workspace_handle_v1* handle = createWorkspaceHandle(m_server->workspaceManager(), id);
     // Group construction and the dynamic append/prepend/insert paths all funnel through here, and the payload is read
     // at idle time, after the caller has pushed the workspace into the list.
-    m_server->stateEvents().changed(StateEvent::Workspaces);
+    m_context.session.events.changed(StateEvent::Workspaces);
     return std::make_unique<Workspace>(
-        *this, handle, std::move(id), std::move(workspace), std::move(declaration), index
+        m_context, m_context.desktop.workspaces.newHandle(), std::move(workspace), std::move(declaration), this, index
     );
   }
 
@@ -199,7 +195,7 @@ namespace umbriel {
     if (!m_global) {
       return appendDynamicWorkspace();
     }
-    const int number = m_server->workspaceInventory().lowestFreeNumber();
+    const int number = m_context.desktop.workspaces.lowestFreeNumber();
     std::string name = std::to_string(number);
     const size_t index = m_workspaces.size();
     ResolvedLayoutConfig layout = resolveWorkspaceLayout(config(), m_output->identity(), name, index);
@@ -231,7 +227,7 @@ namespace umbriel {
       return;
     }
     // An empty workspace becomes a fallback; one holding windows becomes a runtime workspace.
-    const int number = m_server->workspaceInventory().lowestFreeNumber();
+    const int number = m_context.desktop.workspaces.lowestFreeNumber();
     workspace.rename(std::to_string(number), workspace.index(), true);
     workspace.updateDeclaration(
         {.origin = workspace.occupied() ? WorkspaceOrigin::RuntimeNamed : WorkspaceOrigin::Fallback,
@@ -268,7 +264,7 @@ namespace umbriel {
         }
         labels.push_back(name);
       }
-      ResolvedLayoutConfig layout = workspaceLayout(*workspace, index);
+      ResolvedLayoutConfig layout = workspaceLayout(m_context.desktop.workspaces, *workspace, index);
       // Keep a runtime layout switch across structural changes to a dynamic
       // group, while allowing numeric workspace rules to follow the new index.
       if (const std::optional<LayoutMode> overrideMode = workspace->layoutModeOverride()) {
@@ -298,8 +294,8 @@ namespace umbriel {
     Workspace* result = workspace.get();
     m_workspaces.insert(m_workspaces.begin() + static_cast<std::ptrdiff_t>(index), std::move(workspace));
     refreshWorkspaceMetadata();
-    if (Overview* overview = m_server->overview(); overview != nullptr && overview->active()) {
-      overview->onWorkspaceInventoryChanged(this);
+    if (m_context.overviewActive()) {
+      m_context.desktop.overview.onWorkspaceInventoryChanged(this);
     }
     return result;
   }
@@ -335,8 +331,8 @@ namespace umbriel {
       return true;
     }
     refreshWorkspaceMetadata();
-    if (Overview* overview = m_server->overview(); overview != nullptr && overview->active()) {
-      overview->onWorkspaceInventoryChanged(this);
+    if (m_context.overviewActive()) {
+      m_context.desktop.overview.onWorkspaceInventoryChanged(this);
     }
     return true;
   }
@@ -379,8 +375,8 @@ namespace umbriel {
         m_active->setActive(true);
       }
       refreshWorkspaceMetadata();
-      if (Overview* overview = m_server->overview(); overview != nullptr && overview->active()) {
-        overview->onWorkspaceInventoryChanged(this);
+      if (m_context.overviewActive()) {
+        m_context.desktop.overview.onWorkspaceInventoryChanged(this);
       }
       return;
     }
@@ -459,12 +455,12 @@ namespace umbriel {
     }
     removedAnon.clear();
     refreshWorkspaceMetadata();
-    if (Overview* overview = m_server->overview(); overview != nullptr && overview->active()) {
-      overview->onWorkspaceInventoryChanged(this);
+    if (m_context.overviewActive()) {
+      m_context.desktop.overview.onWorkspaceInventoryChanged(this);
     }
     if (relocatedViews > 0 || !activeSurvives) {
-      m_server->cursor()->constraints().clear();
-      m_server->focus().refocus();
+      m_context.pointer.releaseConstraint();
+      m_context.focus.refocus();
     }
     kLog.info(
         "reconciled {} to {} workspaces ({} windows relocated)",
@@ -488,7 +484,8 @@ namespace umbriel {
       // A config reload reasserts the configured mode, dropping any runtime
       // workspace-set-layout override.
       workspace->clearLayoutModeOverride();
-      ResolvedLayoutConfig layout = workspaceLayout(*workspace, workspace->index(), false);
+      ResolvedLayoutConfig layout =
+          workspaceLayout(m_context.desktop.workspaces, *workspace, workspace->index(), false);
       if (workspace->layoutConfig() != layout) {
         workspace->applyLayoutConfig(std::move(layout));
       } else {
@@ -511,11 +508,10 @@ namespace umbriel {
 
   std::vector<Workspace*> WorkspaceGroup::scratchpadWorkspaces() const {
     std::vector<Workspace*> pads;
-    if (const ScratchpadManager* scratchpads = m_server->scratchpadManager()) {
-      std::ranges::copy_if(scratchpads->workspaces(), std::back_inserter(pads), [this](const Workspace* pad) {
-        return pad->group() == this;
-      });
-    }
+    std::ranges::copy_if(
+        m_context.desktop.scratchpads.workspaces(), std::back_inserter(pads),
+        [this](const Workspace* pad) { return pad->group() == this; }
+    );
     return pads;
   }
 
@@ -545,7 +541,7 @@ namespace umbriel {
       }
       m_workspaces.erase(m_workspaces.begin() + static_cast<std::ptrdiff_t>(index));
       removed = true;
-      m_server->stateEvents().changed(StateEvent::Workspaces);
+      m_context.session.events.changed(StateEvent::Workspaces);
     }
     return removed;
   }
@@ -575,7 +571,7 @@ namespace umbriel {
       }
       m_workspaces.erase(m_workspaces.begin() + static_cast<std::ptrdiff_t>(index));
       removed = true;
-      m_server->stateEvents().changed(StateEvent::Workspaces);
+      m_context.session.events.changed(StateEvent::Workspaces);
     }
     return removed;
   }
@@ -590,8 +586,8 @@ namespace umbriel {
     const bool removedEphemeral = pruneEphemeralWorkspaces(protect);
     const auto finishInventoryChange = [this] {
       refreshWorkspaceMetadata();
-      if (Overview* overview = m_server->overview(); overview != nullptr && overview->active()) {
-        overview->onWorkspaceInventoryChanged(this);
+      if (m_context.overviewActive()) {
+        m_context.desktop.overview.onWorkspaceInventoryChanged(this);
       }
     };
     if (!m_dynamic) {
@@ -669,12 +665,11 @@ namespace umbriel {
           m_previous = nullptr;
         }
         if (workspace->launchReserved()) {
-          wlr_ext_workspace_handle_v1_set_hidden(workspace->handle(), true);
-          wlr_ext_workspace_handle_v1_set_group(workspace->handle(), nullptr);
+          workspace->setListed(false);
           m_reservedWorkspaces.push_back(std::move(m_workspaces[index]));
         }
         m_workspaces.erase(m_workspaces.begin() + static_cast<std::ptrdiff_t>(index));
-        m_server->stateEvents().changed(StateEvent::Workspaces);
+        m_context.session.events.changed(StateEvent::Workspaces);
       }
     }
     // Reuse retained entries before allocating more workspaces to meet the configured floor.
@@ -700,8 +695,8 @@ namespace umbriel {
       m_active->setActive(true);
     }
     finishInventoryChange();
-    if (!m_server->workspaceInventory().parked().empty()) {
-      m_server->workspaceInventory().reattachParked();
+    if (!m_context.desktop.workspaces.parked().empty()) {
+      m_context.desktop.workspaces.reattachParked();
     }
   }
 
@@ -729,7 +724,7 @@ namespace umbriel {
         }
         m_workspaces.erase(m_workspaces.begin() + static_cast<std::ptrdiff_t>(i));
         refreshWorkspaceMetadata();
-        m_server->stateEvents().changed(StateEvent::Workspaces);
+        m_context.session.events.changed(StateEvent::Workspaces);
         return true;
       }
     }
@@ -747,9 +742,8 @@ namespace umbriel {
     m_workspaces.insert(m_workspaces.begin() + static_cast<std::ptrdiff_t>(index), std::move(*entry));
     m_reservedWorkspaces.erase(entry);
     refreshWorkspaceMetadata();
-    wlr_ext_workspace_handle_v1_set_group(workspace.handle(), m_handle);
-    wlr_ext_workspace_handle_v1_set_hidden(workspace.handle(), false);
-    m_server->stateEvents().changed(StateEvent::Workspaces);
+    workspace.setListed(true);
+    m_context.session.events.changed(StateEvent::Workspaces);
   }
 
   void WorkspaceGroup::invalidateLaunchReservations() {
@@ -791,20 +785,15 @@ namespace umbriel {
     return ambiguous ? nullptr : displaced;
   }
 
-  Workspace* WorkspaceGroup::workspaceFromHandle(wlr_ext_workspace_handle_v1* handle) const {
-    for (const auto& entry : m_workspaces) {
-      if (entry->handle() == handle) {
-        return entry.get();
-      }
-    }
-    return nullptr;
+  bool WorkspaceGroup::lists(const Workspace& workspace) const {
+    return std::ranges::any_of(m_workspaces, [&workspace](const auto& entry) { return entry.get() == &workspace; });
   }
 
   void WorkspaceGroup::beginReveal() {
     if (config().animation.workspaces.style != WorkspaceAnimationStyle::Reveal) {
       return;
     }
-    auto& registry = m_server->effects();
+    auto& registry = m_context.scene.effects;
     if (auto* shader = registry.lifecycleEffect(AnimationEvent::Workspaces)) {
       m_slide.reveal = fx_effect_shader_ref(shader);
       m_slide.transition = beginAnimationTransition();
@@ -850,7 +839,7 @@ namespace umbriel {
         parameters.transition_id = m_slide.transition.id;
         std::ranges::copy(m_slide.transition.seed, parameters.random_seed);
         if (m_slide.revealPreset) {
-          auto& registry = m_server->effects();
+          auto& registry = m_context.scene.effects;
           registry.fillTimeUniforms(parameters, registry.clockSeconds(), *m_slide.revealPreset, m_slide.reveal);
         }
         if (auto* direction = fx_parameters_add_uniform(&parameters, "umbriel_workspace_axis", FX_UNIFORM_VEC2, 1)) {
@@ -890,7 +879,7 @@ namespace umbriel {
   }
 
   void WorkspaceGroup::slideFinish() {
-    const SceneUpdateBatch batch(m_server->scene());
+    const SceneUpdateBatch batch(m_output->viewRoot()->node);
     abandonReveal();
     m_slideAnim.snap(0.0);
     if (m_slide.base != nullptr) {
@@ -913,15 +902,14 @@ namespace umbriel {
       return false;
     }
     wlr_box box{};
-    wlr_output_layout_get_box(m_server->desktopOutputs().layout(), m_output->wlr(), &box);
+    wlr_output_layout_get_box(m_context.scene.outputs.layout(), m_output->wlr(), &box);
     const double extent = m_workspaceAxis == WorkspaceAxis::Horizontal ? box.width : box.height;
     if (extent <= 0) {
       return false;
     }
     // A workspace swipe on a scratchpad's output takes the scratchpad away, as a workspace switch does.
-    if (ScratchpadManager* scratchpads = m_server->scratchpadManager();
-        scratchpads != nullptr && !scratchpads->stickyOn(m_output)) {
-      scratchpads->dismissOn(m_output);
+    if (ScratchpadManager& scratchpads = m_context.desktop.scratchpads; !scratchpads.stickyOn(m_output)) {
+      scratchpads.dismissOn(m_output);
     }
     const size_t idx = m_active->index();
     Workspace* previous = nullptr;
@@ -951,7 +939,7 @@ namespace umbriel {
     const bool carry =
         m_slide.base != nullptr && (m_slide.base == m_active || m_slide.base == previous || m_slide.base == next);
     const double start = carry ? m_slideAnim.current() - m_slideAnim.target() : 0.0;
-    const SceneUpdateBatch batch(m_server->scene());
+    const SceneUpdateBatch batch(m_output->viewRoot()->node);
     slideFinish();
     m_slide.base = m_active;
     beginReveal();
@@ -987,7 +975,7 @@ namespace umbriel {
       }
       workspace->setSlideOffset(horizontal ? displacement : 0.0, horizontal ? 0.0 : displacement);
     };
-    const SceneUpdateBatch batch(m_server->scene());
+    const SceneUpdateBatch batch(m_output->viewRoot()->node);
     offset(m_slide.base, -progress * extent);
     if (m_slide.next != nullptr) {
       offset(m_slide.next, (1.0 - progress) * extent);
@@ -1051,7 +1039,7 @@ namespace umbriel {
       static_cast<void>(m_slideAnim.finishSpringTail(m_slide.extent * m_output->wlr()->scale));
     }
     if (config().animation.workspaces.style == WorkspaceAnimationStyle::Slide) {
-      m_server->effects().bindAnimation(&m_output->viewRoot()->node, AnimationEvent::Workspaces, m_slideAnim);
+      m_context.scene.effects.bindAnimation(&m_output->viewRoot()->node, AnimationEvent::Workspaces, m_slideAnim);
     } else {
       wlr_scene_node_set_animation(&m_output->viewRoot()->node, FX_SLOT_WORKSPACES, nullptr, nullptr);
     }
@@ -1090,15 +1078,14 @@ namespace umbriel {
       return;
     }
     slideFinish();
-    Overview* overview = m_server->overview();
-    const bool overviewActive = overview != nullptr && overview->active();
+    const bool overviewActive = m_context.overviewActive();
     // The real trees are hidden while overview runs: the filmstrip scroll is
     // the transition, so never start a slide underneath it.
     const bool doAnimate = animate
         && config().animation.enabled
         && config().animation.workspaces.enabled
         && m_active != nullptr
-        && !m_server->sessionState().hidden()
+        && !m_context.session.state.hidden()
         && !overviewActive;
     if (!doAnimate) {
       if (m_active != nullptr) {
@@ -1109,13 +1096,13 @@ namespace umbriel {
       m_active->setActive(true);
       kLog.debug("activate workspace {} on {}", m_active->name(), m_output->wlr()->name);
       if (overviewActive) {
-        overview->onWorkspaceActivated(this);
+        m_context.desktop.overview.onWorkspaceActivated(this);
       }
       reconcileDynamic();
       return;
     }
     wlr_box box{};
-    wlr_output_layout_get_box(m_server->desktopOutputs().layout(), m_output->wlr(), &box);
+    wlr_output_layout_get_box(m_context.scene.outputs.layout(), m_output->wlr(), &box);
     const double extent = m_workspaceAxis == WorkspaceAxis::Horizontal ? box.width : box.height;
     if (extent <= 0) {
       m_previous = m_active;
@@ -1145,7 +1132,7 @@ namespace umbriel {
     if (workspace == nullptr || workspace->group() != this) {
       return;
     }
-    m_server->workspaceInventory().syncFocused();
+    m_context.desktop.workspaces.syncFocused();
     Workspace* selected = workspace;
     // back_and_forth applies only to the workspace you are on: the active one on the pointer output. Selecting a
     // workspace another output already shows just brings focus there. The way back stays on this output: the
@@ -1153,8 +1140,8 @@ namespace umbriel {
     if (m_active == workspace
         && config().workspaces.backAndForth
         && m_output != nullptr
-        && m_output == m_server->desktopOutputs().preferred()) {
-      Workspace* last = m_server->workspaceInventory().lastFocused();
+        && m_output == m_context.scene.outputs.preferred()) {
+      Workspace* last = m_context.desktop.workspaces.lastFocused();
       if (last != nullptr && last != workspace && last->group() == this) {
         selected = last;
       } else if (m_previous != nullptr && m_previous != m_active) {
@@ -1162,15 +1149,15 @@ namespace umbriel {
       }
     }
     // A scratchpad covers the workspace it was shown over, so switching away from it closes it unless it is sticky.
-    if (ScratchpadManager* scratchpads = m_server->scratchpadManager();
-        scratchpads != nullptr && selected != m_active && !scratchpads->stickyOn(m_output)) {
-      scratchpads->dismissOn(m_output);
+    if (ScratchpadManager& scratchpads = m_context.desktop.scratchpads;
+        selected != m_active && !scratchpads.stickyOn(m_output)) {
+      scratchpads.dismissOn(m_output);
     }
     activate(selected);
-    m_server->workspaceInventory().recordFocused(selected);
-    m_server->cursor()->constraints().clear();
-    m_server->focus().refocus(m_output);
-    m_server->cursor()->hover().refocusAfterSceneChange();
+    m_context.desktop.workspaces.recordFocused(selected);
+    m_context.pointer.releaseConstraint();
+    m_context.focus.refocus(m_output);
+    m_context.pointer.sceneChanged();
   }
 
   void WorkspaceGroup::deactivate(Workspace* workspace) {
@@ -1183,14 +1170,14 @@ namespace umbriel {
     }
     if (fallback != nullptr) {
       activate(fallback, false);
-      m_server->cursor()->constraints().clear();
-      m_server->focus().refocus(m_output);
+      m_context.pointer.releaseConstraint();
+      m_context.focus.refocus(m_output);
       return;
     }
     m_active->setActive(false);
     m_active = nullptr;
-    m_server->cursor()->constraints().clear();
-    m_server->focus().refocus(m_output);
+    m_context.pointer.releaseConstraint();
+    m_context.focus.refocus(m_output);
   }
 
   void WorkspaceGroup::beginBrowse() {
@@ -1214,7 +1201,7 @@ namespace umbriel {
 
   Workspace* WorkspaceGroup::createWorkspace(const char* name) {
     if (name != nullptr && *name != '\0') {
-      if (Workspace* existing = m_server->workspaceInventory().findByName(name)) {
+      if (Workspace* existing = m_context.desktop.workspaces.findByName(name)) {
         return existing;
       }
       std::optional<int> order;
@@ -1250,14 +1237,14 @@ namespace umbriel {
       }
       return nullptr;
     }
-    if (m_server->workspaceInventory().findByName(name) != nullptr) {
+    if (m_context.desktop.workspaces.findByName(name) != nullptr) {
       if (error != nullptr) {
         *error = "workspace already exists: " + name;
       }
       return nullptr;
     }
     ResolvedLayoutConfig layout = resolveWorkspaceLayout(
-        config(), m_server->workspaceInventory().layoutIdentity(declaration.homeOutput, m_output), name,
+        config(), m_context.desktop.workspaces.layoutIdentity(declaration.homeOutput, m_output), name,
         m_workspaces.size()
     );
     auto workspace = createConfiguredWorkspace(
@@ -1279,8 +1266,8 @@ namespace umbriel {
     }
     refreshWorkspaceMetadata();
     reconcileDynamic(result);
-    if (Overview* overview = m_server->overview(); overview != nullptr && overview->active()) {
-      overview->onWorkspaceInventoryChanged(this);
+    if (m_context.overviewActive()) {
+      m_context.desktop.overview.onWorkspaceInventoryChanged(this);
     }
     return result;
   }
@@ -1308,10 +1295,10 @@ namespace umbriel {
     reconcileDynamic(result);
     m_output->presentationChanged();
     wlr_output_schedule_frame(m_output->wlr());
-    if (Overview* overview = m_server->overview(); overview != nullptr && overview->active()) {
-      overview->onWorkspaceInventoryChanged(this);
+    if (m_context.overviewActive()) {
+      m_context.desktop.overview.onWorkspaceInventoryChanged(this);
       for (View* view : result->allViews()) {
-        overview->onViewWorkspaceChanged(view);
+        m_context.desktop.overview.onViewWorkspaceChanged(view);
       }
     }
     return result;
@@ -1344,7 +1331,7 @@ namespace umbriel {
   }
 
   bool WorkspaceGroup::transferTo(
-      Workspace& source, WorkspaceGroup& destination, std::string* error, bool clearDisplaced, bool activateDestination
+      Workspace& source, WorkspaceGroup& destination, WorkspaceTransfer transfer, std::string* error
   ) {
     const auto reject = [error](const char* message) {
       if (error != nullptr) {
@@ -1395,7 +1382,7 @@ namespace umbriel {
     // The moving workspace has already left the inventory, so activation did not see its pinned windows.
     m_active->adoptPinnedViews(*workspace);
 
-    if (clearDisplaced) {
+    if (transfer != WorkspaceTransfer::Evacuate) {
       workspace->clearDisplacedFrom();
     }
     destination.m_workspaces.insert(
@@ -1403,7 +1390,7 @@ namespace umbriel {
     );
     workspace->transferTo(destination, destinationIndex);
     const bool replaceFallback = destination.replacesFallback();
-    if (activateDestination || destination.m_active == nullptr || replaceFallback) {
+    if (transfer == WorkspaceTransfer::Move || destination.m_active == nullptr || replaceFallback) {
       if (destination.m_active != nullptr) {
         if (!replaceFallback) {
           destination.m_previous = destination.m_active;
@@ -1421,15 +1408,14 @@ namespace umbriel {
       group->m_output->presentationChanged();
       wlr_output_schedule_frame(group->m_output->wlr());
     }
-    if (Overview* overview = m_server->overview(); overview != nullptr && overview->active()) {
-      overview->onWorkspaceInventoryChanged(this);
-      overview->onWorkspaceInventoryChanged(&destination);
+    if (m_context.overviewActive()) {
+      m_context.desktop.overview.onWorkspaceInventoryChanged(this);
+      m_context.desktop.overview.onWorkspaceInventoryChanged(&destination);
       for (View* view : workspace->allViews()) {
-        overview->onViewWorkspaceChanged(view);
+        m_context.desktop.overview.onViewWorkspaceChanged(view);
       }
     }
-    m_server->cursor()->constraints().clear();
-    m_server->workspaceDisplacement().scheduleRestore();
+    m_context.pointer.releaseConstraint();
     return true;
   }
 
@@ -1461,8 +1447,8 @@ namespace umbriel {
     Workspace* result = workspace.get();
     m_workspaces.insert(m_workspaces.begin() + static_cast<std::ptrdiff_t>(index), std::move(workspace));
     refreshWorkspaceMetadata();
-    if (Overview* overview = m_server->overview(); overview != nullptr && overview->active()) {
-      overview->onWorkspaceInventoryChanged(this);
+    if (m_context.overviewActive()) {
+      m_context.desktop.overview.onWorkspaceInventoryChanged(this);
     }
     return result;
   }
@@ -1497,8 +1483,8 @@ namespace umbriel {
     workspace->setDisplacedWorkspace(std::move(origin));
     Workspace* result = workspace.get();
     m_workspaces.push_back(std::move(workspace));
-    if (Overview* overview = m_server->overview(); overview != nullptr && overview->active()) {
-      overview->onWorkspaceInventoryChanged(this);
+    if (m_context.overviewActive()) {
+      m_context.desktop.overview.onWorkspaceInventoryChanged(this);
     }
     return result;
   }

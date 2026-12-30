@@ -11,6 +11,7 @@
 #include "view/view.h"
 #include "view/view_services.h"
 #include "workspace/workspace.h"
+#include "workspace/workspace_group.h"
 
 #include <cstdint>
 

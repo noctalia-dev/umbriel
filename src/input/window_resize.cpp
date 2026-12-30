@@ -8,6 +8,7 @@
 #include "view/view.h"
 #include "wlr.h"
 #include "workspace/workspace.h"
+#include "workspace/workspace_group.h"
 
 #include <utility>
 

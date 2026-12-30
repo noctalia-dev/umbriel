@@ -5,6 +5,7 @@
 #include "focus/focus_manager.h"
 #include "scene/desktop_output.h"
 #include "workspace/workspace.h"
+#include "workspace/workspace_group.h"
 #include "workspace/workspace_inventory.h"
 
 #include <algorithm>
@@ -89,7 +90,7 @@ namespace umbriel {
   pullWorkspace(Workspace& workspace, DesktopOutput& output, WorkspaceInventory& workspaces) {
     std::string error;
     workspaces.syncFocused();
-    if (!workspace.group()->transferTo(workspace, *workspaces.groupOn(&output), &error)) {
+    if (!workspaces.transfer(workspace, *workspaces.groupOn(&output), WorkspaceTransfer::Move, &error)) {
       return std::unexpected(std::move(error));
     }
     workspaces.recordFocused(&workspace);
@@ -99,7 +100,7 @@ namespace umbriel {
   std::expected<void, std::string>
   sendWorkspace(Workspace& workspace, DesktopOutput& output, WorkspaceInventory& workspaces, FocusManager& focus) {
     std::string error;
-    if (!workspace.group()->transferTo(workspace, *workspaces.groupOn(&output), &error)) {
+    if (!workspaces.transfer(workspace, *workspaces.groupOn(&output), WorkspaceTransfer::Move, &error)) {
       return std::unexpected(std::move(error));
     }
     if (View* focused = workspace.focusedView()) {

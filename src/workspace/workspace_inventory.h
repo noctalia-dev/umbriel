@@ -2,6 +2,8 @@
 
 #include "config/workspaces.h"
 #include "core/output_identity.h"
+#include "workspace/workspace_context.h"
+#include "workspace/workspace_handle.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -18,7 +20,16 @@ namespace umbriel {
   class DesktopOutput;
   class DesktopOutputs;
   class Workspace;
+  class WorkspaceDisplacement;
   class WorkspaceGroup;
+  class WorkspaceProtocol;
+
+  // Why a workspace moves to another output.
+  enum class WorkspaceTransfer : uint8_t {
+    Move,     // on request: it shows on its new output and forgets where it was displaced from
+    Return,   // home again after its output was away, without taking over the screen
+    Evacuate, // its output is leaving; it remembers its home
+  };
 
   // The workspace the pointer output shows and the one before it. Selection history, not keyboard focus.
   class WorkspaceHistory {
@@ -44,13 +55,6 @@ namespace umbriel {
   // attached to its output, with their order, capacity and pruning.
   class WorkspaceInventory {
   public:
-    struct Hooks {
-      // The output holding keyboard focus, if any.
-      std::function<DesktopOutput*()> focusedOutput;
-      std::function<std::unique_ptr<Workspace>(std::string id, ResolvedWorkspace, WorkspaceDeclaration)> createParked;
-      std::function<void()> changed;
-    };
-
     // Plan for materializing a declared or `--create` named workspace.
     struct CreatePlan {
       std::string name;
@@ -58,7 +62,11 @@ namespace umbriel {
       DesktopOutput* targetOutput = nullptr;
     };
 
-    WorkspaceInventory(const DesktopOutputs& outputs, Hooks hooks);
+    // `focusedOutput` names the output holding keyboard focus, if any.
+    WorkspaceInventory(
+        WorkspaceContext context, const WorkspaceProtocol& protocol, WorkspaceDisplacement& displacement,
+        std::function<DesktopOutput*()> focusedOutput
+    );
     ~WorkspaceInventory();
 
     WorkspaceInventory(const WorkspaceInventory&) = delete;
@@ -70,11 +78,11 @@ namespace umbriel {
     // The pointer output's active workspace: the target of explicit workspace and layout actions, which intentionally
     // follow the pointer.
     Workspace* active() const;
-    void addGroup(std::unique_ptr<WorkspaceGroup> group);
+    void addGroup(DesktopOutput& output);
     void removeGroup(const DesktopOutput& output);
 
-    // Immutable session-wide workspace identifier ("ws-1", "ws-2", ...).
-    std::string nextId();
+    // The handle of a workspace about to be created, with an id no other workspace has had.
+    WorkspaceHandle newHandle();
     // The output whose layout defaults a workspace inherits: its home output (live, or by configured name while
     // absent), else the output holding it. A homed workspace keeps one layout wherever it moves or is evacuated.
     OutputIdentity layoutIdentity(const std::string& homeOutput, const DesktopOutput* current) const;
@@ -94,6 +102,10 @@ namespace umbriel {
 
     const std::vector<std::unique_ptr<Workspace>>& parked() const { return m_parked; }
     void park(std::unique_ptr<Workspace> workspace);
+    // Moves a whole workspace to another output's group.
+    bool transfer(
+        Workspace& workspace, WorkspaceGroup& destination, WorkspaceTransfer transfer, std::string* error = nullptr
+    );
     void reattachParked();
     // Destroys the parked workspaces while the scene and protocol objects they use still exist.
     void clearParked();
@@ -119,8 +131,11 @@ namespace umbriel {
     // take it. `home` ends its displacement.
     Workspace* attachParked(Workspace& workspace, WorkspaceGroup& group, bool home);
 
+    const WorkspaceContext m_context;
     const DesktopOutputs& m_outputs;
-    Hooks m_hooks;
+    const WorkspaceProtocol& m_protocol;
+    WorkspaceDisplacement& m_displacement;
+    std::function<DesktopOutput*()> m_focusedOutput;
     uint64_t m_nextId = 1;
     std::vector<std::unique_ptr<WorkspaceGroup>> m_groups;
     WorkspaceHistory m_history;

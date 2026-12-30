@@ -7,6 +7,7 @@
 #include "server/server.h"
 #include "workspace/scratchpad.h"
 #include "workspace/workspace.h"
+#include "workspace/workspace_group.h"
 
 namespace umbriel {
 

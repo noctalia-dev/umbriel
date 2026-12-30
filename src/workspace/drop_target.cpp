@@ -8,6 +8,7 @@
 #include "scene/desktop_output.h"
 #include "view/view.h"
 #include "workspace/workspace.h"
+#include "workspace/workspace_group.h"
 
 // clang-format off
 #include <algorithm>

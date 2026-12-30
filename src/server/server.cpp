@@ -56,6 +56,7 @@
 #include "workspace/scratchpad.h"
 #include "workspace/workspace.h"
 #include "workspace/workspace_displacement.h"
+#include "workspace/workspace_group.h"
 #include "xwayland/window.h"
 #include "xwayland/xwayland.h"
 
@@ -177,7 +178,7 @@ namespace umbriel {
             .flushLayout =
                 [this] {
                   for (const DesktopOutput* output : m_desktopOutputs.all()) {
-                    if (WorkspaceGroup* group = m_workspaceInventory.groupOn(output)) {
+                    if (WorkspaceGroup* group = m_workspaceInventory->groupOn(output)) {
                       group->flushArrange();
                     }
                   }
@@ -185,20 +186,6 @@ namespace umbriel {
         }),
         m_closeSnapshots(
             m_animations, m_effects, [](DesktopOutput& output) { Output::from(&output)->retireScratch(); }
-        ),
-        m_workspaceInventory(
-            m_desktopOutputs,
-            {
-                .focusedOutput = [this] { return m_focus->output(); },
-                .createParked =
-                    [this](std::string id, ResolvedWorkspace resolved, WorkspaceDeclaration declaration) {
-                      wlr_ext_workspace_handle_v1* handle = createWorkspaceHandle(m_workspaceManager, id);
-                      return std::make_unique<Workspace>(
-                          *this, handle, std::move(id), std::move(resolved), std::move(declaration)
-                      );
-                    },
-                .changed = [this] { m_stateEvents.changed(StateEvent::Workspaces); },
-            }
         ),
         m_runtime(
             m_sessionState,
@@ -250,7 +237,7 @@ namespace umbriel {
     const Desktop desktop{
         .views = m_registry,
         .layers = m_layers.ref(),
-        .workspaces = m_workspaceInventory,
+        .workspaces = m_workspaceInventory.ref(),
         .scratchpads = m_scratchpadManager.ref(),
         .overview = m_overview.ref(),
     };
@@ -363,7 +350,47 @@ namespace umbriel {
     applyConfiguredBlur(m_scene);
     m_desktopOutputs.setSceneLayout(wlr_scene_attach_output_layout(m_scene, m_desktopOutputs.layout()));
     m_sceneRoots.emplace(m_scene);
-    m_scratchpadManager.emplace(*this, m_sceneRoots->tree(SceneRoot::Scratchpads));
+    const WorkspaceContext workspaceContext{
+        .scene = sceneContext(),
+        .session = sessionContext(),
+        .desktop = desktop,
+        .focus = m_focus.ref(),
+        .hold = m_pointerHold,
+        .pointer = {
+            .dropTargetsChanged =
+                [this] {
+                  if (!m_sessionState.stopping() && m_cursor.alive()) {
+                    m_cursor->grab().refreshDropZonePreview();
+                  }
+                },
+            .workspaceGone =
+                [this](const Workspace* workspace) {
+                  if (m_cursor.alive()) {
+                    m_cursor->dragEdgeScroll().forget(workspace);
+                  }
+                },
+            .releaseConstraint = [this] { m_cursor->constraints().clear(); },
+            .sceneChanged = [this] { m_cursor->hover().refocusAfterSceneChange(); },
+        },
+    };
+    m_workspaceInventory.emplace(workspaceContext, m_workspaceProtocol.ref(), m_displacement.ref(), [this] {
+      return m_focus->output();
+    });
+    m_scratchpadManager.emplace(
+        workspaceContext, m_displacement.ref(),
+        ScratchpadManager::Hooks{
+            .launch =
+                [this](const char* command, std::string_view scratchpad) {
+                  m_launcher->spawn({
+                      .command = command,
+                      .description = "scratchpad.spawn_when_empty",
+                      .activationToken = true,
+                      .scratchpad = scratchpad,
+                  });
+                },
+            .abandonGrab = [this] { m_cursor->grab().reset(); },
+        }
+    );
     m_hitTest.emplace(m_scene, m_sessionState, m_desktopOutputs, *m_scratchpadManager, m_pointerHold);
     m_layers.emplace(
         sceneContext(), sessionContext(), *m_shellMaterial, *m_backgroundEffect,
@@ -406,7 +433,7 @@ namespace umbriel {
         }
     );
     m_displacement.emplace(
-        wl_display_get_event_loop(m_display), m_desktopOutputs, m_registry, m_workspaceInventory, *m_scratchpadManager,
+        wl_display_get_event_loop(m_display), m_desktopOutputs, m_registry, *m_workspaceInventory, *m_scratchpadManager,
         WorkspaceDisplacement::Hooks{
             .refreshSurfaceScales = [this] { m_outputs->refreshSurfaceScales(); },
             .refocus = [this] { m_focus->refocus(); },
@@ -496,9 +523,7 @@ namespace umbriel {
     m_foreignToplevelManager = wlr_foreign_toplevel_manager_v1_create(m_display);
     m_extForeignToplevelList = wlr_ext_foreign_toplevel_list_v1_create(m_display, 1);
 
-    m_workspaceManager = wlr_ext_workspace_manager_v1_create(m_display, 1);
-    m_workspaceCommit.notify = onWorkspaceCommit;
-    wl_signal_add(&m_workspaceManager->events.commit, &m_workspaceCommit);
+    m_workspaceProtocol.emplace(m_display, *m_focus);
 
     m_idleInhibitors.emplace(m_display, m_sessionState);
 
@@ -796,7 +821,6 @@ namespace umbriel {
     m_shortcutsInhibitors->disconnect();
     m_captureSessions->disconnect();
     m_activation.reset();
-    wl_list_remove(&m_workspaceCommit.link);
     wl_list_remove(&m_setGamma.link);
     m_outputs->disconnect();
     wl_list_remove(&m_keyboardFocusChange.link);
@@ -817,12 +841,14 @@ namespace umbriel {
     m_focus->cancelHoverRaise();
     m_registry.clear();
     m_overview.reset();
+    m_sessionState.dismantle();
     // After the views, which hold listeners on X11 surfaces, and before the seat, which unmanaged X11 windows release
     // keyboard focus through. The Xwayland client itself goes with the other Wayland clients below.
     m_xwayland.reset();
     destroyInput();
     m_outputs->clear();
-    m_workspaceInventory.clearParked();
+    m_workspaceInventory->clearParked();
+    m_workspaceProtocol.reset();
     m_inputMethodRelay.reset();
     m_seatFocus.detach();
     m_seat.reset();
@@ -1219,7 +1245,7 @@ namespace umbriel {
             [this](Output& output) {
               m_effectSelections.resolveOutput(output);
               output.effects().apply();
-              m_workspaceInventory.addGroup(std::make_unique<WorkspaceGroup>(*this, output));
+              m_workspaceInventory->addGroup(output);
             },
         .endInteractions =
             [this] {
@@ -1343,7 +1369,7 @@ namespace umbriel {
       }
     }
     for (const DesktopOutput* output : m_desktopOutputs.all()) {
-      const WorkspaceGroup* group = m_workspaceInventory.groupOn(output);
+      const WorkspaceGroup* group = m_workspaceInventory->groupOn(output);
       if (group == nullptr) {
         continue;
       }

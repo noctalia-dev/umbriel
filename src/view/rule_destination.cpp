@@ -5,6 +5,7 @@
 #include "scene/desktop_output.h"
 #include "scene/desktop_outputs.h"
 #include "workspace/workspace.h"
+#include "workspace/workspace_group.h"
 #include "workspace/workspace_inventory.h"
 
 #include <variant>

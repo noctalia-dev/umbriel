@@ -1,16 +1,14 @@
 #pragma once
 #include "config/config.h"
-#include "config/effects.h"
 #include "config/workspaces.h"
-#include "core/animatable.h"
 #include "core/animated_value.h"
-#include "core/animation_transition.h"
 #include "core/close_snapshot_id.h"
 #include "core/monotonic_easing.h"
 #include "layout/layout.h"
 #include "layout/layout_motion.h"
 #include "workspace/displaced_workspace.h"
 #include "workspace/tab_presenter.h"
+#include "workspace/workspace_handle.h"
 
 #include <array>
 #include <cstddef>
@@ -22,12 +20,8 @@
 #include <string_view>
 #include <vector>
 
-struct wlr_ext_workspace_group_handle_v1;
-struct wlr_ext_workspace_handle_v1;
-struct wlr_ext_workspace_manager_v1;
 struct wlr_scene_tree;
 struct wlr_scene_node;
-struct fx_effect_shader;
 
 namespace umbriel {
 
@@ -35,10 +29,10 @@ namespace umbriel {
   class MasterStackLayout;
   class DesktopOutput;
   class ScrollingLayout;
-  class Server;
   class View;
   class Workspace;
   class WorkspaceGroup;
+  struct WorkspaceContext;
 
   // Launch tokens keep this indirection alive while a window is pending. The
   // workspace clears the pointer before destruction, so token expiry and
@@ -54,10 +48,6 @@ namespace umbriel {
     MovedView,
   };
 
-  // The protocol handle a new workspace hands out. Capabilities are fixed at creation, so one parked without an output
-  // already gets those it needs once attached.
-  wlr_ext_workspace_handle_v1* createWorkspaceHandle(wlr_ext_workspace_manager_v1* manager, const std::string& id);
-
   class Workspace {
   public:
     enum class NamedScrollingColumnChange {
@@ -65,29 +55,24 @@ namespace umbriel {
       Order,
     };
 
+    // Without a group it is parked: named, but on no output until one can hold it.
     Workspace(
-        WorkspaceGroup& group, wlr_ext_workspace_handle_v1* handle, std::string id, ResolvedWorkspace resolved,
-        WorkspaceDeclaration declaration, size_t index
-    );
-    // Parked named workspace owned by WorkspaceInventory (e.g. persistent workspace created while no output can host
-    // it).
-    Workspace(
-        Server& server, wlr_ext_workspace_handle_v1* handle, std::string id, ResolvedWorkspace resolved,
-        WorkspaceDeclaration declaration
+        const WorkspaceContext& context, WorkspaceHandle handle, ResolvedWorkspace resolved,
+        WorkspaceDeclaration declaration, WorkspaceGroup* group = nullptr, size_t index = 0
     );
     // A scratchpad's workspace: outside every output's inventory and the ext-workspace protocol, drawn in the server's
     // scratchpad tree. It stays active; ScratchpadManager shows and hides its windows one by one.
-    Workspace(WorkspaceGroup& group, std::string_view scratchpadName, ResolvedLayoutConfig layoutConfig);
+    Workspace(
+        const WorkspaceContext& context, WorkspaceGroup& group, std::string_view scratchpadName,
+        ResolvedLayoutConfig layoutConfig
+    );
     ~Workspace();
 
     Workspace(const Workspace&) = delete;
     Workspace& operator=(const Workspace&) = delete;
 
-    wlr_ext_workspace_handle_v1* handle() const { return m_handle; }
     WorkspaceGroup* group() const { return m_group; }
-    // The immutable session-wide workspace id ("ws-1", "ws-2", ...) handed to wlr_ext_workspace_handle_v1_create,
-    // identical across the ext protocol and the IPC surface. Never encodes an output name.
-    const std::string& id() const { return m_id; }
+    const std::string& id() const { return m_handle.id(); }
     const std::string& name() const { return m_name; }
     // True for an explicit configured or runtime-created name. Anonymous positional labels leave this false.
     bool named() const { return m_named; }
@@ -120,6 +105,8 @@ namespace umbriel {
     void detachFromGroup();
     void attachToGroup(WorkspaceGroup& group, size_t index);
     void transferTo(WorkspaceGroup& group, size_t index);
+    // Whether clients see the workspace on its output. A group keeps one reserved for a launch out of sight.
+    void setListed(bool listed);
     bool transferred() const { return m_transferred; }
     void setTransferred(bool transferred) { m_transferred = transferred; }
     size_t index() const { return m_index; }
@@ -266,6 +253,8 @@ namespace umbriel {
     bool mayCover(const View& view) const;
     // Whether a tiled window opening without focus would be refused a maximize (either kind) here.
     bool refusesUnfocusedCover() const;
+    // Ends the covering tile's maximize, both kinds.
+    void endCovering();
     // Takes a fullscreen tile covering `view` out of fullscreen, for an explicit focus of a tile under it in Dwindle or
     // Master.
     void endFullscreenOver(const View& view);
@@ -307,8 +296,6 @@ namespace umbriel {
     // The tab groups' presentation: bars, hidden tabs, and the questions only the bars can answer.
     TabPresenter& tabs() { return m_tabs; }
     const TabPresenter& tabs() const { return m_tabs; }
-    // In Dwindle and Master, takes the tile covering the others out of its maximize (either kind).
-    void endCovering();
     void ensureFocusedVisible();
     void activateFocusedColumn();
     // Re-applies the centering policy after the focused column's extent changed, instead of only fitting it.
@@ -407,11 +394,9 @@ namespace umbriel {
     // the layout no longer maximizes.
     void syncCoveredTiles();
     void discardCloseSnapshots();
-    void initialize(wlr_scene_tree* windowRoot, wlr_scene_tree* fullscreenRoot);
-    Server* m_server = nullptr;
+    const WorkspaceContext& m_context;
     WorkspaceGroup* m_group = nullptr;
-    wlr_ext_workspace_handle_v1* m_handle = nullptr;
-    std::string m_id;
+    WorkspaceHandle m_handle;
     std::string m_name;
     size_t m_index = 0;
     // Keep positional privacy tied to the last output while this workspace is detached.
@@ -513,157 +498,6 @@ namespace umbriel {
     };
     std::vector<TrackedCloseSnapshot> m_trackedCloseSnapshots;
     TabPresenter m_tabs{*this};
-  };
-
-  class WorkspaceGroup : public Animatable {
-  public:
-    WorkspaceGroup(Server& server, DesktopOutput& output);
-    ~WorkspaceGroup() override;
-
-    WorkspaceGroup(const WorkspaceGroup&) = delete;
-    WorkspaceGroup& operator=(const WorkspaceGroup&) = delete;
-
-    DesktopOutput* output() const { return m_output; }
-    Server* server() const { return m_server; }
-    wlr_ext_workspace_group_handle_v1* handle() const { return m_handle; }
-    Workspace* active() const { return m_active; }
-    Workspace* previous() const { return m_previous; }
-    bool dynamic() const { return m_dynamic; }
-    bool hasCapacity() const { return storedWorkspaceCount() < kMaxWorkspaces; }
-    Workspace* workspaceAt(size_t index) const;
-    Workspace* workspaceAtClamped(size_t index) const;
-    // Match an explicit name only, preferring native workspaces over temporary refugees. Multiple refugees with the
-    // same name are ambiguous and return null. Anonymous numeric labels are positions.
-    Workspace* workspaceNamed(std::string_view name) const;
-    Workspace* workspaceFromHandle(wlr_ext_workspace_handle_v1* handle) const;
-    size_t workspaceCount() const { return m_workspaces.size(); }
-    // Direction this output arranges its workspaces along, cached from configuration
-    // so rendering and input never re-resolve it per event.
-    WorkspaceAxis workspaceAxis() const { return m_workspaceAxis; }
-
-    void activate(Workspace* workspace, bool animate = true);
-    void select(Workspace* workspace);
-    void deactivate(Workspace* workspace);
-    // Ending a browse makes `previous` the workspace it began on, or leaves it as it was when that one is active again.
-    void beginBrowse();
-    void endBrowse();
-    // Dynamic groups reuse their highest empty anonymous workspace before appending. Static groups reject protocol
-    // create requests because their configured inventory is exact.
-    Workspace* createWorkspace(const char* name);
-    // Move the workspace object to `destination` at its canonical sorted position, retaining identity, layout, and
-    // views. When `clearDisplaced` is true (explicit user move), clears any hotplug return record.
-    bool transferTo(
-        Workspace& source, WorkspaceGroup& destination, std::string* error, bool clearDisplaced = true,
-        bool activateDestination = true
-    );
-    // Drop one ordinary (non-sentinel, non-active) empty anonymous workspace when at capacity so a pending named
-    // workspace can attach without consuming either edge sentinel.
-    bool reclaimEmptyAnonymousForCapacity();
-    // Adopt an existing (parked) workspace into this group at its canonical sorted position.
-    // Requires canAdopt(), so a workspace is never dropped by a refused adoption.
-    Workspace* adoptWorkspace(std::unique_ptr<Workspace> workspace);
-    bool canAdopt() const { return m_output != nullptr && hasCapacity(); }
-    // Detach a workspace from this group without destroying it (e.g. hotplug evacuation when no fallback fits).
-    std::unique_ptr<Workspace> detachWorkspace(Workspace& workspace);
-    // Materialize a new named workspace directly on this group at its canonical sorted position.
-    Workspace* createNamedWorkspace(std::string name, WorkspaceDeclaration declaration, std::string* error = nullptr);
-    // Acquire a temporary workspace for one absent home, including on a fixed output. Explicit names survive, while
-    // anonymous workspaces use their new numeric position. Original identities keep matching names separate.
-    Workspace* displacedDestination(std::shared_ptr<const DisplacedWorkspace> origin);
-    // Recreate runtime inventory at its saved position when the output receiving a transfer returns.
-    Workspace* restoreTransferredWorkspace(const DisplacedWorkspace& origin);
-    Workspace* insertDynamicWorkspace(size_t index);
-    bool moveActiveWorkspace(int direction);
-    void reconcileInventory();
-    void refreshLayouts();
-    // Re-resolve the output's workspace axis, settling any live slide on the old
-    // axis first. Called before per-workspace layout resolution.
-    void refreshWorkspaceAxis();
-    void reconcileDynamic(Workspace* protect = nullptr);
-    // A retained launch destination rejoins the visible inventory when its first toplevel claims it.
-    void restoreLaunchWorkspace(Workspace& workspace);
-    void invalidateLaunchReservations();
-    // Every workspace, not just the active one: a client can change fullscreen state while another workspace is
-    // showing, and that workspace still owes it a configure at the right size.
-    void flushArrange();
-
-    bool slideActive() const { return m_slide.base != nullptr; }
-    // Where the slide sits between its steps right now. A gesture that starts mid-settle picks the slide up here
-    // instead of snapping it to an end first.
-    double slideProgress() const { return m_slide.base != nullptr ? m_slide.progress : 0.0; }
-    bool slideBegin(bool includePrev, bool includeNext, bool skipEmpty = false);
-    Workspace* slidePrevious() const { return m_slide.previous; }
-    Workspace* slideNext() const { return m_slide.next; }
-    void slideApply(double progress);
-    // Settle onto `delta` steps from the base. `velocity` is what the gesture still had when it was released, in steps
-    // per second, and starts the settle from that speed instead of from rest; callers that are not a gesture pass 0.
-    void slideSettle(int delta, double velocity = 0);
-    void slideFinish();
-    // Refresh the native pair bindings and shader inputs before output composition.
-    void refreshReveal();
-    wlr_scene_node* revealRoot(bool incoming) const;
-    bool revealActive() const { return m_slide.reveal != nullptr; }
-    void abandonReveal();
-    void cancelReveal();
-    // Advances the workspace slide; returns true while it is still running.
-    AnimationPhase animationPhase() const override { return AnimationPhase::Workspaces; }
-    bool tickAnimations(double nowMsec) override;
-    bool hasActiveAnimations() const override;
-    bool animatesOn(const DesktopOutput* output) const override { return m_output == output; }
-
-  private:
-    std::unique_ptr<Workspace>
-    createConfiguredWorkspace(ResolvedWorkspace workspace, size_t index, WorkspaceDeclaration declaration = {});
-    size_t canonicalInsertIndex(const Workspace& incoming) const;
-    Workspace* appendDynamicWorkspace();
-    // The workspace an output takes when it has none of its own: the lowest free global number on a "global" output,
-    // else an anonymous one.
-    Workspace* appendFallbackWorkspace();
-    // True while the active workspace is the empty fallback of a global output, which an arriving workspace replaces.
-    bool replacesFallback() const;
-    // On a global output, give an anonymous workspace the lowest free global number before it joins the inventory.
-    void claimGlobalName(Workspace& workspace);
-    Workspace* prependDynamicWorkspace();
-    void refreshWorkspaceMetadata();
-    bool pruneDisplacedWorkspaces();
-    bool pruneEphemeralWorkspaces(Workspace* protect = nullptr);
-    size_t storedWorkspaceCount() const { return m_workspaces.size() + m_reservedWorkspaces.size(); }
-    // The scratchpad workspaces presented on this output. They are in no inventory, so the passes over it add these.
-    std::vector<Workspace*> scratchpadWorkspaces() const;
-
-    void beginReveal();
-    // The workspace a reveal at `progress` shows coming in; the previous one when progress is held at the base.
-    Workspace* revealIncoming(double progress) const;
-
-    struct Slide {
-      Workspace* base = nullptr;
-      Workspace* previous = nullptr;
-      Workspace* next = nullptr;
-      double extent = 0;
-      double progress = 0;
-      fx_effect_shader* reveal = nullptr;
-      std::optional<EffectPreset> revealPreset;
-      AnimationTransition transition{};
-    };
-
-    Server* m_server = nullptr;
-    DesktopOutput* m_output = nullptr;
-    wlr_ext_workspace_group_handle_v1* m_handle = nullptr;
-    Workspace* m_active = nullptr;
-    Workspace* m_previous = nullptr;
-    // Ids, because browsing can prune either workspace.
-    struct BrowseStart {
-      std::string active;
-      std::string previous;
-    };
-    BrowseStart m_browseStart;
-    bool m_dynamic = false;
-    bool m_global = false;
-    WorkspaceAxis m_workspaceAxis = WorkspaceAxis::Vertical;
-    std::vector<std::unique_ptr<Workspace>> m_workspaces;
-    std::vector<std::unique_ptr<Workspace>> m_reservedWorkspaces;
-    AnimatedValue m_slideAnim;
-    Slide m_slide;
   };
 
 } // namespace umbriel

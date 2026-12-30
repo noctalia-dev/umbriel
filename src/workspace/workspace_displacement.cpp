@@ -11,6 +11,7 @@
 #include "wlr.h"
 #include "workspace/scratchpad.h"
 #include "workspace/workspace.h"
+#include "workspace/workspace_group.h"
 #include "workspace/workspace_inventory.h"
 
 #include <algorithm>
@@ -282,7 +283,7 @@ namespace umbriel {
       if (destination != nullptr
           && m_inventory.groupOn(destination) != nullptr
           && m_inventory.groupOn(destination)->hasCapacity()) {
-        group.transferTo(*ws, *m_inventory.groupOn(destination), nullptr, false, false);
+        m_inventory.transfer(*ws, *m_inventory.groupOn(destination), WorkspaceTransfer::Evacuate);
       } else if (auto detached = group.detachWorkspace(*ws)) {
         m_inventory.park(std::move(detached));
       }

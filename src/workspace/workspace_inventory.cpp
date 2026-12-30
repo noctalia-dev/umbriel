@@ -3,11 +3,15 @@
 #include "config/resolve_layout.h"
 #include "config/resolve_workspaces.h"
 #include "config/store.h"
+#include "core/state_events.h"
 #include "scene/desktop_output.h"
 #include "scene/desktop_outputs.h"
 #include "view/view.h"
 #include "wlr.h"
 #include "workspace/workspace.h"
+#include "workspace/workspace_displacement.h"
+#include "workspace/workspace_group.h"
+#include "workspace/workspace_protocol.h"
 
 #include <algorithm>
 #include <cassert>
@@ -65,8 +69,12 @@ namespace umbriel {
     }
   }
 
-  WorkspaceInventory::WorkspaceInventory(const DesktopOutputs& outputs, Hooks hooks)
-      : m_outputs(outputs), m_hooks(std::move(hooks)) {}
+  WorkspaceInventory::WorkspaceInventory(
+      WorkspaceContext context, const WorkspaceProtocol& protocol, WorkspaceDisplacement& displacement,
+      std::function<DesktopOutput*()> focusedOutput
+  )
+      : m_context(std::move(context)), m_outputs(m_context.scene.outputs), m_protocol(protocol),
+        m_displacement(displacement), m_focusedOutput(std::move(focusedOutput)) {}
 
   WorkspaceInventory::~WorkspaceInventory() = default;
 
@@ -80,7 +88,9 @@ namespace umbriel {
     return group != nullptr ? group->active() : nullptr;
   }
 
-  void WorkspaceInventory::addGroup(std::unique_ptr<WorkspaceGroup> group) { m_groups.push_back(std::move(group)); }
+  void WorkspaceInventory::addGroup(DesktopOutput& output) {
+    m_groups.push_back(std::make_unique<WorkspaceGroup>(m_context, m_protocol, output));
+  }
 
   void WorkspaceInventory::removeGroup(const DesktopOutput& output) {
     const auto it = std::ranges::find_if(m_groups, [&output](const auto& group) { return group->output() == &output; });
@@ -104,6 +114,17 @@ namespace umbriel {
   }
 
   void WorkspaceInventory::park(std::unique_ptr<Workspace> workspace) { m_parked.push_back(std::move(workspace)); }
+
+  bool WorkspaceInventory::transfer(
+      Workspace& workspace, WorkspaceGroup& destination, WorkspaceTransfer transfer, std::string* error
+  ) {
+    if (workspace.group() == nullptr || !workspace.group()->transferTo(workspace, destination, transfer, error)) {
+      return false;
+    }
+    // The move can have made room where a displaced window belongs.
+    m_displacement.scheduleRestore();
+    return true;
+  }
 
   void WorkspaceInventory::clearParked() { m_parked.clear(); }
 
@@ -135,7 +156,7 @@ namespace umbriel {
     return {.connector = homeOutput, .make = {}, .model = {}, .serial = {}};
   }
 
-  std::string WorkspaceInventory::nextId() { return std::format("ws-{}", m_nextId++); }
+  WorkspaceHandle WorkspaceInventory::newHandle() { return m_protocol.createHandle(std::format("ws-{}", m_nextId++)); }
 
   int WorkspaceInventory::lowestFreeNumber() const {
     int number = 1;
@@ -306,7 +327,7 @@ namespace umbriel {
     for (const auto& [name, home] : toReturn) {
       Workspace* ws = findByName(name);
       if (ws != nullptr && ws->group() != nullptr && groupOn(home) != nullptr && ws->group() != groupOn(home)) {
-        ws->group()->transferTo(*ws, *groupOn(home), nullptr, true, false);
+        transfer(*ws, *groupOn(home), WorkspaceTransfer::Return);
       }
     }
 
@@ -323,11 +344,11 @@ namespace umbriel {
             && (groupOn(home)->hasCapacity() || groupOn(home)->reclaimEmptyAnonymousForCapacity())) {
           target = home;
         } else {
-          target = outputWithRoom(m_hooks.focusedOutput());
+          target = outputWithRoom(m_focusedOutput());
           displaced = true;
         }
       } else {
-        target = outputWithRoom(m_hooks.focusedOutput());
+        target = outputWithRoom(m_focusedOutput());
       }
       if (target != nullptr && groupOn(target) != nullptr) {
         Workspace* created = groupOn(target)->createNamedWorkspace(decl.name, declarationOf(decl));
@@ -340,12 +361,14 @@ namespace umbriel {
         // No enabled output with capacity: keep live in unattached storage until an output arrives.
         ResolvedLayoutConfig layout =
             resolveWorkspaceLayout(config(), layoutIdentity(decl.homeOutput, nullptr), decl.name, 0);
-        auto ws = m_hooks.createParked(nextId(), {decl.name, true, std::move(layout)}, declarationOf(decl));
+        auto ws = std::make_unique<Workspace>(
+            m_context, newHandle(), ResolvedWorkspace{decl.name, true, std::move(layout)}, declarationOf(decl)
+        );
         if (!decl.homeOutput.empty()) {
           ws->setDisplacedFrom(OutputIdentity{.connector = decl.homeOutput, .make = {}, .model = {}, .serial = {}});
         }
         park(std::move(ws));
-        m_hooks.changed();
+        m_context.session.events.changed(StateEvent::Workspaces);
       }
     }
 
@@ -368,7 +391,7 @@ namespace umbriel {
           && (groupOn(output)->hasCapacity() || groupOn(output)->reclaimEmptyAnonymousForCapacity());
     };
     const auto pickFallback = [this, &canReceive] -> DesktopOutput* {
-      if (DesktopOutput* focused = m_hooks.focusedOutput(); canReceive(focused)) {
+      if (DesktopOutput* focused = m_focusedOutput(); canReceive(focused)) {
         return focused;
       }
       for (DesktopOutput* output : m_outputs.all()) {
@@ -435,7 +458,7 @@ namespace umbriel {
       }
       return true;
     }
-    return workspace.group()->transferTo(workspace, *groupOn(home), error, true);
+    return transfer(workspace, *groupOn(home), WorkspaceTransfer::Move, error);
   }
 
   size_t WorkspaceInventory::returnAllHome(std::string* error) {
@@ -514,7 +537,7 @@ namespace umbriel {
         group->endBrowse();
       }
     }
-    m_hooks.changed();
+    m_context.session.events.changed(StateEvent::Workspaces);
   }
 
 } // namespace umbriel

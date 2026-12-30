@@ -11,6 +11,7 @@
 #include "overview/stage.h"
 #include "view/view.h"
 #include "workspace/workspace.h"
+#include "workspace/workspace_group.h"
 
 #include <cmath>
 #include <linux/input-event-codes.h>

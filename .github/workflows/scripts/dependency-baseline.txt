@@ -75,11 +75,10 @@ view -> xwayland
 workspace -> config
 workspace -> core
 workspace -> focus
-workspace -> input
+workspace -> layer
 workspace -> layout
 workspace -> overview
 workspace -> scene
-workspace -> server
 workspace -> view
 xwayland -> config
 xwayland -> core
@@ -87,6 +86,3 @@ xwayland -> layer
 xwayland -> scene
 
 [server.h]
-src/workspace/scratchpad.cpp
-src/workspace/workspace.cpp
-src/workspace/workspace_group.cpp

@@ -16,6 +16,7 @@
 #include "workspace/scratchpad.h"
 #include "workspace/workspace.h"
 #include "workspace/workspace_displacement.h"
+#include "workspace/workspace_group.h"
 
 #include <algorithm>
 #include <memory>
@@ -248,12 +249,6 @@ namespace umbriel {
     applyLegacyDecorationMode(decoration);
   }
 
-  void Server::onWorkspaceCommit(wl_listener* listener, void* data) {
-    Server* self;
-    self = wl_container_of(listener, self, m_workspaceCommit);
-    self->handleWorkspaceCommit(data);
-  }
-
   void Server::onSetGamma(wl_listener* listener, void* data) {
     Server* self;
     self = wl_container_of(listener, self, m_setGamma);
@@ -261,63 +256,6 @@ namespace umbriel {
     if (Output* out = Output::from(DesktopOutput::from(event->output))) {
       out->color().gammaChanged(event->control);
     }
-  }
-
-  void Server::handleWorkspaceCommit(void* data) {
-    auto* event = static_cast<wlr_ext_workspace_v1_commit_event*>(data);
-    wlr_ext_workspace_v1_request* request = nullptr;
-    wl_list_for_each(request, event->requests, link) {
-      switch (request->type) {
-      case WLR_EXT_WORKSPACE_V1_REQUEST_CREATE_WORKSPACE: {
-        WorkspaceGroup* group = workspaceGroupFromHandle(request->create_workspace.group);
-        if (group != nullptr) {
-          group->createWorkspace(request->create_workspace.name);
-        }
-        break;
-      }
-      case WLR_EXT_WORKSPACE_V1_REQUEST_ACTIVATE: {
-        if (Workspace* workspace = workspaceFromHandle(request->activate.workspace);
-            workspace != nullptr && workspace->group() != nullptr) {
-          workspace->group()->activate(workspace);
-          m_focus->refocus(workspace->group()->output());
-        }
-        break;
-      }
-      case WLR_EXT_WORKSPACE_V1_REQUEST_DEACTIVATE: {
-        if (Workspace* workspace = workspaceFromHandle(request->deactivate.workspace);
-            workspace != nullptr && workspace->group() != nullptr) {
-          workspace->group()->deactivate(workspace);
-        }
-        break;
-      }
-      case WLR_EXT_WORKSPACE_V1_REQUEST_ASSIGN:
-        // Workspaces stay bound to their output group.
-        break;
-      case WLR_EXT_WORKSPACE_V1_REQUEST_REMOVE:
-        break;
-      }
-    }
-  }
-
-  Workspace* Server::workspaceFromHandle(wlr_ext_workspace_handle_v1* handle) const {
-    if (handle == nullptr || handle->data == nullptr) {
-      return nullptr;
-    }
-    auto* workspace = static_cast<Workspace*>(handle->data);
-    if (workspace->group() == nullptr) {
-      const bool parked = std::ranges::any_of(m_workspaceInventory.parked(), [workspace](const auto& entry) {
-        return entry.get() == workspace;
-      });
-      return parked ? workspace : nullptr;
-    }
-    return workspace->group()->workspaceFromHandle(handle);
-  }
-
-  WorkspaceGroup* Server::workspaceGroupFromHandle(wlr_ext_workspace_group_handle_v1* handle) const {
-    if (handle == nullptr || handle->data == nullptr) {
-      return nullptr;
-    }
-    return static_cast<WorkspaceGroup*>(handle->data);
   }
 
   void Server::onKeyboardFocusChange(wl_listener* listener, void* /*data*/) {

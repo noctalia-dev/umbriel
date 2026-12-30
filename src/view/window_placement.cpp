@@ -16,6 +16,7 @@
 #include "view/view_services.h"
 #include "wlr.h"
 #include "workspace/workspace.h"
+#include "workspace/workspace_group.h"
 
 #include <algorithm>
 #include <cassert>
