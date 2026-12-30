@@ -35,12 +35,16 @@ namespace umbriel {
   // A negative `size` derives about half the bar height, with the bar's parity so the margins above and below are whole
   // and equal pixels. An explicit `size` is used as is, capped at the height.
   int titleBarButtonDiameter(int height, int size);
-  // `shown` lists the buttons from the title outward. The frame's inner radius sets a minimum inset for full
-  // visibility.
-  TitleBarLayout titleBarLayout(
-      int width, int height, TitleBarButtonSide side, std::span<const TitleBarButton> shown,
-      const TitleBarButtonGeometry& geometry, int radius = 0, int titleHeight = 0
-  );
+  // The row of buttons in a title bar.
+  struct TitleBarButtonRow {
+    TitleBarButtonSide side = TitleBarButtonSide::Right;
+    // From the title outward.
+    std::span<const TitleBarButton> shown;
+    TitleBarButtonGeometry geometry{};
+  };
+  // The frame's inner radius sets a minimum inset for full visibility.
+  TitleBarLayout
+  titleBarLayout(int width, int height, const TitleBarButtonRow& buttons, int radius = 0, int titleHeight = 0);
   // Left edge of a title `labelWidth` wide in a bar `width` wide. `Center` takes the middle of the whole bar and slides
   // toward the open side when that would put the title under the buttons.
   int titleBarLabelX(const TitleBarLayout& layout, int width, int labelWidth, TitleAlign align);
@@ -51,9 +55,7 @@ namespace umbriel {
     int titleBarHeight = 0;
     int borderWidth = 0;
     bool resizable = false;
-    TitleBarButtonSide side = TitleBarButtonSide::Right;
-    std::span<const TitleBarButton> shown;
-    TitleBarButtonGeometry geometry{};
+    TitleBarButtonRow buttons{};
     int radius = 0;
   };
   SsdFramePoint ssdFramePointAt(const SsdFrameShape& frame, double x, double y);

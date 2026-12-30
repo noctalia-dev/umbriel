@@ -179,7 +179,13 @@ namespace umbriel {
         .left = shrunk(m_frame.extension.left, width, m_captured.width),
         .right = shrunk(m_frame.extension.right, width, m_captured.width),
     };
-    const BorderRing ring = makeFrameRing(width, height, frame, radius, innerWidth, outerWidth, padding);
+    const BorderRing ring = makeFrameRing(
+        width, height, frame,
+        {.outerRadius = radius,
+         .innerWidth = static_cast<float>(innerWidth),
+         .outerWidth = static_cast<float>(outerWidth),
+         .padding = padding}
+    );
     const bool ringVisible = innerWidth + outerWidth > 0;
     const FrameExtension wrapped = frame.borderExtension();
     wlr_box treeClip = m_borders.empty() || !ringVisible

@@ -26,7 +26,7 @@ namespace umbriel {
     m_pointerX = nativeX;
     m_pointerY = nativeY;
     m_color = sample();
-    m_magnifier.magnify(overlay, m_image, box, output.scale, m_sampleX, m_sampleY, m_zoom, m_color);
+    m_magnifier.magnify(overlay, output, {.x = m_sampleX, .y = m_sampleY, .cell = m_zoom, .rgb = m_color});
   }
 
   void ColorPick::nudge(int dx, int dy) {

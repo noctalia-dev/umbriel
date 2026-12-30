@@ -574,7 +574,7 @@ namespace umbriel {
     float borderColor[4]{};
     premultiplied(borderColor, config().colors.accentPrimary, 1.0F);
     wlr_scene_border* panelBorder = wlr_scene_border_create(m_tree, borderColor, borderColor);
-    applyBorderGeometry(panelBorder, makeBorderRing(panelW, panelH, cornerRadius, kBorderWidth, 0), kBorderWidth, 0);
+    applyBorderGeometry(panelBorder, makeBorderRing(panelW, panelH, {cornerRadius, kBorderWidth}), kBorderWidth, 0);
 
     // Panel rect.
     float panelColor[4]{};

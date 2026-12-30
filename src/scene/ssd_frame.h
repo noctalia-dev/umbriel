@@ -68,6 +68,7 @@ namespace umbriel {
     void updateButtonIcon(TitleBarButton button, const std::array<float, 4>& color, float alpha, bool visible);
     void setLabelBuffer(wlr_buffer* buffer);
     std::span<const TitleBarButton> visibleButtons() const;
+    TitleBarButtonRow buttonRow() const;
     void updateBlur();
     void configureBlur(wlr_scene_blur* blur, bool backdrop) const;
     clipped_region frameClip(int x, int y, int outset = 0) const;

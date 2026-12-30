@@ -20,7 +20,7 @@ namespace {
 } // namespace
 
 UMBRIEL_TEST(rightButtonsPutLastListedOutermost) {
-  const auto parts = titleBarLayout(480, 28, TitleBarButtonSide::Right, kAll, kDerived);
+  const auto parts = titleBarLayout(480, 28, {TitleBarButtonSide::Right, kAll, kDerived});
   CHECK_EQ(parts.button(TitleBarButton::Close)->x, 459);
   CHECK_EQ(parts.button(TitleBarButton::Close)->y, 7);
   CHECK_EQ(parts.button(TitleBarButton::Close)->width, 14);
@@ -32,7 +32,7 @@ UMBRIEL_TEST(rightButtonsPutLastListedOutermost) {
 }
 
 UMBRIEL_TEST(leftButtonsMirror) {
-  const auto parts = titleBarLayout(480, 28, TitleBarButtonSide::Left, kAll, kDerived);
+  const auto parts = titleBarLayout(480, 28, {TitleBarButtonSide::Left, kAll, kDerived});
   CHECK_EQ(parts.button(TitleBarButton::Close)->x, 7);
   CHECK_EQ(parts.button(TitleBarButton::Maximize)->x, 29);
   CHECK_EQ(parts.button(TitleBarButton::Minimize)->x, 51);
@@ -41,8 +41,8 @@ UMBRIEL_TEST(leftButtonsMirror) {
 }
 
 UMBRIEL_TEST(largeFrameCornersInsetButtonsAndTitle) {
-  const auto right = titleBarLayout(480, 28, TitleBarButtonSide::Right, kAll, kDerived, 50, 14);
-  const auto left = titleBarLayout(480, 28, TitleBarButtonSide::Left, kAll, kDerived, 50, 14);
+  const auto right = titleBarLayout(480, 28, {TitleBarButtonSide::Right, kAll, kDerived}, 50, 14);
+  const auto left = titleBarLayout(480, 28, {TitleBarButtonSide::Left, kAll, kDerived}, 50, 14);
   CHECK_EQ(left.button(TitleBarButton::Close)->x, 26);
   CHECK_EQ(right.button(TitleBarButton::Close)->x, 440);
   CHECK_EQ(left.button(TitleBarButton::Close)->width, 14);
@@ -50,21 +50,21 @@ UMBRIEL_TEST(largeFrameCornersInsetButtonsAndTitle) {
   CHECK_EQ(left.title.width, right.title.width);
   CHECK_EQ(left.title.x + left.title.width, 454);
   const auto padded =
-      titleBarLayout(480, 28, TitleBarButtonSide::Left, kAll, {.size = -1, .gap = 8, .padding = 60}, 50);
+      titleBarLayout(480, 28, {TitleBarButtonSide::Left, kAll, {.size = -1, .gap = 8, .padding = 60}}, 50);
   CHECK_EQ(padded.button(TitleBarButton::Close)->x, 60);
   for (const auto side : {TitleBarButtonSide::Left, TitleBarButtonSide::Right}) {
-    const auto bare = titleBarLayout(480, 28, side, kNone, kDerived, 50, 14);
+    const auto bare = titleBarLayout(480, 28, {side, kNone, kDerived}, 50, 14);
     CHECK_EQ(bare.title.x, 26);
     CHECK_EQ(bare.title.width, 428);
   }
 }
 
 UMBRIEL_TEST(titleInsetsFollowTheTextHeightAndKeepSmallRadiiAtNormalPadding) {
-  const auto low = titleBarLayout(480, 28, TitleBarButtonSide::Right, kAll, kDerived, 12, 17);
+  const auto low = titleBarLayout(480, 28, {TitleBarButtonSide::Right, kAll, kDerived}, 12, 17);
   CHECK_EQ(low.title.x, kTitleBarTitlePadding);
   CHECK_EQ(low.button(TitleBarButton::Close)->x, 459);
-  const auto normal = titleBarLayout(480, 28, TitleBarButtonSide::Right, kAll, kDerived, 50, 17);
-  const auto tall = titleBarLayout(480, 28, TitleBarButtonSide::Right, kAll, kDerived, 50, 24);
+  const auto normal = titleBarLayout(480, 28, {TitleBarButtonSide::Right, kAll, kDerived}, 50, 17);
+  const auto tall = titleBarLayout(480, 28, {TitleBarButtonSide::Right, kAll, kDerived}, 50, 24);
   CHECK_EQ(normal.title.x, 30);
   CHECK(normal.title.x < 50);
   CHECK(tall.title.x > normal.title.x);
@@ -73,7 +73,7 @@ UMBRIEL_TEST(titleInsetsFollowTheTextHeightAndKeepSmallRadiiAtNormalPadding) {
 UMBRIEL_TEST(tallTitlesRespectBothCornersWithSmallButtons) {
   constexpr std::array one{TitleBarButton::Close};
   for (const auto side : {TitleBarButtonSide::Left, TitleBarButtonSide::Right}) {
-    const auto parts = titleBarLayout(480, 28, side, one, {.size = 1, .gap = 0, .padding = 0}, 50, 28);
+    const auto parts = titleBarLayout(480, 28, {side, one, {.size = 1, .gap = 0, .padding = 0}}, 50, 28);
     CHECK_EQ(parts.title.x, 51);
     CHECK_EQ(parts.title.width, 378);
   }
@@ -84,7 +84,7 @@ UMBRIEL_TEST(buttonBoxesStayInsideTheCornerArc) {
     for (const int height : {16, 28, 40}) {
       for (const int size : {-1, height}) {
         for (const auto side : {TitleBarButtonSide::Left, TitleBarButtonSide::Right}) {
-          const auto parts = titleBarLayout(480, height, side, kAll, {.size = size, .gap = 8, .padding = 0}, radius);
+          const auto parts = titleBarLayout(480, height, {side, kAll, {.size = size, .gap = 8, .padding = 0}}, radius);
           const auto box = *parts.button(TitleBarButton::Close);
           const int x = side == TitleBarButtonSide::Left ? box.x : 480 - box.x - box.width;
           if (box.y < radius && x < radius) {
@@ -101,12 +101,12 @@ UMBRIEL_TEST(buttonBoxesStayInsideTheCornerArc) {
 
 UMBRIEL_TEST(narrowRoundedBarsDropControlsBeforeCrossingTheArc) {
   for (const auto side : {TitleBarButtonSide::Left, TitleBarButtonSide::Right}) {
-    const auto parts = titleBarLayout(70, 28, side, kAll, kDerived, 50, 17);
+    const auto parts = titleBarLayout(70, 28, {side, kAll, kDerived}, 50, 17);
     CHECK(parts.button(TitleBarButton::Close).has_value());
     CHECK(!parts.button(TitleBarButton::Maximize).has_value());
     CHECK(!parts.button(TitleBarButton::Minimize).has_value());
     CHECK_EQ(parts.title.width, 0);
-    const auto tiny = titleBarLayout(50, 28, side, kAll, kDerived, 50, 17);
+    const auto tiny = titleBarLayout(50, 28, {side, kAll, kDerived}, 50, 17);
     CHECK(!tiny.button(TitleBarButton::Close).has_value());
     CHECK_EQ(tiny.title.width, 0);
   }
@@ -114,28 +114,28 @@ UMBRIEL_TEST(narrowRoundedBarsDropControlsBeforeCrossingTheArc) {
 
 UMBRIEL_TEST(roundedButtonHitTargetsFollowTheirInset) {
   CHECK_EQ(
-      ssdFramePointAt({480, 300, 28, 0, true, TitleBarButtonSide::Right, kAll, kDerived, 50}, 447, -14).part,
+      ssdFramePointAt({480, 300, 28, 0, true, {TitleBarButtonSide::Right, kAll, kDerived}, 50}, 447, -14).part,
       SsdFramePart::Close
   );
   CHECK_EQ(
-      ssdFramePointAt({480, 300, 28, 0, true, TitleBarButtonSide::Right, kAll, kDerived, 50}, 466, -14).part,
+      ssdFramePointAt({480, 300, 28, 0, true, {TitleBarButtonSide::Right, kAll, kDerived}, 50}, 466, -14).part,
       SsdFramePart::TitleBar
   );
   CHECK_EQ(
-      ssdFramePointAt({480, 300, 28, 0, true, TitleBarButtonSide::Left, kAll, kDerived, 50}, 33, -14).part,
+      ssdFramePointAt({480, 300, 28, 0, true, {TitleBarButtonSide::Left, kAll, kDerived}, 50}, 33, -14).part,
       SsdFramePart::Close
   );
 }
 
 UMBRIEL_TEST(omittedButtonsLeaveNoGapAndWidenTheTitle) {
   constexpr std::array order{TitleBarButton::Close, TitleBarButton::Minimize};
-  const auto parts = titleBarLayout(480, 28, TitleBarButtonSide::Right, order, kDerived);
+  const auto parts = titleBarLayout(480, 28, {TitleBarButtonSide::Right, order, kDerived});
   CHECK_EQ(parts.button(TitleBarButton::Minimize)->x, 459);
   CHECK_EQ(parts.button(TitleBarButton::Close)->x, 437);
   CHECK(!parts.button(TitleBarButton::Maximize).has_value());
   CHECK_EQ(parts.title.width, 421);
   for (const auto side : {TitleBarButtonSide::Right, TitleBarButtonSide::Left}) {
-    const auto bare = titleBarLayout(480, 28, side, kNone, kDerived);
+    const auto bare = titleBarLayout(480, 28, {side, kNone, kDerived});
     CHECK(!bare.button(TitleBarButton::Close).has_value());
     CHECK_EQ(bare.title.x, 8);
     CHECK_EQ(bare.title.width, 464);
@@ -143,21 +143,21 @@ UMBRIEL_TEST(omittedButtonsLeaveNoGapAndWidenTheTitle) {
 }
 
 UMBRIEL_TEST(titleAlignPlacesTheLabelWithinTheTitleSpace) {
-  const auto parts = titleBarLayout(480, 28, TitleBarButtonSide::Right, kAll, kDerived);
+  const auto parts = titleBarLayout(480, 28, {TitleBarButtonSide::Right, kAll, kDerived});
   CHECK_EQ(titleBarLabelX(parts, 480, 100, TitleAlign::Left), 8);
   CHECK_EQ(titleBarLabelX(parts, 480, 100, TitleAlign::Right), 307);
   // Centered on the whole bar, not on the space beside the buttons.
   CHECK_EQ(titleBarLabelX(parts, 480, 100, TitleAlign::Center), 190);
-  const auto left = titleBarLayout(480, 28, TitleBarButtonSide::Left, kAll, kDerived);
+  const auto left = titleBarLayout(480, 28, {TitleBarButtonSide::Left, kAll, kDerived});
   CHECK_EQ(titleBarLabelX(left, 480, 100, TitleAlign::Center), 190);
   CHECK_EQ(titleBarLabelX(left, 480, 100, TitleAlign::Right), 372);
 }
 
 UMBRIEL_TEST(centeredTitlesSlideAwayFromTheButtons) {
-  const auto right = titleBarLayout(480, 28, TitleBarButtonSide::Right, kAll, kDerived);
+  const auto right = titleBarLayout(480, 28, {TitleBarButtonSide::Right, kAll, kDerived});
   CHECK_EQ(titleBarLabelX(right, 480, 380, TitleAlign::Center), 27);
   CHECK_EQ(titleBarLabelX(right, 480, 399, TitleAlign::Center), 8);
-  const auto left = titleBarLayout(480, 28, TitleBarButtonSide::Left, kAll, kDerived);
+  const auto left = titleBarLayout(480, 28, {TitleBarButtonSide::Left, kAll, kDerived});
   CHECK_EQ(titleBarLabelX(left, 480, 380, TitleAlign::Center), 73);
   // A label wider than its space keeps to the start, as the renderer cuts it to fit.
   CHECK_EQ(titleBarLabelX(right, 480, 500, TitleAlign::Center), 8);
@@ -170,7 +170,7 @@ UMBRIEL_TEST(derivedSizeAndPaddingFollowTheBarHeight) {
   constexpr std::array paddings{6, 7, 7, 8, 15, 30};
   for (size_t i = 0; i < heights.size(); ++i) {
     CHECK_EQ(titleBarButtonDiameter(heights[i], -1), sizes[i]);
-    const auto parts = titleBarLayout(480, heights[i], TitleBarButtonSide::Right, kAll, kDerived);
+    const auto parts = titleBarLayout(480, heights[i], {TitleBarButtonSide::Right, kAll, kDerived});
     CHECK_EQ(parts.gap, 8);
     CHECK_EQ(480 - parts.button(TitleBarButton::Close)->x - sizes[i], paddings[i]);
   }
@@ -182,36 +182,36 @@ UMBRIEL_TEST(explicitSizeIsExactUpToTheBarHeight) {
   }
   CHECK_EQ(titleBarButtonDiameter(28, 100), 28);
   // An odd remainder leaves the extra pixel below the button.
-  const auto parts = titleBarLayout(480, 28, TitleBarButtonSide::Right, kAll, {.size = 11, .gap = 8, .padding = 4});
+  const auto parts = titleBarLayout(480, 28, {TitleBarButtonSide::Right, kAll, {.size = 11, .gap = 8, .padding = 4}});
   CHECK_EQ(parts.button(TitleBarButton::Close)->y, 8);
   CHECK_EQ(parts.button(TitleBarButton::Close)->height, 11);
 }
 
 UMBRIEL_TEST(narrowBarsShrinkPaddingThenGapThenDropInnerButtons) {
   constexpr std::array order{TitleBarButton::Minimize, TitleBarButton::Maximize, TitleBarButton::Close};
-  const auto paddingOnly = titleBarLayout(60, 30, TitleBarButtonSide::Left, order, kExplicit);
+  const auto paddingOnly = titleBarLayout(60, 30, {TitleBarButtonSide::Left, order, kExplicit});
   CHECK_EQ(paddingOnly.button(TitleBarButton::Close)->x, 8);
   CHECK_EQ(paddingOnly.gap, 8);
-  const auto right = titleBarLayout(50, 30, TitleBarButtonSide::Right, order, kExplicit);
-  const auto left = titleBarLayout(50, 30, TitleBarButtonSide::Left, order, kExplicit);
+  const auto right = titleBarLayout(50, 30, {TitleBarButtonSide::Right, order, kExplicit});
+  const auto left = titleBarLayout(50, 30, {TitleBarButtonSide::Left, order, kExplicit});
   CHECK_EQ(right.button(TitleBarButton::Close)->x, 38);
   CHECK_EQ(left.button(TitleBarButton::Close)->x, 0);
   CHECK_EQ(right.gap, 7);
   // Two buttons fit; the innermost one gets no slot and its place belongs to the bar.
-  const auto partial = titleBarLayout(30, 30, TitleBarButtonSide::Right, order, kExplicit);
+  const auto partial = titleBarLayout(30, 30, {TitleBarButtonSide::Right, order, kExplicit});
   CHECK_EQ(partial.button(TitleBarButton::Close)->x, 18);
   CHECK_EQ(partial.button(TitleBarButton::Maximize)->x, 6);
   CHECK(!partial.button(TitleBarButton::Minimize).has_value());
   for (const auto side : {TitleBarButtonSide::Left, TitleBarButtonSide::Right}) {
-    const auto parts = titleBarLayout(10, 30, side, order, kExplicit);
+    const auto parts = titleBarLayout(10, 30, {side, order, kExplicit});
     CHECK(!parts.button(TitleBarButton::Close).has_value());
-    CHECK_EQ(ssdFramePointAt({10, 300, 30, 2, true, side, order, kExplicit, 0}, 5, -15).part, SsdFramePart::TitleBar);
+    CHECK_EQ(ssdFramePointAt({10, 300, 30, 2, true, {side, order, kExplicit}, 0}, 5, -15).part, SsdFramePart::TitleBar);
   }
   CHECK_EQ(
-      ssdFramePointAt({30, 300, 30, 2, true, TitleBarButtonSide::Right, order, kExplicit, 0}, 2, -15).part,
+      ssdFramePointAt({30, 300, 30, 2, true, {TitleBarButtonSide::Right, order, kExplicit}, 0}, 2, -15).part,
       SsdFramePart::TitleBar
   );
-  const auto empty = titleBarLayout(20, 30, TitleBarButtonSide::Left, kNone, kExplicit);
+  const auto empty = titleBarLayout(20, 30, {TitleBarButtonSide::Left, kNone, kExplicit});
   CHECK_EQ(empty.gap, 8);
   CHECK(!empty.button(TitleBarButton::Close).has_value());
 }
@@ -219,7 +219,7 @@ UMBRIEL_TEST(narrowBarsShrinkPaddingThenGapThenDropInnerButtons) {
 UMBRIEL_TEST(buttonHitSpansHalfConfiguredGap) {
   static constexpr std::array one{TitleBarButton::Close};
   const auto hit = [](double x) {
-    return ssdFramePointAt({100, 300, 30, 2, true, TitleBarButtonSide::Right, one, kExplicit, 0}, x, -15).part;
+    return ssdFramePointAt({100, 300, 30, 2, true, {TitleBarButtonSide::Right, one, kExplicit}, 0}, x, -15).part;
   };
   CHECK_EQ(hit(71), SsdFramePart::Close);
   CHECK_EQ(hit(70), SsdFramePart::TitleBar);
@@ -229,7 +229,7 @@ UMBRIEL_TEST(buttonHitSpansHalfConfiguredGap) {
 
 UMBRIEL_TEST(oddGapHitSpansMeetWithoutOverlapping) {
   const auto hit = [](TitleBarButtonSide side, double x) {
-    return ssdFramePointAt({50, 300, 30, 2, true, side, kAll, kExplicit, 0}, x, -15).part;
+    return ssdFramePointAt({50, 300, 30, 2, true, {side, kAll, kExplicit}, 0}, x, -15).part;
   };
   // The 50px bar shrinks the configured 8px gap to 7px.
   CHECK_EQ(hit(TitleBarButtonSide::Left, 15), SsdFramePart::Close);
@@ -240,7 +240,7 @@ UMBRIEL_TEST(oddGapHitSpansMeetWithoutOverlapping) {
 
 UMBRIEL_TEST(buttonsSitOnTheBarCenterAtEveryHeight) {
   for (int height = 16; height <= 128; ++height) {
-    const auto parts = titleBarLayout(480, height, TitleBarButtonSide::Right, kAll, kDerived);
+    const auto parts = titleBarLayout(480, height, {TitleBarButtonSide::Right, kAll, kDerived});
     const wlr_box close = *parts.button(TitleBarButton::Close);
     CHECK_EQ(2 * close.y + close.height, height);
     CHECK_EQ(480 - close.x - close.width, close.y);
@@ -250,7 +250,7 @@ UMBRIEL_TEST(buttonsSitOnTheBarCenterAtEveryHeight) {
 
 UMBRIEL_TEST(buttonHitSpansTitleBarHeight) {
   const auto at = [](TitleBarButtonSide side, std::span<const TitleBarButton> shown, double x, double y) {
-    return ssdFramePointAt({480, 300, 28, 2, true, side, shown, kDerived, 0}, x, y).part;
+    return ssdFramePointAt({480, 300, 28, 2, true, {side, shown, kDerived}, 0}, x, y).part;
   };
   for (const double y : {-28.0, -14.0, -0.1}) {
     CHECK_EQ(at(TitleBarButtonSide::Right, kAll, 466, y), SsdFramePart::Close);
@@ -266,7 +266,7 @@ UMBRIEL_TEST(buttonHitSpansTitleBarHeight) {
 
 UMBRIEL_TEST(resizeBandOnlyWhenResizable) {
   const auto at = [](bool resizable, double x) {
-    return ssdFramePointAt({480, 300, 28, 2, resizable, TitleBarButtonSide::Right, kAll, kDerived, 0}, x, 100);
+    return ssdFramePointAt({480, 300, 28, 2, resizable, {TitleBarButtonSide::Right, kAll, kDerived}, 0}, x, 100);
   };
   CHECK_EQ(at(false, -3).part, SsdFramePart::None);
   CHECK_EQ(at(true, -3).edges, uint32_t{WLR_EDGE_LEFT});
@@ -275,7 +275,7 @@ UMBRIEL_TEST(resizeBandOnlyWhenResizable) {
 
 UMBRIEL_TEST(resizeBandWithoutTitleBar) {
   const auto at = [](bool resizable, double x, double y) {
-    return ssdFramePointAt({480, 300, 0, 2, resizable, TitleBarButtonSide::Right, kAll, kDerived, 0}, x, y);
+    return ssdFramePointAt({480, 300, 0, 2, resizable, {TitleBarButtonSide::Right, kAll, kDerived}, 0}, x, y);
   };
   CHECK_EQ(at(true, -3, 100).part, SsdFramePart::Resize);
   CHECK_EQ(at(true, -3, 100).edges, uint32_t{WLR_EDGE_LEFT});
@@ -292,7 +292,7 @@ UMBRIEL_TEST(resizeBandWithoutTitleBar) {
 
 UMBRIEL_TEST(cornerExtensionAddsBothEdges) {
   const auto at = [](double x, double y) {
-    return ssdFramePointAt({480, 300, 28, 2, true, TitleBarButtonSide::Right, kAll, kDerived, 0}, x, y).edges;
+    return ssdFramePointAt({480, 300, 28, 2, true, {TitleBarButtonSide::Right, kAll, kDerived}, 0}, x, y).edges;
   };
   CHECK_EQ(at(-3, -15), uint32_t{WLR_EDGE_LEFT | WLR_EDGE_TOP});
   CHECK_EQ(at(470, 302), uint32_t{WLR_EDGE_RIGHT | WLR_EDGE_BOTTOM});

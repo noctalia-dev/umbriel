@@ -227,7 +227,7 @@ namespace umbriel {
     premultiplied(borderColor, hasError ? colors.error : colors.warning, 1.0F);
     wlr_scene_border* panelBorder = wlr_scene_border_create(m_tree, borderColor, borderColor);
     applyBorderGeometry(
-        panelBorder, makeBorderRing(rendered.logicalWidth, rendered.logicalHeight, cornerRadius, kBorderWidth, 0),
+        panelBorder, makeBorderRing(rendered.logicalWidth, rendered.logicalHeight, {cornerRadius, kBorderWidth}),
         kBorderWidth, 0
     );
 

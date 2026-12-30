@@ -290,8 +290,11 @@ namespace umbriel {
     applyBorderGeometry(
         m_border,
         makeFrameRing(
-            m_box.width, m_box.height, frame, rounded(m_view.chrome().decoration().cornerRadius() * z), widths.inner,
-            widths.outer, m_borderPadding
+            m_box.width, m_box.height, frame,
+            {.outerRadius = rounded(m_view.chrome().decoration().cornerRadius() * z),
+             .innerWidth = widths.inner,
+             .outerWidth = widths.outer,
+             .padding = m_borderPadding}
         ),
         widths.inner, widths.outer
     );
@@ -542,7 +545,7 @@ namespace umbriel {
     std::vector<BorderSnapshot> borders;
     if (m_border->node.enabled) {
       snapshotBorder(
-          presentation, *m_border, m_border->node.x, m_border->node.y, &m_border->node,
+          presentation, {.border = *m_border, .effect = m_border->node, .x = m_border->node.x, .y = m_border->node.y},
           {
               .innerColor = borderColor,
               .outerColor = m_view.chrome().decoration().borderColors().outer,

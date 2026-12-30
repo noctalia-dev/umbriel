@@ -253,6 +253,10 @@ namespace umbriel {
     wlr_scene_buffer_set_corner_box(buffer, clip.inside ? &clip.area : nullptr);
   }
 
+  TitleBarButtonRow SsdFrame::buttonRow() const {
+    return {.side = m_style.buttonPosition, .shown = visibleButtons(), .geometry = m_style.buttonGeometry()};
+  }
+
   std::span<const TitleBarButton> SsdFrame::visibleButtons() const {
     const auto& style = m_style;
     return style.buttonGlyph != TitleBarButtonGlyph::Never || style.buttonBackground
@@ -421,8 +425,8 @@ namespace umbriel {
     );
     const auto& style = m_style;
     const int radius = nestedRadius(g.cornerRadius, g.borderInset);
-    TitleBarLayout parts =
-        titleBarLayout(g.contentWidth, h, style.buttonPosition, visibleButtons(), style.buttonGeometry(), radius);
+    const TitleBarButtonRow buttons = buttonRow();
+    TitleBarLayout parts = titleBarLayout(g.contentWidth, h, buttons, radius);
     const auto drawButton = [&](wlr_scene_rect* button, const std::optional<wlr_box>& slot) {
       if (!slot) {
         wlr_scene_node_set_enabled(&button->node, false);
@@ -450,9 +454,7 @@ namespace umbriel {
     const TabLabel* label = m_labels->label(request);
     if (label != nullptr) {
       // The line's measured height determines how far the arc reaches into its horizontal space.
-      parts = titleBarLayout(
-          g.contentWidth, h, style.buttonPosition, visibleButtons(), style.buttonGeometry(), radius, label->height
-      );
+      parts = titleBarLayout(g.contentWidth, h, buttons, radius, label->height);
       if (label->width > parts.title.width) {
         request.maxWidth = parts.title.width;
         label = m_labels->label(request);
@@ -495,16 +497,13 @@ namespace umbriel {
     if (m_preview || m_geometry.suppressed || (!m_tree->node.enabled && !m_gripTree->node.enabled)) {
       return {};
     }
-    const auto& style = m_style;
     return ssdFramePointAt(
         {.contentWidth = m_geometry.contentWidth,
          .contentHeight = m_geometry.contentHeight,
          .titleBarHeight = m_geometry.titleBarHeight,
          .borderWidth = m_geometry.borderInset,
          .resizable = m_resizable,
-         .side = style.buttonPosition,
-         .shown = visibleButtons(),
-         .geometry = style.buttonGeometry(),
+         .buttons = buttonRow(),
          .radius = nestedRadius(m_geometry.cornerRadius, m_geometry.borderInset)},
         x, y
     );

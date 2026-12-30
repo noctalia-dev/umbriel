@@ -222,7 +222,7 @@ namespace umbriel {
       return;
     }
     applyBorderGeometry(
-        panelBorder, makeBorderRing(rendered.logicalWidth, rendered.logicalHeight, cornerRadius, kBorderWidth, 0),
+        panelBorder, makeBorderRing(rendered.logicalWidth, rendered.logicalHeight, {cornerRadius, kBorderWidth}),
         kBorderWidth, 0
     );
 
