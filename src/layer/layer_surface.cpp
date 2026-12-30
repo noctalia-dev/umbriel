@@ -5,7 +5,7 @@ extern "C" {
 #include <umbrielfx/render/effect.h>
 }
 
-#include "config/resolve.h"
+#include "config/resolve_rules.h"
 #include "config/window_animation_style.h"
 #include "core/dirty.h"
 #include "core/log.h"

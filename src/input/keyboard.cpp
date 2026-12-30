@@ -50,8 +50,8 @@ namespace umbriel {
     if (m_virtual) {
       return;
     }
-    const Config::Input& input = config().input;
-    const Config::Input::Device* device = input.findDevice(m_deviceName);
+    const InputConfig& input = config().input;
+    const InputConfig::Device* device = input.findDevice(m_deviceName);
 
     const bool enabled = device != nullptr ? device->enabled.value_or(true) : true;
     libinput_device* libinputDevice =

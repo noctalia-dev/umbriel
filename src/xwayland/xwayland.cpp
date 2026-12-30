@@ -649,7 +649,7 @@ namespace umbriel {
     if (connection == nullptr || connection != m_xsettingsConnection) {
       return;
     }
-    const Config::Input::Cursor& cursor = config().input.cursor;
+    const InputConfig::Cursor& cursor = config().input.cursor;
     XsettingsValues values = xsettingsFor(m_outputs->scale(), cursor.theme, cursor.size);
     values.appearance = m_xsettingsAppearance;
     if (m_xsettingsSerial != 0 && values == m_xsettings) {

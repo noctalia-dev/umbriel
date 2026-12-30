@@ -1,7 +1,7 @@
 #include "workspace/scratchpad.h"
 
 #include "config/config.h"
-#include "config/resolve.h"
+#include "config/resolve_layout.h"
 #include "config/workspaces.h"
 #include "input/cursor.h"
 #include "input/seat.h"

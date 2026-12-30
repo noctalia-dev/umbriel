@@ -72,7 +72,7 @@ namespace umbriel {
     if (libinputDevice == nullptr) {
       return;
     }
-    const Config::Input::Tablet& cfg = config().input.tablet;
+    const InputConfig::Tablet& cfg = config().input.tablet;
     if ((libinput_device_config_send_events_get_modes(libinputDevice) & LIBINPUT_CONFIG_SEND_EVENTS_DISABLED) != 0) {
       libinput_device_config_send_events_set_mode(
           libinputDevice, cfg.enabled ? LIBINPUT_CONFIG_SEND_EVENTS_ENABLED : LIBINPUT_CONFIG_SEND_EVENTS_DISABLED
@@ -170,7 +170,7 @@ namespace umbriel {
   }
 
   void TabletDevices::remap() {
-    const Config::Input::Tablet& cfg = config().input.tablet;
+    const InputConfig::Tablet& cfg = config().input.tablet;
     for (const auto& tablet : m_tablets) {
       wlr_box region{};
       wlr_output* output = nullptr;

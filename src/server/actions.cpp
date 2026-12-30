@@ -3,7 +3,7 @@
 #include "config/action_specs.h"
 #include "config/config.h"
 #include "config/keybind.h"
-#include "config/resolve.h"
+#include "config/resolve_outputs.h"
 #include "core/output_identity.h"
 #include "input/cursor.h"
 #include "input/seat.h"

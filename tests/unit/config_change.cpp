@@ -1,7 +1,7 @@
 #include "check.h"
 #include "config/action_parse.h"
 #include "config/change.h"
-#include "config/resolve.h"
+#include "config/resolve_outputs.h"
 
 using umbriel::AccelProfile;
 using umbriel::Config;
@@ -113,7 +113,7 @@ UMBRIEL_TEST(eachSectionIsReportedOnItsOwn) {
   }
   {
     Config withRule;
-    Config::Input::Device rule;
+    umbriel::InputConfig::Device rule;
     rule.name = "Acme Precision Touchpad";
     withRule.input.devices.push_back(rule);
     Config after = withRule;
@@ -136,7 +136,8 @@ UMBRIEL_TEST(eachSectionIsReportedOnItsOwn) {
   }
   {
     Config after;
-    after.input.touchpad.scrollFactor = Config::Input::Touchpad::ScrollFactor{.horizontal = 1.5, .vertical = 1.5};
+    after.input.touchpad.scrollFactor =
+        umbriel::InputConfig::Touchpad::ScrollFactor{.horizontal = 1.5, .vertical = 1.5};
     CHECK(ConfigChange::between(before, after).input);
     CHECK(ConfigEffects::between(before, after).input);
   }

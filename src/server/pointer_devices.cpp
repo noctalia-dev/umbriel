@@ -395,8 +395,8 @@ namespace umbriel {
       return;
     }
 
-    const Config::Input& input = config().input;
-    const Config::Input::Device* override = input.findDevice(device->name != nullptr ? device->name : "");
+    const InputConfig& input = config().input;
+    const InputConfig::Device* override = input.findDevice(device->name != nullptr ? device->name : "");
 
     const bool isTouchpad = libinput_device_config_tap_get_finger_count(libinputDevice) > 0;
     const bool enabled =

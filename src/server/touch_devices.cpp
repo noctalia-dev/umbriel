@@ -83,7 +83,7 @@ namespace umbriel {
     if (libinputDevice == nullptr) {
       return;
     }
-    const Config::Input::Touch& cfg = config().input.touch;
+    const InputConfig::Touch& cfg = config().input.touch;
     if ((libinput_device_config_send_events_get_modes(libinputDevice) & LIBINPUT_CONFIG_SEND_EVENTS_DISABLED) != 0) {
       libinput_device_config_send_events_set_mode(
           libinputDevice, cfg.enabled ? LIBINPUT_CONFIG_SEND_EVENTS_ENABLED : LIBINPUT_CONFIG_SEND_EVENTS_DISABLED
@@ -94,7 +94,7 @@ namespace umbriel {
   }
 
   void TouchDevices::remap() {
-    const Config::Input::Touch& cfg = config().input.touch;
+    const InputConfig::Touch& cfg = config().input.touch;
     for (const auto& touch : m_devices) {
       // wlroots leaves output_name unset for libinput devices; fall back to libinput's WL_OUTPUT udev property.
       const char* reported = wlr_touch_from_input_device(touch->device)->output_name;

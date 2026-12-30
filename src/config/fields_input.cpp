@@ -113,8 +113,8 @@ namespace umbriel {
       );
     }
 
-    const registry::Fields<Config::Input::Touchpad::ScrollFactor>& scrollFactorAxes() {
-      using Axes = Config::Input::Touchpad::ScrollFactor;
+    const registry::Fields<InputConfig::Touchpad::ScrollFactor>& scrollFactorAxes() {
+      using Axes = InputConfig::Touchpad::ScrollFactor;
       static const registry::Fields<Axes> fields{
           registry::real("horizontal", 0.1, 10.0, &Axes::horizontal),
           registry::real("vertical", 0.1, 10.0, &Axes::vertical),
@@ -122,9 +122,9 @@ namespace umbriel {
       return fields;
     }
 
-    std::optional<Config::Input::Touchpad::ScrollFactor>
+    std::optional<InputConfig::Touchpad::ScrollFactor>
     parseScrollFactor(const toml::node& node, const std::string& path, registry::ReadContext& context) {
-      Config::Input::Touchpad::ScrollFactor factor;
+      InputConfig::Touchpad::ScrollFactor factor;
       if (const toml::table* table = node.as_table()) {
         Section axes(*table, path, configStore().mutableDiagnostics());
         registry::readFields(axes, scrollFactorAxes(), factor, context);
@@ -139,11 +139,11 @@ namespace umbriel {
       if (used != *value) {
         warnAt(node.source(), "{} = {} out of range, clamped to {}", path, *value, used);
       }
-      return Config::Input::Touchpad::ScrollFactor{.horizontal = used, .vertical = used};
+      return InputConfig::Touchpad::ScrollFactor{.horizontal = used, .vertical = used};
     }
 
     template <typename T>
-    registry::Field<T> scrollFactorField(std::optional<Config::Input::Touchpad::ScrollFactor> T::* member) {
+    registry::Field<T> scrollFactorField(std::optional<InputConfig::Touchpad::ScrollFactor> T::* member) {
       return registry::custom<T>(
           "scroll_factor", registry::KeyDescription("float_or_table").withRange(0.1, 10.0),
           [member](const toml::node& node, const std::string& path, T& target, registry::ReadContext& context) {
@@ -179,7 +179,7 @@ namespace umbriel {
     }
 
     bool validateKeyboardInput(
-        const Config::Input::Keyboard& keyboard, const toml::source_region& source, std::string_view context
+        const InputConfig::Keyboard& keyboard, const toml::source_region& source, std::string_view context
     ) {
       if (keyboard.layout.empty() && keyboard.variant.empty() && keyboard.options.empty() && keyboard.model.empty()) {
         return true;
@@ -213,8 +213,8 @@ namespace umbriel {
     // A device rule is kept once it names a device no earlier rule names. Its XKB keys are checked merged over the
     // session keyboard they override, and dropped together when that fails.
     bool acceptDevice(
-        Section& keys, const toml::node& entry, Config::Input::Device& device, Config::Input& input,
-        registry::ReadContext&, bool fieldsAccepted
+        Section& keys, const toml::node& entry, InputConfig::Device& device, InputConfig& input, registry::ReadContext&,
+        bool fieldsAccepted
     ) {
       const std::string& context = keys.name();
       if (entry.as_table()->get("name") == nullptr) {
@@ -229,7 +229,7 @@ namespace umbriel {
         return false;
       }
       if (device.layout || device.variant || device.options || device.model) {
-        Config::Input::Keyboard keyboard = input.keyboard;
+        InputConfig::Keyboard keyboard = input.keyboard;
         keyboard.layout = device.layout.value_or(keyboard.layout);
         keyboard.variant = device.variant.value_or(keyboard.variant);
         keyboard.options = device.options.value_or(keyboard.options);
@@ -244,7 +244,7 @@ namespace umbriel {
       return true;
     }
 
-    const registry::Fields<Config::Input>& inputFields() {
+    const registry::Fields<InputConfig>& inputFields() {
       using registry::boolean;
       using registry::Case;
       using registry::choice;
@@ -255,7 +255,7 @@ namespace umbriel {
       using registry::real;
       using registry::table;
       using registry::text;
-      using In = Config::Input;
+      using In = InputConfig;
 
       static const std::vector<Choice<ScrollMethod>> scrollMethods{
           {.name = "two_finger", .value = ScrollMethod::TwoFinger},

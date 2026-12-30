@@ -85,7 +85,7 @@ vec4 animation(vec2 uv) {
 })";
 
     // Slide keeps per-buffer alpha: its opacity curve differs from the lifecycle progress.
-    bool builtinFadeApplies(const Config::Animation& settings, AnimationEvent event) {
+    bool builtinFadeApplies(const AnimationConfig& settings, AnimationEvent event) {
       return settings.enabled
           && ((event == AnimationEvent::WindowsIn && settings.windowsIn.enabled && !settings.windowsIn.isSlide())
               || (event == AnimationEvent::WindowsOut
@@ -107,7 +107,7 @@ vec4 animation(vec2 uv) {
       }
     }
 
-    bool deformationEnabled(const Config::Animation& settings) {
+    bool deformationEnabled(const AnimationConfig& settings) {
       return settings.enabled && (settings.windowsDrag.physics || settings.windowsResize.physics);
     }
 
@@ -539,7 +539,7 @@ vec4 animation(vec2 uv) {
     if (effectOverride != nullptr) {
       return effectOverride->empty() ? nullptr : preset(*effectOverride, EffectKind::Animation);
     }
-    const Config::Animation& settings = config().animation;
+    const AnimationConfig& settings = config().animation;
     const auto binding = settings.eventEffect(event);
     // Per-window events are gated per window: a rule can enable one whose global flag is off, and that window still
     // uses the event's global effect.

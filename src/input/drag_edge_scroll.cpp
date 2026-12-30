@@ -28,7 +28,7 @@ namespace umbriel {
   }
 
   void DragEdgeScroll::update() {
-    const Config::Input::DragEdgeScroll& edge = config().input.dragEdgeScroll;
+    const InputConfig::DragEdgeScroll& edge = config().input.dragEdgeScroll;
     const Targets targets = m_targets();
     if (targets.workspace == nullptr && targets.filmstrip == nullptr) {
       cancel();

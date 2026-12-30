@@ -1,4 +1,4 @@
-#include "config/resolve.h"
+#include "config/resolve_layout.h"
 #include "input/cursor.h"
 #include "server/server.h"
 #include "view/size_hints.h"

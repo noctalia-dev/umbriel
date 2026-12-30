@@ -35,7 +35,7 @@ namespace umbriel {
     // `alpha` premultiplies the border color so a fading view's ring fades with it.
     void setBorderRawColors(const std::array<float, 4>& inner, const std::array<float, 4>& outer, float alpha);
     // [colors.border] with the last applied rule's overrides.
-    const Config::Colors::Border& borderColors() const { return m_borderColors; }
+    const ColorsConfig::Border& borderColors() const { return m_borderColors; }
     // [appearance] border widths and corner_radius with the last applied rule's overrides.
     int borderWidth() const { return m_borderWidth; }
     int outerBorderWidth() const { return m_outerBorderWidth; }
@@ -94,7 +94,7 @@ namespace umbriel {
   private:
     wlr_scene_tree* m_borderTree = nullptr;
     wlr_scene_border* m_border = nullptr;
-    Config::Colors::Border m_borderColors = config().colors.border;
+    ColorsConfig::Border m_borderColors = config().colors.border;
     int m_borderWidth = config().appearance.borderWidth;
     int m_outerBorderWidth = config().appearance.outerBorderWidth;
     int m_cornerRadius = config().appearance.cornerRadius;

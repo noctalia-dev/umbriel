@@ -3,7 +3,8 @@
 #include "config/config.h"
 #include "config/config_diag.h"
 #include "config/config_watcher.h"
-#include "config/resolve.h"
+#include "config/resolve_outputs.h"
+#include "config/resolve_rules.h"
 #include "core/application_scope.h"
 #include "core/color.h"
 #include "core/fdlimit.h"
@@ -495,7 +496,7 @@ namespace umbriel {
     // Client-requested backdrop blur (ext_background_effect_v1). Created after
     // the compositor so ext-background-effect's surfaces can be looked up, and
     // before any client can bind it.
-    const Config::Appearance::Blur& blur = config().appearance.blur;
+    const AppearanceConfig::Blur& blur = config().appearance.blur;
     m_backgroundEffect = std::make_unique<BackgroundEffectManager>(m_display, config().clientBlurAvailable());
     if (m_backgroundEffect->global() == nullptr) {
       throw std::runtime_error("failed to create ext-background-effect manager");

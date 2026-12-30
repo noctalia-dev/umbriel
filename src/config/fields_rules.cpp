@@ -117,7 +117,7 @@ namespace umbriel {
     }
 
     // `{ x, y, anchor }`, placed only when both coordinates are set and the anchor is valid.
-    void parseDefaultPosition(const toml::node& node, const std::string& path, WindowRule& rule) {
+    void parseDefaultPosition(const toml::node& node, const std::string& path, ResolvedWindowRule& rule) {
       const auto* table = node.as_table();
       if (table == nullptr) {
         warnAt(node.source(), "ignoring {} (expected table)", path);
@@ -181,41 +181,36 @@ namespace umbriel {
       return registry::custom<T>(
           key, registry::KeyDescription("string").withFormat("curve"),
           [member](const toml::node& node, const std::string& path, T& target, registry::ReadContext& context) {
-            const Config::Animation& animation = context.loaded.animation;
+            const AnimationConfig& animation = context.loaded.animation;
             registry::assign(target.*member, parseCurve(node, path, animation.beziers, animation.springs));
           }
       );
     }
 
-    const registry::Fields<WindowRule>& windowRuleFields() {
+    const registry::Fields<WindowRuleMatch>& windowRuleMatchFields() {
       using registry::boolean;
-      using registry::color;
-      using registry::custom;
-      using registry::integer;
       using registry::KeyDescription;
-      using registry::real;
       using registry::strict;
-      using W = WindowRule;
-      const auto self = [](auto& rule) -> auto& { return rule; };
+      using M = WindowRuleMatch;
       // Any mistake in the match rejects the rule: one that selects less than it says would restyle other windows.
-      static const registry::Fields<W> match{
-          strict(regexField("app_id", &W::appIdPatterns)),
-          strict(regexField("title", &W::titlePatterns)),
-          strict(regexField("initial_title", &W::initialTitlePatterns)),
-          strict(regexField("xdg_tag", &W::xdgTagPatterns)),
-          strict(regexField("output", &W::outputPatterns)),
-          registry::checked<W>(
+      static const registry::Fields<M> match{
+          strict(regexField("app_id", &M::appIdPatterns)),
+          strict(regexField("title", &M::titlePatterns)),
+          strict(regexField("initial_title", &M::initialTitlePatterns)),
+          strict(regexField("xdg_tag", &M::xdgTagPatterns)),
+          strict(regexField("output", &M::outputPatterns)),
+          registry::checked<M>(
               "workspace", KeyDescription("int_or_string").withRange(1, kMaxWorkspaces),
-              [](const toml::node& node, const std::string& path, W& target, registry::ReadContext&) {
+              [](const toml::node& node, const std::string& path, M& target, registry::ReadContext&) {
                 target.matchWorkspace = workspaceReference(node, path);
                 return target.matchWorkspace.has_value();
               }
           ),
-          strict(regexField("sandbox_engine", &W::sandboxEnginePatterns)),
-          strict(registry::choice("content_type", &W::matchContentType, contentTypes())),
-          registry::checked<W>(
+          strict(regexField("sandbox_engine", &M::sandboxEnginePatterns)),
+          strict(registry::choice("content_type", &M::matchContentType, contentTypes())),
+          registry::checked<M>(
               "layout", KeyDescription("enum_or_array").withValues(registry::choiceNames(layoutModes())),
-              [](const toml::node& node, const std::string& path, W& target, registry::ReadContext&) {
+              [](const toml::node& node, const std::string& path, M& target, registry::ReadContext&) {
                 const auto read = [&](const toml::node& entry) {
                   const auto name = entry.value<std::string_view>();
                   const auto mode = name ? layoutModeNamed(*name) : std::nullopt;
@@ -239,19 +234,37 @@ namespace umbriel {
                 return read(node);
               }
           ),
-          strict(boolean("is_focused", &W::matchFocused)),
-          strict(boolean("is_floating", &W::matchFloating)),
-          strict(boolean("is_fullscreen", &W::matchFullscreen)),
-          strict(boolean("is_maximized", &W::matchMaximized)),
-          strict(boolean("is_maximized_to_edges", &W::matchMaximizedToEdges)),
-          strict(boolean("is_pinned", &W::matchPinned)),
-          strict(boolean("is_scratchpad", &W::matchScratchpad)),
-          strict(boolean("is_alone", &W::matchAlone)),
-          strict(boolean("is_only_window", &W::matchOnlyWindow)),
-          strict(boolean("is_dialog", &W::matchDialog)),
-          strict(boolean("is_cast_target", &W::matchCastTarget)),
-          strict(boolean("at_startup", &W::matchAtStartup)),
+          strict(boolean("is_focused", &M::matchFocused)),
+          strict(boolean("is_floating", &M::matchFloating)),
+          strict(boolean("is_fullscreen", &M::matchFullscreen)),
+          strict(boolean("is_maximized", &M::matchMaximized)),
+          strict(boolean("is_maximized_to_edges", &M::matchMaximizedToEdges)),
+          strict(boolean("is_pinned", &M::matchPinned)),
+          strict(boolean("is_scratchpad", &M::matchScratchpad)),
+          strict(boolean("is_alone", &M::matchAlone)),
+          strict(boolean("is_only_window", &M::matchOnlyWindow)),
+          strict(boolean("is_dialog", &M::matchDialog)),
+          strict(boolean("is_cast_target", &M::matchCastTarget)),
+          strict(boolean("at_startup", &M::matchAtStartup)),
       };
+      static const registry::Fields<M> fields{
+          registry::table<M>(
+              "match", [](auto& rule) -> auto& { return rule; }, match,
+              [](const toml::node& node, M&, registry::ReadContext&) { return rejectUnlessDeclared(match, node); }
+          ),
+      };
+      return fields;
+    }
+
+    const registry::Fields<ResolvedWindowRule>& windowRuleSettingFields() {
+      using registry::boolean;
+      using registry::color;
+      using registry::custom;
+      using registry::integer;
+      using registry::KeyDescription;
+      using registry::real;
+      using W = ResolvedWindowRule;
+      const auto self = [](auto& rule) -> auto& { return rule; };
       static const registry::Fields<W> floatingSize{
           real("width", 0.1, 1.0, &W::defaultFloatingWidth),
           real("height", 0.1, 1.0, &W::defaultFloatingHeight),
@@ -328,11 +341,7 @@ namespace umbriel {
           registry::table<W>("border", self, animationBorder),
           registry::table<W>("dim_unfocused", self, animationDimUnfocused),
       };
-      static const registry::Fields<W> fields{
-          registry::table<W>(
-              "match", self, match,
-              [](const toml::node& node, W&, registry::ReadContext&) { return rejectUnlessDeclared(match, node); }
-          ),
+      static const registry::Fields<W> settings{
           boolean("default_floating", &W::defaultFloating),
           boolean("default_fullscreen", &W::defaultFullscreen),
           boolean("default_maximize_to_edges", &W::defaultMaximizeToEdges),
@@ -476,6 +485,16 @@ namespace umbriel {
           ),
           registry::choice("default_column_display", &W::defaultColumnDisplay, columnDisplays()),
       };
+      return settings;
+    }
+
+    const registry::Fields<WindowRule>& windowRuleFields() {
+      static const registry::Fields<WindowRule> fields = [] {
+        registry::Fields<WindowRule> all;
+        registry::append(all, windowRuleMatchFields());
+        registry::append(all, windowRuleSettingFields());
+        return all;
+      }();
       return fields;
     }
 
@@ -545,27 +564,38 @@ namespace umbriel {
     }
 
     const registry::Fields<LayerRule>& layerRuleFields() {
-      using L = LayerRule;
-      static const registry::Fields<L> match{
-          regexField("namespace", &L::namespacePatterns),
+      using M = LayerRuleMatch;
+      using L = ResolvedLayerRule;
+      static const registry::Fields<M> match{
+          regexField("namespace", &M::namespacePatterns),
           // As in window rules: a selector that quietly matches more than it says would restyle other surfaces.
-          registry::strict(registry::choice("layer", &L::matchLayer, layerShellLayers())),
-          registry::strict(registry::boolean("at_startup", &L::matchAtStartup)),
+          registry::strict(registry::choice("layer", &M::matchLayer, layerShellLayers())),
+          registry::strict(registry::boolean("at_startup", &M::matchAtStartup)),
       };
-      static const registry::Fields<L> fields{
-          registry::table<L>(
-              "match", [](auto& rule) -> auto& { return rule; }, match,
-              [](const toml::node& node, L&, registry::ReadContext&) { return rejectUnlessDeclared(match, node); }
-          ),
-          registry::real("dim_behind", 0.0, 1.0, &L::dimBehind),
-          optionalEffectField("backdrop_effect", &L::backdropEffect),
-          registry::integer("corner_radius", 0, 1000, &L::cornerRadius),
-          registry::boolean("blur", &L::blur),
-          registry::boolean("blur_popups", &L::blurPopups),
-          registry::real("blur_ignore_alpha", 0.0, 1.0, &L::ignoreAlpha),
-          registry::boolean("blur_optimized", &L::optimized),
-          registry::boolean("block_capture", &L::blockCapture),
-      };
+      static const registry::Fields<LayerRule> fields = [] {
+        registry::Fields<LayerRule> all;
+        registry::append(
+            all,
+            registry::Fields<M>{registry::table<M>(
+                "match", [](auto& rule) -> auto& { return rule; }, match,
+                [](const toml::node& node, M&, registry::ReadContext&) { return rejectUnlessDeclared(match, node); }
+            )}
+        );
+        registry::append(
+            all,
+            registry::Fields<L>{
+                registry::real("dim_behind", 0.0, 1.0, &L::dimBehind),
+                optionalEffectField("backdrop_effect", &L::backdropEffect),
+                registry::integer("corner_radius", 0, 1000, &L::cornerRadius),
+                registry::boolean("blur", &L::blur),
+                registry::boolean("blur_popups", &L::blurPopups),
+                registry::real("blur_ignore_alpha", 0.0, 1.0, &L::ignoreAlpha),
+                registry::boolean("blur_optimized", &L::optimized),
+                registry::boolean("block_capture", &L::blockCapture),
+            }
+        );
+        return all;
+      }();
       return fields;
     }
 

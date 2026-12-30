@@ -1,5 +1,5 @@
 #include "check.h"
-#include "config/config.h"
+#include "config/layout.h"
 #include "layout/scrolling.h"
 
 // clang-format off

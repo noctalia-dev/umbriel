@@ -78,7 +78,7 @@ namespace umbriel {
     }
 
     if (effects.sceneBlur) {
-      const Config::Appearance::Blur& blur = config().appearance.blur;
+      const AppearanceConfig::Blur& blur = config().appearance.blur;
       wlr_scene_set_blur_data(
           m_scene, blur.passes, blur.radius, static_cast<float>(blur.noise), static_cast<float>(blur.brightness),
           static_cast<float>(blur.contrast), static_cast<float>(blur.saturation)

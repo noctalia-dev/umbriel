@@ -350,7 +350,7 @@ namespace umbriel {
 
   void View::updateBorderColor(bool focusChanged) {
     const auto& animation = config().animation;
-    const Config::Colors::Border& colors = m_decoration.borderColors();
+    const ColorsConfig::Border& colors = m_decoration.borderColors();
     const auto& targetBase = m_borderFocusedState ? colors.focused : colors.unfocused;
     const auto& border = borderAnimation();
     const bool borderAnimates = m_mapped && animation.enabled && border.enabled && borderInset() > 0;

@@ -1,5 +1,5 @@
 #include "check.h"
-#include "config/config.h"
+#include "config/layout.h"
 #include "layout/master.h"
 #include "layout/scrolling.h"
 #include "layout/tab_state.h"

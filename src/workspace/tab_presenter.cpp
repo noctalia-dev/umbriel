@@ -164,7 +164,7 @@ namespace umbriel {
       });
     }
     // Beyond max_tabs a scrolling bar shows a run of tabs that follows the active one from where it was.
-    const Config::Appearance::TabBar& bar = config().appearance.tabBar;
+    const AppearanceConfig::TabBar& bar = config().appearance.tabBar;
     const size_t maxVisible = bar.overflow == TabOverflow::Scroll ? static_cast<size_t>(std::max(0, bar.maxTabs)) : 0;
     const TabBarModel* previous = previousModel(column, group);
     model.strip =

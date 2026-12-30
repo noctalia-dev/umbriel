@@ -1,6 +1,6 @@
 #pragma once
 
-#include "config/config.h"
+#include "config/keybind.h"
 
 #include <span>
 #include <string>

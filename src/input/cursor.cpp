@@ -46,7 +46,7 @@ namespace umbriel {
         return 1.0;
       }
       const bool touchpad = libinput_device_config_tap_get_finger_count(device) != 0;
-      const std::optional<Config::Input::Touchpad::ScrollFactor>& factor =
+      const std::optional<InputConfig::Touchpad::ScrollFactor>& factor =
           touchpad ? config().input.touchpad.scrollFactor : config().input.mouse.scrollFactor;
       const double windowFactor = touchpad && view != nullptr ? view->touchpadScrollFactor() : 1.0;
       return windowFactor * (factor ? (vertical ? factor->vertical : factor->horizontal).value_or(1.0) : 1.0);
@@ -140,7 +140,7 @@ namespace umbriel {
         m_dragEdgeScroll(wl_display_get_event_loop(server.display()), [this] { return edgeScrollTargets(); }) {
     m_cursor = wlr_cursor_create();
     wlr_cursor_attach_output_layout(m_cursor, m_server->desktopOutputs().layout());
-    const Config::Input::Cursor& configured = config().input.cursor;
+    const InputConfig::Cursor& configured = config().input.cursor;
     m_xcursorTheme = configured.theme;
     m_xcursorSize = configured.size;
     m_xcursorManager =
@@ -239,7 +239,7 @@ namespace umbriel {
   }
 
   void Cursor::applyConfig() {
-    const Config::Input::Cursor& configured = config().input.cursor;
+    const InputConfig::Cursor& configured = config().input.cursor;
     updateHideTimer();
     cancelHotCorner();
     updateHotCorner();
@@ -398,7 +398,7 @@ namespace umbriel {
   }
 
   const Keybind* Cursor::hotCornerAction(size_t* cornerIndex) const {
-    const Config::HotCorners& configured = config().hotCorners;
+    const HotCornersConfig& configured = config().hotCorners;
     if (inputBlocksHotZones()) {
       return nullptr;
     }
@@ -430,7 +430,7 @@ namespace umbriel {
     if (index == configured.corners.size()) {
       return nullptr;
     }
-    const Config::HotCorner& corner = configured.corners[index];
+    const HotCornerConfig& corner = configured.corners[index];
     if (!corner.enabled || !corner.action) {
       return nullptr;
     }
@@ -468,7 +468,7 @@ namespace umbriel {
     if (!side) {
       return;
     }
-    const Config::HotEdge& edge = config().hotEdges.edges[static_cast<size_t>(*side)];
+    const HotEdgeConfig& edge = config().hotEdges.edges[static_cast<size_t>(*side)];
     wlr_output_layout* layout = m_server->desktopOutputs().layout();
     wlr_output* output = wlr_output_layout_output_at(layout, m_cursor->x, m_cursor->y);
     if (output == nullptr
@@ -570,7 +570,7 @@ namespace umbriel {
 
   DragEdgeScroll::Targets Cursor::edgeScrollTargets() const {
     DragEdgeScroll::Targets targets;
-    const Config::Input::DragEdgeScroll& edge = config().input.dragEdgeScroll;
+    const InputConfig::DragEdgeScroll& edge = config().input.dragEdgeScroll;
     Overview* overview = m_server->overview();
     const bool overviewActive = overview != nullptr && overview->active();
     // An overview card drag is a first-class drag here: it may slide the strip AND the workspace filmstrip. Data

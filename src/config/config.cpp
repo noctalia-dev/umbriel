@@ -7,7 +7,7 @@
 #include "config/default_keybinds.h"
 #include "config/fields.h"
 #include "config/overrides.h"
-#include "config/resolve.h"
+#include "config/resolve_rules.h"
 #include "config/section.h"
 #include "config/store.h"
 
@@ -110,10 +110,6 @@ namespace umbriel {
     }
 
   } // namespace
-
-  DropZoneAction DropZoneActions::forRegion(WindowRegion region) const {
-    return (*this.*kDropZoneActionMembers[static_cast<size_t>(region)]).value_or(DropZoneAction::Region);
-  }
 
   ConfigParseOutcome parseConfig(
       Config& out, toml::table& base, Config& baseConfig, toml::table& effective, const std::filesystem::path* rootPath,
@@ -255,7 +251,7 @@ namespace umbriel {
     return keys;
   }
 
-  const Config::Input::Device* Config::Input::findDevice(std::string_view name) const {
+  const InputConfig::Device* InputConfig::findDevice(std::string_view name) const {
     const auto found = std::ranges::find_if(devices, [name](const Device& device) { return device.name == name; });
     return found == devices.end() ? nullptr : &*found;
   }

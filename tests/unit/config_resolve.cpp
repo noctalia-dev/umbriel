@@ -1,5 +1,8 @@
 #include "check.h"
-#include "config/resolve.h"
+#include "config/resolve_layout.h"
+#include "config/resolve_outputs.h"
+#include "config/resolve_rules.h"
+#include "config/resolve_workspaces.h"
 
 #include <algorithm>
 #include <optional>

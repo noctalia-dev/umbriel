@@ -52,8 +52,8 @@ namespace umbriel {
     void setBlurOptions(const SurfaceBlurOptions& options);
     void setBlurLive(bool live);
     wlr_scene_blur* blurNode() const { return m_blur; }
-    void setStyle(const Config::Appearance::TitleBar& style);
-    void setColors(const Config::Colors::TitleBar& colors);
+    void setStyle(const AppearanceConfig::TitleBar& style);
+    void setColors(const ColorsConfig::TitleBar& colors);
     bool maximizeEnabled() const { return m_maximizeEnabled; }
     int titleBarHeight() const { return m_geometry.titleBarHeight; }
     bool contains(const wlr_scene_node* node) const;
@@ -97,8 +97,8 @@ namespace umbriel {
     std::array<int, kTitleBarButtonCount> m_iconSizes{};
     std::array<TitleBarGlyph, kTitleBarButtonCount> m_iconGlyphs{};
     std::vector<TitleBarButton> m_buttons;
-    Config::Appearance::TitleBar m_style = config().appearance.titleBar;
-    Config::Colors::TitleBar m_colors = config().colors.titleBar;
+    AppearanceConfig::TitleBar m_style = config().appearance.titleBar;
+    ColorsConfig::TitleBar m_colors = config().colors.titleBar;
     std::array<wlr_scene_rect*, 4> m_grips{};
     std::shared_ptr<TabLabelCache> m_labels;
     ViewChromeGeometry m_geometry;

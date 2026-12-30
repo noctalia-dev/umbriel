@@ -1,7 +1,7 @@
 #pragma once
 
 #include "config/config.h"
-#include "config/resolve.h"
+#include "config/resolve_workspaces.h"
 #include "core/output_identity.h"
 
 #include <cstddef>

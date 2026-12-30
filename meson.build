@@ -891,7 +891,10 @@ ext_workspace_client_c = custom_target(
 # umbrielfx, pango, or a running server.
 pure_sources = files(
   'src/config/change.cpp',
-  'src/config/resolve.cpp',
+  'src/config/resolve_layout.cpp',
+  'src/config/resolve_outputs.cpp',
+  'src/config/resolve_rules.cpp',
+  'src/config/resolve_workspaces.cpp',
   'src/config/action_args.cpp',
   'src/config/action_parse.cpp',
   'src/config/action_specs.cpp',

@@ -1,5 +1,5 @@
 #include "config/config.h"
-#include "config/resolve.h"
+#include "config/resolve_rules.h"
 #include "config/store.h"
 #include "core/log.h"
 #include "core/output_identity.h"
@@ -731,7 +731,7 @@ namespace umbriel {
     return m_rules;
   }
 
-  Config::Animation::WindowsIn View::windowsInAnimation() {
+  AnimationConfig::WindowsIn View::windowsInAnimation() {
     auto open = config().animation.windowsIn;
     const ResolvedWindowRule& rules = resolvedRules();
     if (rules.animationWindowsInEnabled) {
@@ -769,7 +769,7 @@ namespace umbriel {
     };
   }
 
-  Config::Animation::WindowsMove View::windowsMoveAnimation() {
+  AnimationConfig::WindowsMove View::windowsMoveAnimation() {
     auto move = config().animation.windowsMove;
     const ResolvedWindowRule& rules = resolvedRules();
     if (rules.animationWindowsMoveEnabled) {
@@ -784,7 +784,7 @@ namespace umbriel {
     return move;
   }
 
-  Config::Animation::WindowsResize View::windowsResizeAnimation() {
+  AnimationConfig::WindowsResize View::windowsResizeAnimation() {
     auto resize = config().animation.windowsResize;
     const ResolvedWindowRule& rules = resolvedRules();
     if (rules.animationWindowsResizeEnabled) {
@@ -799,7 +799,7 @@ namespace umbriel {
     return resize;
   }
 
-  Config::Animation::WindowsOpacity View::windowsOpacityAnimation() {
+  AnimationConfig::WindowsOpacity View::windowsOpacityAnimation() {
     auto opacity = config().animation.windowsOpacity;
     const ResolvedWindowRule& rules = resolvedRules();
     if (rules.animationWindowsOpacityEnabled) {
@@ -814,7 +814,7 @@ namespace umbriel {
     return opacity;
   }
 
-  Config::Animation::Border View::borderAnimation() {
+  AnimationConfig::Border View::borderAnimation() {
     auto border = config().animation.border;
     const ResolvedWindowRule& rules = resolvedRules();
     if (rules.animationBorderEnabled) {
@@ -829,7 +829,7 @@ namespace umbriel {
     return border;
   }
 
-  Config::Animation::DimUnfocused View::dimUnfocusedAnimation() {
+  AnimationConfig::DimUnfocused View::dimUnfocusedAnimation() {
     auto dim = config().animation.dimUnfocused;
     const ResolvedWindowRule& rules = resolvedRules();
     if (rules.animationDimUnfocusedEnabled) {
@@ -903,7 +903,7 @@ namespace umbriel {
       m_titleBarButtons = rule.titleBarButtons;
       syncTitleBarButtons();
     }
-    const Config::Appearance::TitleBar titleBarStyle = resolveTitleBarStyle(config().appearance.titleBar, rule);
+    const AppearanceConfig::TitleBar titleBarStyle = resolveTitleBarStyle(config().appearance.titleBar, rule);
     if (m_titleBarStyle != titleBarStyle) {
       const bool heightChanged = m_titleBarStyle.height != titleBarStyle.height;
       m_titleBarStyle = titleBarStyle;
@@ -912,7 +912,7 @@ namespace umbriel {
         refreshTitleBar();
       }
     }
-    const Config::Colors::TitleBar titleBarColors = resolveTitleBarColors(config().colors.titleBar, rule);
+    const ColorsConfig::TitleBar titleBarColors = resolveTitleBarColors(config().colors.titleBar, rule);
     if (m_titleBarColors != titleBarColors) {
       m_titleBarColors = titleBarColors;
       syncTitleBarColors();

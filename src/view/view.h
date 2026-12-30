@@ -264,7 +264,7 @@ namespace umbriel {
     const wlr_scene_shadow* shadowNode() const { return m_decoration.shadowNode(); }
     bool shadowPooled() const { return m_decoration.shadowPooled(); }
     // Border colors after this window's rule overrides; overview cards draw with the same ones.
-    const Config::Colors::Border& borderColors() const { return m_decoration.borderColors(); }
+    const ColorsConfig::Border& borderColors() const { return m_decoration.borderColors(); }
     // Called when the decoration object is created or destroyed (null) and for each mode request.
     void setXdgDecoration(wlr_xdg_toplevel_decoration_v1* decoration);
     void setLegacyDecorationPreference(std::optional<bool> serverSide);
@@ -719,7 +719,7 @@ namespace umbriel {
     // result.
     const ResolvedWindowRule& resolvedRules();
     std::optional<CloseSnapshotOverrides> windowsOutAnimation();
-    Config::Animation::DimUnfocused dimUnfocusedAnimation();
+    AnimationConfig::DimUnfocused dimUnfocusedAnimation();
     // Follows the workspace a pinned window is carried to, without the placement a move implies.
     void adoptWorkspace(Workspace& workspace) { m_workspace = &workspace; }
     // Shifts what is drawn now without moving the target, so the next motion starts from there.
@@ -1143,11 +1143,11 @@ namespace umbriel {
 
     // [animation] event settings for this window's own transitions, with matching rule overrides merged over the
     // global values. Reflow and other multi-window timelines keep global timing, so these never affect another window.
-    Config::Animation::WindowsIn windowsInAnimation();
-    Config::Animation::WindowsMove windowsMoveAnimation();
-    Config::Animation::WindowsResize windowsResizeAnimation();
-    Config::Animation::WindowsOpacity windowsOpacityAnimation();
-    Config::Animation::Border borderAnimation();
+    AnimationConfig::WindowsIn windowsInAnimation();
+    AnimationConfig::WindowsMove windowsMoveAnimation();
+    AnimationConfig::WindowsResize windowsResizeAnimation();
+    AnimationConfig::WindowsOpacity windowsOpacityAnimation();
+    AnimationConfig::Border borderAnimation();
     // The animation preset a rule selects for `event`'s slot, or null when the rule leaves it to [animation]; "" clears
     // the global selection. Resolved per call, never cached.
     const std::string* animationEffectOverride(AnimationEvent event);
@@ -1282,8 +1282,8 @@ namespace umbriel {
     void refreshTitleBar();
     // A window rule's title_bar_buttons, which replaces [appearance.title_bar] buttons.
     std::optional<std::vector<TitleBarButton>> m_titleBarButtons;
-    Config::Appearance::TitleBar m_titleBarStyle = config().appearance.titleBar;
-    Config::Colors::TitleBar m_titleBarColors = config().colors.titleBar;
+    AppearanceConfig::TitleBar m_titleBarStyle = config().appearance.titleBar;
+    ColorsConfig::TitleBar m_titleBarColors = config().colors.titleBar;
     // Hand the frame the configured buttons this window can use now: minimize only while it can minimize.
     void syncTitleBarButtons();
     void syncTitleBarStyle();

@@ -1,7 +1,7 @@
 #include "output/output.h"
 
 #include "config/config.h"
-#include "config/resolve.h"
+#include "config/resolve_outputs.h"
 #include "core/log.h"
 #include "core/output_identity.h"
 #include "core/tracy.h"

@@ -1,4 +1,3 @@
-#include "config/config.h"
 #include "input/client_cursor.h"
 #include "input/cursor.h"
 #include "input/seat.h"

@@ -1,5 +1,6 @@
 #include "server/backend_manager.h"
 
+#include "config/config.h"
 #include "core/log.h"
 #include "server/drm_policy.h"
 #include "wlr.h"
@@ -205,7 +206,7 @@ namespace umbriel {
 
   class BackendManager::Impl {
   public:
-    Impl(wl_display* display, Config::Drm config) : m_display(display), m_config(std::move(config)) {}
+    Impl(wl_display* display, DrmConfig config) : m_display(display), m_config(std::move(config)) {}
 
     ~Impl() {
 #if UMBRIEL_HAS_NATIVE_DRM_POLICY
@@ -332,7 +333,7 @@ namespace umbriel {
 
   private:
     wl_display* m_display = nullptr;
-    Config::Drm m_config;
+    DrmConfig m_config;
     bool m_native = false;
     bool m_policyActive = false;
     wlr_backend* m_backend = nullptr;
@@ -897,7 +898,7 @@ namespace umbriel {
 #endif
   };
 
-  std::unique_ptr<BackendManager> BackendManager::create(wl_display* display, const Config::Drm& config) {
+  std::unique_ptr<BackendManager> BackendManager::create(wl_display* display, const DrmConfig& config) {
     if (display == nullptr) {
       return nullptr;
     }

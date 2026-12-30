@@ -53,7 +53,7 @@ namespace umbriel {
       wlr_scene_tree* parent, wlr_surface* surface, const Target& target, const SurfaceBlurOptions& options
   ) {
     fx_corner_radii corners = target.corners;
-    const Config::Appearance::Blur& cfg = config().appearance.blur;
+    const AppearanceConfig::Blur& cfg = config().appearance.blur;
     const pixman_region32_t* clientRegion =
         options.clientRequests.value_or(cfg.clientRequests) ? target.client.region : nullptr;
     wlr_box drawBox = target.node;

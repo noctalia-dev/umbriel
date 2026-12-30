@@ -168,7 +168,7 @@ namespace umbriel {
     updateBlur();
   }
 
-  void SsdFrame::setStyle(const Config::Appearance::TitleBar& style) {
+  void SsdFrame::setStyle(const AppearanceConfig::TitleBar& style) {
     if (m_style == style) {
       return;
     }
@@ -176,7 +176,7 @@ namespace umbriel {
     redraw();
   }
 
-  void SsdFrame::setColors(const Config::Colors::TitleBar& colors) {
+  void SsdFrame::setColors(const ColorsConfig::TitleBar& colors) {
     if (m_colors == colors) {
       return;
     }

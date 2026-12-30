@@ -34,9 +34,9 @@ namespace umbriel {
       return choices;
     }
 
-    const registry::Fields<Config::Colors>& colorFields() {
+    const registry::Fields<ColorsConfig>& colorFields() {
       using registry::color;
-      using C = Config::Colors;
+      using C = ColorsConfig;
       static const registry::Fields<C::TitleBar> titleBar{
           color("background", &C::TitleBar::background),
           color("background_unfocused", &C::TitleBar::backgroundUnfocused),
@@ -138,11 +138,11 @@ namespace umbriel {
       );
     }
 
-    const registry::Fields<Config::Appearance>& appearanceFields() {
+    const registry::Fields<AppearanceConfig>& appearanceFields() {
       using registry::boolean;
       using registry::integer;
       using registry::real;
-      using A = Config::Appearance;
+      using A = AppearanceConfig;
       static const registry::Fields<A::TitleBar::Actions> titleBarActions{
           optionalActionField("double_click", &A::TitleBar::Actions::doubleClick),
           optionalActionField("middle_click", &A::TitleBar::Actions::middleClick),
@@ -299,10 +299,10 @@ namespace umbriel {
       return value;
     }
 
-    const registry::Fields<Config::Overview>& overviewFields() {
+    const registry::Fields<OverviewConfig>& overviewFields() {
       using registry::boolean;
       using registry::real;
-      using O = Config::Overview;
+      using O = OverviewConfig;
       using S = O::Spread;
       static const registry::Fields<S> spread{
           boolean("all_workspaces", &S::allWorkspaces),   boolean("all_outputs", &S::allOutputs),
@@ -347,9 +347,9 @@ namespace umbriel {
       return fields;
     }
 
-    const registry::Fields<Config::HotCorners>& hotCornerFields() {
-      using Corners = Config::HotCorners;
-      using Corner = Config::HotCorner;
+    const registry::Fields<HotCornersConfig>& hotCornerFields() {
+      using Corners = HotCornersConfig;
+      using Corner = HotCornerConfig;
       static const registry::Fields<Corner> corner{
           registry::boolean("enabled", &Corner::enabled),
           registry::integer("delay_ms", 0, 10000, &Corner::delayMs),
@@ -378,9 +378,9 @@ namespace umbriel {
       return fields;
     }
 
-    const registry::Fields<Config::HotEdges>& hotEdgeFields() {
-      using Edges = Config::HotEdges;
-      using Edge = Config::HotEdge;
+    const registry::Fields<HotEdgesConfig>& hotEdgeFields() {
+      using Edges = HotEdgesConfig;
+      using Edge = HotEdgeConfig;
       static const registry::Fields<Edge> edge{
           registry::boolean("enabled", &Edge::enabled),
           registry::integer("resistance_px", 1, 65535, &Edge::resistancePx),
@@ -410,8 +410,8 @@ namespace umbriel {
       return fields;
     }
 
-    const registry::Fields<Config::Workspaces>& workspaceSettingFields() {
-      using W = Config::Workspaces;
+    const registry::Fields<WorkspacesConfig>& workspaceSettingFields() {
+      using W = WorkspacesConfig;
       static const registry::Fields<W> fields{
           registry::boolean("back_and_forth", &W::backAndForth),
           registry::boolean("empty_above", &W::emptyAbove),
@@ -424,17 +424,17 @@ namespace umbriel {
       return fields;
     }
 
-    const registry::Fields<Config::ScreenCast>& screenCastFields() {
-      using S = Config::ScreenCast;
+    const registry::Fields<ScreenCastConfig>& screenCastFields() {
+      using S = ScreenCastConfig;
       static const registry::Fields<S> fields{
           registry::boolean("disable_dynamic_confirmation", &S::disableDynamicConfirmation),
       };
       return fields;
     }
 
-    const registry::Fields<Config::General>& generalFields() {
+    const registry::Fields<GeneralConfig>& generalFields() {
       using registry::boolean;
-      using G = Config::General;
+      using G = GeneralConfig;
       static const registry::Fields<G> fields{
           registry::choice(
               "mod_key", &G::modKey,
@@ -463,7 +463,7 @@ namespace umbriel {
       return fields;
     }
 
-    void readEnvironmentVariables(Section& s, Config::Environment& environment) {
+    void readEnvironmentVariables(Section& s, EnvironmentConfig& environment) {
       std::vector<std::pair<std::string, std::string>> parsed;
       parsed.reserve(s.table().size());
       for (const auto& [key, value] : s.table()) {
@@ -489,8 +489,8 @@ namespace umbriel {
       environment.variables = std::move(parsed);
     }
 
-    const registry::Fields<Config::Events>& eventFields() {
-      using E = Config::Events;
+    const registry::Fields<EventsConfig>& eventFields() {
+      using E = EventsConfig;
       static const registry::Fields<E> fields{
           registry::text("lid_close", &E::lidClose),
           registry::text("lid_open", &E::lidOpen),
@@ -576,7 +576,7 @@ namespace umbriel {
   }
 
   registry::Field<Config> screenshotTable() {
-    using S = Config::Screenshot;
+    using S = ScreenshotConfig;
     static const registry::Choices<RegionModifier> modifiers{
         {"none", RegionModifier::None}, {"super", RegionModifier::Super}, {"ctrl", RegionModifier::Ctrl},
         {"alt", RegionModifier::Alt},   {"shift", RegionModifier::Shift}, {"space", RegionModifier::Space},

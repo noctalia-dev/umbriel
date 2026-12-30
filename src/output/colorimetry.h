@@ -6,7 +6,7 @@
 // limiting" is a plain output transform that interprets untagged SDR as sRGB
 // and converts it into the panel's colorimetry.
 
-#include "config/config.h"
+#include "config/outputs.h"
 #include "wlr_color.h"
 
 #include <cstddef>

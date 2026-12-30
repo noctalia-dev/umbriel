@@ -1,5 +1,7 @@
 #include "workspace/workspace_inventory.h"
 
+#include "config/resolve_layout.h"
+#include "config/resolve_workspaces.h"
 #include "config/store.h"
 #include "scene/desktop_output.h"
 #include "scene/desktop_outputs.h"

@@ -1,5 +1,7 @@
 #pragma once
 #include "config/config.h"
+#include "config/effects.h"
+#include "config/workspaces.h"
 #include "core/animatable.h"
 #include "core/animated_value.h"
 #include "core/animation_transition.h"

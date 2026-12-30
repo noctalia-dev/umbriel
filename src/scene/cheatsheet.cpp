@@ -41,7 +41,7 @@ namespace {
     std::string keycapBackground;
   };
 
-  CheatsheetPalette makeCheatsheetPalette(const umbriel::Config::Colors& colors) {
+  CheatsheetPalette makeCheatsheetPalette(const umbriel::ColorsConfig& colors) {
     const std::array<float, 4> keycapBackground = keycapBackgroundColor(colors.background, colors.textPrimary);
     return {
         .textPrimary = rgbaHex(colors.textPrimary),

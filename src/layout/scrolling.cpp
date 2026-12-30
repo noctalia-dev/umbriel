@@ -1,6 +1,6 @@
 #include "layout/scrolling.h"
 
-#include "config/config.h"
+#include "config/layout.h"
 
 #include <algorithm>
 #include <cmath>

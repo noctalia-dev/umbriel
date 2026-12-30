@@ -1,5 +1,5 @@
 #include "check.h"
-#include "config/config.h"
+#include "config/rules.h"
 #include "view/decoration.h"
 
 // clang-format off

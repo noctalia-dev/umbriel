@@ -1,6 +1,6 @@
 #include "workspace/workspace_displacement.h"
 
-#include "config/resolve.h"
+#include "config/config.h"
 #include "config/store.h"
 #include "core/log.h"
 #include "layout/scrolling.h"

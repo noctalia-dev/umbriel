@@ -295,7 +295,7 @@ namespace umbriel {
   }
 
   const std::array<float, 4>& TabBar::fillColor(size_t index) const {
-    const Config::Colors::TabBar& colors = m_style.colors;
+    const ColorsConfig::TabBar& colors = m_style.colors;
     if (index == m_model.active) {
       return m_focused ? colors.active : colors.activeUnfocused;
     }
@@ -303,7 +303,7 @@ namespace umbriel {
   }
 
   const std::array<float, 4>& TabBar::textColor(size_t index) const {
-    const Config::Colors::TabBar& colors = m_style.colors;
+    const ColorsConfig::TabBar& colors = m_style.colors;
     if (index == m_model.active) {
       return m_focused ? colors.activeText : colors.activeUnfocusedText;
     }

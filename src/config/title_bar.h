@@ -5,6 +5,10 @@
 
 namespace umbriel {
 
+  enum class TitleBarMode : uint8_t { On, Negotiated, Forced, Off };
+
+  enum class TitleBarButtonGlyph : uint8_t { Always, Hover, Never };
+
   enum class TitleBarButtonSide : uint8_t { Left, Right };
   enum class TitleAlign : uint8_t {
     Left,

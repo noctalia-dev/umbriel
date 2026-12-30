@@ -698,7 +698,7 @@ namespace umbriel {
       return scale;
     }
 
-    void configureRegion(const Config::Screenshot& settings, const ScreenshotProtocol::Request* request) {
+    void configureRegion(const ScreenshotConfig& settings, const ScreenshotProtocol::Request* request) {
       auto& style = std::get<RegionOverlay>(controls);
       if (request) {
         restoreRegion(*request);

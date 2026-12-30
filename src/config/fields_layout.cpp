@@ -1,7 +1,7 @@
 // [layout], and [[workspace]] rules with their per-workspace layout overrides.
 
 #include "config/fields.h"
-#include "config/resolve.h"
+#include "config/resolve_workspaces.h"
 #include "config/store.h"
 #include "config/workspaces.h"
 #include "core/output_identity.h"
@@ -190,7 +190,7 @@ namespace umbriel {
       return parsed;
     }
 
-    // The global `[layout]` and a workspace's `layout` override share their keys; `L` is Config::Layout or
+    // The global `[layout]` and a workspace's `layout` override share their keys; `L` is LayoutConfig or
     // WorkspaceLayoutOverrides, whose members are the same, optional in the override.
     template <typename L> const registry::Fields<L>& layoutFields() {
       using registry::boolean;
@@ -222,7 +222,7 @@ namespace umbriel {
             choice("center_focused", &Scrolling::centerFocused, centerFocusedModes()),
             boolean("center_on_overview_select", &Scrolling::centerOnOverviewSelect),
         };
-        if constexpr (std::is_same_v<L, Config::Layout>) {
+        if constexpr (std::is_same_v<L, LayoutConfig>) {
           fields.push_back(integer("scroll_step", 1, 1000, &Scrolling::scrollStep));
           fields.push_back(boolean("title_bar_pan", &Scrolling::titleBarPan));
         }
@@ -269,7 +269,7 @@ namespace umbriel {
                 registry::assign(target.newExitsFullscreen, parseFullscreenExitScope(node, path));
               },
               [](const L& defaults) -> nlohmann::ordered_json {
-                if constexpr (std::is_same_v<L, Config::Layout>) {
+                if constexpr (std::is_same_v<L, LayoutConfig>) {
                   return fullscreenExitScopeJson(defaults.newExitsFullscreen);
                 } else {
                   return defaults.newExitsFullscreen ? fullscreenExitScopeJson(*defaults.newExitsFullscreen) : nullptr;
@@ -443,7 +443,7 @@ namespace umbriel {
   }
 
   registry::Field<Config> layoutTable() {
-    return registry::table("layout", &Config::layout, layoutFields<Config::Layout>());
+    return registry::table("layout", &Config::layout, layoutFields<LayoutConfig>());
   }
 
   registry::Field<Config> workspaceRulesTable() {

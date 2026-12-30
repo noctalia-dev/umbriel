@@ -89,7 +89,7 @@ namespace umbriel {
     }
 
     // Every timeline under [animation], each fed by the shared duration and curve.
-    template <typename F> void forEachTimeline(Config::Animation& animation, F&& apply) {
+    template <typename F> void forEachTimeline(AnimationConfig& animation, F&& apply) {
       apply(animation.windowsIn.durationMs, animation.windowsIn.curve);
       apply(animation.windowsOut.durationMs, animation.windowsOut.curve);
       apply(animation.windowsMove.durationMs, animation.windowsMove.curve);
@@ -110,7 +110,7 @@ namespace umbriel {
       return registry::custom<T>(
           key, registry::KeyDescription("string").withFormat("curve"),
           [member](const toml::node& node, const std::string& path, T& target, registry::ReadContext& context) {
-            const Config::Animation& animation = context.loaded.animation;
+            const AnimationConfig& animation = context.loaded.animation;
             registry::assign(target.*member, parseCurve(node, path, animation.beziers, animation.springs));
           }
       );
@@ -152,11 +152,11 @@ namespace umbriel {
       return timelineFields(std::move(fields));
     }
 
-    const registry::Fields<Config::Animation>& animationFields() {
+    const registry::Fields<AnimationConfig>& animationFields() {
       using registry::boolean;
       using registry::real;
       using registry::table;
-      using A = Config::Animation;
+      using A = AnimationConfig;
       static const registry::Fields<A::WindowsIn> windowsIn = eventFields<A::WindowsIn>({
           real("scale", 0.1, 1.0, &A::WindowsIn::scale),
           registry::choice(

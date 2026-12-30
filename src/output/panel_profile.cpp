@@ -1,6 +1,6 @@
 #include "output/panel_profile.h"
 
-#include "config/config.h"
+#include "config/outputs.h"
 #include "core/log.h"
 #include "output/hdr_metadata.h"
 #include "wlr.h"

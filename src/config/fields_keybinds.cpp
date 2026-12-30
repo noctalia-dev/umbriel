@@ -34,7 +34,7 @@ namespace umbriel {
   bool nestedSession() { return g_nestedSession; }
   void setNestedSession(bool nested) { g_nestedSession = nested; }
 
-  uint32_t Config::General::modMask() const {
+  uint32_t GeneralConfig::modMask() const {
     switch (modKey.value_or(nestedSession() ? ModifierKey::Alt : ModifierKey::Super)) {
     case ModifierKey::Super:
       return WLR_MODIFIER_LOGO;
@@ -328,7 +328,7 @@ namespace umbriel {
       );
     };
     report(loaded.input.mouse.scrollButton, "input.mouse.scroll_button");
-    for (const Config::Input::Device& device : loaded.input.devices) {
+    for (const InputConfig::Device& device : loaded.input.devices) {
       report(device.scrollButton, "input.device.scroll_button");
     }
   }

@@ -1,5 +1,7 @@
 #include "config/config.h"
-#include "config/resolve.h"
+#include "config/resolve_layout.h"
+#include "config/resolve_outputs.h"
+#include "config/resolve_workspaces.h"
 #include "config/store.h"
 #include "core/animation_transition.h"
 #include "core/easing.h"
