@@ -105,24 +105,26 @@ void fx_render_pass_end_capture(
 );
 // Releases a reusable shadow caster texture and returns its scratch buffer to the pool.
 void fx_render_pass_release_shadow_caster(struct fx_gles_render_pass* pass, struct wlr_texture* caster);
-// `box` and `logical_box` are the node's boxes; `expand` (logical px) grows the
-// drawn rectangle on every side. `uv` in the program spans the drawn rectangle.
-void fx_render_pass_end_animation(
-    struct fx_gles_render_pass* pass, struct fx_effect_shader* shader, const struct fx_animation_parameters* parameters,
-    const struct wlr_box* box, const struct wlr_box* logical_box, enum wl_output_transform transform,
-    const pixman_region32_t* clip, int expand
-);
+struct fx_render_cast_shadow_options {
+  float softness;
+  // Physical offset from the caster to its shadow.
+  float offset_x, offset_y;
+  // Straight RGBA.
+  float color[4];
+  // The window's rounded shape in parent buffer pixels before `outline_outset`
+  // grows it, as in fx_render_box_shadow_options.
+  struct clipped_fregion outline;
+  float outline_outset;
+  const pixman_region32_t* clip;
+};
 
 // Consume the current capture as a shadow caster. Always restores the parent
 // target, including on allocation failure. When `out_caster` is non-NULL and
 // the shadow renders, ownership of the caster texture transfers to `*out_caster`
 // instead of destroying it (release via fx_render_pass_release_shadow_caster).
-// False requests the analytic fallback. `outline` is the window's rounded
-// shape in parent buffer pixels before `outline_outset` grows it, as in
-// fx_render_box_shadow_options.
+// False requests the analytic fallback.
 bool fx_render_pass_end_animation_shadow(
-    struct fx_gles_render_pass* pass, float softness, float offset_x, float offset_y, const float color[4],
-    const struct clipped_fregion* outline, float outline_outset, const pixman_region32_t* clip,
+    struct fx_gles_render_pass* pass, const struct fx_render_cast_shadow_options* options,
     struct wlr_texture** out_caster
 );
 

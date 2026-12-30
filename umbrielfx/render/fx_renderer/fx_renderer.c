@@ -229,10 +229,8 @@ static struct wlr_render_pass* begin_buffer_pass_with_output(
 
   TRACY_BOTH_ZONES_START(renderer);
 
-  struct fx_render_timer* timer = NULL;
   if (options->timer) {
-    timer = fx_get_render_timer(options->timer);
-    clock_gettime(CLOCK_MONOTONIC, &timer->cpu_start);
+    clock_gettime(CLOCK_MONOTONIC, &fx_get_render_timer(options->timer)->cpu_start);
   }
 
   struct fx_framebuffer* buffer = fx_framebuffer_get_or_create(renderer, wlr_buffer);
@@ -242,10 +240,8 @@ static struct wlr_render_pass* begin_buffer_pass_with_output(
     return NULL;
   }
 
-  struct fx_gles_render_pass* pass = fx_begin_buffer_pass(
-      buffer, &prev_ctx, timer, options->signal_timeline, options->signal_point, options->color_transform,
-      output_buffers, pq_sdr_transfer, offscreen_composition
-  );
+  struct fx_gles_render_pass* pass =
+      fx_begin_buffer_pass(buffer, &prev_ctx, options, output_buffers, pq_sdr_transfer, offscreen_composition);
   if (!pass) {
     wlr_egl_restore_context(&prev_ctx);
     TRACY_BOTH_ZONES_END_FAIL;

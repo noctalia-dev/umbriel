@@ -86,7 +86,15 @@ static bool render_animation(
           .box = box, .color = {.r = 1, .g = 0, .b = 1, .a = 1}, .blend_mode = WLR_RENDER_BLEND_MODE_NONE
       }
   );
-  fx_render_pass_end_animation(fx_pass, shader, parameters, &box, &box, WL_OUTPUT_TRANSFORM_NORMAL, NULL, expand);
+  const struct fx_effect_composite composite = {
+      .shader = shader,
+      .parameters = parameters,
+      .box = box,
+      .logical_box = box,
+      .transform = WL_OUTPUT_TRANSFORM_NORMAL,
+      .expand = expand,
+  };
+  fx_render_pass_end_effect(fx_pass, &composite);
   ok &= check(wlr_render_pass_submit(pass), "submit");
   ok &= fixture_read_pixel(fixture, target, 8, 8, out);
   wlr_buffer_drop(target);
@@ -422,7 +430,15 @@ static bool render_expand(
           .box = *box, .color = {.r = 0, .g = 1, .b = 0, .a = 1}, .blend_mode = WLR_RENDER_BLEND_MODE_NONE
       }
   );
-  fx_render_pass_end_animation(fx_pass, shader, &parameters, box, logical_box, transform, NULL, expand);
+  const struct fx_effect_composite composite = {
+      .shader = shader,
+      .parameters = &parameters,
+      .box = *box,
+      .logical_box = *logical_box,
+      .transform = transform,
+      .expand = expand,
+  };
+  fx_render_pass_end_effect(fx_pass, &composite);
   ok &= check(wlr_render_pass_submit(pass), "submit");
   return ok;
 }

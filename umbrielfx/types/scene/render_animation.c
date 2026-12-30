@@ -372,13 +372,17 @@ static bool render_animation_shadow(
   render_animated_range(data->entries, high, low, stop, &capture);
   pixman_region32_fini(&capture.damage);
   const struct wlr_box offset = cast_shadow_offset(node, data);
-  const struct clipped_fregion outline =
-      shadow_clip_shape(node, data, entry->x - data->logical.x, entry->y - data->logical.y, data->transform);
+  const struct fx_render_cast_shadow_options shadow_options = {
+      .softness = node->blur_sigma * data->scale,
+      .offset_x = offset.x,
+      .offset_y = offset.y,
+      .color = {shadow->color[0], shadow->color[1], shadow->color[2], shadow->color[3]},
+      .outline = shadow_clip_shape(node, data, entry->x - data->logical.x, entry->y - data->logical.y, data->transform),
+      .outline_outset = node->clip_outset * data->scale,
+      .clip = &clip,
+  };
   struct wlr_texture* reused = NULL;
-  bool rendered = fx_render_pass_end_animation_shadow(
-      pass, node->blur_sigma * data->scale, offset.x, offset.y, shadow->color, &outline,
-      node->clip_outset * data->scale, &clip, reusable ? &reused : NULL
-  );
+  const bool rendered = fx_render_pass_end_animation_shadow(pass, &shadow_options, reusable ? &reused : NULL);
   if (rendered && reused != NULL) {
     cached->node = source;
     cached->box = caster_box;
@@ -559,10 +563,14 @@ static bool border_effect_result_matches(
     return false;
   }
   const struct fx_gles_render_pass* pass = data->render_pass != NULL ? fx_get_render_pass(data->render_pass) : NULL;
-  return fx_effect_cache_matches(
-      &animation->histories[FX_SLOT_BORDER_EFFECT], data->output->output,
-      animation->shaders[FX_SLOT_BORDER_EFFECT]->renderer, data->effect_capture ? 1 : 0, key, light, pass
-  );
+  const struct fx_effect_composite composite = {
+      .history = &animation->histories[FX_SLOT_BORDER_EFFECT],
+      .output = data->output->output,
+      .role = data->effect_capture ? 1 : 0,
+      .cache = key,
+      .light = light,
+  };
+  return fx_effect_cache_matches(&composite, animation->shaders[FX_SLOT_BORDER_EFFECT]->renderer, pass);
 }
 
 // Whether this frame draws the node's border effect straight into the output
