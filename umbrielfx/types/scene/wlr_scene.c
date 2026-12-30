@@ -864,9 +864,7 @@ static bool scene_node_update_iterator(
   if (node->type == WLR_SCENE_NODE_OPTIMIZED_BLUR) {
     struct wlr_scene_optimized_blur* scene_blur = wlr_scene_optimized_blur_from_node(node);
     if (scene_blur->dirty && data->seen_optimized_blur_consumer) {
-      // Restore the visible region back to default, without any opaque
-      // regions. This ensures that all nodes below are fully re-rendered
-      // and not culled by above nodes.
+      // Restore backdrop visibility behind opaque nodes within this update region.
       pixman_region32_clear(data->visible);
       pixman_region32_copy(data->visible, data->update_region);
     }
@@ -3775,8 +3773,8 @@ static bool scene_output_build_state(
   struct scene_blur_usage blur_usage = scene_entries_classify_blur(scene_output->scene, effects, list_data, list_len);
   const bool has_optimized_blur = fbos != NULL && fbos->optimized_blur_buffer != NULL && fbos->optimized_blur_valid;
   const bool has_optimized_no_blur = fbos != NULL && fbos->optimized_no_blur_buffer != NULL;
-  // A dirty cache was possibly marked while no consumer un-culled the backdrop, and undamaged pixels
-  // still hold the last composition, so every rebuild redraws the whole backdrop.
+  // When no visible node uses optimized blur, a backdrop change can leave the marker dirty and the cache valid.
+  // The marker captures its entire area, so a partial redraw can copy pixels from an earlier frame into the cache.
   const bool need_optimized_uncull = blur_usage.has_optimized_consumer
       && (blur_usage.has_dirty_optimized_marker
           || !has_optimized_blur
@@ -3787,8 +3785,7 @@ static bool scene_output_build_state(
                                           &render_data.logical, &scene_output->scene->tree.node, false, &rebuild_box
       );
   if (rebuild_optimized_blur) {
-    // Un-cull backdrop nodes beneath the dirty, settled or evicted optimized blur
-    // before building the render list so this frame captures the needed backdrop.
+    // Include the pixels that the blur samples beyond the marker's edges.
     const int pad = render_data.scale > 0.0f
         ? (int)ceilf((float)blur_data_calc_size(&scene_output->scene->blur_data) / render_data.scale)
         : 0;
@@ -3799,6 +3796,7 @@ static bool scene_output_build_state(
     if (!wlr_box_intersection(&rebuild_box, &rebuild_box, &render_data.logical)) {
       rebuild_box = render_data.logical;
     }
+    // Recompute visibility across the full area so the render list includes the backdrop behind opaque nodes.
     pixman_region32_t logical_region;
     pixman_region32_init_rect(&logical_region, rebuild_box.x, rebuild_box.y, rebuild_box.width, rebuild_box.height);
     scene_update_region(scene_output->scene, &logical_region);

@@ -86,10 +86,9 @@ static bool apply_blur_region(
     pixman_region32_union(&render_data->damage, &render_data->damage, &intersection);
     output_state->committed |= WLR_OUTPUT_STATE_DAMAGE;
     pixman_region32_union(&output_state->damage, &output_state->damage, &intersection);
-    // Expand it once more to get the blur padding region
-    // which is key for artifact removal :)
+    // Include the neighboring pixels that the blur samples outside the updated region.
     wlr_region_expand(&intersection, &intersection, sample_size);
-    // Don't re-add already added rectangles
+    // Skip padding that other nodes already requested.
     pixman_region32_subtract(&intersection, &intersection, blur_padding_region);
     pixman_region32_union(blur_padding_region, blur_padding_region, &intersection);
   }
@@ -228,7 +227,7 @@ bool scene_output_prepare_blur_damage(
         if (!blur_usage->has_optimized_consumer || !optimized_node->dirty || !is_scene_blur_enabled(&blur_data)) {
           continue;
         }
-        // A dirty cache with a consumer always rebuilds over the full damage added above.
+        // The render damage already covers the marker and its padding on this output.
         fx_pass->has_blur = true;
         optimized_ready = true;
         optimized_no_blur_ready |= blur_usage->has_partial_optimized;
