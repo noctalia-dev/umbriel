@@ -28,6 +28,11 @@ void scene_presentation_exact_bounds(struct wlr_scene_node* node, struct wlr_box
 
 void scale_independent_box(struct wlr_box* box, const struct render_data* data);
 
+// Like logical_to_buffer_coords, but a physical pixel belongs to the result only when its center lies inside the
+// region: each edge rounds to the nearest pixel instead of outward.
+void logical_to_buffer_pixel_centers(
+    pixman_region32_t* region, const struct render_data* data, const struct wlr_box* surface, bool independent
+);
 void transform_node_box(struct wlr_box* box, const struct render_data* data, struct wlr_scene_node* node);
 
 struct wlr_fbox node_sampling_box(

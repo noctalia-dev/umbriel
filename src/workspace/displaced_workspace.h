@@ -1,8 +1,8 @@
 #pragma once
 
 #include "config/config.h"
-#include "config/resolve.h"
-#include "output/identity.h"
+#include "config/resolve_workspaces.h"
+#include "core/output_identity.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -12,8 +12,9 @@
 
 namespace umbriel {
 
-  // Own the monitor identity while its Output is absent. Temporary refuge workspaces retain explicit names, while
-  // anonymous ones use their current numeric position. Layout rules and returning windows retain the original home.
+  // Own the monitor identity while its DesktopOutput is absent. Temporary refuge workspaces retain explicit names,
+  // while anonymous ones use their current numeric position. Layout rules and returning windows retain the original
+  // home.
   struct DisplacedWorkspace {
     std::string outputName;
     std::string outputMake;

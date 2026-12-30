@@ -1,7 +1,7 @@
 #include "output/greeter_layout.h"
 
 #include "config/section.h"
-#include "output/identity.h"
+#include "core/output_identity.h"
 #include "output/mode_selection.h"
 #include "wlr_color.h"
 

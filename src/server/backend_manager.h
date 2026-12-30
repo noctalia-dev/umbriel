@@ -1,6 +1,6 @@
 #pragma once
 
-#include "config/config.h"
+#include "config/general.h"
 
 #include <functional>
 #include <memory>
@@ -16,7 +16,7 @@ namespace umbriel {
   // Owns backend selection, hotplug handling, and the GPU exclusions fixed at startup.
   class BackendManager {
   public:
-    [[nodiscard]] static std::unique_ptr<BackendManager> create(wl_display* display, const Config::Drm& config);
+    [[nodiscard]] static std::unique_ptr<BackendManager> create(wl_display* display, const DrmConfig& config);
     ~BackendManager();
 
     BackendManager(const BackendManager&) = delete;

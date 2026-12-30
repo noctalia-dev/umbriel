@@ -1,11 +1,13 @@
 #include "scene/cheatsheet.h"
 
+#include "config/action_specs.h"
 #include "config/config.h"
 #include "core/color.h"
+#include "core/session_state.h"
 #include "scene/border_rect.h"
 #include "scene/cheatsheet_rows.h"
+#include "scene/desktop_outputs.h"
 #include "scene/text_buffer.h"
-#include "server/server.h"
 #include "wlr.h"
 
 #include <algorithm>
@@ -20,14 +22,11 @@
 
 namespace {
 
+  using umbriel::ActionGroup;
   using umbriel::balancedColumnHeight;
   using umbriel::cheatsheetChordColumns;
   using umbriel::CheatsheetRow;
   using umbriel::escapeMarkup;
-  using umbriel::fixedGroupOrder;
-  using umbriel::Group;
-  using umbriel::groupForAction;
-  using umbriel::groupTitle;
   using umbriel::keycapBackgroundColor;
   using umbriel::measureTextBuffer;
   using umbriel::renderTextBuffer;
@@ -43,7 +42,7 @@ namespace {
     std::string keycapBackground;
   };
 
-  CheatsheetPalette makeCheatsheetPalette(const umbriel::Config::Colors& colors) {
+  CheatsheetPalette makeCheatsheetPalette(const umbriel::ColorsConfig& colors) {
     const std::array<float, 4> keycapBackground = keycapBackgroundColor(colors.background, colors.textPrimary);
     return {
         .textPrimary = rgbaHex(colors.textPrimary),
@@ -190,13 +189,13 @@ namespace {
     std::vector<DisplayLine> lines;
     int groupId = 0;
 
-    for (Group grp : fixedGroupOrder()) {
+    for (const ActionGroup group : umbriel::actionGroups()) {
       std::vector<const CheatsheetRow*> groupRows;
       for (const auto& row : rows) {
         if (!row.submap.empty()) {
           continue;
         }
-        if (groupForAction(row.actionType) == grp) {
+        if (row.group == group) {
           groupRows.push_back(&row);
         }
       }
@@ -205,7 +204,7 @@ namespace {
       }
 
       ++groupId;
-      pushHeader(lines, groupId, groupTitle(grp), palette);
+      pushHeader(lines, groupId, umbriel::actionGroupTitle(group), palette);
 
       // Find max chord width in this group (character count, for padding).
       size_t maxChordLen = 0;
@@ -213,7 +212,7 @@ namespace {
         maxChordLen = std::max(maxChordLen, cheatsheetChordColumns(row->chord));
       }
 
-      if (grp == Group::Apps) {
+      if (group == ActionGroup::Apps) {
         pushAppsRows(lines, groupId, groupRows, maxChordLen, palette);
         continue;
       }
@@ -440,13 +439,17 @@ namespace {
 
 namespace umbriel {
 
-  Cheatsheet::Cheatsheet(Server& server, wlr_scene_tree* parent) : m_server(server), m_parent(parent) {}
+  Cheatsheet::Cheatsheet(const DesktopOutputs& outputs, const SessionState& session, wlr_scene_tree* parent)
+      : m_outputs(outputs), m_session(session), m_parent(parent) {}
 
   Cheatsheet::~Cheatsheet() { hide(); }
 
+  // The binds it lists do nothing while the session is hidden, nor at the login screen.
+  bool Cheatsheet::allowed() const { return !m_session.hidden() && !m_session.login(); }
+
   void Cheatsheet::show() {
     m_showWhenConfigReady = false;
-    if (m_server.sessionLocked()) {
+    if (!allowed()) {
       return;
     }
     render();
@@ -486,7 +489,7 @@ namespace umbriel {
         return;
       }
       m_showWhenConfigReady = false;
-      if (config().general.showCheatsheet && !m_server.sessionLocked()) {
+      if (config().general.showCheatsheet && allowed()) {
         render();
       }
       return;
@@ -507,13 +510,13 @@ namespace umbriel {
     m_tree = wlr_scene_tree_create(m_parent);
 
     // Read the preferred output's geometry.
-    wlr_output* output = m_server.preferredOutput();
+    wlr_output* output = m_outputs.preferredWlr();
     double scale = 1.0;
     wlr_box outputBox{};
     bool haveOutput = false;
     if (output != nullptr) {
       scale = std::max(1.0, std::ceil(static_cast<double>(output->scale)));
-      wlr_output_layout_get_box(m_server.outputLayout(), output, &outputBox);
+      wlr_output_layout_get_box(m_outputs.layout(), output, &outputBox);
       haveOutput = true;
     }
 
@@ -538,7 +541,7 @@ namespace umbriel {
       });
     }
 
-    Chrome chrome = renderChrome(configFileMissing(), m_server.modKeyName(), scale, palette);
+    Chrome chrome = renderChrome(configFileMissing(), config().general.modKeyName(), scale, palette);
     TextBufferResult& titleBuf = chrome.title;
     TextBufferResult& footerBuf = chrome.footer;
 
@@ -571,7 +574,7 @@ namespace umbriel {
     float borderColor[4]{};
     premultiplied(borderColor, config().colors.accentPrimary, 1.0F);
     wlr_scene_border* panelBorder = wlr_scene_border_create(m_tree, borderColor, borderColor);
-    applyBorderGeometry(panelBorder, makeBorderRing(panelW, panelH, cornerRadius, kBorderWidth, 0), kBorderWidth, 0);
+    applyBorderGeometry(panelBorder, makeBorderRing(panelW, panelH, {cornerRadius, kBorderWidth}), kBorderWidth, 0);
 
     // Panel rect.
     float panelColor[4]{};

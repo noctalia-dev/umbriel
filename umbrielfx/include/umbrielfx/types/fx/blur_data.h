@@ -17,7 +17,7 @@ struct blur_data blur_data_get_default(void);
 
 bool is_scene_blur_enabled(struct blur_data* blur_data);
 
-bool blur_data_should_parameters_blur_effects(struct blur_data* blur_data);
+bool blur_data_should_parameters_blur_effects(const struct blur_data* blur_data);
 
 int blur_data_calc_size(struct blur_data* blur_data);
 

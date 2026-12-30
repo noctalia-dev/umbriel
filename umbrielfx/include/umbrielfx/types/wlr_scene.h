@@ -22,6 +22,7 @@
 #include "umbrielfx/types/fx/blur_data.h"
 #include "umbrielfx/types/fx/clipped_region.h"
 #include "umbrielfx/types/linked_node.h"
+#include "umbrielfx/types/scene/direct_scanout.h"
 
 #include <pixman.h>
 #include <time.h>
@@ -93,33 +94,6 @@ enum wlr_scene_debug_damage_option {
   WLR_SCENE_DEBUG_DAMAGE_NONE,
   WLR_SCENE_DEBUG_DAMAGE_RERENDER,
   WLR_SCENE_DEBUG_DAMAGE_HIGHLIGHT
-};
-
-/** Whether a frame scanned a client buffer out directly, and if not, the first reason it could not. */
-enum wlr_scene_direct_scanout_status {
-  WLR_SCENE_DIRECT_SCANOUT_ACTIVE,
-  // Turned off for the output, or for the scene through WLR_SCENE_DISABLE_DIRECT_SCANOUT.
-  WLR_SCENE_DIRECT_SCANOUT_DISABLED,
-  // Nothing on the output, or the one visible node is not a client buffer.
-  WLR_SCENE_DIRECT_SCANOUT_NO_CANDIDATE,
-  // More than one node is visible on the output and the topmost entry does not fully occlude the rest.
-  WLR_SCENE_DIRECT_SCANOUT_COMPOSITED,
-  WLR_SCENE_DIRECT_SCANOUT_EFFECTS,
-  // A color transform, gamma LUT, HDR white point, or buffer color description needs conversion.
-  WLR_SCENE_DIRECT_SCANOUT_COLOR,
-  // An HDR output is being captured as SDR.
-  WLR_SCENE_DIRECT_SCANOUT_CAPTURE,
-  // An ancestor clip crops the buffer.
-  WLR_SCENE_DIRECT_SCANOUT_CROPPED,
-  WLR_SCENE_DIRECT_SCANOUT_TRANSFORM,
-  // The frame also changes the mode, enabled state, or render format.
-  WLR_SCENE_DIRECT_SCANOUT_MODESET,
-  // Something holds the output's render lock, such as a capture or an animation.
-  WLR_SCENE_DIRECT_SCANOUT_RENDER_LOCKED,
-  WLR_SCENE_DIRECT_SCANOUT_SOFTWARE_CURSOR,
-  // The backend test rejected the buffer, for instance its format or modifier.
-  WLR_SCENE_DIRECT_SCANOUT_REJECTED,
-  WLR_SCENE_DIRECT_SCANOUT_DEBUG_DAMAGE,
 };
 
 /**
@@ -209,82 +183,6 @@ struct wlr_scene_rect {
   struct fx_corner_radii corners;
   bool accepts_input;
   struct clipped_region clipped_region;
-};
-
-/** A scene-graph node displaying a two-color rounded border in one pass */
-struct wlr_scene_border {
-  struct wlr_scene_node node;
-  int width, height;
-  float inner_width, outer_width;
-  float inner_color[4];
-  float outer_color[4];
-  struct clipped_region clipped_region;
-  struct fx_corner_radii seam_corners;
-  struct fx_corner_radii outer_corners;
-  bool continuous_sampling;
-};
-
-/** A scene-graph node displaying a shadow */
-struct wlr_scene_shadow {
-  struct wlr_scene_node node;
-  int width, height;
-  int corner_radius;
-  float color[4];
-  float blur_sigma;
-
-  struct clipped_region clipped_region;
-  // Expand the rounded content box after output pixel alignment.
-  int clip_outset;
-};
-
-struct fx_shell_tile {
-  struct wlr_box box;          // Physical pixels in output orientation.
-  struct wlr_texture* texture; // RGB: coverage, stroke, shadow.
-};
-
-// Logical coordinates relative to the node. Colors are straight RGBA.
-struct fx_shell_material {
-  int edge; // top, bottom, left, right
-  float x, y, width, height, radius, frame;
-  float panel_start, panel_end, depth, panel_radius;
-  float tint[4], border[4], border_width;
-  float shadow_color[3], shadow_alpha, shadow_x, shadow_y, shadow_softness;
-  bool blur;
-  bool detached;
-  float reveal;     // Signed distance from the named body edge, including shadow.
-  float corners[4]; // TL, TR, BR, BL. Negative radii flare beyond the bar.
-  // Replaces analytic geometry. Array and textures are borrowed until the next setter or node destruction.
-  const struct fx_shell_tile* tiles;
-  size_t tile_count;
-};
-
-struct wlr_scene_blur {
-  struct wlr_scene_node node;
-  int width, height;
-
-  struct fx_corner_radii corners;
-  struct clipped_region clipped_region;
-
-  float strength;
-  float alpha;
-  float ignore_alpha;
-
-  bool should_only_blur_bottom_layer;
-
-  struct linked_node transparency_mask_source;
-  bool has_shell_material;
-  struct fx_shell_material shell;
-  // Node-local region that contributes independently of the client alpha mask.
-  // Used for a compositor-owned title bar in a shared window backdrop.
-  struct wlr_box unmasked_box;
-};
-
-/** A scene-graph node telling SceneFX to render the optimized blur */
-struct wlr_scene_optimized_blur {
-  struct wlr_scene_node node;
-  int width, height;
-
-  bool dirty;
 };
 
 struct wlr_scene_outputs_update_event {
@@ -514,35 +412,6 @@ void wlr_scene_node_set_enabled(struct wlr_scene_node* node, bool enabled);
 void wlr_scene_node_set_position(struct wlr_scene_node* node, int x, int y);
 
 /**
- * Apply a fractional presentation correction to this node and its descendants.
- * Translation is in node-local logical coordinates, before ancestor transforms.
- * Logical positions and sizes are unchanged. Identity (0, 0, 1, 1) clears it.
- * Returns false on allocation failure.
- */
-bool wlr_scene_node_set_fractional_transform(
-    struct wlr_scene_node* node, double x, double y, double scale_x, double scale_y
-);
-
-/**
- * Store a rigid 1:1 fractional translation on `node`. Physical output rounding
- * shifts the resting integer box by round(offset * scale) so sizes stay
- * invariant across slides, scrolls, and pure moves without affecting mixed
- * resize+move motions. Returns false on allocation failure.
- */
-bool wlr_scene_node_set_fractional_translation(struct wlr_scene_node* node, double x, double y);
-
-/** Map a layout-coordinate box through this node's effective presentation without rounding. */
-void wlr_scene_node_get_presentation_box(
-    struct wlr_scene_node* node, const struct wlr_box* box, struct wlr_fbox* presented
-);
-
-/**
- * Freeze the source's effective presentation, including ancestor corrections,
- * onto a snapshot. Their local origins present at the same layout point.
- * Compensates for the snapshot parent's transform. Returns false on allocation failure.
- */
-bool wlr_scene_node_copy_fractional_transform_for_snapshot(struct wlr_scene_node* node, struct wlr_scene_node* source);
-/**
  * Move the node right above the specified sibling.
  * Asserts that node and sibling are distinct and share the same parent.
  */
@@ -570,33 +439,7 @@ void wlr_scene_node_reparent(struct wlr_scene_node* node, struct wlr_scene_tree*
  * True is returned if the node and all of its ancestors are enabled.
  */
 bool wlr_scene_node_coords(struct wlr_scene_node* node, int* lx, int* ly);
-/**
- * Listen for visual updates to this node or its descendants. The event data
- * points to the changed node. Frame callback requests without visual changes
- * emit nothing. Changes to ancestors are not observed. A visual change may
- * emit more than once. Remove the listener before destroying this node, and
- * do not destroy or reparent the changed node from the callback.
- * Returns false if the observer cannot be allocated.
- */
-bool wlr_scene_node_add_update_listener(struct wlr_scene_node* node, struct wl_listener* listener);
-/**
- * Listen for changes to what this node or its descendants accept as input that
- * come without a visual update, such as a surface commit that changes only its
- * input region or a change of input transparency. They damage nothing. The
- * event data points to the changed node.
- * The same rules as for update listeners apply.
- * Returns false if the observer cannot be allocated.
- */
-bool wlr_scene_node_add_input_listener(struct wlr_scene_node* node, struct wl_listener* listener);
 
-/**
- * Update an input-transparent black backdrop below node, outside its transforms
- * and captures. box is in layout coordinates; alpha is in [0, 1]. NULL disables
- * it. Refresh after arranging/animating, before rendering. Ancestor clips and
- * owner coverage limit visibility. The backdrop is destroyed with the owner.
- * Returns false on allocation failure.
- */
-bool wlr_scene_node_set_dim_behind(struct wlr_scene_node* node, const struct wlr_box* box, float alpha);
 /**
  * Call `iterator` on each buffer in the scene-graph, with the buffer's
  * position in layout coordinates. The function is called from root to leaves
@@ -612,24 +455,6 @@ void wlr_scene_node_for_each_buffer(
  * returned node, or NULL if no node is found at that location.
  */
 struct wlr_scene_node* wlr_scene_node_at(struct wlr_scene_node* node, double lx, double ly, double* nx, double* ny);
-/** Let hit tests pass through this subtree while leaving it visible. */
-bool wlr_scene_node_set_input_transparent(struct wlr_scene_node* node, bool transparent);
-
-/** Hit-test while ignoring a subtree, without changing scene visibility or damage. */
-struct wlr_scene_node* wlr_scene_node_at_excluding(
-    struct wlr_scene_node* node, double lx, double ly, double* nx, double* ny, const struct wlr_scene_node* excluded
-);
-
-/**
- * Check that every scene helper resolves into umbrielfx rather than libwlroots.
- *
- * umbrielfx's scene structs carry trailing fields wlroots knows nothing about,
- * so a node allocated by wlroots is short and umbrielfx reads those fields past
- * the end of it. Call this before building a scene: it returns NULL when the
- * helpers are sound, otherwise a message naming the first one that came from
- * elsewhere. The message points at a static buffer and stays valid.
- */
-const char* umbrielfx_scene_check_helpers(void);
 
 /**
  * Create a new scene-graph.
@@ -638,42 +463,6 @@ const char* umbrielfx_scene_check_helpers(void);
  * destroyed through wlr_scene_node_destroy().
  */
 struct wlr_scene* wlr_scene_create(void);
-
-// Sets the color painted where no node covers an output. Defaults to opaque
-// black. Fully damages every output.
-void wlr_scene_set_background_color(struct wlr_scene* scene, const float color[4]);
-
-// Defers the visibility, output membership, and damage work of every node
-// update until the matching umbrielfx_scene_end_update_batch(), which does it
-// once over the union of what changed. A layout pass that moves many nodes
-// then walks the scene once instead of once per change. Batches nest, and
-// only the outermost end flushes. Visibility, output membership, and damage
-// are stale until then, so nothing may render the scene in between.
-void umbrielfx_scene_begin_update_batch(struct wlr_scene* scene);
-void umbrielfx_scene_end_update_batch(struct wlr_scene* scene);
-
-// Sets the global blur parameters
-void wlr_scene_set_blur_data(
-    struct wlr_scene* scene, int num_passes, int radius, float noise, float brightness, float contrast, float saturation
-);
-
-// Sets the global blur num_passes parameter
-void wlr_scene_set_blur_num_passes(struct wlr_scene* scene, int num_passes);
-
-// Sets the global blur radius parameter
-void wlr_scene_set_blur_radius(struct wlr_scene* scene, int radius);
-
-// Sets the global blur noise parameter
-void wlr_scene_set_blur_noise(struct wlr_scene* scene, float noise);
-
-// Sets the global blur brightness parameter
-void wlr_scene_set_blur_brightness(struct wlr_scene* scene, float brightness);
-
-// Sets the global blur contrast parameter
-void wlr_scene_set_blur_contrast(struct wlr_scene* scene, float contrast);
-
-// Sets the global blur saturation parameter
-void wlr_scene_set_blur_saturation(struct wlr_scene* scene, float saturation);
 
 /**
  * Handles linux_dmabuf_v1 feedback for all surfaces in the scene.
@@ -705,36 +494,6 @@ void wlr_scene_set_color_manager_v1(struct wlr_scene* scene, struct wlr_color_ma
 struct wlr_scene_tree* wlr_scene_tree_create(struct wlr_scene_tree* parent);
 
 /**
- * Set the rectangular clip of a scene tree, in coordinates local to the tree.
- *
- * Pass NULL or an empty box to remove the clip. Descendants are constrained to
- * the intersection of every clip above them.
- *
- * The clip is a pure scissor: it constrains rendering, damage, output
- * membership (enter/leave), frame callbacks and hit testing of every
- * descendant, and it never resizes or rescales a buffer, so src_box and
- * dest_size are untouched. It is stored in a wlr_addon on the tree's node.
- */
-void wlr_scene_tree_set_clip(struct wlr_scene_tree* tree, const struct wlr_box* clip);
-
-/**
- * Clip a node and its descendants to a region in node-local logical coordinates.
- *
- * This scissor intersects all rectangular tree clips and region clips above it.
- * Pass NULL to remove it. An empty region hides the whole subtree. The caller
- * keeps ownership of the region; its contents are copied. Neither source boxes
- * nor destination sizes change. Rendering, opaque occlusion, damage, output
- * membership, frame callbacks, and hit testing follow the clipped geometry.
- * Returns false on allocation failure, leaving the previous clip unchanged.
- */
-bool wlr_scene_node_set_clip_region(struct wlr_scene_node* node, const pixman_region32_t* region);
-/**
- * The node's own region clip, or NULL when unset. The returned region belongs
- * to the node and remains valid until its clip changes or the node is destroyed.
- */
-const pixman_region32_t* wlr_scene_node_get_clip_region(const struct wlr_scene_node* node);
-
-/**
  * Add a node displaying a single surface to the scene-graph.
  *
  * The child sub-surfaces are ignored. See wlr_scene_subsurface_tree_create()
@@ -764,56 +523,6 @@ const pixman_region32_t* wlr_scene_node_get_clip_region(const struct wlr_scene_n
 struct wlr_scene_surface* wlr_scene_surface_create(struct wlr_scene_tree* parent, struct wlr_surface* surface);
 
 /**
- * Set a compositor opacity multiplier in [0, 1] for scene surfaces under node.
- * The closest multiplier on the node or its ancestors takes precedence. An
- * explicit 1 overrides outer multipliers. It is combined with committed client
- * alpha before updating each scene surface's buffer.
- *
- * Changed multipliers refresh existing surfaces, including disabled nodes.
- * New surfaces inherit the multiplier when created. Plain scene buffers are
- * unaffected. The multiplier is stored in a node addon, independently of other
- * scenes displaying the same wlr_surface. Returns false on allocation failure.
- */
-bool wlr_scene_node_set_surface_opacity(struct wlr_scene_node* node, float opacity);
-
-struct wlr_scene_surface_color_state {
-  // Zero leaves the transfer function unspecified and follows output SDR policy.
-  enum wlr_color_transfer_function transfer_function;
-  enum wlr_color_named_primaries primaries;
-  float luminance_multiplier;
-  const struct wlr_color_primaries* custom_primaries;
-  struct wlr_color_luminances luminances;
-  bool absolute_luminance;
-  // Decode for a curve the named field cannot express: an EOTF exponent
-  // (0 = none) or a 3x1D LUT transform (NULL = none). Both are exact, so a
-  // description that carries one renders without substitution.
-  float transfer_function_power;
-  struct wlr_color_transform* decode_transform;
-};
-
-typedef void (*wlr_scene_surface_color_resolver_func_t)(
-    struct wlr_surface* surface, struct wlr_scene_surface_color_state* state, void* data
-);
-
-/**
- * Resolve compositor-managed surface color before applying it to scene buffers.
- * The callback receives the surface's committed wlroots color state and may
- * replace it. It runs when a scene surface is created or reconfigured.
- *
- * Passing NULL removes the resolver. Existing surfaces can be refreshed with
- * wlr_scene_surface_update_color(). Returns false on allocation failure.
- */
-bool wlr_scene_set_surface_color_resolver(
-    struct wlr_scene* scene, wlr_scene_surface_color_resolver_func_t resolver, void* data
-);
-
-/**
- * Apply the surface's resolved committed color, damaging only changed state.
- * This also works for surfaces under disabled scene trees.
- */
-void wlr_scene_surface_update_color(struct wlr_scene_surface* surface);
-
-/**
  * If this node represents a wlr_scene_buffer, that buffer will be returned. It
  * is not legal to feed a node that does not represent a wlr_scene_buffer.
  */
@@ -830,20 +539,6 @@ struct wlr_scene_tree* wlr_scene_tree_from_node(struct wlr_scene_node* node);
  * is not legal to feed a node that does not represent a wlr_scene_rect.
  */
 struct wlr_scene_rect* wlr_scene_rect_from_node(struct wlr_scene_node* node);
-
-/**
- * If this node represents a wlr_scene_border, that border will be returned. It
- * is not legal to feed a node that does not represent a wlr_scene_border.
- */
-struct wlr_scene_border* wlr_scene_border_from_node(struct wlr_scene_node* node);
-
-/**
- * If this node represents a wlr_scene_shadow, that shadow will be returned. It
- * is not legal to feed a node that does not represent a wlr_scene_shadow.
- */
-struct wlr_scene_shadow* wlr_scene_shadow_from_node(struct wlr_scene_node* node);
-
-struct wlr_scene_blur* wlr_scene_blur_from_node(struct wlr_scene_node* node);
 
 /**
  * If this buffer is backed by a surface, then the struct wlr_scene_surface is
@@ -870,209 +565,11 @@ wlr_scene_rect_create(struct wlr_scene_tree* parent, int width, int height, cons
 void wlr_scene_rect_set_size(struct wlr_scene_rect* rect, int width, int height);
 
 /**
- * Change the corner radius of all corners of an existing rectangle node.
- */
-void wlr_scene_rect_set_corner_radius(struct wlr_scene_rect* rect, int corner_radius);
-
-/**
- * Change the rounded corners of an existing rectangle node.
- */
-void wlr_scene_rect_set_corner_radii(struct wlr_scene_rect* rect, struct fx_corner_radii);
-
-/**
- * Sets the region where to clip the rect.
- *
- * For there to be corner rounding of the clipped region, the corner radius and
- * corners must be non-zero.
- *
- * NOTE: The positioning is node-relative.
- */
-void wlr_scene_rect_set_clipped_region(struct wlr_scene_rect* rect, struct clipped_region clipped_region);
-
-/**
  * Change the color of an existing rectangle node.
  *
  * The color argument must be a premultiplied color value.
  */
 void wlr_scene_rect_set_color(struct wlr_scene_rect* rect, const float color[4]);
-
-/**
- * Add a node displaying a two-color rounded border.
- *
- * Colors must be premultiplied. Widths are logical pixels. Geometry is set
- * separately so callers can update every shape field atomically.
- */
-struct wlr_scene_border*
-wlr_scene_border_create(struct wlr_scene_tree* parent, const float inner_color[4], const float outer_color[4]);
-
-/**
- * The clipped region is the transparent content box and its inner corner radii.
- * Seam and outer radii describe the other two nested contours explicitly.
- */
-void wlr_scene_border_set_geometry(
-    struct wlr_scene_border* border, int width, int height, float inner_width, float outer_width,
-    struct clipped_region clipped_region, struct fx_corner_radii seam_corners, struct fx_corner_radii outer_corners
-);
-
-void wlr_scene_border_set_colors(
-    struct wlr_scene_border* border, const float inner_color[4], const float outer_color[4]
-);
-
-/** Preserve continuous sub-pixel border geometry and coverage while presentation bounds animate. */
-void wlr_scene_border_set_continuous_sampling(struct wlr_scene_border* border, bool enabled);
-
-/**
- * Add a node displaying a shadow to the scene-graph.
- */
-struct wlr_scene_shadow* wlr_scene_shadow_create(
-    struct wlr_scene_tree* parent, int width, int height, int corner_radius, float blur_sigma, const float color[4]
-);
-
-/**
- * Change the width and height of an existing shadow node.
- */
-void wlr_scene_shadow_set_size(struct wlr_scene_shadow* shadow, int width, int height);
-
-/**
- * Change the corner radius of an existing shadow node.
- */
-void wlr_scene_shadow_set_corner_radius(struct wlr_scene_shadow* shadow, int corner_radius);
-
-/**
- * Change the blur_sigma of an existing shadow node.
- */
-void wlr_scene_shadow_set_blur_sigma(struct wlr_scene_shadow* shadow, float blur_sigma);
-
-/**
- * Change the color of an existing shadow node.
- */
-void wlr_scene_shadow_set_color(struct wlr_scene_shadow* shadow, const float color[4]);
-
-/**
- * Sets the region where to clip the shadow.
- *
- * For there to be corner rounding of the clipped region, the corner radius and
- * corners must be non-zero.
- *
- * NOTE: The positioning is node-relative.
- */
-void wlr_scene_shadow_set_clipped_region(struct wlr_scene_shadow* shadow, struct clipped_region clipped_region);
-
-void wlr_scene_shadow_set_clip_outset(struct wlr_scene_shadow* shadow, int outset);
-
-/**
- * Add a node displaying a blur to the scene-graph.
- */
-struct wlr_scene_blur* wlr_scene_blur_create(struct wlr_scene_tree* parent, int width, int height);
-
-// The caller damages old and new ink, including the offset silhouette expanded by shadow_softness plus AA.
-void wlr_scene_blur_set_shell_material(struct wlr_scene_blur* blur, const struct fx_shell_material* material);
-
-/**
- * Change the width and height of an existing blur node.
- */
-void wlr_scene_blur_set_size(struct wlr_scene_blur* blur, int width, int height);
-
-/** Set a client-declared surface-local blur region; NULL restores rule-based masking. */
-bool wlr_scene_blur_set_region(
-    struct wlr_scene_blur* blur, const pixman_region32_t* requested, const struct wlr_box* source
-);
-
-/** The stored surface-local request clipped to its source, or NULL for rule-based blur. */
-const pixman_region32_t* wlr_scene_blur_get_region(const struct wlr_scene_blur* blur);
-
-/**
- * Change the corner radius of all corners of an existing blur node.
- */
-void wlr_scene_blur_set_corner_radius(struct wlr_scene_blur* blur, int corner_radius);
-
-/**
- * Change the corners of an existing blur node.
- */
-void wlr_scene_blur_set_corner_radii(struct wlr_scene_blur* blur, struct fx_corner_radii);
-
-/**
- * Make the blur node only blur the bottom layer of the scene
- */
-void wlr_scene_blur_set_should_only_blur_bottom_layer(struct wlr_scene_blur* blur, bool should_only_blur_bottom_layer);
-
-/**
- * Set the transparency mask source for the blur, only rendering blur where the
- * Mask source is actually rendering (e.g. skip transparent spaces)
- */
-void wlr_scene_blur_set_transparency_mask_source(struct wlr_scene_blur* blur, struct wlr_scene_buffer* source);
-
-/**
- * get the transparency mask source for the blur
- */
-struct wlr_scene_buffer* wlr_scene_blur_get_transparency_mask_source(struct wlr_scene_blur* blur);
-
-/**
- * Sets the blur alpha from 1.0f -> 0.0f. This adjusts the actual alpha of the blur.
- * Default is 1.0f.
- *
- * Lower values without also adjusting the strength will look off.
- *
- * Can be used combined with strength to create a good-looking
- * fade-out effect.
- */
-void wlr_scene_blur_set_alpha(struct wlr_scene_blur* blur, float alpha);
-
-/**
- * Sets the blur strength from 1.0f -> 0.0f. This adjusts how strong the blur is
- * relative to the base 1.0 value.
- *
- * Can be used combined with alpha to create a good-looking
- * fade-out effect.
- */
-void wlr_scene_blur_set_strength(struct wlr_scene_blur* blur, float strength);
-
-/**
- * Skip blurring pixels whose transparency-mask alpha is below this threshold
- * (0.0..1.0). 0.0 blurs the whole node box. Only effective when a
- * transparency mask source is set. Default 0.0.
- */
-void wlr_scene_blur_set_ignore_alpha(struct wlr_scene_blur* blur, float ignore_alpha);
-void wlr_scene_blur_set_unmasked_box(struct wlr_scene_blur* blur, const struct wlr_box* box);
-
-/**
- * Sets the region where to clip the blur.
- *
- * For there to be corner rounding of the clipped region, the corner radius and
- * corners must be non-zero.
- *
- * NOTE: The positioning is node-relative.
- */
-void wlr_scene_blur_set_clipped_region(struct wlr_scene_blur* blur, struct clipped_region clipped_region);
-
-/**
- * If this node represents a wlr_scene_optimized_blur node, that node will
- * be returned. It is not legal to feed a node that does not represent
- * a wlr_scene_optimized_blur.
- */
-struct wlr_scene_optimized_blur* wlr_scene_optimized_blur_from_node(struct wlr_scene_node* node);
-
-/**
- * Add a node indicating to the renderer to render optimized blur to the scene-graph.
- * NOTE: Has to be positioned where to draw the optimized blur. This allows
- * for unique effects like only blurring half of the output.
- */
-struct wlr_scene_optimized_blur* wlr_scene_optimized_blur_create(struct wlr_scene_tree* parent, int width, int height);
-
-/**
- * Change the width and height of an existing blur node.
- * This calls `wlr_scene_optimized_blur_mark_dirty` as well
- */
-void wlr_scene_optimized_blur_set_size(struct wlr_scene_optimized_blur* blur_node, int width, int height);
-
-/**
- * Tells the renderer to re-render the optimized blur.
- * This is very expensive so should only be called when needed.
- *
- * An example use would be to call this when a "static" node changes, like a
- * wallpaper.
- */
-void wlr_scene_optimized_blur_mark_dirty(struct wlr_scene_optimized_blur* blur_node);
 
 /**
  * Add a node displaying a buffer to the scene-graph.
@@ -1160,35 +657,6 @@ void wlr_scene_buffer_set_opacity(struct wlr_scene_buffer* scene_buffer, float o
  */
 void wlr_scene_buffer_set_filter_mode(struct wlr_scene_buffer* scene_buffer, enum wlr_scale_filter_mode filter_mode);
 
-/** Preserve continuous texture coordinates while fractional presentation bounds animate. */
-void wlr_scene_buffer_set_continuous_sampling(struct wlr_scene_buffer* scene_buffer, bool enabled);
-
-/**
- * Match the desktop's near-1:1 source adjustment without following animated raster
- * sizes. Reference dimensions are physical pixels in source-buffer axes. Zero
- * clears the reference and keeps the original source extent.
- */
-void wlr_scene_buffer_set_sampling_reference_size(struct wlr_scene_buffer* scene_buffer, int width, int height);
-
-/** Crop the sampled source in normalized buffer axes without snapping the crop to texels. NULL clears it. */
-void wlr_scene_buffer_set_sampling_source_crop(struct wlr_scene_buffer* scene_buffer, const struct wlr_fbox* crop);
-
-/**
- * Sets the corner radius of all corners to round of this buffer
- */
-void wlr_scene_buffer_set_corner_radius(struct wlr_scene_buffer* scene_buffer, int radii);
-
-/**
- * Sets the corner radii of this buffer
- */
-void wlr_scene_buffer_set_corner_radii(struct wlr_scene_buffer* scene_buffer, struct fx_corner_radii corner_radii);
-
-/**
- * Sets the box the corner radii of this buffer describe, in node-relative
- * coordinates. NULL or an empty box rounds the buffer's own destination box.
- */
-void wlr_scene_buffer_set_corner_box(struct wlr_scene_buffer* scene_buffer, const struct wlr_box* box);
-
 /**
  * Set the buffer's declared transfer function. Zero follows output SDR policy;
  * WLR_COLOR_TRANSFER_FUNCTION_SRGB explicitly selects the piecewise sRGB curve.
@@ -1197,37 +665,7 @@ void wlr_scene_buffer_set_transfer_function(
     struct wlr_scene_buffer* scene_buffer, enum wlr_color_transfer_function transfer_function
 );
 
-/**
- * Decode a source whose curve is exactly a power when no named transfer
- * function states it. Zero clears it; a curve with neither a name nor a power
- * decodes through wlr_scene_buffer_set_decode_transform instead.
- */
-void wlr_scene_buffer_set_transfer_function_power(struct wlr_scene_buffer* scene_buffer, float power);
-
-/**
- * Decode a source through a 3x1D LUT transform, for a curve that is neither
- * named nor a power. The buffer holds a reference; NULL releases it.
- */
-void wlr_scene_buffer_set_decode_transform(
-    struct wlr_scene_buffer* scene_buffer, struct wlr_color_transform* transform
-);
-
 void wlr_scene_buffer_set_primaries(struct wlr_scene_buffer* scene_buffer, enum wlr_color_named_primaries primaries);
-
-void wlr_scene_buffer_set_luminance_multiplier(struct wlr_scene_buffer* scene_buffer, float multiplier);
-
-/** NULL removes custom coordinates and restores the buffer's named primaries. */
-void wlr_scene_buffer_set_custom_primaries(
-    struct wlr_scene_buffer* scene_buffer, const struct wlr_color_primaries* primaries
-);
-
-/** NULL or a zero reference restores transfer-function luminance defaults. */
-void wlr_scene_buffer_set_luminances(
-    struct wlr_scene_buffer* scene_buffer, const struct wlr_color_luminances* luminances, bool absolute
-);
-
-/** Copy color metadata, including optional coordinates, luminances and YUV state. */
-void wlr_scene_buffer_copy_color(struct wlr_scene_buffer* dst, const struct wlr_scene_buffer* src);
 
 void wlr_scene_buffer_set_color_encoding(struct wlr_scene_buffer* scene_buffer, enum wlr_color_encoding encoding);
 
@@ -1252,53 +690,6 @@ void wlr_scene_output_destroy(struct wlr_scene_output* scene_output);
  * Set the output's position in the scene-graph.
  */
 void wlr_scene_output_set_position(struct wlr_scene_output* scene_output, int lx, int ly);
-
-/**
- * Enable or disable direct scanout attempts for this scene output.
- *
- * Changing this fully damages and schedules the output.
- */
-void wlr_scene_output_set_direct_scanout_enabled(struct wlr_scene_output* scene_output, bool enabled);
-
-/**
- * The outcome of the latest frame's direct scanout attempt. Frames that change nothing keep the previous outcome.
- */
-enum wlr_scene_direct_scanout_status
-wlr_scene_output_direct_scanout_status(const struct wlr_scene_output* scene_output);
-
-/**
- * The buffer the latest frame scanned out, or NULL. Valid only until the scene changes, so read it right after
- * wlr_scene_output_build_state().
- */
-struct wlr_scene_buffer* wlr_scene_output_direct_scanout_buffer(const struct wlr_scene_output* scene_output);
-
-/**
- * Set the SDR white level used for PQ input and output normalization.
- *
- * A value of zero selects the transfer function's default reference
- * luminance.
- */
-void wlr_scene_output_set_sdr_white_level(struct wlr_scene_output* scene_output, float nits);
-
-/**
- * Select the decoding curve for implicit SDR content and compositor colors on
- * PQ outputs. Supports sRGB and gamma 2.2, with gamma 2.2 as the default.
- * Explicit surface transfer functions and non-PQ outputs are unaffected.
- * Changes invalidate output caches and fully damage and schedule the output.
- * Returns false for an unsupported curve or allocation failure.
- */
-bool wlr_scene_output_set_sdr_transfer_function(
-    struct wlr_scene_output* scene_output, enum wlr_color_transfer_function transfer_function
-);
-
-/**
- * Set the HDR display white point from normalized sRGB-encoded RGB values.
- * The neutral value is {1, 1, 1}. Only PQ outputs are adjusted. The adjustment
- * changes the display transform, preserving HDR highlight range and leaving
- * the SDR capture view unchanged. A non-neutral adjustment requires composition
- * and software cursors. Changing the value fully damages and schedules output.
- */
-void wlr_scene_output_set_hdr_white_point(struct wlr_scene_output* scene_output, const float srgb_white[3]);
 
 struct wlr_scene_output_state_options {
   struct wlr_scene_timer* timer;
@@ -1348,12 +739,6 @@ struct wlr_scene_output_state_options {
  */
 bool wlr_scene_output_needs_frame(struct wlr_scene_output* scene_output);
 
-/** Scene work pending independently of an output request such as a hardware cursor move. */
-bool wlr_scene_output_needs_redraw(struct wlr_scene_output* scene_output);
-
-/** Damage a box in wlr_output.events.damage coordinates. */
-void wlr_scene_output_damage_box(struct wlr_scene_output* scene_output, const struct wlr_box* box);
-
 /**
  * Render and commit an output.
  */
@@ -1368,14 +753,6 @@ bool wlr_scene_output_build_state(
     struct wlr_scene_output* scene_output, struct wlr_output_state* state,
     const struct wlr_scene_output_state_options* options
 );
-
-/**
- * Begin a final full-output redraw without scene content, using the last
- * composition's color transform and the output's SDR decoding curve. The
- * caller must cover the entire buffer, submit the pass and commit the state.
- */
-struct wlr_render_pass*
-wlr_scene_output_begin_final_pass(struct wlr_scene_output* scene_output, struct wlr_output_state* state);
 
 /**
  * Retrieve the duration in nanoseconds between the last wlr_scene_output_commit() call and the end
@@ -1443,29 +820,6 @@ struct wlr_scene_tree* wlr_scene_subsurface_tree_create(struct wlr_scene_tree* p
  * A NULL or empty clip will disable clipping
  */
 void wlr_scene_subsurface_tree_set_clip(struct wlr_scene_node* node, const struct wlr_box* clip);
-
-/**
- * Sets how many surface-local units make up one scene unit, for every surface
- * in the subsurface trees under this scene node. Such a surface is shown at
- * 1/scale of its surface size: Xwayland, for one, can draw at an output's
- * physical resolution. Clip boxes stay in scene units, and wlr_scene_node_at()
- * reports surface-local coordinates. The default is 1.
- */
-void wlr_scene_subsurface_tree_set_scale(struct wlr_scene_node* node, double scale);
-
-/**
- * Gets the size a scene surface is shown at, in scene units: its surface size
- * divided by its scale (see wlr_scene_subsurface_tree_set_scale()).
- */
-void wlr_scene_surface_get_size(const struct wlr_scene_surface* surface, int* width, int* height);
-
-/**
- * Gets the clip box of a scene surface, in scene units (see
- * wlr_scene_subsurface_tree_set_clip()). An empty box means the surface is not
- * clipped. A clipped surface's buffer is placed at the clip origin, so this is
- * the offset from the buffer's position back to the surface origin.
- */
-void wlr_scene_surface_get_clip(const struct wlr_scene_surface* surface, struct wlr_box* clip);
 
 /**
  * Add a node displaying an xdg_surface and all of its sub-surfaces to the

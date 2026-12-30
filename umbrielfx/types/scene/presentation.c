@@ -3,6 +3,8 @@
 #include "types/scene/clip.h"
 #include "types/scene/dim.h"
 #include "types/wlr_scene.h"
+#include "umbrielfx/types/scene/buffer.h"
+#include "umbrielfx/types/scene/presentation.h"
 #include "umbrielfx/types/wlr_scene.h"
 
 #include <assert.h>
@@ -11,6 +13,7 @@
 #include <stdlib.h>
 #include <wlr/util/addon.h>
 #include <wlr/util/box.h>
+#include <wlr/util/region.h>
 #include <wlr/util/transform.h>
 
 // Corrections live in addons to preserve the embedded wlroots scene structs' ABI.
@@ -353,6 +356,77 @@ void scene_presentation_clip(struct wlr_scene_node* node, const struct render_da
     pixman_region32_fini(&logical);
     lx -= node->x;
     ly -= node->y;
+  }
+}
+
+static int scale_region_edge(int edge, int length, int pixel_origin, int pixel_length, float scale) {
+  // The texture fills its destination box, including any extra texel at the far edge.
+  return pixel_origin + (edge == length ? pixel_length : (int)round(edge * scale));
+}
+
+void logical_to_buffer_pixel_centers(
+    pixman_region32_t* region, const struct render_data* data, const struct wlr_box* surface, bool independent
+) {
+  struct wlr_box logical = {0}, pixels = {0};
+  if (surface != NULL) {
+    logical = pixels = *surface;
+    if (independent) {
+      scale_independent_box(&pixels, data);
+    } else {
+      scale_output_box(&pixels, data);
+    }
+  }
+  int count = 0;
+  const pixman_box32_t* rects = pixman_region32_rectangles(region, &count);
+  // One validation pass: a union per rectangle is quadratic, and an X11 shape can hold thousands of rows.
+  pixman_box32_t* boxes = malloc(count * sizeof(*boxes));
+  if (boxes == NULL) {
+    count = 0;
+  }
+  for (int i = 0; i < count; i++) {
+    boxes[i] = (pixman_box32_t){
+        .x1 = scale_region_edge(rects[i].x1 - logical.x, logical.width, pixels.x, pixels.width, data->scale),
+        .y1 = scale_region_edge(rects[i].y1 - logical.y, logical.height, pixels.y, pixels.height, data->scale),
+        .x2 = scale_region_edge(rects[i].x2 - logical.x, logical.width, pixels.x, pixels.width, data->scale),
+        .y2 = scale_region_edge(rects[i].y2 - logical.y, logical.height, pixels.y, pixels.height, data->scale),
+    };
+  }
+  pixman_region32_fini(region);
+  pixman_region32_init_rects(region, boxes, count);
+  free(boxes);
+  enum wl_output_transform transform = wlr_output_transform_invert(data->transform);
+  wlr_region_transform(region, region, transform, data->trans_width, data->trans_height);
+  pixman_region32_translate(region, data->capture_x, data->capture_y);
+}
+
+void wlr_scene_buffer_set_continuous_sampling(struct wlr_scene_buffer* scene_buffer, bool enabled) {
+  if (scene_buffer->continuous_sampling == enabled) {
+    return;
+  }
+  scene_buffer->continuous_sampling = enabled;
+  scene_node_update(&scene_buffer->node, NULL);
+}
+
+void wlr_scene_buffer_set_sampling_reference_size(struct wlr_scene_buffer* scene_buffer, int width, int height) {
+  assert(width >= 0 && height >= 0);
+  if (scene_buffer->sampling_reference_width == width && scene_buffer->sampling_reference_height == height) {
+    return;
+  }
+  scene_buffer->sampling_reference_width = width;
+  scene_buffer->sampling_reference_height = height;
+  scene_node_update(&scene_buffer->node, NULL);
+}
+
+void wlr_scene_buffer_set_sampling_source_crop(struct wlr_scene_buffer* scene_buffer, const struct wlr_fbox* crop) {
+  struct wlr_fbox box = {0};
+  if (crop != NULL
+      && !wlr_fbox_empty(crop)
+      && !(crop->x == 0 && crop->y == 0 && crop->width == 1 && crop->height == 1)) {
+    box = *crop;
+  }
+  if (!wlr_fbox_equal(&scene_buffer->sampling_source_crop, &box)) {
+    scene_buffer->sampling_source_crop = box;
+    scene_node_update(&scene_buffer->node, NULL);
   }
 }
 

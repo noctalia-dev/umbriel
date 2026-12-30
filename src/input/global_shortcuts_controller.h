@@ -3,6 +3,7 @@
 #include "input/global_shortcuts_bridge.h"
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -10,16 +11,34 @@
 #include <vector>
 #include <xkbcommon/xkbcommon.h>
 
+struct wl_display;
+
 namespace umbriel {
 
-  class Server;
+  class Bindings;
+  class InputCapture;
+  class SessionState;
 
+  // The keys applications register through the portal, which come after the user's own binds.
   class GlobalShortcuts {
   public:
-    explicit GlobalShortcuts(Server& server);
+    struct Hooks {
+      GlobalShortcutsBridge::AuthorizationRequest authorize;
+      GlobalShortcutsBridge::AuthorizationCancelled authorizationCancelled;
+      // A prompt is on screen, which gets every key.
+      std::function<bool()> promptVisible;
+    };
+
+    GlobalShortcuts(const SessionState& state, const InputCapture& capture, const Bindings& bindings);
     ~GlobalShortcuts();
+
     GlobalShortcuts(const GlobalShortcuts&) = delete;
     GlobalShortcuts& operator=(const GlobalShortcuts&) = delete;
+
+    // Announces the protocol. Until then no application has shortcuts, and only observing and suspending is allowed.
+    void start(wl_display* display, Hooks hooks);
+    void stop();
+    bool running() const { return m_impl != nullptr; }
 
     bool observeKey(const void* source, uint32_t keycode, uint32_t timeMsec, bool pressed);
     bool handlePress(
@@ -29,8 +48,6 @@ namespace umbriel {
     void forgetSource(const void* source);
     void suspend();
     void refreshConfig();
-    void setAuthorize(GlobalShortcutsBridge::AuthorizationRequest request);
-    void setAuthorizationCancelled(GlobalShortcutsBridge::AuthorizationCancelled cancelled);
     void authorizeSession(GlobalShortcutSessionId id, GlobalShortcutsBridge::Authorization authorization);
     std::optional<std::vector<GlobalShortcutApplication>> inspect() const;
     std::optional<GlobalShortcutEdit>
@@ -40,6 +57,12 @@ namespace umbriel {
 
   private:
     struct Impl;
+
+    bool allowed() const;
+
+    const SessionState& m_state;
+    const InputCapture& m_capture;
+    const Bindings& m_bindings;
     std::unique_ptr<Impl> m_impl;
   };
 

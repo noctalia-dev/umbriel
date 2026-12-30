@@ -46,9 +46,8 @@ namespace umbriel {
     if (m_border.empty()) {
       return 0;
     }
-    const EffectRegistry& registry = effectRegistry();
     return borderPresetPadding(
-        registry.presetConfig(m_border), registry.preset(m_border, EffectKind::Border) != nullptr
+        m_registry.presetConfig(m_border), m_registry.preset(m_border, EffectKind::Border) != nullptr
     );
   }
 
@@ -62,14 +61,13 @@ namespace umbriel {
     if (owner == nullptr || std::erase(m_owners, owner) == 0) {
       return;
     }
-    effectRegistry().removeInstance(owner);
+    m_registry.removeInstance(owner);
   }
 
   void ViewEffects::apply(const ApplyInput& input) {
-    EffectRegistry& registry = effectRegistry();
     const bool gateOpen = input.border != nullptr && !m_border.empty() && borderEffectApplies(input.gate);
-    fx_effect_shader* shader = gateOpen ? registry.preset(m_border, EffectKind::Border) : nullptr;
-    const EffectPreset* preset = shader != nullptr ? registry.presetConfig(m_border) : nullptr;
+    fx_effect_shader* shader = gateOpen ? m_registry.preset(m_border, EffectKind::Border) : nullptr;
+    const EffectPreset* preset = shader != nullptr ? m_registry.presetConfig(m_border) : nullptr;
     const bool advancing = preset != nullptr && preset->animated && preset->speed > 0.0F;
     const float seconds = advancing ? input.seconds * preset->speed : 0.0F;
     if (preset == nullptr) {
@@ -80,7 +78,7 @@ namespace umbriel {
     } else {
       fx_animation_parameters parameters{};
       parameters.scale = input.scale;
-      registry.fillTimeUniforms(parameters, seconds, *preset, shader);
+      m_registry.fillTimeUniforms(parameters, seconds, *preset, shader);
       if (preset->light) {
         parameters.light = {
             .enabled = true,
@@ -91,7 +89,7 @@ namespace umbriel {
       }
       wlr_scene_node_set_animation(input.border, FX_SLOT_BORDER_EFFECT, shader, &parameters);
       track(input.border);
-      registry.updateInstance(
+      m_registry.updateInstance(
           input.border,
           {
               .output = input.output,
@@ -101,7 +99,7 @@ namespace umbriel {
           }
       );
     }
-    fx_effect_shader* backdrop = m_backdrop.empty() ? nullptr : registry.preset(m_backdrop, EffectKind::Backdrop);
+    fx_effect_shader* backdrop = m_backdrop.empty() ? nullptr : m_registry.preset(m_backdrop, EffectKind::Backdrop);
     if (backdrop != nullptr || !m_owners.empty()) {
       for (wlr_scene_node* node : input.backdrops) {
         if (node == nullptr) {
@@ -110,10 +108,10 @@ namespace umbriel {
         if (backdrop != nullptr && node->enabled) {
           fx_animation_parameters parameters{};
           parameters.scale = input.scale;
-          registry.fillBackdropUniforms(parameters, input.seconds, *registry.presetConfig(m_backdrop), backdrop);
+          m_registry.fillBackdropUniforms(parameters, input.seconds, *m_registry.presetConfig(m_backdrop), backdrop);
           wlr_scene_node_set_animation(node, FX_SLOT_WINDOW, backdrop, &parameters);
           track(node);
-          registry.updateInstance(
+          m_registry.updateInstance(
               node,
               {
                   .output = input.output,
@@ -137,15 +135,15 @@ namespace umbriel {
     if (input.surface == nullptr) {
       return;
     }
-    EffectRegistry& registry = effectRegistry();
     // Window slot: the default or window_effect preset, regardless of focus. Overlay: the border preset's window
     // preset, only while the border effect applies.
-    const EffectPreset* windowPreset = m_window.empty() ? nullptr : registry.presetConfig(m_window);
-    fx_effect_shader* windowShader = windowPreset != nullptr ? registry.preset(m_window, EffectKind::Window) : nullptr;
+    const EffectPreset* windowPreset = m_window.empty() ? nullptr : m_registry.presetConfig(m_window);
+    fx_effect_shader* windowShader =
+        windowPreset != nullptr ? m_registry.preset(m_window, EffectKind::Window) : nullptr;
     const EffectPreset* overlayPreset =
-        border != nullptr && !border->overlay.empty() ? registry.presetConfig(border->overlay) : nullptr;
+        border != nullptr && !border->overlay.empty() ? m_registry.presetConfig(border->overlay) : nullptr;
     fx_effect_shader* overlayShader =
-        overlayPreset != nullptr ? registry.preset(border->overlay, EffectKind::Window) : nullptr;
+        overlayPreset != nullptr ? m_registry.preset(border->overlay, EffectKind::Window) : nullptr;
     const auto bindSlot = [&](wlr_scene_node* node, unsigned slot, const EffectPreset* preset, fx_effect_shader* shader,
                               float seconds) {
       if (shader == nullptr) {
@@ -154,7 +152,7 @@ namespace umbriel {
       }
       fx_animation_parameters parameters{};
       parameters.scale = input.scale;
-      registry.fillTimeUniforms(parameters, seconds, *preset, shader);
+      m_registry.fillTimeUniforms(parameters, seconds, *preset, shader);
       wlr_scene_node_set_animation(node, slot, shader, &parameters);
     };
     const auto bind = [&](wlr_scene_node* node) {
@@ -180,7 +178,7 @@ namespace umbriel {
         return;
       }
       track(owner);
-      registry.updateInstance(
+      m_registry.updateInstance(
           owner,
           {
               .output = input.output,
@@ -195,9 +193,8 @@ namespace umbriel {
   }
 
   void ViewEffects::detach() {
-    EffectRegistry& registry = effectRegistry();
     for (const void* owner : m_owners) {
-      registry.removeInstance(owner);
+      m_registry.removeInstance(owner);
     }
     m_owners.clear();
   }

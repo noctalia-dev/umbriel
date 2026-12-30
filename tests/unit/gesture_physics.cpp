@@ -1,7 +1,7 @@
-#include "input/gesture_physics.h"
+#include "core/gesture_physics.h"
 
 #include "check.h"
-#include "input/swipe_tracker.h"
+#include "core/swipe_tracker.h"
 
 using umbriel::GesturePhysics;
 using umbriel::SwipeTracker;

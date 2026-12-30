@@ -1,11 +1,10 @@
 #include "view/popup.h"
 
 #include "layer/layer_surface.h"
-#include "output/output.h"
+#include "layer/material/shell_material.h"
+#include "scene/background_effect.h"
+#include "scene/desktop_output.h"
 #include "scene/node.h"
-#include "server/background_effect.h"
-#include "server/server.h"
-#include "server/shell_material.h"
 #include "view/view.h"
 #include "wlr.h"
 
@@ -13,8 +12,10 @@
 
 namespace umbriel {
 
-  Popup::Popup(wlr_xdg_popup* popup, wlr_scene_tree* parentTree, wlr_scene_tree* captureTree, Server* server)
-      : m_popup(popup), m_server(server) {
+  Popup::Popup(
+      wlr_xdg_popup* popup, wlr_scene_tree* parentTree, wlr_scene_tree* captureTree, const PopupServices& services
+  )
+      : m_popup(popup), m_services(services), m_blur(&services.effects) {
     if (parentTree == nullptr) {
       wlr_xdg_surface* parent = wlr_xdg_surface_try_from_wlr_surface(m_popup->parent);
       assert(parent != nullptr);
@@ -39,6 +40,8 @@ namespace umbriel {
     wl_signal_add(&m_popup->events.destroy, &m_destroy);
     livePopups().push_back(this);
   }
+
+  void Popup::forgetBlur() { m_blur = SurfaceBlur(&m_services.effects); }
 
   Popup::~Popup() {
     std::erase(livePopups(), this);
@@ -75,10 +78,10 @@ namespace umbriel {
   void Popup::onUnmap(wl_listener* listener, void* /*data*/) {
     Popup* self = wl_container_of(listener, self, m_unmap); // NOLINT(modernize-use-auto)
     if (View* view = View::fromSurface(self->m_popup->parent); view != nullptr && self->m_blur.node() != nullptr) {
-      view->effects().detachNodes(nullptr, nullptr, &self->m_blur.node()->node);
+      view->effectBindings().effects().detachNodes(nullptr, nullptr, &self->m_blur.node()->node);
     }
     self->m_blur.hide();
-    shellMaterial::updatePopup(self->m_popup->base->surface, nullptr, {});
+    self->m_services.shellMaterial.updatePopup(self->m_popup->base->surface, nullptr, {});
     self->m_repositions.clear();
   }
 
@@ -109,7 +112,7 @@ namespace umbriel {
 
   void Popup::updateBlur() {
     auto* tree = static_cast<wlr_scene_tree*>(m_popup->base->data);
-    shellMaterial::updatePopup(m_popup->base->surface, tree, m_popup->base->geometry);
+    m_services.shellMaterial.updatePopup(m_popup->base->surface, tree, m_popup->base->geometry);
     if (tree == nullptr) {
       return;
     }
@@ -125,20 +128,25 @@ namespace umbriel {
     if (LayerSurface* layer = LayerSurface::fromSurface(m_popup->parent)) {
       blurOptions = layer->popupBlurOptions();
     } else if (View* view = View::fromSurface(m_popup->parent)) {
-      blurOptions = view->popupBlurOptions();
+      blurOptions = view->chrome().decoration().popupBlurOptions();
     }
     // A client-requested region follows the popup's own surface, like the rule. The popup surface is drawn 1:1 from
     // its geometry origin, so that box is what the blur node shows.
-    const pixman_region32_t* clientRegion = m_server->backgroundEffect()->region(m_popup->base->surface);
+    const pixman_region32_t* clientRegion = m_services.backgroundEffects.region(m_popup->base->surface);
     m_blur.update(
-        tree, m_popup->base->surface, wlr_box{0, 0, geometry.width, geometry.height}, geometry, corner_radii_none(),
-        nullptr, blurOptions, 1.0F, nullptr, ClientBlurRegion{.region = clientRegion, .source = geometry}
+        tree, m_popup->base->surface,
+        {.node = {0, 0, geometry.width, geometry.height},
+         .surface = geometry,
+         .corners = corner_radii_none(),
+         .client = {.region = clientRegion, .source = geometry}},
+        blurOptions
     );
   }
 
   void Popup::syncBackdrop() {
-    if (View* view = View::fromSurface(m_popup->parent); view != nullptr && !view->effects().backdropName().empty()) {
-      view->syncAnimationEffects();
+    if (View* view = View::fromSurface(m_popup->parent);
+        view != nullptr && !view->effectBindings().effects().backdropName().empty()) {
+      view->effectBindings().sync();
     }
   }
 
@@ -151,14 +159,14 @@ namespace umbriel {
 
     // New popups miss the parent's map/workspace-time scale notify; tell them the parent's output scale before the
     // first configure so scale-aware clients size and map input correctly from frame one.
-    Output* output = nullptr;
+    DesktopOutput* output = nullptr;
     if (LayerSurface* layer = LayerSurface::fromSurface(m_popup->parent)) {
       output = layer->output();
     } else if (View* view = View::fromSurface(m_popup->parent)) {
       output = view->currentOutput();
     }
     if (output != nullptr) {
-      wlr_xdg_surface_for_each_surface(m_popup->base, &Output::notifySurfaceScaleIter, output);
+      wlr_xdg_surface_for_each_surface(m_popup->base, &DesktopOutput::notifySurfaceScaleIter, output);
     }
 
     unconstrain();
@@ -193,7 +201,7 @@ namespace umbriel {
     if (LayerSurface* layer = LayerSurface::fromSurface(m_popup->parent)) {
       layer->unconstrainPopup(m_popup);
     } else if (View* view = View::fromSurface(m_popup->parent)) {
-      view->unconstrainPopup(m_popup);
+      view->placement().unconstrainPopup(m_popup);
     }
     // Unconstraining schedules the configure, but it is skipped while the parent is not shown or has no output. A
     // client must not draw before its first configure, and some block until it arrives. A configure already
@@ -217,7 +225,7 @@ namespace umbriel {
 
   void Popup::handleDestroy() {
     if (View* view = View::fromSurface(m_popup->parent); view != nullptr && m_blur.node() != nullptr) {
-      view->effects().detachNodes(nullptr, nullptr, &m_blur.node()->node);
+      view->effectBindings().effects().detachNodes(nullptr, nullptr, &m_blur.node()->node);
     }
     wl_list_remove(&m_commit.link);
     wl_list_remove(&m_reposition.link);

@@ -1,6 +1,7 @@
 #pragma once
 
-#include "core/animation.h"
+#include "core/animated_value.h"
+#include "core/spring.h"
 
 #include <algorithm>
 #include <array>
@@ -48,13 +49,21 @@ namespace umbriel {
     return std::round((position + offset) * scale);
   }
 
+  // How one axis of an output maps to its preview while the zoom runs between the desktop and the overview.
+  struct PreviewAxis {
+    // Logical length of the output along the axis, and its physical length when known.
+    double extent = 0.0;
+    double outputPixels = 0.0;
+    double outputScale = 1.0;
+    double zoom = 1.0;
+    double overviewZoom = 0.5;
+  };
+
   // Project an output-local edge between pixel-aligned desktop and overview
   // endpoints. A half-pixel endpoint must be reached during the spring's travel,
   // rather than crossing its rounding boundary only when the spring snaps to rest.
-  inline double previewZoomEdge(
-      double position, double extent, double zoom, double overviewZoom, double outputScale, double rowOffset = 0.0,
-      double outputPixels = 0.0
-  ) {
+  inline double previewZoomEdge(const PreviewAxis& axis, double position, double rowOffset = 0.0) {
+    const auto& [extent, outputPixels, outputScale, zoom, overviewZoom] = axis;
     const double desktop = position + rowOffset;
     const double overview = extent / 2.0 + (desktop - extent / 2.0) * overviewZoom;
     const double progress = (1.0 - zoom) / (1.0 - overviewZoom);
@@ -105,6 +114,15 @@ namespace umbriel {
         top / sy,
         std::max(1.0, std::round((child.x + child.width) * sx) - left) / sx,
         std::max(1.0, std::round((child.y + child.height) * sy) - top) / sy,
+    };
+  }
+
+  inline wlr_box roundedPreviewBox(const wlr_fbox& box) {
+    return {
+        static_cast<int>(std::lround(box.x)),
+        static_cast<int>(std::lround(box.y)),
+        std::max(1, static_cast<int>(std::lround(box.width))),
+        std::max(1, static_cast<int>(std::lround(box.height))),
     };
   }
 
@@ -187,20 +205,22 @@ namespace umbriel {
     const double rowOffset =
         row * (projection.horizontal ? output.width : output.height) * (1.0 + kPreviewRowGapFraction);
 
-    const auto x = [&](double position) {
-      return output.x
-          + previewZoomEdge(
-                 position - output.x, output.width, projection.zoom, projection.overviewZoom, projection.outputScale,
-                 projection.horizontal ? rowOffset : 0.0, projection.outputPixelWidth
-          );
+    const auto axis = [&](int extent, int outputPixels) {
+      return PreviewAxis{
+          .extent = static_cast<double>(extent),
+          .outputPixels = static_cast<double>(outputPixels),
+          .outputScale = projection.outputScale,
+          .zoom = projection.zoom,
+          .overviewZoom = projection.overviewZoom,
+      };
     };
-
+    const PreviewAxis across = axis(output.width, projection.outputPixelWidth);
+    const PreviewAxis down = axis(output.height, projection.outputPixelHeight);
+    const auto x = [&](double position) {
+      return output.x + previewZoomEdge(across, position - output.x, projection.horizontal ? rowOffset : 0.0);
+    };
     const auto y = [&](double position) {
-      return output.y
-          + previewZoomEdge(
-                 position - output.y, output.height, projection.zoom, projection.overviewZoom, projection.outputScale,
-                 projection.horizontal ? 0.0 : rowOffset, projection.outputPixelHeight
-          );
+      return output.y + previewZoomEdge(down, position - output.y, projection.horizontal ? 0.0 : rowOffset);
     };
 
     const double left = x(world.x);

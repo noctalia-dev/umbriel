@@ -9,10 +9,11 @@ using umbriel::centeredOverShown;
 using umbriel::clampFloatingOrigin;
 using umbriel::clampFloatingOriginForResize;
 using umbriel::floatingFractionSize;
-using umbriel::FloatingGeometry;
 using umbriel::floatingKeepVisible;
+using umbriel::FloatingMemory;
 using umbriel::FloatingPoint;
 using umbriel::floatingSizeFraction;
+using umbriel::FloatingSizeRequest;
 using umbriel::serialSettled;
 
 namespace {
@@ -41,13 +42,13 @@ UMBRIEL_TEST(serialSurvivesCounterWraparound) {
 }
 
 UMBRIEL_TEST(noOutstandingRequestIsAlwaysSettled) {
-  FloatingGeometry floating;
+  FloatingSizeRequest floating;
   CHECK(floating.retireSizeRequestIfSettled(0));
   CHECK(floating.retireSizeRequestIfSettled(12345));
 }
 
 UMBRIEL_TEST(aRequestBlocksUntilTheClientCatchesUp) {
-  FloatingGeometry floating;
+  FloatingSizeRequest floating;
   floating.recordSizeRequest(300, 200, 50);
   CHECK(!floating.retireSizeRequestIfSettled(49));
   // Still outstanding, so a second early commit is still refused.
@@ -58,7 +59,7 @@ UMBRIEL_TEST(aRequestBlocksUntilTheClientCatchesUp) {
 }
 
 UMBRIEL_TEST(aFullySpecifiedRequestIsPendingUntilTheClientCommitsIt) {
-  FloatingGeometry floating;
+  FloatingSizeRequest floating;
   floating.recordSizeRequest(300, 200, 50);
   CHECK(floating.pendingSize().has_value());
   CHECK_EQ((*floating.pendingSize())[0], 300);
@@ -74,7 +75,7 @@ UMBRIEL_TEST(aFullySpecifiedRequestIsPendingUntilTheClientCommitsIt) {
 UMBRIEL_TEST(aClientPreferenceRequestLeavesNoPendingSize) {
   // A configure with a 0 axis lets the client pick that axis: nothing is
   // pending, though the serial still gates ownership handback.
-  FloatingGeometry floating;
+  FloatingSizeRequest floating;
   floating.recordSizeRequest(0, 0, 5);
   CHECK(!floating.pendingSize().has_value());
   CHECK(!floating.retireSizeRequestIfSettled(4));
@@ -82,7 +83,7 @@ UMBRIEL_TEST(aClientPreferenceRequestLeavesNoPendingSize) {
 }
 
 UMBRIEL_TEST(clearSizeRequestDropsThePendingSizeAndReleasedAnchor) {
-  FloatingGeometry floating;
+  FloatingSizeRequest floating;
   floating.beginResize({10, 20, 300, 200}, WLR_EDGE_LEFT);
   floating.recordSizeRequest(300, 200, 5);
   floating.endResize();
@@ -94,7 +95,7 @@ UMBRIEL_TEST(clearSizeRequestDropsThePendingSizeAndReleasedAnchor) {
 }
 
 UMBRIEL_TEST(clearSizeRequestPreservesAnActiveResizeAnchor) {
-  FloatingGeometry floating;
+  FloatingSizeRequest floating;
   floating.beginResize({10, 20, 300, 200}, WLR_EDGE_LEFT);
   floating.recordSizeRequest(300, 200, 5);
   floating.clearSizeRequest();
@@ -109,7 +110,7 @@ UMBRIEL_TEST(clearSizeRequestPreservesAnActiveResizeAnchor) {
 }
 
 UMBRIEL_TEST(settlingARequestDropsTheAnchorWhenNotResizing) {
-  FloatingGeometry floating;
+  FloatingSizeRequest floating;
   floating.beginResize({10, 20, 300, 200}, WLR_EDGE_LEFT);
   floating.recordSizeRequest(300, 200, 7);
   floating.endResize(); // pointer released, but a configure is still in flight
@@ -122,7 +123,7 @@ UMBRIEL_TEST(settlingARequestDropsTheAnchorWhenNotResizing) {
 }
 
 UMBRIEL_TEST(anchorSurvivesWhileTheResizeIsStillUnderThePointer) {
-  FloatingGeometry floating;
+  FloatingSizeRequest floating;
   floating.beginResize({10, 20, 300, 200}, WLR_EDGE_TOP);
   floating.recordSizeRequest(300, 200, 7);
 
@@ -134,7 +135,7 @@ UMBRIEL_TEST(anchorSurvivesWhileTheResizeIsStillUnderThePointer) {
 }
 
 UMBRIEL_TEST(endResizeKeepsTheAnchorWhileAConfigureIsInFlight) {
-  FloatingGeometry floating;
+  FloatingSizeRequest floating;
   floating.beginResize({10, 20, 300, 200}, WLR_EDGE_LEFT);
   floating.recordSizeRequest(300, 200, 9);
   floating.endResize();
@@ -142,7 +143,7 @@ UMBRIEL_TEST(endResizeKeepsTheAnchorWhileAConfigureIsInFlight) {
 }
 
 UMBRIEL_TEST(endResizeDropsTheAnchorWhenNothingIsInFlight) {
-  FloatingGeometry floating;
+  FloatingSizeRequest floating;
   floating.beginResize({10, 20, 300, 200}, WLR_EDGE_LEFT);
   floating.endResize();
   CHECK(!floating.anchor().has_value());
@@ -162,7 +163,7 @@ UMBRIEL_TEST(aResizeAckNeedsUsableContentBeforeHandoff) {
 }
 
 UMBRIEL_TEST(queuedPointerTargetsRetainTheSentConfigureAndAnchor) {
-  FloatingGeometry floating;
+  FloatingSizeRequest floating;
   floating.beginResize({200, 200, 400, 300}, WLR_EDGE_LEFT | WLR_EDGE_TOP);
   floating.recordSizeRequest(440, 340, 20);
   const umbriel::FloatingSizeConfigure sent{.size = {440, 340}, .base = {400, 300}, .serial = 20, .supplied = true};
@@ -320,29 +321,29 @@ UMBRIEL_TEST(aDialogLargerThanTheAreaKeepsItsTopLeftOnIt) {
 // Attached dialog placement, one axis at a time
 UMBRIEL_TEST(anAttachedDialogCentersOnItsParent) {
   // A 900 long parent at 100 centers a 400 long dialog 250 into it.
-  CHECK_EQ(attachmentOffset(100, 900, 400, 0, 1920, 2), 250);
+  CHECK_EQ(attachmentOffset({100, 900}, 400, {0, 1920}, 2), 250);
 }
 
 UMBRIEL_TEST(anAttachedDialogWiderThanItsParentStaysInsideTheArea) {
   // Centered on a 200 long parent at the area's start, the 600 long dialog would start at -200; it stops at the
   // area's start plus its border.
-  CHECK_EQ(attachmentOffset(0, 200, 600, 0, 1920, 2), 2);
+  CHECK_EQ(attachmentOffset({0, 200}, 600, {0, 1920}, 2), 2);
   // At the far end it stops one border short of the area's end, at 1920 - 2 - 600 = 1318: -402 from the parent.
-  CHECK_EQ(attachmentOffset(1720, 200, 600, 0, 1920, 2), -402);
+  CHECK_EQ(attachmentOffset({1720, 200}, 600, {0, 1920}, 2), -402);
 }
 
 UMBRIEL_TEST(anAttachedDialogLongerThanTheAreaKeepsItsStartInside) {
-  CHECK_EQ(attachmentOffset(40, 680, 900, 40, 680, 0), 0);
-  CHECK_EQ(attachmentOffset(100, 500, 900, 40, 680, 0), -60);
+  CHECK_EQ(attachmentOffset({40, 680}, 900, {40, 680}, 0), 0);
+  CHECK_EQ(attachmentOffset({100, 500}, 900, {40, 680}, 0), -60);
 }
 
 UMBRIEL_TEST(anAttachedDialogGoesAlongWithAParentOutsideTheArea) {
   // A column scrolled wholly out of view keeps its dialog centered on it rather than left behind on screen.
-  CHECK_EQ(attachmentOffset(2000, 200, 600, 0, 1920, 2), -200);
-  CHECK_EQ(attachmentOffset(-400, 400, 600, 0, 1920, 2), -100);
+  CHECK_EQ(attachmentOffset({2000, 200}, 600, {0, 1920}, 2), -200);
+  CHECK_EQ(attachmentOffset({-400, 400}, 600, {0, 1920}, 2), -100);
 }
 
-UMBRIEL_TEST(anAttachedDialogWithNoAreaIsCentered) { CHECK_EQ(attachmentOffset(0, 200, 600, 0, 0, 2), -200); }
+UMBRIEL_TEST(anAttachedDialogWithNoAreaIsCentered) { CHECK_EQ(attachmentOffset({0, 200}, 600, {0, 0}, 2), -200); }
 
 // Resize anchoring
 UMBRIEL_TEST(draggingTheRightEdgeLeavesTheOriginAlone) {
@@ -380,7 +381,7 @@ UMBRIEL_TEST(draggingACornerPinsBothOppositeEdges) {
 
 // Remembered position
 UMBRIEL_TEST(positionIsRestoredOnTheSameOutput) {
-  FloatingGeometry floating;
+  FloatingMemory floating;
   floating.rememberPositionFraction({480, 270}, kUsable);
   const auto restored = floating.restoredOrigin(kUsable);
   CHECK(restored.has_value());
@@ -389,7 +390,7 @@ UMBRIEL_TEST(positionIsRestoredOnTheSameOutput) {
 }
 
 UMBRIEL_TEST(positionScalesOntoADifferentOutput) {
-  FloatingGeometry floating;
+  FloatingMemory floating;
   // A quarter across a 1920-wide output...
   floating.rememberPositionFraction({480, 270}, kUsable);
   // ...is a quarter across a 3840-wide one.
@@ -401,12 +402,12 @@ UMBRIEL_TEST(positionScalesOntoADifferentOutput) {
 }
 
 UMBRIEL_TEST(nothingIsRestoredWithoutAMemory) {
-  FloatingGeometry floating;
+  FloatingMemory floating;
   CHECK(!floating.restoredOrigin(kUsable).has_value());
 }
 
 UMBRIEL_TEST(aDegenerateUsableAreaIsNeitherRememberedNorRestored) {
-  FloatingGeometry floating;
+  FloatingMemory floating;
   // An output being torn down reports a zero box; dividing by it would poison
   // the remembered fraction with inf/nan.
   floating.rememberPositionFraction({480, 270}, {0, 0, 0, 0});
@@ -417,7 +418,7 @@ UMBRIEL_TEST(aDegenerateUsableAreaIsNeitherRememberedNorRestored) {
 }
 
 UMBRIEL_TEST(sizeIsRememberedAcrossRoundTrips) {
-  FloatingGeometry floating;
+  FloatingMemory floating;
   CHECK(!floating.size().has_value());
   floating.rememberSize(640, 480);
   CHECK(floating.size().has_value());
