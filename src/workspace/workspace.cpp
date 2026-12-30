@@ -2145,6 +2145,10 @@ namespace umbriel {
         // A client may still owe the buffer for a completed resize. Remove the view from any old motion, then retain
         // the compositor-owned endpoint until that exact configure and size have committed.
         releaseLayoutMotion(member.view);
+        if (releasedScrollOffset != 0.0) {
+          // The strip was drawn shifted from its nodes; let go exactly on its rest, the nodes still have to move there.
+          member.view->presentTiledBox(member.to);
+        }
         member.view->completeLayoutMotion(member.to);
         syncViewPresentation(member.view);
       }
