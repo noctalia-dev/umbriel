@@ -71,7 +71,7 @@ namespace umbriel {
       m_server->notifyIdleActivity();
       if (std::erase(m_switcherPresses, std::pair{source, button}) != 0) {
         if (auto* overview = m_server->overview();
-            overview != nullptr && overview->switching() && !m_server->lock().active()) {
+            overview != nullptr && overview->switching() && !m_server->sessionState().hidden()) {
           overview->handleButton(button, false, m_cursor->x, m_cursor->y, timeMsec);
         }
         return;
@@ -128,7 +128,7 @@ namespace umbriel {
 
     auto [view, surface, sx, sy, layer] = m_server->focus().viewAt(m_cursor->x, m_cursor->y);
 
-    if (m_server->lock().active()) {
+    if (m_server->sessionState().hidden()) {
       m_server->seat()->notifyPointerModifiers();
       wlr_seat_pointer_notify_button(m_server->seat()->wlr(), timeMsec, button, state);
       if (surface != nullptr) {
@@ -279,7 +279,7 @@ namespace umbriel {
     // Overview owns the pointer while it is up: cards are its own hit-test surface and the desktop underneath is inert.
     // Top/overlay layer surfaces stay interactive except in the modal switcher.
     Overview* overview = m_server->overview();
-    if (overview == nullptr || !overview->active() || m_server->lock().active()) {
+    if (overview == nullptr || !overview->active() || m_server->sessionState().hidden()) {
       return false;
     }
     const bool pressed = state == WL_POINTER_BUTTON_STATE_PRESSED;
@@ -393,7 +393,7 @@ namespace umbriel {
       return;
     }
     // Actions run on the focused window, which is another one when the target refuses the keyboard.
-    if (m_server->seat()->wlr()->keyboard_state.focused_surface == target->inputDelegate()->rootSurface()) {
+    if (m_server->seatFocus().surface() == target->inputDelegate()->rootSurface()) {
       m_server->bindings().execute(bind);
     }
   }

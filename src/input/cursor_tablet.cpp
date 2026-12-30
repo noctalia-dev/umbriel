@@ -150,7 +150,7 @@ namespace umbriel {
     const bool emulate = v2tablet == nullptr
         || m_server->overview()->active()
         || !m_grab.isPassthrough()
-        || m_server->lock().active()
+        || m_server->sessionState().hidden()
         || seat->drag != nullptr
         || (state->emulating && state->tipDown);
 

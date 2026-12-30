@@ -117,8 +117,7 @@ namespace umbriel {
     pairPads();
     // Deliver an initial enter to the keyboard-focused surface so a client
     // already holding focus gets the pad without a focus change.
-    if (wlr_surface* focused = m_server.seat()->wlr()->keyboard_state.focused_surface;
-        focused != nullptr && m_pads.back()->tablet != nullptr) {
+    if (wlr_surface* focused = m_server.seatFocus().surface(); focused != nullptr && m_pads.back()->tablet != nullptr) {
       Pad* entry = m_pads.back().get();
       entry->enteredSurface = focused;
       wlr_tablet_v2_tablet_pad_notify_enter(entry->v2, entry->tablet->v2, focused);
@@ -176,7 +175,7 @@ namespace umbriel {
       wlr_box region{};
       wlr_output* output = nullptr;
       if (cfg.mapToFocusedWindow) {
-        if (View* view = View::fromSurface(m_server.seat()->wlr()->keyboard_state.focused_surface)) {
+        if (View* view = View::fromSurface(m_server.seatFocus().surface())) {
           const wlr_box geo = view->geometryBox();
           if (geo.width > 0 && geo.height > 0) {
             region = {view->layoutTargetX(), view->layoutTargetY(), geo.width, geo.height};

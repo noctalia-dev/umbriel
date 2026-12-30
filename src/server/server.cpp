@@ -228,7 +228,7 @@ namespace umbriel {
   } // namespace
 
   void Server::inputCaptureStateChanged(bool active) {
-    if (m_stopping) {
+    if (m_sessionState.stopping()) {
       return;
     }
     if (active && m_globalShortcuts != nullptr) {
@@ -243,9 +243,9 @@ namespace umbriel {
         keyboard->prepareInputCapture(!active);
       }
       if (active) {
-        m_keyboards->notifyClearFocus();
+        m_seatFocus.clear();
         m_seat->notifyPointerModifiers(true);
-      } else if (!m_lock.active()) {
+      } else if (!m_sessionState.hidden()) {
         m_focus.refocus();
         if (m_eisInput != nullptr) {
           if (wlr_keyboard* keyboard = wlr_seat_get_keyboard(m_seat->wlr()); keyboard != nullptr) {
@@ -291,7 +291,10 @@ namespace umbriel {
   void Server::updateDrmLeaseState() {
     if (m_drmLeaseManager != nullptr) {
       m_drmLeaseManager->setActive(
-          !m_stopping && !m_lock.active() && m_lock.session() == nullptr && (m_session == nullptr || m_session->active)
+          !m_sessionState.stopping()
+          && !m_sessionState.hidden()
+          && m_lock.session() == nullptr
+          && (m_session == nullptr || m_session->active)
       );
     }
   }
@@ -362,7 +365,7 @@ namespace umbriel {
                           *this, handle, std::move(id), std::move(resolved), std::move(declaration)
                       );
                     },
-                .changed = [this] { scheduleIpcWorkspacesEvent(); },
+                .changed = [this] { m_stateEvents.changed(StateEvent::Workspaces); },
             }
         ) {
     m_nested = nestedSession();
@@ -519,7 +522,7 @@ namespace umbriel {
             .preferredOutput = [this] { return m_desktopOutputs.preferred(); },
             .refreshSurfaceScales = [this] { m_outputs.refreshSurfaceScales(); },
             .refocus = [this] { m_focus.refocus(); },
-            .windowsChanged = [this] { scheduleIpcWindowsEvent(); },
+            .windowsChanged = [this] { m_stateEvents.changed(StateEvent::Windows); },
         }
     );
     m_overlays = std::make_unique<Overlays>(*this, m_sceneRoots->tree(SceneRoot::Overlays));
@@ -639,6 +642,13 @@ namespace umbriel {
     m_tabletDevices = std::make_unique<TabletDevices>(*this);
     m_inputMethodRelay = std::make_unique<InputMethodRelay>(*this);
     m_keyboards = std::make_unique<Keyboards>(*this);
+    m_seatFocus.attach(
+        m_seat->wlr(),
+        {
+            .enter = [this](wlr_surface* surface, SeatFocus::Grab grab) { m_keyboards->enterFocus(surface, grab); },
+            .clear = [this] { m_keyboards->clearFocus(); },
+        }
+    );
     m_gestures = std::make_unique<Gestures>(*this);
     m_overview = std::make_unique<Overview>(*this);
     // Focus drives both the advertised layer list and pointer constraints. Register after the components those
@@ -659,7 +669,7 @@ namespace umbriel {
     m_runtime.clearEnvironment();
     m_lock.stopGreeter();
     m_screenshots.cancel();
-    m_stopping = true;
+    m_sessionState.stop();
     updateDrmLeaseState();
     if (m_globalShortcuts != nullptr) {
       m_globalShortcuts.reset();
@@ -716,6 +726,7 @@ namespace umbriel {
       }
     }
     m_configWatcher.reset();
+    m_stateEvents.setListener({});
     m_ipc.reset();
     m_insertHint.reset();
     // Each snapshot destroys its own scene tree.
@@ -739,6 +750,7 @@ namespace umbriel {
     m_outputs.clear();
     m_workspaceInventory.clearParked();
     m_inputMethodRelay.reset();
+    m_seatFocus.detach();
     m_seat.reset();
     // Holds listeners on the wlr_cursor's gesture signals. wlr_cursor_destroy
     // asserts its signal lists are empty, so this must precede the cursor.
@@ -849,7 +861,7 @@ namespace umbriel {
   }
 
   bool Server::startGreeter(const char* executable) {
-    m_loginSession = true;
+    m_sessionState.setLogin();
     m_outputs.setGreeterLayout(readGreeterLayout(std::getenv("UMBRIEL_GREETER_OUTPUTS")));
     unsetenv("UMBRIEL_GREETER_OUTPUTS");
     wl_display_set_global_filter(
@@ -961,6 +973,7 @@ namespace umbriel {
         (std::string(std::getenv("XDG_RUNTIME_DIR") ?: "") + "/umbriel-" + m_socketName + ".sock").c_str(), true
     );
     m_ipc = std::make_unique<Ipc>(*this, m_socketName);
+    m_stateEvents.setListener([this](StateEvent what) { m_ipc->stateChanged(what); });
     setenv("XDG_CURRENT_DESKTOP", desktopId.empty() ? "umbriel" : (desktopId + ":umbriel").c_str(), 1);
     setenv("XDG_SESSION_DESKTOP", desktopId.empty() ? "umbriel" : desktopId.c_str(), 1);
     setenv("XDG_SESSION_TYPE", "wayland", 1);
@@ -1119,12 +1132,12 @@ namespace umbriel {
   void Server::run() {
     wl_display_run(m_display);
     // Only a controlled stop can still use the backend. A revoked seat must never hold up logout.
-    if (!m_stopping) {
+    if (!m_sessionState.stopping()) {
       return;
     }
     if (m_handoff.connected()) {
       // Ignore client input while dispatching device releases on the outgoing seat.
-      m_lock.isolateForExit();
+      m_sessionState.hide();
       m_focus.clearNormalFocus();
       if (!m_runtime.exitRequested()) {
         m_handoff.prepareExit();
@@ -1153,7 +1166,7 @@ namespace umbriel {
   }
 
   void Server::stop() {
-    m_stopping = true;
+    m_sessionState.stop();
     m_lock.stopGreeter();
     m_permissions->failGlobalShortcuts();
     if (m_globalShortcuts != nullptr) {
@@ -1168,7 +1181,7 @@ namespace umbriel {
     if (!m_handoff.connected()) {
       return;
     }
-    m_lock.isolateForExit();
+    m_sessionState.hide();
     m_focus.clearNormalFocus();
     m_handoff.prepareExit();
     for (const auto& output : m_outputs.all()) {

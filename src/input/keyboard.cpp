@@ -197,7 +197,7 @@ namespace umbriel {
   }
 
   wlr_input_method_keyboard_grab_v2* Keyboard::activeInputMethodGrab() const {
-    if (m_server->lock().active()) {
+    if (m_server->sessionState().hidden()) {
       return nullptr;
     }
     return m_server->inputMethodRelay()->grabForKeyboard(m_keyboard);
@@ -537,7 +537,7 @@ namespace umbriel {
       // panel) holds the keyboard: its Escape/arrows belong to it, not to the filmstrip.
       if (!handled && seat->keyboard_state.focused_surface == nullptr) {
         Overview* overview = m_server->overview();
-        if (overview != nullptr && overview->interactive() && !m_server->lock().active() && !modifierOnly) {
+        if (overview != nullptr && overview->interactive() && !m_server->sessionState().hidden() && !modifierOnly) {
           for (int i = 0; i < nsyms && !handled; ++i) {
             if (!overview->switching() || syms[i] == XKB_KEY_Tab || syms[i] == XKB_KEY_ISO_Left_Tab) {
               handled = overview->handleFallbackKey(syms[i], modifiers);
@@ -653,7 +653,7 @@ namespace umbriel {
     if (!self->m_repeatArmed) {
       return 0;
     }
-    if (self->m_server->lock().active() && !self->m_repeatBind.allowWhenLocked) {
+    if (self->m_server->sessionState().hidden() && !self->m_repeatBind.allowWhenLocked) {
       self->cancelRepeat();
       return 0;
     }

@@ -2218,7 +2218,7 @@ namespace umbriel {
     if (m_active) {
       return true;
     }
-    if (m_server->lock().active()) {
+    if (m_server->sessionState().hidden()) {
       return false;
     }
     // A data-device drag owns wlroots' pointer and keyboard grabs until the initiating button is released. Taking
@@ -2280,7 +2280,7 @@ namespace umbriel {
         m_spreadSelected = workspace->focusedView();
       }
     }
-    m_server->notifyOverviewChanged();
+    m_server->stateEvents().changed(StateEvent::Overview);
 
     // Initialize every View's canonical presentation box before cards consume it. Hidden workspaces normally skip
     // scene presentation entirely, but while overview is active their hidden nodes carry the same position and size
@@ -2340,7 +2340,7 @@ namespace umbriel {
         m_server->sceneRoots().liftScratchpadsAboveOverview();
       }
       m_closing = false;
-      m_server->notifyOverviewChanged();
+      m_server->stateEvents().changed(StateEvent::Overview);
       m_pendingFocus = nullptr;
       if (m_progress < 1.0 || m_targetProgress < 1.0) {
         startAnimation(1.0, false);
@@ -2476,7 +2476,7 @@ namespace umbriel {
     if (!closing) {
       m_server->workspaceInventory().beginBrowse();
     }
-    m_server->notifyOverviewChanged();
+    m_server->stateEvents().changed(StateEvent::Overview);
     m_targetProgress = target;
     m_progressFrom = m_progress;
     // The frame's rounding margin depends on which endpoint we are approaching.
@@ -2712,7 +2712,7 @@ namespace umbriel {
     m_progress = 0.0;
     m_targetProgress = 0.0;
     m_pointerOutput = nullptr;
-    m_server->notifyOverviewChanged();
+    m_server->stateEvents().changed(StateEvent::Overview);
     m_pressCard = nullptr;
     m_pressWorkspace = nullptr;
     m_pressTab = nullptr;
@@ -2760,7 +2760,7 @@ namespace umbriel {
     }
     m_closing = false;
     m_server->workspaceInventory().beginBrowse();
-    m_server->notifyOverviewChanged();
+    m_server->stateEvents().changed(StateEvent::Overview);
     m_progress = progress;
     m_targetProgress = progress;
     applyProgress();

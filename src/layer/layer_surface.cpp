@@ -310,7 +310,7 @@ namespace umbriel {
   }
 
   bool LayerSurface::hasKeyboardFocus() const {
-    return m_layerSurface != nullptr && fromSurface(m_server->seat()->wlr()->keyboard_state.focused_surface) == this;
+    return m_layerSurface != nullptr && fromSurface(m_server->seatFocus().surface()) == this;
   }
 
   bool LayerSurface::coversBackground(const wlr_box& box) const {
@@ -366,7 +366,7 @@ namespace umbriel {
   }
 
   void LayerSurface::focus() {
-    if (m_server->lock().active() || !acceptsKeyboard()) {
+    if (m_server->sessionState().hidden() || !acceptsKeyboard()) {
       return;
     }
 
@@ -387,12 +387,12 @@ namespace umbriel {
     wlr_seat_keyboard_end_grab(seat);
 
     // Give the layer seat keyboard focus so clients (e.g. Noctalia) receive Escape.
-    m_server->keyboards().notifyEnter(surface);
+    m_server->seatFocus().enter(surface);
     m_server->desktopOutputs().presentationChanged();
   }
 
   void LayerSurface::focusForPopupGrab() {
-    if (m_server->lock().active() || !acceptsKeyboard() || hasKeyboardFocus()) {
+    if (m_server->sessionState().hidden() || !acceptsKeyboard() || hasKeyboardFocus()) {
       return;
     }
     if (const LayerSurface* exclusive = m_server->focus().exclusiveKeyboardLayer();
@@ -402,7 +402,7 @@ namespace umbriel {
 
     m_server->focus().deactivateViews(nullptr);
     // focus() would end the popup's keyboard grab, and wlroots answers that by dismissing the popup. Enter past it.
-    m_server->keyboards().notifyEnter(m_layerSurface->surface, Keyboards::Grab::Bypass);
+    m_server->seatFocus().enter(m_layerSurface->surface, SeatFocus::Grab::Bypass);
     m_server->desktopOutputs().presentationChanged();
   }
 
@@ -608,7 +608,7 @@ namespace umbriel {
     updateCaptureProtection();
     m_mapped = true;
     syncPopupTree();
-    m_server->scheduleIpcLayersEvent();
+    m_server->stateEvents().changed(StateEvent::Layers);
     m_server->updateIdleInhibit();
     if (DesktopOutput* out = output()) {
       out->markDirty(Dirty::LayerArrange);
@@ -652,7 +652,7 @@ namespace umbriel {
     const bool hadFocus = hasKeyboardFocus();
     m_mapped = false;
     syncPopupTree();
-    m_server->scheduleIpcLayersEvent();
+    m_server->stateEvents().changed(StateEvent::Layers);
     m_server->updateIdleInhibit();
     updateBlur();
     m_fade.snap(1.0);
@@ -721,7 +721,7 @@ namespace umbriel {
         out->markDirty(Dirty::LayerArrange);
       }
     } else if ((m_layerSurface->current.committed & WLR_LAYER_SURFACE_V1_STATE_KEYBOARD_INTERACTIVITY) != 0) {
-      m_server->scheduleIpcLayersEvent();
+      m_server->stateEvents().changed(StateEvent::Layers);
     }
   }
 

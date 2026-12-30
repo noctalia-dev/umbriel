@@ -3,6 +3,9 @@
 #include "config/value_parse.h"
 #include "core/animation_clock.h"
 #include "core/dirty.h"
+#include "core/seat_focus.h"
+#include "core/session_state.h"
+#include "core/state_events.h"
 #include "output/session_handoff.h"
 #include "scene/border_rect.h"
 #include "scene/close_snapshots.h"
@@ -179,8 +182,11 @@ namespace umbriel {
     void beginExitHandoff();
     // The Wayland display name, empty until the socket exists.
     const std::string& socketName() const { return m_socketName; }
-    bool stopping() const { return m_stopping; }
-    bool loginSession() const { return m_loginSession; }
+    SessionState& sessionState() { return m_sessionState; }
+    const SessionState& sessionState() const { return m_sessionState; }
+    StateEvents& stateEvents() { return m_stateEvents; }
+    SeatFocus& seatFocus() { return m_seatFocus; }
+    const SeatFocus& seatFocus() const { return m_seatFocus; }
 
     wl_display* display() const { return m_display; }
     wlr_compositor* compositor() const { return m_compositor; }
@@ -302,21 +308,6 @@ namespace umbriel {
     // Re-evaluate application idle inhibitors after a surface's presentation
     // visibility changes.
     void updateIdleInhibit();
-    // Lock the next group on one physical keyboard, then synchronize matching
-    // named layouts across the remaining keyboards.
-    void notifyOverviewChanged();
-    void notifySubmapChanged();
-    // Paced windows-event notification: one snapshot per interval (see EventPacer), however many window-list-relevant
-    // changes happened.
-    void scheduleIpcWindowsEvent();
-    // Same pacing for the workspace list: layout mode, activation, names and membership all land in one payload,
-    // so a switch that renames, reindexes and reactivates emits once.
-    void scheduleIpcWorkspacesEvent();
-    // Same pacing for the layer-shell surface list.
-    void scheduleIpcLayersEvent();
-    // Same pacing for the output list.
-    void scheduleIpcOutputsEvent();
-
     FocusManager& focus() { return m_focus; }
     ClientFrames& clientFrames() { return m_clientFrames; }
     CaptureSessions& captureSessions() { return m_captureSessions; }
@@ -385,6 +376,9 @@ namespace umbriel {
       wl_listener destroy{};
     };
 
+    SessionState m_sessionState;
+    StateEvents m_stateEvents;
+    SeatFocus m_seatFocus;
     Screenshots m_screenshots;
     wl_display* m_display = nullptr;
     wl_protocol_logger* m_protocolLogger = nullptr;
@@ -465,8 +459,6 @@ namespace umbriel {
     std::unique_ptr<Permissions> m_permissions;
 
     bool m_nested = false;
-    bool m_stopping = false;
-    bool m_loginSession = false;
     SessionRuntime m_runtime{*this};
     ApplicationLauncher m_launcher{*this};
     std::string m_socketName;

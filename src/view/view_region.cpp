@@ -86,7 +86,7 @@ namespace umbriel {
     beginResizeAnimation(box->width, box->height);
     animateTo(box->x, box->y);
     syncSsdFrame();
-    m_server->scheduleIpcWindowsEvent();
+    m_server->stateEvents().changed(StateEvent::Windows);
     return true;
   }
 
@@ -95,7 +95,7 @@ namespace umbriel {
       resetResizePhysics();
     }
     if (m_region) {
-      m_server->scheduleIpcWindowsEvent();
+      m_server->stateEvents().changed(StateEvent::Windows);
     }
     m_region.reset();
     m_regionRestoreBox.reset();

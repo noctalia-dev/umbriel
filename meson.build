@@ -1013,6 +1013,7 @@ core_sources = files(
   'src/server/pointer_warp_protocol.cpp',
   'src/server/toplevel_icon_protocol.cpp',
   'src/core/animation_clock.cpp',
+  'src/core/seat_focus.cpp',
   'src/scene/desktop_output.cpp',
   'src/scene/desktop_outputs.cpp',
   'src/server/bindings.cpp',

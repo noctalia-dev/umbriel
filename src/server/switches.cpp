@@ -86,7 +86,7 @@ namespace umbriel {
   }
 
   void Switches::scheduleReconcile() {
-    if (m_server.stopping() || m_reconcileIdle != nullptr) {
+    if (m_server.sessionState().stopping() || m_reconcileIdle != nullptr) {
       return;
     }
     m_reconcileIdle = wl_event_loop_add_idle(wl_display_get_event_loop(m_server.display()), onReconcileIdle, this);

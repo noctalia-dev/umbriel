@@ -140,7 +140,7 @@ namespace umbriel {
     resolveCursor();
     // Pruning can change source before the later rule refresh sees it; overlay
     // metadata can change without changing the selected border name.
-    m_server.scheduleIpcWindowsEvent();
+    m_server.stateEvents().changed(StateEvent::Windows);
   }
 
   EffectSlotActionResult

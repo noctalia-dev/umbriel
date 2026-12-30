@@ -265,7 +265,7 @@ namespace umbriel {
     // needs modifiers, without receiving keyboard focus or key events.
     const auto* drag = pointerDrag(m_seat);
     wlr_seat_client* client = drag != nullptr ? drag->focus_client : m_seat->pointer_state.focused_client;
-    if (!clear && m_server->lock().active()) {
+    if (!clear && m_server->sessionState().hidden()) {
       wlr_surface* surface = drag != nullptr ? drag->focus : m_seat->pointer_state.focused_surface;
       if (surface == nullptr || wlr_session_lock_surface_v1_try_from_wlr_surface(surface) == nullptr) {
         return;
@@ -291,7 +291,10 @@ namespace umbriel {
     // A reset must work after keyboard removal, and a lock-time leave must
     // not expose lock/layout state to the old normal client.
     wlr_keyboard_modifiers modifiers{};
-    if (keyboard != nullptr && keyboard->keymap != nullptr && !capturing && !(clear && m_server->lock().active())) {
+    if (keyboard != nullptr
+        && keyboard->keymap != nullptr
+        && !capturing
+        && !(clear && m_server->sessionState().hidden())) {
       modifiers = keyboard->modifiers;
     }
     const uint32_t serial = wlr_seat_client_next_serial(client);
@@ -333,7 +336,7 @@ namespace umbriel {
 
   bool Seat::cancelPointerDrag() {
     wlr_drag* drag = pointerDrag(m_seat);
-    if (drag == nullptr || m_server->lock().active()) {
+    if (drag == nullptr || m_server->sessionState().hidden()) {
       return false;
     }
 

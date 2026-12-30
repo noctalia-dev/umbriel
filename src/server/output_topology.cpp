@@ -190,7 +190,7 @@ namespace umbriel {
   }
 
   DesktopOutput* OutputTopology::focused() const {
-    wlr_surface* surface = m_server.seat()->wlr()->keyboard_state.focused_surface;
+    wlr_surface* surface = m_server.seatFocus().surface();
     if (surface == nullptr) {
       return nullptr;
     }
@@ -242,21 +242,21 @@ namespace umbriel {
     }
     std::erase_if(m_outputs, [output](const std::unique_ptr<Output>& entry) { return entry.get() == output; });
     // Undocking must leave a reachable prompt even if the saved layout disabled the lid display.
-    if (m_server.loginSession() && !m_server.stopping() && !fallback) {
+    if (m_server.sessionState().login() && !m_server.sessionState().stopping() && !fallback) {
       for (const auto& remaining : m_outputs) {
         if (setEnabled(*remaining, true)) {
           break;
         }
       }
     }
-    if (!m_server.stopping() && m_server.ipc()) {
+    if (!m_server.sessionState().stopping() && m_server.ipc()) {
       m_server.ipc()->cancelOutputPreview();
     }
-    if (hadRuntimeEffect && !m_server.stopping()) {
+    if (hadRuntimeEffect && !m_server.sessionState().stopping()) {
       m_server.effects().prepare(m_server.renderer());
     }
     m_server.markDirty(Dirty::Banner | Dirty::Cheatsheet | Dirty::QuitConfirm);
-    if (m_server.lock().active()) {
+    if (m_server.sessionState().hidden()) {
       m_server.lock().updateBlank();
     }
     if (m_server.lock().session() != nullptr) {
@@ -306,7 +306,7 @@ namespace umbriel {
 
   void OutputTopology::publish() {
     // Every output state change that output management publishes also changes the IPC output listing.
-    m_server.scheduleIpcOutputsEvent();
+    m_server.stateEvents().changed(StateEvent::Outputs);
     if (m_server.inputCapture() != nullptr && !m_deferPublish) {
       m_server.inputCapture()->updateOutputs();
     }
@@ -411,7 +411,7 @@ namespace umbriel {
   }
 
   bool OutputTopology::apply(wlr_output_configuration_v1* config, bool testOnly) {
-    if (m_server.stopping() || (!testOnly && m_server.ipc() && m_server.ipc()->outputPreviewActive())) {
+    if (m_server.sessionState().stopping() || (!testOnly && m_server.ipc() && m_server.ipc()->outputPreviewActive())) {
       wlr_output_configuration_v1_send_failed(config);
       wlr_output_configuration_v1_destroy(config);
       return false;
@@ -431,7 +431,7 @@ namespace umbriel {
 
     OutputTransaction transaction(
         m_server.backend(), m_server.desktopOutputs().layout(), config,
-        {.loginSession = m_server.loginSession(), .maskFrames = m_server.lock().active()}
+        {.loginSession = m_server.sessionState().login(), .maskFrames = m_server.sessionState().hidden()}
     );
     // Commits can synchronously emit layout changes for mode, scale, and transform updates. Suppress those partial
     // configurations until the logical layout transaction is complete.
@@ -442,7 +442,7 @@ namespace umbriel {
       // Make logical enablement authoritative before any callback can refresh
       // configured output policy and accidentally revive a disabled head.
       for (const RequestedHead& entry : requested) {
-        if (!m_server.loginSession()) {
+        if (!m_server.sessionState().login()) {
           m_enableOverrides.remember(entry.output->identity(), entry.head->state.enabled);
         }
         entry.output->adoptOutputManagerEnabled(entry.head->state.enabled);
@@ -478,7 +478,7 @@ namespace umbriel {
       }
       m_server.workspaceDisplacement().scheduleRestore();
       m_server.markDirty(Dirty::Banner | Dirty::Cheatsheet | Dirty::QuitConfirm);
-      if (m_server.lock().active()) {
+      if (m_server.sessionState().hidden()) {
         m_server.lock().updateBlank();
       }
       m_server.updateIdleInhibit();
@@ -517,7 +517,7 @@ namespace umbriel {
           [](void* data) {
             auto* self = static_cast<OutputTopology*>(data);
             self->m_greeterLayoutIdle = nullptr;
-            if (!self->m_server.stopping()) {
+            if (!self->m_server.sessionState().stopping()) {
               self->finishGreeterLayout();
             }
           },
@@ -530,7 +530,7 @@ namespace umbriel {
     m_server.workspaceInventory().reconcileDeclared();
     m_server.workspaceDisplacement().scheduleRestore();
     m_server.markDirty(Dirty::Backdrop | Dirty::Banner | Dirty::Cheatsheet | Dirty::QuitConfirm);
-    if (m_server.lock().active()) {
+    if (m_server.sessionState().hidden()) {
       m_server.lock().updateBlank();
       m_server.sceneRoots().raiseLock();
     }

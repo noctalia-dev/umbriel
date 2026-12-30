@@ -222,7 +222,7 @@ namespace umbriel {
   }
 
   void SessionRuntime::requestExit() {
-    if (m_server.stopping() || m_exitRequested) {
+    if (m_server.sessionState().stopping() || m_exitRequested) {
       return;
     }
     if (!m_shutdownAvailable) {

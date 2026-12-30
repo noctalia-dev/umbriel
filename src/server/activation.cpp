@@ -130,9 +130,8 @@ namespace umbriel {
     View* target = viewForSurface(*self, event->surface);
     Workspace* targetWorkspace = target != nullptr ? target->workspace() : nullptr;
     const bool targetKeyboardFocused = self->seat() != nullptr
-        && self->seat()->wlr()->keyboard_state.focused_surface != nullptr
-        && wlr_surface_get_root_surface(self->seat()->wlr()->keyboard_state.focused_surface)
-            == wlr_surface_get_root_surface(event->surface);
+        && self->seatFocus().surface() != nullptr
+        && wlr_surface_get_root_surface(self->seatFocus().surface()) == wlr_surface_get_root_surface(event->surface);
     const bool targetPointerFocused = self->seat() != nullptr
         && self->seat()->wlr()->pointer_state.focused_surface != nullptr
         && wlr_surface_get_root_surface(self->seat()->wlr()->pointer_state.focused_surface)
@@ -152,7 +151,7 @@ namespace umbriel {
         target != nullptr && target->mapped(), target != nullptr && target->onActiveWorkspace(), targetKeyboardFocused,
         targetPointerFocused, targetWorkspace != nullptr ? targetWorkspace->name() : "",
         targetWorkspace != nullptr && targetWorkspace->active(),
-        targetWorkspace != nullptr && !targetWorkspace->active(), self->lock().active()
+        targetWorkspace != nullptr && !targetWorkspace->active(), self->sessionState().hidden()
     );
     bool launchStartup = false;
     if (target != nullptr && token != nullptr) {
@@ -168,7 +167,7 @@ namespace umbriel {
       );
       return;
     }
-    if (self->lock().active()) {
+    if (self->sessionState().hidden()) {
       return;
     }
 
@@ -234,8 +233,8 @@ namespace umbriel {
         source != nullptr && source->onActiveWorkspace(),
         source != nullptr
             && self->seat() != nullptr
-            && self->seat()->wlr()->keyboard_state.focused_surface != nullptr
-            && wlr_surface_get_root_surface(self->seat()->wlr()->keyboard_state.focused_surface)
+            && self->seatFocus().surface() != nullptr
+            && wlr_surface_get_root_surface(self->seatFocus().surface())
                 == wlr_surface_get_root_surface(token->surface),
         source != nullptr
             && self->seat() != nullptr
@@ -359,10 +358,10 @@ namespace umbriel {
             tokenName, std::move(launchWorkspace), timeoutMsec, watch->launchScratchpad, watch->launchFloating
         );
     watch->launchWorkspace.reset();
-    if (sourceGroup != nullptr && !m_server.stopping()) {
+    if (sourceGroup != nullptr && !m_server.sessionState().stopping()) {
       sourceGroup->reconcileDynamic();
     }
-    if (targetGroup != nullptr && targetGroup != sourceGroup && !m_server.stopping()) {
+    if (targetGroup != nullptr && targetGroup != sourceGroup && !m_server.sessionState().stopping()) {
       targetGroup->reconcileDynamic();
     }
     kLog.debug(
@@ -435,7 +434,7 @@ namespace umbriel {
         }
       }
     }
-    if (group != nullptr && server != nullptr && !server->stopping()) {
+    if (group != nullptr && server != nullptr && !server->sessionState().stopping()) {
       group->reconcileDynamic();
     }
   }

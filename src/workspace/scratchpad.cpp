@@ -600,7 +600,7 @@ namespace umbriel {
     }
     view->notifyOutputScale();
     output->presentationChanged();
-    m_server->scheduleIpcWindowsEvent();
+    m_server->stateEvents().changed(StateEvent::Windows);
     // A focused window that ends up off screen gives up focus: its scratchpad may be hidden, or may show another
     // window on its own.
     if (admission == Admission::Interactive || (wasActivated && !presents(*scratchpad, view))) {
@@ -812,7 +812,7 @@ namespace umbriel {
     if (output != nullptr) {
       output->presentationChanged();
     }
-    m_server->scheduleIpcWindowsEvent();
+    m_server->stateEvents().changed(StateEvent::Windows);
   }
 
   bool ScratchpadManager::usesProportionalSize(std::string_view name) const {
@@ -925,7 +925,7 @@ namespace umbriel {
       updateDimAndBlur(output);
     }
     if (movedEntry) {
-      m_server->scheduleIpcWindowsEvent();
+      m_server->stateEvents().changed(StateEvent::Windows);
     }
   }
 
@@ -1214,7 +1214,7 @@ namespace umbriel {
     if (name.empty()) {
       return false;
     }
-    if (m_server->lock().active()) {
+    if (m_server->sessionState().hidden()) {
       return true;
     }
     if (View* view = focused(name)) {
@@ -1680,7 +1680,7 @@ namespace umbriel {
         && definition != nullptr
         && definition->hideWhenEmpty
         && !hasEntries(name)) {
-      const bool heldFocus = View::fromSurface(m_server->seat()->wlr()->keyboard_state.focused_surface) == view;
+      const bool heldFocus = View::fromSurface(m_server->seatFocus().surface()) == view;
       setVisible(name, false);
       if (heldFocus) {
         m_server->focus().refocus(scratchpad->output);
@@ -1779,8 +1779,7 @@ namespace umbriel {
       updateDimAndBlur(output);
     }
     // A pad that turned modal does not stay up over the window behind it that has focus.
-    if (View* focused = View::fromSurface(m_server->seat()->wlr()->keyboard_state.focused_surface);
-        focused != nullptr && !contains(focused)) {
+    if (View* focused = View::fromSurface(m_server->seatFocus().surface()); focused != nullptr && !contains(focused)) {
       noteFocus(focused);
     }
     if (refocusNeeded) {

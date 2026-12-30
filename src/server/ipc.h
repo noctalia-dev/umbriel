@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/state_events.h"
 #include "server/event_pacer.h"
 #include "server/ipc_commands.h"
 #include "server/output_preview.h"
@@ -55,16 +56,9 @@ namespace umbriel {
     void cancelOutputPreview() { m_outputPreview.cancel(); }
     bool outputPreviewActive() const { return m_outputPreview.active(); }
     void notifyThemeChanged();
-    void notifyOverviewChanged();
-    void notifySessionLockChanged();
-    void notifyKeyboardLayoutChanged();
-    void notifySubmapChanged();
-    void notifyScreenCastChanged();
-    // Paced: these families can change on every pointer motion or layer commit, and each event is a full snapshot.
-    void notifyWindowsChanged() { m_windowsPacer.schedule(); }
-    void notifyWorkspacesChanged() { m_workspacesPacer.schedule(); }
-    void notifyLayersChanged() { m_layersPacer.schedule(); }
-    void notifyOutputsChanged() { m_outputsPacer.schedule(); }
+    // Broadcasts the snapshot behind `what`. Windows, workspaces, layers and outputs are paced: they can change on
+    // every pointer motion or layer commit, and each event is a full snapshot.
+    void stateChanged(StateEvent what);
 #ifdef UMBRIEL_HARNESS
     void setEventPacingHeld(bool held);
 #endif

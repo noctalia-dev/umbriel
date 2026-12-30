@@ -87,9 +87,7 @@ namespace umbriel {
     m_screenCastCommand.kind = ScreenCastCommandKind::Clear;
     m_screenCastCommand.value.clear();
     ++m_screenCastCommand.serial;
-    if (m_server.ipc() != nullptr) {
-      m_server.ipc()->notifyScreenCastChanged();
-    }
+    m_server.stateEvents().changed(StateEvent::ScreenCast);
   }
 
   bool Permissions::requestScreenCastCommand(ScreenCastCommandKind kind, std::string value, std::string* error) {
@@ -108,13 +106,11 @@ namespace umbriel {
       m_screenCastCommand.kind = requested.kind;
       m_screenCastCommand.value = std::move(requested.value);
       ++m_screenCastCommand.serial;
-      if (m_server.ipc() != nullptr) {
-        m_server.ipc()->notifyScreenCastChanged();
-      }
+      m_server.stateEvents().changed(StateEvent::ScreenCast);
       return true;
     }
 
-    if (confirmation() == nullptr || m_server.lock().active()) {
+    if (confirmation() == nullptr || m_server.sessionState().hidden()) {
       if (error != nullptr) {
         *error = "screencast target change confirmation is unavailable";
       }
@@ -174,9 +170,7 @@ namespace umbriel {
     m_screenCastCommand.kind = requested.kind;
     m_screenCastCommand.value = std::move(requested.value);
     ++m_screenCastCommand.serial;
-    if (m_server.ipc() != nullptr) {
-      m_server.ipc()->notifyScreenCastChanged();
-    }
+    m_server.stateEvents().changed(StateEvent::ScreenCast);
   }
 
   void Permissions::dismissConfirmation() {
@@ -208,13 +202,14 @@ namespace umbriel {
 
   void Permissions::requestInputEmulation(uint64_t id, std::string_view name) {
     const std::string application(name);
-    if ((config().input.x11InputAllow || m_allowedInputNames.contains(application)) && !m_server.lock().active()) {
+    if ((config().input.x11InputAllow || m_allowedInputNames.contains(application))
+        && !m_server.sessionState().hidden()) {
       m_server.eisInput()->authorizeClient(id, true);
       return;
     }
     if (application.empty()
         || application.size() > 256
-        || m_server.lock().active()
+        || m_server.sessionState().hidden()
         || m_deniedInputNames.contains(application)
         || confirmation() == nullptr
         || confirmation()->visible()) {
@@ -232,7 +227,7 @@ namespace umbriel {
   }
 
   void Permissions::confirmInputEmulation() {
-    if (m_pendingInputId == 0 || m_server.eisInput() == nullptr || m_server.lock().active()) {
+    if (m_pendingInputId == 0 || m_server.eisInput() == nullptr || m_server.sessionState().hidden()) {
       dismissConfirmation();
       return;
     }
@@ -256,9 +251,9 @@ namespace umbriel {
   }
 
   void Permissions::requestInputCapture(uint64_t id, std::string_view name, uint32_t persistMode) {
-    if (m_server.stopping()
+    if (m_server.sessionState().stopping()
         || m_server.lock().session() != nullptr
-        || m_server.lock().active()
+        || m_server.sessionState().hidden()
         || (m_server.session() != nullptr && !m_server.session()->active)
         || name.size() > 256
         || confirmation() == nullptr
@@ -282,7 +277,7 @@ namespace umbriel {
     if (m_pendingCaptureId == 0
         || m_server.inputCapture() == nullptr
         || m_server.lock().session() != nullptr
-        || m_server.lock().active()
+        || m_server.sessionState().hidden()
         || (m_server.session() != nullptr && !m_server.session()->active)
         || (remember && (confirmation() == nullptr || !confirmation()->canRememberInputCapture()))) {
       dismissConfirmation();
@@ -304,9 +299,9 @@ namespace umbriel {
   }
 
   void Permissions::requestGlobalShortcuts(uint64_t id, std::string_view application, const GlobalShortcutBind& bind) {
-    if (m_server.stopping()
+    if (m_server.sessionState().stopping()
         || m_server.lock().session() != nullptr
-        || m_server.lock().active()
+        || m_server.sessionState().hidden()
         || (m_server.session() != nullptr && !m_server.session()->active)
         || confirmation() == nullptr
         || confirmation()->visible()
@@ -323,9 +318,9 @@ namespace umbriel {
   }
 
   bool Permissions::requestGlobalShortcutEdit(GlobalShortcutEdit edit) {
-    if (m_server.stopping()
+    if (m_server.sessionState().stopping()
         || m_server.lock().session() != nullptr
-        || m_server.lock().active()
+        || m_server.sessionState().hidden()
         || (m_server.session() != nullptr && !m_server.session()->active)
         || confirmation() == nullptr
         || confirmation()->visible()
@@ -349,9 +344,9 @@ namespace umbriel {
     if (m_pendingGlobalShortcutsId == 0 && !m_pendingGlobalShortcutEdit) {
       return;
     }
-    if (m_server.stopping()
+    if (m_server.sessionState().stopping()
         || m_server.lock().session() != nullptr
-        || m_server.lock().active()
+        || m_server.sessionState().hidden()
         || (m_server.session() != nullptr && !m_server.session()->active)
         || (m_server.inputCapture() != nullptr && m_server.inputCapture()->active())
         || confirmation() == nullptr
@@ -417,9 +412,7 @@ namespace umbriel {
     m_screenCastCommand.kind = ScreenCastCommandKind::FollowStop;
     m_screenCastCommand.value.clear();
     ++m_screenCastCommand.serial;
-    if (m_server.ipc() != nullptr) {
-      m_server.ipc()->notifyScreenCastChanged();
-    }
+    m_server.stateEvents().changed(StateEvent::ScreenCast);
   }
 
   bool Permissions::confirmsVisibleDialog(KeybindAction action) const {

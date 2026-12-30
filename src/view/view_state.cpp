@@ -323,7 +323,7 @@ namespace umbriel {
     if (m_minimized == minimized) {
       return;
     }
-    const View* keyboardView = View::fromSurface(m_server->seat()->wlr()->keyboard_state.focused_surface);
+    const View* keyboardView = View::fromSurface(m_server->seatFocus().surface());
     const bool heldKeyboard = keyboardView != nullptr && keyboardView->placementRoot() == this;
     m_minimized = minimized;
     if (minimized) {
@@ -347,7 +347,7 @@ namespace umbriel {
     if (Overview* overview = m_server->overview(); overview != nullptr && overview->active()) {
       overview->onViewPresentationChanged(this);
     }
-    m_server->scheduleIpcWindowsEvent();
+    m_server->stateEvents().changed(StateEvent::Windows);
     m_server->cursor()->invalidateHoverFocus();
     if (!minimized || m_workspace == nullptr) {
       return;
@@ -355,7 +355,7 @@ namespace umbriel {
     Workspace* workspace = m_workspace;
     if (workspace->focusedView() == this) {
       if (View* replacement = workspace->focusReplacementForRemoval(this)) {
-        if (workspace->active() && !m_server->lock().active()) {
+        if (workspace->active() && !m_server->sessionState().hidden()) {
           workspace->focusAfterMinimize(*replacement);
         } else {
           workspace->setFocusedView(replacement);
@@ -366,7 +366,7 @@ namespace umbriel {
     }
     if (heldKeyboard) {
       // Nothing else on the workspace took the keyboard, so clear it rather than leave it on a hidden window.
-      keyboardView = View::fromSurface(m_server->seat()->wlr()->keyboard_state.focused_surface);
+      keyboardView = View::fromSurface(m_server->seatFocus().surface());
       if (keyboardView != nullptr && keyboardView->placementRoot() == this) {
         m_server->focus().refocus(workspace->group() != nullptr ? workspace->group()->output() : nullptr);
       }
@@ -613,7 +613,7 @@ namespace umbriel {
       raiseToTop();
     }
     // The IPC window listing reports the parent.
-    m_server->scheduleIpcWindowsEvent();
+    m_server->stateEvents().changed(StateEvent::Windows);
   }
 
   void View::recordOpeningParentRequest(bool parentRequested) {
@@ -749,7 +749,7 @@ namespace umbriel {
 
   void View::applyPinnedState() {
     m_pinned = true;
-    m_server->scheduleIpcWindowsEvent();
+    m_server->stateEvents().changed(StateEvent::Windows);
     restorePinnedSceneParent();
     if (m_workspace != nullptr) {
       m_workspace->syncViewPresentation(this);
@@ -797,7 +797,7 @@ namespace umbriel {
     const bool restoreTiled = m_restoreTiledAfterUnpin;
     m_restoreTiledAfterUnpin = false;
     m_pinned = false;
-    m_server->scheduleIpcWindowsEvent();
+    m_server->stateEvents().changed(StateEvent::Windows);
     if (restoreTiled) {
       setFloating(false, focus);
       if (Overview* overview = m_server->overview(); overview != nullptr && overview->active()) {
@@ -1216,7 +1216,7 @@ namespace umbriel {
       }
     }
     if (fullscreen && m_mapped && m_onActiveWorkspace) {
-      LayerSurface* layer = LayerSurface::fromSurface(m_server->seat()->wlr()->keyboard_state.focused_surface);
+      LayerSurface* layer = LayerSurface::fromSurface(m_server->seatFocus().surface());
       if (layer != nullptr && layer->output() == currentOutput() && !layer->acceptsKeyboard()) {
         m_server->focus().focusView(this);
       }

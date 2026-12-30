@@ -74,7 +74,7 @@ namespace umbriel {
       return;
     }
 
-    m_server->keyboards().notifyEnter(surface);
+    m_server->seatFocus().enter(surface);
     m_server->desktopOutputs().presentationChanged();
   }
 
@@ -378,7 +378,7 @@ namespace umbriel {
     const bool unlocked = m_unlocked;
     Server* server = m_server;
     if (!unlocked) {
-      if (server->lock().active()) {
+      if (server->sessionState().hidden()) {
         kLog.warn("session lock client destroyed while locked; keeping session locked");
       } else {
         kLog.info("session lock client destroyed before lock confirmation");
@@ -466,7 +466,7 @@ namespace umbriel {
     if (surface != m_surfaces.end()) {
       (*surface)->focus();
     } else {
-      m_server->keyboards().notifyClearFocus();
+      m_server->seatFocus().clear();
       m_server->desktopOutputs().presentationChanged();
     }
   }
@@ -475,7 +475,7 @@ namespace umbriel {
     const wlr_output* wlrOutput = output.wlr();
     // The login compositor has no session to hide, so a display that cannot show frames must not block sign-in.
     // A user's lock keeps waiting: that display may still show the desktop.
-    if (m_server->loginSession() && output.framesStalled()) {
+    if (m_server->sessionState().login() && output.framesStalled()) {
       return false;
     }
     return output.desktopEnabled()

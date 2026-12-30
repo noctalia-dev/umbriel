@@ -232,7 +232,7 @@ namespace umbriel {
     if (m_foreign != nullptr) {
       m_foreign->setActivated(activated);
     }
-    m_server->scheduleIpcWindowsEvent();
+    m_server->stateEvents().changed(StateEvent::Windows);
   }
 
   void View::enterForeignOutput() {
@@ -266,7 +266,7 @@ namespace umbriel {
     if (m_foreign != nullptr) {
       m_foreign->syncIdentity();
     }
-    m_server->scheduleIpcWindowsEvent();
+    m_server->stateEvents().changed(StateEvent::Windows);
   }
 
   void View::handleSetTitle() {

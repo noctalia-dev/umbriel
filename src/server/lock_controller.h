@@ -33,9 +33,6 @@ namespace umbriel {
     void createHint(wl_event_loop* loop);
     void clear();
 
-    // Whether the session is hidden and its windows get no input. Isolation starts before every output has shown the
-    // lock, which is what State::Locked reports.
-    bool active() const { return m_active; }
     State state() const { return m_state; }
     // Counts locks, so a client can tell one from the next.
     uint64_t cycle() const { return m_cycle; }
@@ -50,8 +47,6 @@ namespace umbriel {
     void confirm() { setState(State::Locked); }
     void unlock();
     void remove(SessionLock* lock);
-    // Cuts windows off from input while the display is handed over at exit. Not a lock, and never undone.
-    void isolateForExit() { m_active = true; }
     void updateBlank();
 
     [[nodiscard]] bool startLogin(const char* executable);
@@ -72,7 +67,6 @@ namespace umbriel {
     wlr_scene_rect* m_blank = nullptr;
     State m_state = State::Unlocked;
     uint64_t m_cycle = 0;
-    bool m_active = false;
     // Name of the output that held keyboard focus when the session locked, so
     // unlocking restores focus there instead of wherever the cursor rests.
     // Empty when no window was focused or that output is gone.

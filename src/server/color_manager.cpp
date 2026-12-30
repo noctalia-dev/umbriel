@@ -1539,7 +1539,7 @@ namespace umbriel {
     }
 
     void refreshSurfaceHdr(wlr_surface* surface) {
-      if (server.stopping() || surface == nullptr) {
+      if (server.sessionState().stopping() || surface == nullptr) {
         return;
       }
       View* view = View::fromSurface(wlr_surface_get_root_surface(surface));

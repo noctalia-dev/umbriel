@@ -62,7 +62,7 @@ namespace umbriel {
     }
 
     void refreshDropZonePreview(Server& server) {
-      if (server.stopping()) {
+      if (server.sessionState().stopping()) {
         return;
       }
       if (Cursor* cursor = server.cursor()) {
@@ -366,8 +366,8 @@ namespace umbriel {
     for (View* view : m_views) {
       view->refreshStateRuleEffects();
     }
-    m_server->scheduleIpcWindowsEvent();
-    m_server->scheduleIpcWorkspacesEvent();
+    m_server->stateEvents().changed(StateEvent::Windows);
+    m_server->stateEvents().changed(StateEvent::Workspaces);
   }
 
   void Workspace::attachToGroup(WorkspaceGroup& group, size_t index) {
@@ -402,8 +402,8 @@ namespace umbriel {
         view->refreshStateRuleEffects();
       }
     }
-    group.server()->scheduleIpcWindowsEvent();
-    group.server()->scheduleIpcWorkspacesEvent();
+    group.server()->stateEvents().changed(StateEvent::Windows);
+    group.server()->stateEvents().changed(StateEvent::Workspaces);
     markArrange(false);
   }
 
@@ -484,8 +484,8 @@ namespace umbriel {
         view->refreshStateRuleEffects();
       }
     }
-    group.server()->scheduleIpcWindowsEvent();
-    group.server()->scheduleIpcWorkspacesEvent();
+    group.server()->stateEvents().changed(StateEvent::Windows);
+    group.server()->stateEvents().changed(StateEvent::Workspaces);
     markArrange(false);
   }
   ScrollingLayout* Workspace::scrollingLayout() {
@@ -529,7 +529,7 @@ namespace umbriel {
       m_group->output()->presentationChanged();
       refreshDropZonePreview(*m_server);
     }
-    m_server->scheduleIpcWorkspacesEvent();
+    m_server->stateEvents().changed(StateEvent::Workspaces);
   }
 
   void Workspace::updateUrgent() {
@@ -537,7 +537,7 @@ namespace umbriel {
     if (m_handle != nullptr) {
       wlr_ext_workspace_handle_v1_set_urgent(m_handle, urgent);
     }
-    m_server->scheduleIpcWorkspacesEvent();
+    m_server->stateEvents().changed(StateEvent::Workspaces);
   }
 
   void Workspace::setFocusedView(View* view, bool raise, bool settleLayers) {
@@ -548,7 +548,7 @@ namespace umbriel {
       if (m_focusedView != view) {
         View* previous = m_focusedView;
         m_focusedView = view;
-        m_server->scheduleIpcWorkspacesEvent();
+        m_server->stateEvents().changed(StateEvent::Workspaces);
         if (previous != nullptr && previous->workspace() == this) {
           previous->syncTransientSceneParent();
         }
@@ -724,7 +724,7 @@ namespace umbriel {
     m_views.push_back(view);
     // Occupancy and the window count are part of the IPC workspace listing, so every membership change pushes an event,
     // even on a static output, where reconciliation never adds or removes a workspace.
-    m_server->scheduleIpcWorkspacesEvent();
+    m_server->stateEvents().changed(StateEvent::Workspaces);
     updateUrgent();
     const bool fs = view->currentFullscreen() || view->scheduledFullscreen();
     if (view->pinned()) {
@@ -767,7 +767,7 @@ namespace umbriel {
       addView(view, false, LayoutAttachOrigin::ExistingView, false);
     }
     if (!pinned.empty()) {
-      m_server->scheduleIpcWindowsEvent();
+      m_server->stateEvents().changed(StateEvent::Windows);
     }
   }
 
@@ -787,11 +787,11 @@ namespace umbriel {
       // detachFromLayout() judges the survivor once the column is gone, so the note and the new focus land first.
       noteRemovalOfFocusedColumn(m_layout->columnOf(view));
       m_focusedView = replacement;
-      m_server->scheduleIpcWorkspacesEvent();
+      m_server->stateEvents().changed(StateEvent::Workspaces);
     }
     detachFromLayout(view);
     if (std::erase(m_views, view) > 0) {
-      m_server->scheduleIpcWorkspacesEvent();
+      m_server->stateEvents().changed(StateEvent::Workspaces);
     }
     view->setLayoutCovered(false);
     // Drop the cached holders, so a replacement window is still noticed as new.
@@ -1625,7 +1625,7 @@ namespace umbriel {
     }
 
     if (changed) {
-      m_server->scheduleIpcWindowsEvent();
+      m_server->stateEvents().changed(StateEvent::Windows);
     }
     return changed;
   }
@@ -1703,7 +1703,7 @@ namespace umbriel {
     }
     // The map-time IPC event can fire before this arrange runs, leaving the previous window positions in the listing.
     // Re-emit now that the layout boxes are settled; the event pacer caps this at one per interval.
-    m_server->scheduleIpcWindowsEvent();
+    m_server->stateEvents().changed(StateEvent::Windows);
     struct ResizeRequest {
       View* view;
       int width;
@@ -3711,7 +3711,7 @@ namespace umbriel {
       for (View* view : m_views) {
         view->refreshStateRuleEffects();
       }
-      m_server->scheduleIpcWorkspacesEvent();
+      m_server->stateEvents().changed(StateEvent::Workspaces);
     }
   }
 
@@ -3729,7 +3729,7 @@ namespace umbriel {
     m_layoutConfig = std::move(layoutConfig);
     // The event payload is built when the idle runs, so scheduling here reports the mode this call installs, whether
     // it reconfigures the existing layout or replaces it below.
-    m_server->scheduleIpcWorkspacesEvent();
+    m_server->stateEvents().changed(StateEvent::Workspaces);
     if (m_layout != nullptr && m_layout->mode() == m_layoutConfig.mode) {
       m_layout->setConfig(&m_layoutConfig);
       m_layout->setConstraints(&viewLayoutConstraints);

@@ -143,11 +143,7 @@ namespace umbriel {
     return state;
   }
 
-  void Keyboards::notifyLayoutIpc() {
-    if (m_server.ipc() != nullptr) {
-      m_server.ipc()->notifyKeyboardLayoutChanged();
-    }
-  }
+  void Keyboards::notifyLayoutIpc() { m_server.stateEvents().changed(StateEvent::KeyboardLayout); }
 
   template <typename Select> bool Keyboards::selectLayout(Select select) {
     Keyboard* source = nullptr;
@@ -178,7 +174,7 @@ namespace umbriel {
     return selectLayout([index](Keyboard* keyboard) { return keyboard->setLayoutByIndex(index); });
   }
 
-  void Keyboards::notifyEnter(wlr_surface* surface, Grab grab) {
+  void Keyboards::enterFocus(wlr_surface* surface, SeatFocus::Grab grab) {
     if (m_server.inputCapture() != nullptr && (m_server.inputCapture()->capabilities() & 1U) != 0) {
       return;
     }
@@ -220,7 +216,7 @@ namespace umbriel {
     const auto enter =
         [seat,
          grab](wlr_surface* target, const uint32_t* keycodes, size_t count, const wlr_keyboard_modifiers* modifiers) {
-          if (grab == Grab::Bypass) {
+          if (grab == SeatFocus::Grab::Bypass) {
             wlr_seat_keyboard_enter(seat, target, keycodes, count, modifiers);
           } else {
             wlr_seat_keyboard_notify_enter(seat, target, keycodes, count, modifiers);
@@ -272,7 +268,7 @@ namespace umbriel {
     }
   }
 
-  void Keyboards::notifyClearFocus() {
+  void Keyboards::clearFocus() {
     wlr_seat* seat = m_server.seat()->wlr();
     // Remember what the outgoing surface was using, but leave the active layout
     // alone because no incoming surface has a layout to restore.
@@ -289,7 +285,7 @@ namespace umbriel {
     if (m_server.inputMethodRelay() == nullptr || !m_server.inputMethodRelay()->ownsKeyboard(keyboard.wlr())) {
       m_inputSource = &keyboard;
     }
-    if (!m_server.stopping() && m_leds != nullptr) {
+    if (!m_server.sessionState().stopping() && m_leds != nullptr) {
       m_leds->update(keyboard.wlr());
     }
   }
@@ -297,7 +293,7 @@ namespace umbriel {
   bool Keyboards::syncingLocks() const { return m_leds != nullptr && m_leds->syncing(); }
 
   void Keyboards::refreshLeds() {
-    if (!m_server.stopping() && m_leds != nullptr) {
+    if (!m_server.sessionState().stopping() && m_leds != nullptr) {
       m_leds->update();
     }
   }

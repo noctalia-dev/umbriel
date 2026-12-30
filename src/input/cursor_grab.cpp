@@ -180,7 +180,7 @@ namespace umbriel {
     if (grab == nullptr) {
       return false;
     }
-    if (m_server->lock().active()) {
+    if (m_server->sessionState().hidden()) {
       m_server->gestures()->endPointerScroll(true, timeMsec);
       reset();
     } else {
@@ -195,7 +195,7 @@ namespace umbriel {
     if (isPassthrough()) {
       return false;
     }
-    if (m_server->lock().active()) {
+    if (m_server->sessionState().hidden()) {
       reset();
       return false;
     }
@@ -237,7 +237,7 @@ namespace umbriel {
       return false;
     }
     if (button == grab->button) {
-      m_server->gestures()->endPointerScroll(m_server->lock().active(), timeMsec);
+      m_server->gestures()->endPointerScroll(m_server->sessionState().hidden(), timeMsec);
       reset();
       // The grab cleared client focus on press and consumed every motion. Restore pointer delivery at the final
       // position without letting this synthetic pass override the column selected by the gesture.
@@ -469,7 +469,7 @@ namespace umbriel {
     if (!m_toplevelDrag) {
       return;
     }
-    if (place && !m_server->lock().active()) {
+    if (place && !m_server->sessionState().hidden()) {
       finishMove();
     } else {
       reset();
@@ -624,7 +624,7 @@ namespace umbriel {
     if (pending == nullptr) {
       return;
     }
-    if (m_server->lock().active()) {
+    if (m_server->sessionState().hidden()) {
       reset();
       return;
     }

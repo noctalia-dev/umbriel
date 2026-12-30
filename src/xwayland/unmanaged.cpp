@@ -162,7 +162,7 @@ namespace umbriel {
     wlr_scene_node_set_enabled(&m_tree->node, true);
     wlr_scene_node_raise_to_top(&m_tree->node);
     if (!takesKeyboard(m_xsurface)
-        || m_server.lock().active()
+        || m_server.sessionState().hidden()
         || m_server.focus().exclusiveKeyboardLayer() != nullptr) {
       return;
     }
@@ -171,7 +171,7 @@ namespace umbriel {
     if (seat->drag == nullptr && wlr_seat_keyboard_has_grab(seat)) {
       wlr_seat_keyboard_end_grab(seat);
     }
-    m_server.keyboards().notifyEnter(m_xsurface->surface);
+    m_server.seatFocus().enter(m_xsurface->surface);
     // An override-redirect window sets X input focus itself; a managed one waits for the window manager. The
     // activated window reclaims it when it takes the seat back.
     if (!m_xsurface->override_redirect) {

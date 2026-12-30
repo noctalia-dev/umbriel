@@ -961,7 +961,7 @@ namespace umbriel {
     m_posY.snap(y);
     m_positioned = true;
     if (m_mapped && !m_tiled && changed) {
-      m_server->scheduleIpcWindowsEvent();
+      m_server->stateEvents().changed(StateEvent::Windows);
     }
   }
 
@@ -1178,13 +1178,13 @@ namespace umbriel {
     const bool changed = layoutX() != x || layoutY() != y;
     setScenePosition(x, y);
     if (m_mapped && (!m_tiled || m_server->cursor()->grab().toplevelDragView() == this) && changed) {
-      m_server->scheduleIpcWindowsEvent();
+      m_server->stateEvents().changed(StateEvent::Windows);
     }
   }
 
   void View::animateTo(int x, int y) {
     if (m_mapped && !m_tiled && (layoutTargetX() != x || layoutTargetY() != y)) {
-      m_server->scheduleIpcWindowsEvent();
+      m_server->stateEvents().changed(StateEvent::Windows);
     }
     // First placement snaps: the node starts at the default (0,0) world origin, so animating would fly the window
     // across the layout on open. The fade-in covers the appear instead.
@@ -1802,7 +1802,7 @@ namespace umbriel {
     if (!m_mapped
         || presentationSuppressed()
         || !m_onActiveWorkspace
-        || m_server->lock().active()
+        || m_server->sessionState().hidden()
         || (m_server->overview() != nullptr && m_server->overview()->active())) {
       return kInvalidCloseSnapshot;
     }
@@ -1821,7 +1821,7 @@ namespace umbriel {
     if (!m_mapped
         || presentationSuppressed()
         || !m_onActiveWorkspace
-        || m_server->lock().active()
+        || m_server->sessionState().hidden()
         || (m_server->overview() != nullptr && m_server->overview()->active())) {
       return kInvalidCloseSnapshot;
     }

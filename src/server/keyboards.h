@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/seat_focus.h"
 #include "input/keyboard_layout.h"
 #include "input/surface_layouts.h"
 
@@ -57,13 +58,9 @@ namespace umbriel {
     // The keyboard whose layout the others follow, or nullptr before any keyboard reported one.
     wlr_keyboard* layoutSource() const;
 
-    // The one way keyboard focus reaches a surface. Toplevels, layer-shell
-    // surfaces and the lock screen all route through here so that
-    // input.keyboard.track_layout sees every focus change. Bypass delivers the
-    // enter through an active keyboard grab instead of letting the grab swallow it.
-    enum class Grab : uint8_t { Respect, Bypass };
-    void notifyEnter(wlr_surface* surface, Grab grab = Grab::Respect);
-    void notifyClearFocus();
+    // Behind SeatFocus: gives the keyboard to `surface` with its remembered layout, or takes it from every surface.
+    void enterFocus(wlr_surface* surface, SeatFocus::Grab grab);
+    void clearFocus();
     // Drop every keyboard's consumed-press bookkeeping, for transitions that
     // eat the matching releases.
     void forgetConsumedKeycodes();

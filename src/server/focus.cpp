@@ -56,7 +56,7 @@ namespace umbriel {
   } // namespace
 
   void FocusManager::focusView(View* view, FocusReason reason) {
-    if (view == nullptr || m_server.lock().active()) {
+    if (view == nullptr || m_server.sessionState().hidden()) {
       return;
     }
     // Workspace, MRU and reveal follow the placement root. The actual target decides who takes the keyboard.
@@ -110,7 +110,7 @@ namespace umbriel {
       m_server.scratchpadManager()->noteFocus(view);
     }
 
-    View* previous = View::fromSurface(m_server.seat()->wlr()->keyboard_state.focused_surface);
+    View* previous = View::fromSurface(m_server.seatFocus().surface());
     // Read the rule before changing activation: a match.is_focused rule stops matching as soon as focus moves.
     const bool leavingConfinement = previous != nullptr && previous != seatTarget && previous->confinePointer();
     m_server.registry().promote(view);
@@ -287,20 +287,20 @@ namespace umbriel {
     if (view->mapped()
         && !view->acceptsKeyboardFocus()
         && view->rootSurface() != nullptr
-        && m_server.seat()->wlr()->keyboard_state.focused_surface == view->rootSurface()) {
+        && m_server.seatFocus().surface() == view->rootSurface()) {
       clearKeyboardFocus();
       refocus();
     }
   }
 
   void FocusManager::restoreActivatedViewKeyboardFocus() {
-    if (m_server.lock().active() || exclusiveKeyboardLayer() != nullptr) {
+    if (m_server.sessionState().hidden() || exclusiveKeyboardLayer() != nullptr) {
       return;
     }
     // A pointer drag clears normal pointer focus even when keyboard focus returns to the same activated view. The
     // synthetic motion after release must still get one chance to select the drop target under the cursor.
     m_server.cursor()->invalidateHoverFocus();
-    View* seatFocused = View::fromSurface(m_server.seat()->wlr()->keyboard_state.focused_surface);
+    View* seatFocused = View::fromSurface(m_server.seatFocus().surface());
     for (const auto& entry : m_server.registry().all()) {
       if (entry->mapped() && entry->activated() && (entry->onActiveWorkspace() || entry->pinned())) {
         if (entry.get() == seatFocused) {
@@ -322,10 +322,10 @@ namespace umbriel {
   }
 
   void FocusManager::refreshLayerFocus(DesktopOutput* output) {
-    if (m_server.lock().active() || (m_server.overview() != nullptr && m_server.overview()->active())) {
+    if (m_server.sessionState().hidden() || (m_server.overview() != nullptr && m_server.overview()->active())) {
       return;
     }
-    LayerSurface* focused = LayerSurface::fromSurface(m_server.seat()->wlr()->keyboard_state.focused_surface);
+    LayerSurface* focused = LayerSurface::fromSurface(m_server.seatFocus().surface());
     if (focused != nullptr && focused->exclusiveKeyboard()) {
       return;
     }
@@ -360,7 +360,7 @@ namespace umbriel {
       return false;
     }
 
-    wlr_surface* focusedSurface = m_server.seat()->wlr()->keyboard_state.focused_surface;
+    wlr_surface* focusedSurface = m_server.seatFocus().surface();
     if (focusedSurface == nullptr || !focusedSurface->mapped) {
       return false;
     }
@@ -416,11 +416,11 @@ namespace umbriel {
   }
 
   void FocusManager::refocus() {
-    if (m_server.lock().active()) {
+    if (m_server.sessionState().hidden()) {
       return;
     }
     if (LayerSurface* layer = exclusiveKeyboardLayer()) {
-      wlr_surface* focusedSurface = m_server.seat()->wlr()->keyboard_state.focused_surface;
+      wlr_surface* focusedSurface = m_server.seatFocus().surface();
       if (focusedSurface != nullptr && focusedSurface->mapped && LayerSurface::fromSurface(focusedSurface) == layer) {
         // Infrastructure changes must not replace this layer's popup with its
         // root surface. Explicit interactions still call focus() directly.
@@ -433,7 +433,7 @@ namespace umbriel {
     }
     // A window chosen under a released exclusive layer wins over the pointer output's workspace focus, unless a
     // window took the keyboard meanwhile.
-    if (View::fromSurface(m_server.seat()->wlr()->keyboard_state.focused_surface) == nullptr) {
+    if (View::fromSurface(m_server.seatFocus().surface()) == nullptr) {
       if (View* deferred = takeDeferredView()) {
         focusView(deferred, m_deferredReason);
         return;
@@ -490,7 +490,7 @@ namespace umbriel {
 
   void FocusManager::refocus(DesktopOutput* preferred) {
     // If a scratchpad is open and it already has focus, don't steal it.
-    auto* surface = m_server.seat()->wlr()->keyboard_state.focused_surface;
+    auto* surface = m_server.seatFocus().surface();
     auto* focused = View::fromSurface(surface);
     auto* pad = m_server.scratchpadManager();
     if (preferred != nullptr
@@ -512,7 +512,7 @@ namespace umbriel {
   }
 
   void FocusManager::refocusExplicit(DesktopOutput* preferred) {
-    if (m_server.lock().active()) {
+    if (m_server.sessionState().hidden()) {
       return;
     }
     DesktopOutput* output = preferred != nullptr ? preferred : m_server.desktopOutputs().preferred();
@@ -606,7 +606,7 @@ namespace umbriel {
     if (seat->drag == nullptr && wlr_seat_keyboard_has_grab(seat)) {
       wlr_seat_keyboard_end_grab(seat);
     }
-    m_server.keyboards().notifyClearFocus();
+    m_server.seatFocus().clear();
     m_server.desktopOutputs().presentationChanged();
   }
 
@@ -637,7 +637,7 @@ namespace umbriel {
   }
 
   std::optional<SsdFrameHit> FocusManager::ssdFrameAt(const SceneHit& hit) const {
-    if (m_server.lock().active()) {
+    if (m_server.sessionState().hidden()) {
       return std::nullopt;
     }
     wlr_scene_node* node = hit.node;
@@ -695,7 +695,7 @@ namespace umbriel {
     if (sceneNode == nullptr || sceneNode->kind == SceneNodeKind::LockSurface) {
       return found;
     }
-    if (m_server.lock().active()) {
+    if (m_server.sessionState().hidden()) {
       return bare;
     }
     if (sceneNode->kind == SceneNodeKind::LayerSurface) {
@@ -723,9 +723,7 @@ namespace umbriel {
     return group != nullptr ? group->active() : nullptr;
   }
 
-  View* seatFocusedWindow(Server& server) {
-    return View::fromSurface(server.seat()->wlr()->keyboard_state.focused_surface);
-  }
+  View* seatFocusedWindow(Server& server) { return View::fromSurface(server.seatFocus().surface()); }
 
   View* focusedScratchpadWindow(Server& server) {
     View* view = seatFocusedWindow(server);

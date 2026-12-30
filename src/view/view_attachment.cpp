@@ -131,7 +131,7 @@ namespace umbriel {
 
   void View::attach(View* parent) {
     resetResizePhysics();
-    const View* focused = fromSurface(m_server->seat()->wlr()->keyboard_state.focused_surface);
+    const View* focused = fromSurface(m_server->seatFocus().surface());
     const bool takesInput = !xwayland()
         && focused != nullptr
         && (focused->placementRoot() == parent->placementRoot() || focused->placementRoot() == placementRoot());
@@ -196,7 +196,7 @@ namespace umbriel {
     notifyOutputScale();
     enterForeignOutput();
     refreshStateRuleEffects();
-    m_server->scheduleIpcWindowsEvent();
+    m_server->stateEvents().changed(StateEvent::Windows);
     syncMinimizeEligibility();
     // The application waits on a modal dialog, so the window it attaches to shows.
     if (View* root = placementRoot(); !attachedUtility() && root->minimized()) {
@@ -244,7 +244,7 @@ namespace umbriel {
     if (m_attachedTo == nullptr) {
       return;
     }
-    const bool heldInput = fromSurface(m_server->seat()->wlr()->keyboard_state.focused_surface) == this;
+    const bool heldInput = fromSurface(m_server->seatFocus().surface()) == this;
     View* root = placementRoot();
     unlinkAttachment();
     ScratchpadManager* scratchpad = m_server->scratchpadManager();

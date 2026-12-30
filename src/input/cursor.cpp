@@ -391,7 +391,7 @@ namespace umbriel {
     const bool overviewOpen = m_server->overview() != nullptr && m_server->overview()->interactive();
     const wlr_seat* seat = m_server->seat()->wlr();
     return !m_grab.isPassthrough()
-        || m_server->lock().active()
+        || m_server->sessionState().hidden()
         || (!overviewOpen && m_server->focus().exclusiveKeyboardLayer() != nullptr)
         || seat->drag != nullptr
         || seat->pointer_state.button_count != 0;
@@ -582,7 +582,7 @@ namespace umbriel {
     const bool cardDrag = overview != nullptr && overview->cardDragging() && !overview->pointerScrollPressed();
     const bool tiledMove = m_grab.isDraggingIntoLayout();
     if (!edge.enabled
-        || m_server->lock().active()
+        || m_server->sessionState().hidden()
         || (m_server->seat()->wlr()->drag == nullptr && !tiledMove && !cardDrag)
         || (overviewActive && !cardDrag)) {
       return targets;
@@ -746,12 +746,17 @@ namespace umbriel {
   void Cursor::rememberPointerHit(const SurfaceHit& surface) {
     PointerHit hit{.x = m_cursor->x, .y = m_cursor->y, .sceneUpdates = m_sceneUpdates, .surface = surface};
     // A lock hides every window from the pointer without necessarily touching the scene first.
-    hit.valid = m_sceneUpdate.link.next != nullptr && m_sceneInput.link.next != nullptr && !m_server->lock().active();
+    hit.valid =
+        m_sceneUpdate.link.next != nullptr && m_sceneInput.link.next != nullptr && !m_server->sessionState().hidden();
     m_pointerHit = hit;
   }
 
   const Cursor::PointerHit* Cursor::currentPointerHit(const PointerHit& hit, double x, double y) const {
-    if (!hit.valid || hit.x != x || hit.y != y || hit.sceneUpdates != m_sceneUpdates || m_server->lock().active()) {
+    if (!hit.valid
+        || hit.x != x
+        || hit.y != y
+        || hit.sceneUpdates != m_sceneUpdates
+        || m_server->sessionState().hidden()) {
       return nullptr;
     }
     return &hit;
@@ -926,7 +931,7 @@ namespace umbriel {
     const auto* seat = m_server->seat()->wlr();
     return !pointerBusy()
         && wl_list_empty(&seat->touch_state.touch_points)
-        && !m_server->lock().active()
+        && !m_server->sessionState().hidden()
         && m_server->lock().session() == nullptr
         && (m_server->session() == nullptr || m_server->session()->active)
         && !m_server->overlays().modalVisible()
@@ -1234,7 +1239,7 @@ namespace umbriel {
     // the inert desktop underneath never receives enter/motion or hover focus.
     if (Overview* overview = m_server->overview(); overview != nullptr
         && overview->active()
-        && !m_server->lock().active()
+        && !m_server->sessionState().hidden()
         && m_server->seat()->wlr()->drag == nullptr) {
       overview->handleMotion(m_cursor->x, m_cursor->y, timeMsec, m_cursor->x != oldX || m_cursor->y != oldY);
       if (overview->dragging()) {
@@ -1343,13 +1348,13 @@ namespace umbriel {
       m_pointerOutput = pointerOutput;
       // `focused` in the workspaces payload is the active workspace of the cursor's output, so crossing heads changes
       // it even when no workspace activates: a switch to a workspace already active elsewhere only warps the cursor.
-      m_server->scheduleIpcWorkspacesEvent();
+      m_server->stateEvents().changed(StateEvent::Workspaces);
       wlr_seat* seat = m_server->seat()->wlr();
       if (allowFocusChange
           && config().input.focus.followsMouseEnabled()
           && !wlr_seat_pointer_has_grab(seat)
           && !wlr_seat_keyboard_has_grab(seat)
-          && !m_server->lock().active()
+          && !m_server->sessionState().hidden()
           && m_server->focus().exclusiveKeyboardLayer() == nullptr) {
         m_server->focus().refocusExplicit(DesktopOutput::from(pointerOutput));
       }
@@ -1365,7 +1370,7 @@ namespace umbriel {
     if (seat->drag != nullptr
         || wlr_seat_pointer_has_grab(seat)
         || wlr_seat_keyboard_has_grab(seat)
-        || m_server->lock().active()
+        || m_server->sessionState().hidden()
         || pointed.layer != nullptr
         || view == nullptr
         || !view->mapped()) {
@@ -1435,7 +1440,7 @@ namespace umbriel {
     }
     // A transient can open while the pointer remains over its parent. Hover within that ancestor must leave the child
     // focused so the pointer can reach it; crossing back into the ancestor still transfers focus.
-    const View* focused = View::fromSurface(m_server->seat()->wlr()->keyboard_state.focused_surface);
+    const View* focused = View::fromSurface(m_server->seatFocus().surface());
     if (focused == nullptr || focused->workspace() != view.workspace()) {
       return false;
     }
@@ -1496,7 +1501,7 @@ namespace umbriel {
         || seat->pointer_state.button_count != 0
         || wlr_seat_pointer_has_grab(seat)
         || wlr_seat_keyboard_has_grab(seat)
-        || m_server->lock().active()
+        || m_server->sessionState().hidden()
         || m_server->focus().exclusiveKeyboardLayer() != nullptr
         || (m_server->overview() != nullptr && m_server->overview()->active())
         || std::ranges::any_of(m_tools, [](const auto& tool) { return tool->inProximity; })
@@ -1521,7 +1526,7 @@ namespace umbriel {
         || seat->pointer_state.button_count != 0
         || wlr_seat_pointer_has_grab(seat)
         || wlr_seat_keyboard_has_grab(seat)
-        || m_server->lock().active()
+        || m_server->sessionState().hidden()
         || m_server->focus().exclusiveKeyboardLayer() != nullptr
         || (m_server->overview() != nullptr && m_server->overview()->active())
         || m_server->gestures()->movingContent()
@@ -1603,7 +1608,7 @@ namespace umbriel {
     m_server->focus().notePointerHover(view);
     if (const Overview* overview = m_server->overview(); overview != nullptr
         && overview->active()
-        && !m_server->lock().active()
+        && !m_server->sessionState().hidden()
         && (overview->hasPointerGrab() || !overviewPassthroughLayer(layer))) {
       surface = nullptr;
     }
@@ -1633,7 +1638,7 @@ namespace umbriel {
       if (seat->drag->dropped) {
         return;
       }
-      if (m_server->lock().active()) {
+      if (m_server->sessionState().hidden()) {
         wlr_seat_pointer_notify_clear_focus(seat);
         wlr_seat_pointer_notify_frame(seat);
         return;
@@ -1662,7 +1667,7 @@ namespace umbriel {
       return;
     }
     // Content still in motion would flicker hover state on every frame. The next press resolves it regardless.
-    if (!m_server->lock().active()
+    if (!m_server->sessionState().hidden()
         && ((m_server->overview() != nullptr && m_server->overview()->active())
             || m_server->animations().activeFor(output)
             || (m_server->gestures() != nullptr && m_server->gestures()->movingContent()))) {
@@ -1694,7 +1699,7 @@ namespace umbriel {
   }
 
   void Cursor::updateInteractiveCursor(View* under, const std::optional<SsdFrameHit>* frameHit) {
-    if (m_server->lock().active()) {
+    if (m_server->sessionState().hidden()) {
       setCompositorCursor(nullptr);
       return;
     }

@@ -363,9 +363,9 @@ namespace umbriel {
       kLog.error("failed to register opening maximize idle source");
       m_acceptClientMaximizeRequests = true;
     }
-    m_server->scheduleIpcWindowsEvent();
+    m_server->stateEvents().changed(StateEvent::Windows);
     // The workspace listing counts mapped windows.
-    m_server->scheduleIpcWorkspacesEvent();
+    m_server->stateEvents().changed(StateEvent::Workspaces);
     m_tiled = looksTiled();
     const wlr_box& mapGeo = geometryBox();
     m_presentation.setSize(mapGeo.width, mapGeo.height);
@@ -574,7 +574,7 @@ namespace umbriel {
             || (!deferredActivation.value_or(false) && rule.defaultFocused.value_or(!protectsFullscreen)));
     const bool hiddenScratchpad = assignedScratchpad && !m_onActiveWorkspace;
     bool warpOnMap = false;
-    if (!m_server->lock().active() && focusOnMap && !hiddenScratchpad && !launchPlacementSilent) {
+    if (!m_server->sessionState().hidden() && focusOnMap && !hiddenScratchpad && !launchPlacementSilent) {
       if (m_tiled && m_workspace != nullptr) {
         m_workspace->deferFocusChrome();
       }
@@ -733,7 +733,7 @@ namespace umbriel {
     // Attachments leave before anything below hides or tears down this window's frame, which holds them.
     releaseAttachments();
     if (attached()) {
-      const bool heldInput = View::fromSurface(m_server->seat()->wlr()->keyboard_state.focused_surface) == this;
+      const bool heldInput = View::fromSurface(m_server->seatFocus().surface()) == this;
       View* root = placementRoot();
       unlinkAttachment(UnlinkCoords::Presented);
       if (heldInput) {
@@ -760,7 +760,7 @@ namespace umbriel {
         && m_tiled
         && !shellParentRequested()
         && config().input.focus.followsMouseEnabled()
-        && !m_server->lock().active()
+        && !m_server->sessionState().hidden()
         && m_server->focus().exclusiveKeyboardLayer() == nullptr
         && (overview == nullptr || !overview->active())
         && cursor != nullptr
@@ -836,7 +836,7 @@ namespace umbriel {
         }
         if (m_workspace->active()
             && View::fromSurface(seat->keyboard_state.focused_surface) == this
-            && !m_server->lock().active()
+            && !m_server->sessionState().hidden()
             && !padTookFocus) {
           m_server->focus().focusView(replacement, m_tiled ? FocusReason::Directional : FocusReason::Refocus);
         } else {
@@ -928,8 +928,8 @@ namespace umbriel {
       DesktopOutput* output = m_workspace->group()->output();
       output->presentationChanged();
     }
-    m_server->scheduleIpcWindowsEvent();
-    m_server->scheduleIpcWorkspacesEvent();
+    m_server->stateEvents().changed(StateEvent::Windows);
+    m_server->stateEvents().changed(StateEvent::Workspaces);
     m_positioned = false;
     m_presentedTiledBox = {};
     if (m_workspace != nullptr) {
@@ -1028,7 +1028,7 @@ namespace umbriel {
       return;
     }
     m_contentType = next;
-    m_server->scheduleIpcWindowsEvent();
+    m_server->stateEvents().changed(StateEvent::Windows);
     if (m_mapped) {
       if (!m_opening.contentTypeSettled && next != ContentType::None) {
         m_opening.contentTypeSettled = true;
@@ -1367,12 +1367,10 @@ namespace umbriel {
     if (content.width != m_ipcContentSize.width || content.height != m_ipcContentSize.height) {
       m_ipcContentSize = {.width = content.width, .height = content.height};
       if (m_mapped) {
-        m_server->scheduleIpcWindowsEvent();
+        m_server->stateEvents().changed(StateEvent::Windows);
       }
     }
-    if (Ipc* ipc = m_server->ipc()) {
-      ipc->notifyWindowCommitted();
-    }
+    m_server->stateEvents().changed(StateEvent::WindowCommitted);
   }
 
   void View::removeRoleListeners() {

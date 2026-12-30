@@ -60,7 +60,7 @@ namespace umbriel {
     // anything that waits on it, so it goes without callbacks instead of drawing through the night.
     bool pacesUndrawn(const Server& server, const View& view) {
       const DesktopOutput* output = view.currentOutput();
-      return !server.lock().active() && output != nullptr && output->wlr()->enabled && hasUndrawnSurface(view);
+      return !server.sessionState().hidden() && output != nullptr && output->wlr()->enabled && hasUndrawnSurface(view);
     }
 
     bool needsBackgroundRender(const Server& server, const View& view) {
@@ -188,7 +188,7 @@ namespace umbriel {
   }
 
   void ClientFrames::scheduleSuspensionSync() {
-    if (m_server.stopping() || m_suspensionIdle != nullptr) {
+    if (m_server.sessionState().stopping() || m_suspensionIdle != nullptr) {
       return;
     }
     m_suspensionIdle =

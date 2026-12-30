@@ -608,7 +608,7 @@ namespace umbriel {
       QuitConfirm* confirm = server.overlays().confirmation();
       // While locked the dialog would be hidden behind the lock surface, so quit
       // directly; the lock client's own UI is the confirmation there.
-      if (!skip && !server.lock().active() && confirm != nullptr) {
+      if (!skip && !server.sessionState().hidden() && confirm != nullptr) {
         if (!confirm->visible()) {
           server.permissions().confirmSessionQuit();
           return true;

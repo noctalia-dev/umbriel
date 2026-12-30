@@ -137,7 +137,7 @@ namespace umbriel {
   void Server::onRendererLost(wl_listener* listener, void* /*data*/) {
     Server* self;
     self = wl_container_of(listener, self, m_rendererLost);
-    if (self->m_stopping || self->m_rendererRecoveryIdle != nullptr) {
+    if (self->m_sessionState.stopping() || self->m_rendererRecoveryIdle != nullptr) {
       return;
     }
     self->m_rendererRecoveryIdle =
@@ -151,7 +151,7 @@ namespace umbriel {
   void Server::onRendererRecoveryIdle(void* data) {
     auto* self = static_cast<Server*>(data);
     self->m_rendererRecoveryIdle = nullptr;
-    if (!self->m_stopping) {
+    if (!self->m_sessionState.stopping()) {
       self->recreateRenderer();
     }
   }
@@ -409,7 +409,7 @@ namespace umbriel {
       return;
     }
     self->m_layerSurfaces.push_back(std::move(surface));
-    self->scheduleIpcLayersEvent();
+    self->stateEvents().changed(StateEvent::Layers);
   }
 
   void Server::onNewPointerConstraint(wl_listener* listener, void* data) {
@@ -574,7 +574,7 @@ namespace umbriel {
         continue;
       }
 
-      if (m_lock.active()) {
+      if (m_sessionState.hidden()) {
         wlr_session_lock_surface_v1* lockSurface = wlr_session_lock_surface_v1_try_from_wlr_surface(root);
         inhibited =
             lockSurface != nullptr && root->mapped && lockSurface->output != nullptr && lockSurface->output->enabled;
@@ -627,50 +627,12 @@ namespace umbriel {
     }
   }
 
-  void Server::notifyOverviewChanged() {
-    if (m_ipc != nullptr) {
-      m_ipc->notifyOverviewChanged();
-    }
-  }
-
-  void Server::notifySubmapChanged() {
-    if (m_ipc != nullptr) {
-      m_ipc->notifySubmapChanged();
-    }
-  }
-
-  void Server::scheduleIpcWindowsEvent() {
-    if (m_ipc != nullptr) {
-      m_ipc->notifyWindowsChanged();
-    }
-  }
-
-  void Server::scheduleIpcWorkspacesEvent() {
-    // Outputs report their active workspace and focus, which move with the workspace list.
-    scheduleIpcOutputsEvent();
-    if (m_ipc != nullptr) {
-      m_ipc->notifyWorkspacesChanged();
-    }
-  }
-
-  void Server::scheduleIpcLayersEvent() {
-    if (m_ipc != nullptr) {
-      m_ipc->notifyLayersChanged();
-    }
-  }
-
-  void Server::scheduleIpcOutputsEvent() {
-    if (m_ipc != nullptr) {
-      m_ipc->notifyOutputsChanged();
-    }
-  }
-
   void Server::onKeyboardFocusChange(wl_listener* listener, void* /*data*/) {
     Server* self;
     self = wl_container_of(listener, self, m_keyboardFocusChange);
     // wlroots updates keyboard_state.focused_surface before emitting focus_change.
     self->cursor()->constraints().refresh();
-    self->scheduleIpcLayersEvent();
+    self->stateEvents().changed(StateEvent::Layers);
   }
 
   void Server::removeView(View* view) {
@@ -703,7 +665,7 @@ namespace umbriel {
       m_displacement->scheduleRestore();
     }
     if (hadKeyboardFocus) {
-      m_keyboards->notifyClearFocus();
+      m_seatFocus.clear();
       // A scratchpad's replacement can be a window its single-window mode is not showing.
       if (replacement != nullptr && replacement->onActiveWorkspace()) {
         m_focus.focusView(replacement);
@@ -720,7 +682,7 @@ namespace umbriel {
     if (DesktopOutput* arranged = DesktopOutput::from(output)) {
       arranged->markDirty(Dirty::LayerArrange);
     }
-    scheduleIpcLayersEvent();
+    m_stateEvents.changed(StateEvent::Layers);
   }
 
 } // namespace umbriel

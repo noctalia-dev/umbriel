@@ -343,9 +343,9 @@ namespace umbriel {
     }
     if (m_focusRecord != nullptr
         && m_focusRecord->surface != nullptr
-        && !m_server.lock().active()
+        && !m_server.sessionState().hidden()
         && m_server.focus().exclusiveKeyboardLayer() == nullptr
-        && m_server.seat()->wlr()->keyboard_state.focused_surface == m_focusRecord->surface) {
+        && m_server.seatFocus().surface() == m_focusRecord->surface) {
       activateSurface(m_focusRecord, true);
     }
   }
@@ -486,7 +486,7 @@ namespace umbriel {
     // An empty seat has left X11 too once the XWM has retired its focus record: nothing is left to hold an X11
     // keyboard grab, and PointerRoot would keep X11 clients believing they still own input. While the record
     // stands, a window is only between two roles and takes real X focus back.
-    wlr_surface* focused = self->m_server.seat()->wlr()->keyboard_state.focused_surface;
+    wlr_surface* focused = self->m_server.seatFocus().surface();
     const bool leftXwayland = focused != nullptr ? wlr_xwayland_surface_try_from_wlr_surface(focused) == nullptr
                                                  : self->m_focusRecord == nullptr;
     if (leftXwayland) {

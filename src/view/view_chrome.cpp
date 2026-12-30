@@ -151,7 +151,7 @@ namespace umbriel {
     const int previousHeight = m_ssdFrame != nullptr ? m_ssdFrame->titleBarHeight() : 0;
     if (previousHeight != titleBarHeight()) {
       placementFactsChanged();
-      m_server->scheduleIpcWindowsEvent();
+      m_server->stateEvents().changed(StateEvent::Windows);
     }
     if ((titleBarHeight() > 0 || !m_tiled) && m_ssdFrame == nullptr) {
       m_ssdFrame =
@@ -417,7 +417,7 @@ namespace umbriel {
       // A hidden tab can only ask for attention through its slot in the bar.
       m_workspace->tabs().memberChanged(this);
     }
-    m_server->scheduleIpcWindowsEvent();
+    m_server->stateEvents().changed(StateEvent::Windows);
   }
 
   View::ClientSize View::chromeContentSize() const {

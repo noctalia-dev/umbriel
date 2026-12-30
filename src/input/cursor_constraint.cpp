@@ -289,7 +289,7 @@ namespace umbriel {
   }
 
   void PointerConstraints::update(wlr_surface* surface) {
-    if (m_server->lock().active() || !m_cursor.grab().isPassthrough()) {
+    if (m_server->sessionState().hidden() || !m_cursor.grab().isPassthrough()) {
       setActive(nullptr);
       return;
     }
@@ -327,15 +327,15 @@ namespace umbriel {
   bool PointerConstraints::ruleEligible(View& view) const {
     return view.mapped()
         && view.onActiveWorkspace()
-        && !m_server->lock().active()
+        && !m_server->sessionState().hidden()
         && m_cursor.grab().isPassthrough()
         && !m_server->overview()->active()
         && m_server->seat()->wlr()->drag == nullptr
-        && View::fromSurface(m_server->seat()->wlr()->keyboard_state.focused_surface) == &view;
+        && View::fromSurface(m_server->seatFocus().surface()) == &view;
   }
 
   std::optional<wlr_box> PointerConstraints::ruleBounds() const {
-    View* view = View::fromSurface(m_server->seat()->wlr()->keyboard_state.focused_surface);
+    View* view = View::fromSurface(m_server->seatFocus().surface());
     if (view == nullptr || !view->confinePointer() || !ruleEligible(*view)) {
       return std::nullopt;
     }
@@ -514,7 +514,7 @@ namespace umbriel {
         || !wlr_seat_client_validate_event_serial(seatClient, serial)) {
       return;
     }
-    if (m_server->lock().active()
+    if (m_server->sessionState().hidden()
         || m_server->screenshots().selecting()
         || !m_grab.isPassthrough()
         || m_server->overview()->active()

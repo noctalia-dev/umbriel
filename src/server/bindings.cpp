@@ -210,7 +210,7 @@ namespace umbriel {
       if (!bind.modifierOnly) {
         continue;
       }
-      if (m_server.lock().active() && !bind.allowWhenLocked) {
+      if (m_server.sessionState().hidden() && !bind.allowWhenLocked) {
         continue;
       }
       if (m_server.shortcutsInhibitors().active() && !bind.allowWhenInhibited) {
@@ -240,7 +240,7 @@ namespace umbriel {
   }
 
   bool Bindings::releaseAllowed(const Keybind& bind) const {
-    return (!m_server.lock().active() || bind.allowWhenLocked)
+    return (!m_server.sessionState().hidden() || bind.allowWhenLocked)
         && (bind.mouseButton != 0 || !m_server.shortcutsInhibitors().active() || bind.allowWhenInhibited);
   }
 
@@ -263,7 +263,7 @@ namespace umbriel {
           continue;
         }
       }
-      if (m_server.lock().active() && !bind.allowWhenLocked) {
+      if (m_server.sessionState().hidden() && !bind.allowWhenLocked) {
         continue;
       }
       if (m_server.shortcutsInhibitors().active() && !bind.allowWhenInhibited) {
@@ -335,7 +335,7 @@ namespace umbriel {
       if (bind.submap != currentSubmap) {
         continue;
       }
-      if (m_server.lock().active() && !bind.allowWhenLocked) {
+      if (m_server.sessionState().hidden() && !bind.allowWhenLocked) {
         continue;
       }
       if (bind.wheel != direction) {
@@ -359,7 +359,7 @@ namespace umbriel {
       if (bind.submap != currentSubmap) {
         continue;
       }
-      if (m_server.lock().active() && !bind.allowWhenLocked) {
+      if (m_server.sessionState().hidden() && !bind.allowWhenLocked) {
         continue;
       }
       // Non-mouse binds carry 0 here, which never equals a BTN_* code.
@@ -395,13 +395,13 @@ namespace umbriel {
 
   void Bindings::pushSubmap(const std::string& name) {
     m_submaps.push_back(name);
-    m_server.notifySubmapChanged();
+    m_server.stateEvents().changed(StateEvent::Submap);
   }
 
   void Bindings::popSubmap() {
     if (!m_submaps.empty()) {
       m_submaps.pop_back();
-      m_server.notifySubmapChanged();
+      m_server.stateEvents().changed(StateEvent::Submap);
     }
   }
 

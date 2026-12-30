@@ -110,7 +110,7 @@ namespace umbriel {
   }
 
   void WindowSwitcher::cycle(bool reverse, bool hold, uint32_t modifiers, std::string_view scope, bool openOnly) {
-    if (m_server->lock().active()
+    if (m_server->sessionState().hidden()
         || m_server->seat()->wlr()->drag != nullptr
         || m_server->focus().exclusiveKeyboardLayer() != nullptr) {
       return;
@@ -126,7 +126,7 @@ namespace umbriel {
       }
       auto state = std::make_unique<State>();
       state->output = output;
-      state->original = View::fromSurface(m_server->seat()->wlr()->keyboard_state.focused_surface);
+      state->original = View::fromSurface(m_server->seatFocus().surface());
       state->tree = wlr_scene_tree_create(m_server->sceneRoots().tree(SceneRoot::Overlays));
       if (state->tree == nullptr) {
         return;
@@ -157,7 +157,7 @@ namespace umbriel {
       m_server->cursor()->clearPointerFocus();
       m_server->cursor()->constraints().clear();
       m_server->cursor()->refreshInteractiveCursor();
-      m_server->notifyOverviewChanged();
+      m_server->stateEvents().changed(StateEvent::Overview);
     }
     if (hold && s.held == 0) {
       s.held = modifiers & kHoldMask;
@@ -200,7 +200,7 @@ namespace umbriel {
     m_server->cursor()->resetWheelAccumulation();
     m_server->cursor()->refreshInteractiveCursor();
     m_server->clientFrames().scheduleSuspensionSync();
-    m_server->notifyOverviewChanged();
+    m_server->stateEvents().changed(StateEvent::Overview);
     if (target != nullptr && target->mapped()) {
       m_server->focus().focusView(target, FocusReason::ForeignActivation);
       if (config().input.cursor.followsFocus) {

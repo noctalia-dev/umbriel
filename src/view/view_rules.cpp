@@ -868,7 +868,7 @@ namespace umbriel {
   void View::refreshEffectSelection() {
     applyDynamicRules();
     scheduleFrame();
-    m_server->scheduleIpcWindowsEvent();
+    m_server->stateEvents().changed(StateEvent::Windows);
   }
 
   void View::onEffectSelectionIdle(void* data) {
@@ -945,7 +945,7 @@ namespace umbriel {
       }
       if (m_mapped && before != std::tuple(slot.name, slot.pool, slot.source(), slot.suppressed)) {
         scheduleFrame();
-        m_server->scheduleIpcWindowsEvent();
+        m_server->stateEvents().changed(StateEvent::Windows);
       }
     };
     resolve(EffectKind::Border, config().effects.border, rule.borderEffect);

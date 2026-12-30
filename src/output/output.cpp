@@ -316,7 +316,7 @@ namespace umbriel {
     if (m_startupFrame.node) {
       wlr_scene_node_place_above(m_startupFrame.node, &server.backdrop()->node);
       // The greeter keeps its public background for prompt recovery. A desktop may never start a wallpaper client.
-      if (!server.loginSession()) {
+      if (!server.sessionState().login()) {
         constexpr int kStartupFrameTimeoutMs = 5000;
         m_startupFrameTimer =
             wl_event_loop_add_timer(wl_display_get_event_loop(server.display()), onStartupFrameTimeout, this);
@@ -377,7 +377,8 @@ namespace umbriel {
   }
 
   void Output::scheduleAudioFrame() {
-    if (m_server->lock().active() || !outputFrameAllowed(m_server->stopping(), m_server->session())) {
+    if (m_server->sessionState().hidden()
+        || !outputFrameAllowed(m_server->sessionState().stopping(), m_server->session())) {
       m_effectAudio = {};
       wlr_scene_output_set_effect_audio(sceneOutput(), m_effectAudio.data());
       return;
@@ -395,7 +396,7 @@ namespace umbriel {
   }
 
   bool Output::liveUniformsPending() const {
-    if (!wlr()->enabled || m_server->lock().active()) {
+    if (!wlr()->enabled || m_server->sessionState().hidden()) {
       return false;
     }
     EffectRegistry& registry = m_server->effects();
@@ -410,7 +411,7 @@ namespace umbriel {
   }
 
   void Output::scheduleLiveUniformsFrame() {
-    if (!outputFrameAllowed(m_server->stopping(), m_server->session()) || !liveUniformsPending()) {
+    if (!outputFrameAllowed(m_server->sessionState().stopping(), m_server->session()) || !liveUniformsPending()) {
       return;
     }
     timespec now{};
@@ -497,7 +498,7 @@ namespace umbriel {
   }
 
   void Output::scheduleEffectCaptureRelease() {
-    if (m_effectCaptureBuilt && outputFrameAllowed(m_server->stopping(), m_server->session())) {
+    if (m_effectCaptureBuilt && outputFrameAllowed(m_server->sessionState().stopping(), m_server->session())) {
       wlr_output_schedule_frame(wlr());
     }
   }
@@ -523,7 +524,7 @@ namespace umbriel {
   }
 
   bool Output::hdrRequested() const {
-    if (wlr_surface* surface = m_server->seat()->wlr()->keyboard_state.focused_surface) {
+    if (wlr_surface* surface = m_server->seatFocus().surface()) {
       if (View* view = View::fromSurface(surface); view != nullptr && view->mapped() && view->currentOutput() == this) {
         if (const std::optional<HdrMode> mode = view->resolvedRules().hdr) {
           const bool fullscreen = view->layoutFullscreen() || view->currentFullscreen();
@@ -542,7 +543,7 @@ namespace umbriel {
       return false;
     }
     HdrMode mode = hdrMode();
-    if (wlr_surface* surface = m_server->seat()->wlr()->keyboard_state.focused_surface) {
+    if (wlr_surface* surface = m_server->seatFocus().surface()) {
       if (View* view = View::fromSurface(surface); view != nullptr && view->mapped() && view->currentOutput() == this) {
         mode = view->resolvedRules().hdr.value_or(mode);
       }
@@ -808,7 +809,7 @@ namespace umbriel {
     auto* wallpaper = m_startupFrame.node;
     if (wallpaper
         && wallpaper->parent == mask->node.parent
-        && (!m_server->lock().active() || m_server->loginSession())) {
+        && (!m_server->sessionState().hidden() || m_server->sessionState().login())) {
       m_startupFrame.place(box);
       wlr_scene_node_place_above(wallpaper, &mask->node);
       return FrameMask(mask, FrameMaskDeleter{wallpaper, &m_server->backdrop()->node});
@@ -817,7 +818,7 @@ namespace umbriel {
   }
 
   bool Output::applyConfiguredState(bool stageGeometry) {
-    if (m_server->stopping()) {
+    if (m_server->sessionState().stopping()) {
       return false;
     }
     abandonReveal();
@@ -855,7 +856,7 @@ namespace umbriel {
       if (rule != nullptr && rule->mode && wlr_output_is_wl(wlr())) {
         kLog.info("output '{}': mode is ignored in nested sessions", wlr()->name);
       }
-      choice = chooseConfiguredMode(wlr(), rule, m_server->loginSession());
+      choice = chooseConfiguredMode(wlr(), rule, m_server->sessionState().login());
       stagedMode = choice.spec ? choice.mode : nullptr;
       if (choice.mode != nullptr) {
         keptLiveMode = keepLiveModeOrStage(state, *wlr(), choice.mode);
@@ -1188,7 +1189,7 @@ namespace umbriel {
 
     FrameMask secureMask;
     const bool unbound = wlr_output_layout_get(m_server->desktopOutputs().layout(), wlr()) == nullptr;
-    if (stageGeometry && (m_server->lock().active() || unbound)) {
+    if (stageGeometry && (m_server->sessionState().hidden() || unbound)) {
       // An unbound scene output still samples the scene origin, and a
       // locked geometry change can outgrow the permanent blank until the
       // layout callback resizes it. Render this configured frame through
@@ -1274,7 +1275,7 @@ namespace umbriel {
 
     std::optional<VrrMode> focusedMode;
     bool focusedFullscreen = false;
-    if (wlr_surface* surface = m_server->seat()->wlr()->keyboard_state.focused_surface) {
+    if (wlr_surface* surface = m_server->seatFocus().surface()) {
       if (View* view = View::fromSurface(surface); view != nullptr && view->mapped() && view->currentOutput() == this) {
         focusedMode = view->resolvedRules().vrr;
         focusedFullscreen = view->currentFullscreen() || view->scheduledFullscreen();
@@ -1447,7 +1448,7 @@ namespace umbriel {
 
   void Output::stageConfiguredHead(wlr_output_head_v1_state& head) const {
     const OutputRule* rule = outputRule();
-    const ConfiguredModeChoice choice = chooseConfiguredMode(wlr(), rule, m_server->loginSession());
+    const ConfiguredModeChoice choice = chooseConfiguredMode(wlr(), rule, m_server->sessionState().login());
     if (choice.mode != nullptr) {
       head.mode = choice.mode;
     } else if (choice.custom) {
@@ -1510,7 +1511,7 @@ namespace umbriel {
     }
     applyOutputEffects();
     markDirty(Dirty::LayerArrange | Dirty::Banner);
-    if (m_server->lock().active()) {
+    if (m_server->sessionState().hidden()) {
       m_server->lock().updateBlank();
     }
     if (SessionLock* lock = m_server->lock().session()) {
@@ -1569,7 +1570,7 @@ namespace umbriel {
     if (powered) {
       m_gammaDirty = true;
       markDirty(Dirty::LayerArrange | Dirty::Banner | Dirty::Backdrop);
-      if (m_server->lock().active()) {
+      if (m_server->sessionState().hidden()) {
         m_server->lock().updateBlank();
       }
       wlr_output_schedule_frame(wlr());
@@ -1818,12 +1819,12 @@ namespace umbriel {
       scratchpad->refreshOutputGeometry(this);
     }
 
-    m_server->scheduleIpcLayersEvent();
+    m_server->stateEvents().changed(StateEvent::Layers);
     // A workspace arrange is unanimated, so running it for a layer that reserves nothing (an OSD) would land an
     // in-flight scroll at once.
     if (usableAreaChanged) {
       const wlr_box layoutUsableArea = this->usableArea();
-      m_server->scheduleIpcOutputsEvent();
+      m_server->stateEvents().changed(StateEvent::Outputs);
       markDirty(Dirty::QuitConfirm);
       kLog.debug(
           "{} usable={}x{}+{}+{}", wlr()->name, layoutUsableArea.width, layoutUsableArea.height, layoutUsableArea.x,
@@ -1885,7 +1886,7 @@ namespace umbriel {
 
   int Output::onFrameRetryTimer(void* data) {
     auto* self = static_cast<Output*>(data);
-    if (outputFrameAllowed(self->m_server->stopping(), self->m_server->session())) {
+    if (outputFrameAllowed(self->m_server->sessionState().stopping(), self->m_server->session())) {
       wlr_output_schedule_frame(self->wlr());
     }
     return 0;
@@ -1966,19 +1967,19 @@ namespace umbriel {
         kLog.info("output '{}': direct scanout off ({})", self->wlr()->name, state.reason);
       }
     }
-    self->m_server->scheduleIpcOutputsEvent();
+    self->m_server->stateEvents().changed(StateEvent::Outputs);
     return 0;
   }
 
   void Output::armFrameRetry() {
-    if (m_frameRetryTimer != nullptr && outputFrameAllowed(m_server->stopping(), m_server->session())) {
+    if (m_frameRetryTimer != nullptr && outputFrameAllowed(m_server->sessionState().stopping(), m_server->session())) {
       wl_event_source_timer_update(m_frameRetryTimer, frameRetryDelayMs(m_failedFrameCommits));
       ++m_failedFrameCommits;
       if (m_failedFrameCommits == kModesetAfterFailedFrames) {
         m_pageFlipRetry.defer(false);
       } else if (m_failedFrameCommits == kStalledAfterFailedFrames) {
         kLog.error("output '{}': still cannot show frames after allowing a modeset", wlr()->name);
-        if (SessionLock* lock = m_server->lock().session(); lock != nullptr && m_server->loginSession()) {
+        if (SessionLock* lock = m_server->lock().session(); lock != nullptr && m_server->sessionState().login()) {
           lock->handleOutputStateChanged(*this);
         }
       }
@@ -2041,7 +2042,7 @@ namespace umbriel {
     }
     wlr_output_state_finish(&state);
     markDirty(Dirty::LayerArrange | Dirty::Banner | Dirty::Backdrop);
-    if (m_server->lock().active()) {
+    if (m_server->sessionState().hidden()) {
       m_server->lock().updateBlank();
     }
     if (SessionLock* lock = m_server->lock().session()) {
@@ -2115,7 +2116,7 @@ namespace umbriel {
   }
 
   void Output::updateFullscreenStack() {
-    if (m_server->lock().active() || (m_server->overview() != nullptr && m_server->overview()->active())) {
+    if (m_server->sessionState().hidden() || (m_server->overview() != nullptr && m_server->overview()->active())) {
       return;
     }
     const bool above = fullscreenCoversOutput();
@@ -2146,7 +2147,7 @@ namespace umbriel {
     // A failed DRM commit can immediately queue another frame after logind revokes device access. Stop before that
     // retry loop can keep the final event-loop dispatch alive. A null session belongs to a nested or headless backend
     // and remains renderable.
-    if (!outputFrameAllowed(m_server->stopping(), m_server->session())) {
+    if (!outputFrameAllowed(m_server->sessionState().stopping(), m_server->session())) {
       return;
     }
     if (m_server->handoff().connected() && m_server->runtime().exitRequested()) {
@@ -2174,7 +2175,7 @@ namespace umbriel {
     // change is pending and the max_fps interval has elapsed (a delay of 1 ms is the helper's "due now"), whichever
     // timeline scheduled the frame. The output's own timer supplies the frames nothing else asks for.
     const bool effectFrame = m_effectFrameDue
-        || (!m_server->lock().active()
+        || (!m_server->sessionState().hidden()
             && (effectEligible() > 0 || audioPending() || liveUniformsPending())
             && effectFrameDelayMs(config().effects.maxFps, nowMsec, m_lastEffectFrameMsec) <= 1);
     m_effectFrameDue = false;
@@ -2202,7 +2203,7 @@ namespace umbriel {
     // latency and other outputs' rendering do not make motion steps uneven.
     m_server->animations().tick(latestVblankMsec(m_server->animations()));
     if (m_startupFrame.node) {
-      if (m_server->loginSession()) {
+      if (m_server->sessionState().login()) {
         // Keep only the public frame behind a managed greeter. A replacement
         // client can take over without leaving the previous prompt on screen.
         auto* blank = m_server->lock().blank();
@@ -2259,7 +2260,7 @@ namespace umbriel {
     const bool animationsActive = m_server->animations().activeFor(this);
     // Persistent effects reading time keep an output drawing on their own timer, never through the animation
     // registry: settle, tearing, and the render lock keep their meanings.
-    const bool effectsEligible = !m_server->lock().active() && effectEligible() > 0;
+    const bool effectsEligible = !m_server->sessionState().hidden() && effectEligible() > 0;
     if (animationsActive != m_animationRenderLocked) {
       wlr_output_lock_attach_render(wlr(), animationsActive);
       m_animationRenderLocked = animationsActive;
@@ -2285,7 +2286,7 @@ namespace umbriel {
         !tearingView->resolvedRules().allowTearing && !m_server->surfaceTreeTearingAsync(tearingView->rootSurface())
     ) {
       m_tearingFallbackReason.clear();
-    } else if (m_server->lock().active()) {
+    } else if (m_server->sessionState().hidden()) {
       tearingFrameEligible = false;
       m_tearingFallbackReason = "session locked";
     } else if (m_server->overview() != nullptr && m_server->overview()->active()) {
@@ -2368,7 +2369,7 @@ namespace umbriel {
         && !requestTearing
         && !m_tearingRecovery.regularCommitPending()
         && m_failedFrameCommits == 0
-        && !m_server->lock().active()
+        && !m_server->sessionState().hidden()
         && m_frameRetryTimer != nullptr) {
       const int delay = m_vrrCursorPacing.delayMs(nowMsec);
       deferCursor = delay > 0 && wl_event_source_timer_update(m_frameRetryTimer, delay) == 0;
@@ -2546,7 +2547,8 @@ namespace umbriel {
     // A failed commit has no vblank to pace an immediate retry. Defer it so event-loop signal and session sources get
     // dispatched first. This also replaces animation scheduling for the failed frame, otherwise the animation path
     // would recreate the same immediate retry loop.
-    switch (outputFrameFollowup(m_server->stopping(), m_server->session(), commitFailed, animationsActive)) {
+    switch (
+        outputFrameFollowup(m_server->sessionState().stopping(), m_server->session(), commitFailed, animationsActive)) {
     case OutputFrameFollowup::Schedule:
       wlr_output_schedule_frame(wlr());
       break;
@@ -2576,7 +2578,7 @@ namespace umbriel {
   }
 
   void Output::handleRequestState(void* data) {
-    if (m_server->stopping()) {
+    if (m_server->sessionState().stopping()) {
       return;
     }
     auto* event = static_cast<wlr_output_event_request_state*>(data);
@@ -2606,7 +2608,7 @@ namespace umbriel {
       if (SessionLock* lock = m_server->lock().session()) {
         lock->handleOutputStateChanged(*this);
       }
-      if (m_server->lock().active()) {
+      if (m_server->sessionState().hidden()) {
         m_server->lock().updateBlank();
       }
     }
@@ -2690,7 +2692,7 @@ namespace umbriel {
     if (handoff) {
       m_handoffPresented = event->presented;
     }
-    if (m_server->stopping()) {
+    if (m_server->sessionState().stopping()) {
       return;
     }
 #ifdef TRACY_ENABLE
@@ -2739,7 +2741,7 @@ namespace umbriel {
         m_tearingRecovery.forceRegularCommit();
         m_tearingFallbackReason = "async page flip was not presented";
         wlr_damage_ring_add_whole(&sceneOutput()->damage_ring);
-        if (outputFrameAllowed(m_server->stopping(), m_server->session())) {
+        if (outputFrameAllowed(m_server->sessionState().stopping(), m_server->session())) {
           wlr_output_schedule_frame(wlr());
         }
       }

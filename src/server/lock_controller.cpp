@@ -68,16 +68,14 @@ namespace umbriel {
       ++m_cycle;
     }
     m_state = state;
-    if (m_server.ipc() != nullptr) {
-      m_server.ipc()->notifySessionLockChanged();
-    }
+    m_server.stateEvents().changed(StateEvent::SessionLock);
   }
 
   bool LockController::request(std::string* error) {
     if (m_state != State::Unlocked) {
       return true;
     }
-    if (m_server.stopping()
+    if (m_server.sessionState().stopping()
         || !m_greeter.start(
             m_server.display(), resolveExecutable("pollen-greeter"), GreeterProcess::Mode::Lock, [this] {
               kLog.error("greeter exited before securing the session");
@@ -101,7 +99,9 @@ namespace umbriel {
   }
 
   void LockController::begin(wlr_session_lock_v1* lock) {
-    if (m_server.stopping() || m_session != nullptr || !m_greeter.accept(wl_resource_get_client(lock->resource))) {
+    if (m_server.sessionState().stopping()
+        || m_session != nullptr
+        || !m_greeter.accept(wl_resource_get_client(lock->resource))) {
       kLog.info("denying session lock; one is already active");
       wlr_session_lock_v1_destroy(lock);
       return;
@@ -132,12 +132,12 @@ namespace umbriel {
       return;
     }
 
-    if (!m_active) {
+    if (!m_server.sessionState().hidden()) {
       if (m_greeter.active()) {
         m_greeter.activated();
       }
       m_focusOutput.clear();
-      if (View* focused = View::fromSurface(m_server.seat()->wlr()->keyboard_state.focused_surface)) {
+      if (View* focused = View::fromSurface(m_server.seatFocus().surface())) {
         if (Workspace* workspace = focused->workspace(); workspace != nullptr && workspace->group() != nullptr) {
           if (const DesktopOutput* output = workspace->group()->output(); output != nullptr) {
             m_focusOutput = output->wlr()->name;
@@ -155,7 +155,7 @@ namespace umbriel {
       if (m_server.eisInput() != nullptr) {
         m_server.eisInput()->setSessionLocked(true);
       }
-      m_active = true;
+      m_server.sessionState().hide();
       m_server.effects().setSuspended(true);
       m_server.effects().applyOutputEffects();
       // While the window under the pointer can still hear that its swipe ended.
@@ -180,7 +180,7 @@ namespace umbriel {
     }
     // The unlocking client still needs its sync reply. Detach before it disconnects.
     m_greeter.stop();
-    m_active = false;
+    m_server.sessionState().reveal();
     if (m_server.eisInput() != nullptr) {
       m_server.eisInput()->setSessionLocked(false);
     }
@@ -209,7 +209,7 @@ namespace umbriel {
     m_session.reset();
     m_greeter.lockDestroyed();
     m_server.updateDrmLeaseState();
-    if (!m_active) {
+    if (!m_server.sessionState().hidden()) {
       m_server.sceneRoots().setEnabled(SceneRoot::Lock, false);
       if (!m_greeter.active()) {
         setState(State::Unlocked);

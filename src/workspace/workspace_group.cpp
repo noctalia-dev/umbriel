@@ -128,7 +128,7 @@ namespace umbriel {
       wlr_ext_workspace_group_handle_v1_destroy(m_handle);
       m_handle = nullptr;
     }
-    m_server->scheduleIpcWorkspacesEvent();
+    m_server->stateEvents().changed(StateEvent::Workspaces);
   }
 
   std::unique_ptr<Workspace> WorkspaceGroup::createConfiguredWorkspace(
@@ -138,7 +138,7 @@ namespace umbriel {
     wlr_ext_workspace_handle_v1* handle = createWorkspaceHandle(m_server->workspaceManager(), id);
     // Group construction and the dynamic append/prepend/insert paths all funnel through here, and the payload is read
     // at idle time, after the caller has pushed the workspace into the list.
-    m_server->scheduleIpcWorkspacesEvent();
+    m_server->stateEvents().changed(StateEvent::Workspaces);
     return std::make_unique<Workspace>(
         *this, handle, std::move(id), std::move(workspace), std::move(declaration), index
     );
@@ -543,7 +543,7 @@ namespace umbriel {
       }
       m_workspaces.erase(m_workspaces.begin() + static_cast<std::ptrdiff_t>(index));
       removed = true;
-      m_server->scheduleIpcWorkspacesEvent();
+      m_server->stateEvents().changed(StateEvent::Workspaces);
     }
     return removed;
   }
@@ -573,7 +573,7 @@ namespace umbriel {
       }
       m_workspaces.erase(m_workspaces.begin() + static_cast<std::ptrdiff_t>(index));
       removed = true;
-      m_server->scheduleIpcWorkspacesEvent();
+      m_server->stateEvents().changed(StateEvent::Workspaces);
     }
     return removed;
   }
@@ -672,7 +672,7 @@ namespace umbriel {
           m_reservedWorkspaces.push_back(std::move(m_workspaces[index]));
         }
         m_workspaces.erase(m_workspaces.begin() + static_cast<std::ptrdiff_t>(index));
-        m_server->scheduleIpcWorkspacesEvent();
+        m_server->stateEvents().changed(StateEvent::Workspaces);
       }
     }
     // Reuse retained entries before allocating more workspaces to meet the configured floor.
@@ -727,7 +727,7 @@ namespace umbriel {
         }
         m_workspaces.erase(m_workspaces.begin() + static_cast<std::ptrdiff_t>(i));
         refreshWorkspaceMetadata();
-        m_server->scheduleIpcWorkspacesEvent();
+        m_server->stateEvents().changed(StateEvent::Workspaces);
         return true;
       }
     }
@@ -747,7 +747,7 @@ namespace umbriel {
     refreshWorkspaceMetadata();
     wlr_ext_workspace_handle_v1_set_group(workspace.handle(), m_handle);
     wlr_ext_workspace_handle_v1_set_hidden(workspace.handle(), false);
-    m_server->scheduleIpcWorkspacesEvent();
+    m_server->stateEvents().changed(StateEvent::Workspaces);
   }
 
   void WorkspaceGroup::invalidateLaunchReservations() {
@@ -1096,7 +1096,7 @@ namespace umbriel {
         && config().animation.enabled
         && config().animation.workspaces.enabled
         && m_active != nullptr
-        && !m_server->lock().active()
+        && !m_server->sessionState().hidden()
         && !overviewActive;
     if (!doAnimate) {
       if (m_active != nullptr) {

@@ -621,7 +621,8 @@ namespace umbriel {
         || &connection == m_audio) {
       return R"({"err":"live effect input not allowed on this connection"})";
     }
-    if (m_server->lock().active() || !outputFrameAllowed(m_server->stopping(), m_server->session())) {
+    if (m_server->sessionState().hidden()
+        || !outputFrameAllowed(m_server->sessionState().stopping(), m_server->session())) {
       return R"({"err":"live effect input unavailable while locked or inactive"})";
     }
     Output* target = nullptr;
@@ -658,7 +659,10 @@ namespace umbriel {
       error = R"({"err":"audio request sent before the previous reply"})";
     } else if (connection.subscribedEvents != 0 || connection.screenCastActive) {
       error = R"({"err":"audio not allowed on this connection"})";
-    } else if (m_server->lock().active() || !outputFrameAllowed(m_server->stopping(), m_server->session())) {
+    } else if (
+        m_server->sessionState().hidden()
+        || !outputFrameAllowed(m_server->sessionState().stopping(), m_server->session())
+    ) {
       error = R"({"err":"audio unavailable while the session is locked or inactive"})";
     }
     if (error != nullptr) {
@@ -886,14 +890,41 @@ namespace umbriel {
 
   void Ipc::notifyThemeChanged() { broadcastEvent(EventTheme, themeEvent()); }
 
-  void Ipc::notifyOverviewChanged() { broadcastEvent(EventOverview, overviewEvent(*m_server)); }
-
-  void Ipc::notifySessionLockChanged() { broadcastEvent(EventSessionLock, sessionLockEvent(*m_server)); }
-
-  void Ipc::notifyKeyboardLayoutChanged() { broadcastEvent(EventKeyboardLayout, keyboardLayoutEvent(*m_server)); }
-
-  void Ipc::notifySubmapChanged() { broadcastEvent(EventSubmap, submapEvent(*m_server)); }
-
-  void Ipc::notifyScreenCastChanged() { broadcastEvent(EventScreenCast, screenCastEvent(*m_server)); }
+  void Ipc::stateChanged(StateEvent what) {
+    switch (what) {
+    case StateEvent::Overview:
+      broadcastEvent(EventOverview, overviewEvent(*m_server));
+      break;
+    case StateEvent::SessionLock:
+      broadcastEvent(EventSessionLock, sessionLockEvent(*m_server));
+      break;
+    case StateEvent::KeyboardLayout:
+      broadcastEvent(EventKeyboardLayout, keyboardLayoutEvent(*m_server));
+      break;
+    case StateEvent::Submap:
+      broadcastEvent(EventSubmap, submapEvent(*m_server));
+      break;
+    case StateEvent::ScreenCast:
+      broadcastEvent(EventScreenCast, screenCastEvent(*m_server));
+      break;
+    case StateEvent::Windows:
+      m_windowsPacer.schedule();
+      break;
+    case StateEvent::Workspaces:
+      m_workspacesPacer.schedule();
+      // Outputs report their active workspace and focus, which move with the workspace list.
+      m_outputsPacer.schedule();
+      break;
+    case StateEvent::Layers:
+      m_layersPacer.schedule();
+      break;
+    case StateEvent::Outputs:
+      m_outputsPacer.schedule();
+      break;
+    case StateEvent::WindowCommitted:
+      notifyWindowCommitted();
+      break;
+    }
+  }
 
 } // namespace umbriel

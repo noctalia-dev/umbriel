@@ -240,7 +240,7 @@ namespace umbriel {
     m_handlerSerial = (m_handlerSerial + 1) & ~kHandlerSerials;
     m_serial = m_handlerSerial | kHandlerSerials;
     umbriel_screenshot_handler_v1_send_started(
-        m_handler, m_serial, static_cast<uint32_t>(kind - kTargets.begin()), m_server->lock().active() ? 1 : 0
+        m_handler, m_serial, static_cast<uint32_t>(kind - kTargets.begin()), m_server->sessionState().hidden() ? 1 : 0
     );
     return true;
   }

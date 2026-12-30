@@ -179,7 +179,7 @@ namespace umbriel {
 
   void View::setFullscreenState(bool fullscreen) {
     // The IPC window listing reports the scheduled state.
-    m_server->scheduleIpcWindowsEvent();
+    m_server->stateEvents().changed(StateEvent::Windows);
     const bool windowedExit = !fullscreen && (m_windowedFullscreen || m_windowedFullscreenExitSerial);
     m_windowedFullscreen = false;
     m_windowedFullscreenExitSerial.reset();
@@ -198,7 +198,7 @@ namespace umbriel {
 
   void View::sendClientFullscreen(bool fullscreen) {
     // Only the client's view of the state: m_xState.fullscreen stays the compositor's.
-    m_server->scheduleIpcWindowsEvent();
+    m_server->stateEvents().changed(StateEvent::Windows);
     if (m_toplevel != nullptr) {
       wlr_xdg_toplevel_set_fullscreen(m_toplevel, fullscreen);
     } else {
@@ -207,7 +207,7 @@ namespace umbriel {
   }
 
   void View::setMaximizedState(bool maximized, bool present) {
-    m_server->scheduleIpcWindowsEvent();
+    m_server->stateEvents().changed(StateEvent::Windows);
     if (m_toplevel != nullptr) {
       wlr_xdg_toplevel_set_maximized(m_toplevel, maximized);
     } else {

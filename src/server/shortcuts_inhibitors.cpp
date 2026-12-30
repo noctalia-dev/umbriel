@@ -35,7 +35,7 @@ namespace umbriel {
   bool ShortcutsInhibitors::active() const {
     wlr_seat* seat = m_server.seat()->wlr();
     wlr_surface* focused = seat->keyboard_state.focused_surface;
-    if (!m_server.lock().active() && m_manual.enabled(focused)) {
+    if (!m_server.sessionState().hidden() && m_manual.enabled(focused)) {
       return true;
     }
     return focused != nullptr
@@ -64,7 +64,7 @@ namespace umbriel {
   }
 
   bool ShortcutsInhibitors::toggle() {
-    if (m_server.lock().active()) {
+    if (m_server.sessionState().hidden()) {
       return false;
     }
     wlr_seat* seat = m_server.seat()->wlr();

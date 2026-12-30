@@ -321,7 +321,7 @@ namespace umbriel {
     }
 
     m_foreign = std::make_unique<ForeignToplevel>(*m_server, *this);
-    m_server->scheduleIpcWindowsEvent();
+    m_server->stateEvents().changed(StateEvent::Windows);
   }
 
   View::~View() {
@@ -525,7 +525,7 @@ namespace umbriel {
       }
     }
     if (m_mapped) {
-      m_server->scheduleIpcWindowsEvent();
+      m_server->stateEvents().changed(StateEvent::Windows);
       syncMinimizeEligibility();
       if (previousOutput != nullptr) {
         previousOutput->presentationChanged();
@@ -666,7 +666,7 @@ namespace umbriel {
     if (clearToken) {
       m_launchToken.reset();
     }
-    if (reconcile && group != nullptr && !m_server->stopping()) {
+    if (reconcile && group != nullptr && !m_server->sessionState().stopping()) {
       group->reconcileDynamic();
     }
   }
@@ -711,7 +711,7 @@ namespace umbriel {
       return;
     }
     // The IPC window listing reports visibility.
-    m_server->scheduleIpcWindowsEvent();
+    m_server->stateEvents().changed(StateEvent::Windows);
     if (active) {
       enterForeignOutput();
     } else {
@@ -742,7 +742,7 @@ namespace umbriel {
     if (Overview* overview = m_server->overview(); overview != nullptr && overview->active()) {
       overview->onViewPresentationChanged(this);
     }
-    m_server->scheduleIpcWindowsEvent();
+    m_server->stateEvents().changed(StateEvent::Windows);
   }
 
   void View::setLayoutCovered(bool covered) {
@@ -753,7 +753,7 @@ namespace umbriel {
     if (Overview* overview = m_server->overview(); overview != nullptr && overview->active()) {
       overview->onViewPresentationChanged(this);
     }
-    m_server->scheduleIpcWindowsEvent();
+    m_server->stateEvents().changed(StateEvent::Windows);
   }
 
   bool View::dragPresented() const {
@@ -1244,7 +1244,7 @@ namespace umbriel {
     if (seat->drag == nullptr && wlr_seat_keyboard_has_grab(seat)) {
       wlr_seat_keyboard_end_grab(seat);
     }
-    m_server->keyboards().notifyEnter(surface);
+    m_server->seatFocus().enter(surface);
   }
 
   void View::scheduleFrame() {
@@ -1614,7 +1614,7 @@ namespace umbriel {
       return;
     }
     m_xdgTag = std::string(tag);
-    m_server->scheduleIpcWindowsEvent();
+    m_server->stateEvents().changed(StateEvent::Windows);
     if (m_mapped) {
       applyDynamicRules();
     }
