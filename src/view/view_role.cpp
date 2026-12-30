@@ -567,8 +567,8 @@ namespace umbriel {
     }
     m_xScale = scale;
     wlr_scene_subsurface_tree_set_scale(&m_contentTree->node, scale);
-    if (m_captureScene != nullptr) {
-      wlr_scene_subsurface_tree_set_scale(&m_captureScene->tree.node, scale);
+    if (wlr_scene_tree* tree = captureTree()) {
+      wlr_scene_subsurface_tree_set_scale(&tree->node, scale);
     }
     syncXwaylandShape();
   }
@@ -584,8 +584,8 @@ namespace umbriel {
     wlr_surface* surface = m_xsurface->surface;
     const pixman_region32_t* shape = surfaceShape(surface);
     applySurfaceTreeShape(&m_contentTree->node, surface, shape);
-    if (m_captureScene != nullptr) {
-      applySurfaceTreeShape(&m_captureScene->tree.node, surface, shape);
+    if (wlr_scene_tree* tree = captureTree()) {
+      applySurfaceTreeShape(&tree->node, surface, shape);
     }
   }
 
@@ -628,8 +628,8 @@ namespace umbriel {
       return;
     }
     applyEffectiveOpacity();
-    if (m_captureScene != nullptr) {
-      (void)wlr_scene_node_set_surface_opacity(&m_captureScene->tree.node, xwaylandOpacity());
+    if (wlr_scene_tree* tree = captureTree()) {
+      (void)wlr_scene_node_set_surface_opacity(&tree->node, xwaylandOpacity());
     }
   }
 

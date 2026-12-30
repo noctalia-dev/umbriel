@@ -16,6 +16,8 @@
 #include "server/keyboards.h"
 #include "server/server.h"
 #include "server/toplevel_icon_protocol.h"
+#include "view/foreign_toplevel.h"
+#include "view/view_capture.h"
 extern "C" {
 #include <umbrielfx/render/effect.h>
 }
@@ -254,26 +256,7 @@ namespace umbriel {
     m_presentation.createBackdrop(m_contentTree);
     m_attachmentTree = wlr_scene_tree_create(m_sceneTree);
 
-    // A scene-node capture uses the node's scene as its render source. Keep a
-    // second scene containing only the client surfaces so transparency cannot
-    // reveal the wallpaper, another window, or compositor effects.
-    m_captureScene = wlr_scene_create();
-    if (m_captureScene != nullptr) {
-      if (ColorManager* colorManager = m_server->colorManager();
-          colorManager != nullptr && !colorManager->registerScene(m_captureScene)) {
-        kLog.error("failed to register window capture color resolver");
-        wlr_scene_node_destroy(&m_captureScene->tree.node);
-        m_captureScene = nullptr;
-      }
-    }
-    if (m_captureScene != nullptr) {
-      m_captureScene->restack_xwayland_surfaces = false;
-      if (m_toplevel != nullptr) {
-        wlr_scene_xdg_surface_create(&m_captureScene->tree, m_toplevel->base);
-      } else {
-        wlr_scene_subsurface_tree_create(&m_captureScene->tree, surface);
-      }
-    }
+    m_capture = std::make_unique<ViewCapture>(*this, m_server->colorManager());
     if (m_xsurface != nullptr) {
       // Until the first configure places it, the window is drawn at the scale of the output its X position is on.
       applyXwaylandScale(m_server->xwayland()->outputs().regionAtX(m_xsurface->x, m_xsurface->y).scale);
@@ -343,37 +326,8 @@ namespace umbriel {
       syncXwaylandIcon();
     }
 
-    if (wlr_foreign_toplevel_manager_v1* manager = m_server->foreignToplevelManager()) {
-      m_foreign = wlr_foreign_toplevel_handle_v1_create(manager);
-      if (m_foreign != nullptr) {
-        m_foreign->data = this;
-        m_foreignActivate.notify = onForeignActivate;
-        wl_signal_add(&m_foreign->events.request_activate, &m_foreignActivate);
-        m_foreignClose.notify = onForeignClose;
-        wl_signal_add(&m_foreign->events.request_close, &m_foreignClose);
-        m_foreignMinimize.notify = onForeignMinimize;
-        wl_signal_add(&m_foreign->events.request_minimize, &m_foreignMinimize);
-        m_foreignSetRectangle.notify = onForeignSetRectangle;
-        wl_signal_add(&m_foreign->events.set_rectangle, &m_foreignSetRectangle);
-        m_foreignDestroy.notify = onForeignDestroy;
-        wl_signal_add(&m_foreign->events.destroy, &m_foreignDestroy);
-        updateForeignIdentity();
-        updateForeignState();
-      }
-    }
-
-    if (wlr_ext_foreign_toplevel_list_v1* list = m_server->extForeignToplevelList()) {
-      const wlr_ext_foreign_toplevel_handle_v1_state state = {
-          .title = title(),
-          .app_id = appId(),
-      };
-      m_extForeign = wlr_ext_foreign_toplevel_handle_v1_create(list, &state);
-      if (m_extForeign != nullptr) {
-        m_extForeign->data = this;
-        m_extForeignDestroy.notify = onExtForeignDestroy;
-        wl_signal_add(&m_extForeign->events.destroy, &m_extForeignDestroy);
-      }
-    }
+    m_foreign = std::make_unique<ForeignToplevel>(*m_server, *this);
+    m_server->scheduleIpcWindowsEvent();
   }
 
   View::~View() {
@@ -425,52 +379,14 @@ namespace umbriel {
         m_xsurface->data = nullptr;
       }
     }
-    for (wl_listener* listener :
-         {&m_map,
-          &m_unmap,
-          &m_commit,
-          &m_configure,
-          &m_destroy,
-          &m_requestMove,
-          &m_requestResize,
-          &m_requestMaximize,
-          &m_requestMinimize,
-          &m_requestFullscreen,
-          &m_setParent,
-          &m_setTitle,
-          &m_setAppId,
-          &m_xRequestConfigure,
-          &m_xRequestActivate,
-          &m_xSetHints,
-          &m_xRequestDemandsAttention,
-          &m_xShapeChanged,
-          &m_xFrameExtentsChanged,
-          &m_xSetOpacity,
-          &m_xSetIcon,
-          &m_setDecorations}) {
-      removeListener(*listener);
-    }
+    removeRoleListeners();
     if (m_rootSurfaceDestroy.link.next != nullptr) {
       wl_list_remove(&m_rootSurfaceDestroy.link);
       m_rootSurfaceDestroy.link.next = nullptr;
       m_rootSurfaceDestroy.link.prev = nullptr;
     }
-    clearMinimizeRectangle();
-    if (m_foreign != nullptr) {
-      leaveForeignOutput();
-      wlr_foreign_toplevel_handle_v1_destroy(m_foreign);
-      m_foreign = nullptr;
-    }
-    if (m_extForeign != nullptr) {
-      wl_list_remove(&m_extForeignDestroy.link);
-      wlr_ext_foreign_toplevel_handle_v1_destroy(m_extForeign);
-      m_extForeign = nullptr;
-    }
-    clearCaptureSources();
-    if (m_captureScene != nullptr) {
-      wlr_scene_node_destroy(&m_captureScene->tree.node);
-      m_captureScene = nullptr;
-    }
+    m_foreign.reset();
+    m_capture->close();
     if (m_sceneTree != nullptr) {
       // The attachment's nodes hang under the frame: release them first so their owner never destroys a freed node.
       m_chromeAttachment.reset();
@@ -481,7 +397,7 @@ namespace umbriel {
     }
   }
 
-  wlr_scene_tree* View::captureTree() const { return m_captureScene != nullptr ? &m_captureScene->tree : nullptr; }
+  wlr_scene_tree* View::captureTree() const { return m_capture != nullptr ? m_capture->tree() : nullptr; }
 
   void View::moveToWorkspace(Workspace* workspace, bool attachToLayout) {
     moveToWorkspace(workspace, attachToLayout, LayoutAttachOrigin::ExistingView);
@@ -1419,74 +1335,11 @@ namespace umbriel {
     if (output == nullptr || rootSurface() == nullptr) {
       return;
     }
-    for (const auto& capture : m_captureSources) {
-      umbrielfx_scene_capture_source_set_scale(capture->source, output->wlr()->scale * capture->factor);
-    }
+    m_capture->syncScale();
     forEachSurface(&Output::notifySurfaceScaleIter, output);
     forEachPopupSurface(&Output::notifySurfaceScaleIter, output);
     // Chrome that renders text follows the scale too.
     layoutChromeAttachment(m_chromeContentWidth, m_chromeContentHeight);
-  }
-
-  View::CaptureScaleClient& View::captureScaleClient(wl_client* client) {
-    auto existing =
-        std::ranges::find_if(m_captureScaleClients, [client](const auto& entry) { return entry->client == client; });
-    if (existing != m_captureScaleClients.end()) {
-      return **existing;
-    }
-    auto entry = std::make_unique<CaptureScaleClient>();
-    entry->view = this;
-    entry->client = client;
-    entry->destroy.notify = onCaptureScaleClientDestroy;
-    wl_client_add_destroy_listener(client, &entry->destroy);
-    return *m_captureScaleClients.emplace_back(std::move(entry));
-  }
-
-  bool View::prepareCaptureScaleClient(wl_client* client, float initialFactor) {
-    if (!m_mapped) {
-      return false;
-    }
-    CaptureScaleClient& settings = captureScaleClient(client);
-    if (settings.controller || settings.sourceRequested) {
-      return false;
-    }
-    settings.factor = initialFactor > 0.0F ? initialFactor : 1.0F;
-    settings.controller = true;
-    return true;
-  }
-
-  void View::setCaptureScaleOverride(wl_client* client, float factor) {
-    const float normalizedFactor = factor > 0.0F ? factor : 1.0F;
-    captureScaleClient(client).factor = normalizedFactor;
-    auto capture = std::ranges::find_if(m_captureSources, [client](const auto& entry) {
-      return entry->client == client && !entry->revoked;
-    });
-    if (capture != m_captureSources.end()) {
-      (*capture)->factor = normalizedFactor;
-      if (Output* output = currentOutput()) {
-        umbrielfx_scene_capture_source_set_scale((*capture)->source, output->wlr()->scale * (*capture)->factor);
-      }
-    }
-  }
-
-  void View::removeCaptureScaleController(wl_client* client) {
-    auto settings = std::ranges::find_if(m_captureScaleClients, [client](const auto& entry) {
-      return entry->client == client && entry->controller;
-    });
-    if (settings == m_captureScaleClients.end()) {
-      return;
-    }
-    Output* output = currentOutput();
-    for (const auto& capture : m_captureSources) {
-      if (capture->client == client && !capture->revoked) {
-        capture->factor = 1.0F;
-        if (output != nullptr) {
-          umbrielfx_scene_capture_source_set_scale(capture->source, output->wlr()->scale);
-        }
-      }
-    }
-    (*settings)->controller = false;
-    (*settings)->factor = 1.0F;
   }
 
   void View::unconstrainPopup(wlr_xdg_popup* popup) {

@@ -16,7 +16,9 @@
 #include "server/activation.h"
 #include "server/ipc.h"
 #include "server/server.h"
+#include "view/foreign_toplevel.h"
 #include "view/view.h"
+#include "view/view_capture.h"
 extern "C" {
 #include <umbrielfx/render/effect.h>
 }
@@ -820,7 +822,7 @@ namespace umbriel {
       endMinimizeFade();
       m_minimized = false;
       if (m_foreign != nullptr) {
-        wlr_foreign_toplevel_handle_v1_set_minimized(m_foreign, false);
+        m_foreign->setMinimized(false);
       }
     }
     if (m_workspace != nullptr) {
@@ -878,8 +880,8 @@ namespace umbriel {
     if (m_effects.needsSurface()) {
       wlr_surface* surface = rootSurface();
       clearWindowEffectSlots(toplevelSurfaceTreeNode(m_contentTree, surface));
-      if (m_captureScene != nullptr) {
-        clearWindowEffectSlots(toplevelSurfaceTreeNode(&m_captureScene->tree, surface));
+      if (wlr_scene_tree* tree = captureTree()) {
+        clearWindowEffectSlots(toplevelSurfaceTreeNode(tree, surface));
       }
     }
     cancelFadeAnimation();
@@ -1063,18 +1065,9 @@ namespace umbriel {
   }
 
   void View::syncCaptureClip() {
-    if (m_captureScene == nullptr) {
-      return;
-    }
     // Same bounds as on-screen presentation, so a stale window geometry does not crop the capture. Client subsurfaces
     // stay visible and buffer content outside the window is excluded; window-owned popups are separate children.
-    const wlr_box captureClip = committedContentBox();
-    wlr_scene_subsurface_tree_set_clip(&m_captureScene->tree.node, &captureClip);
-    for (const auto& capture : m_captureSources) {
-      if (!capture->revoked) {
-        umbrielfx_scene_capture_source_refresh(capture->source);
-      }
-    }
+    m_capture->setClip(committedContentBox());
   }
 
   void View::handleCommit(bool reconfigureOpeningState) {
@@ -1403,29 +1396,7 @@ namespace umbriel {
     }
   }
 
-  void View::roleDestroyed() {
-    cancelFadeAnimation();
-    cancelPositionAnimation();
-    leaveForeignOutput();
-    clearMinimizeRectangle();
-    if (m_foreign != nullptr) {
-      wl_list_remove(&m_foreignActivate.link);
-      wl_list_remove(&m_foreignClose.link);
-      wl_list_remove(&m_foreignMinimize.link);
-      wl_list_remove(&m_foreignSetRectangle.link);
-      wl_list_remove(&m_foreignDestroy.link);
-      wlr_foreign_toplevel_handle_v1_destroy(m_foreign);
-      m_foreign = nullptr;
-    }
-    if (m_extForeign != nullptr) {
-      wl_list_remove(&m_extForeignDestroy.link);
-      wlr_ext_foreign_toplevel_handle_v1_destroy(m_extForeign);
-      m_extForeign = nullptr;
-    }
-    clearCaptureSources();
-
-    clearViewSurfaceWatches();
-
+  void View::removeRoleListeners() {
     for (wl_listener* listener :
          {&m_map,
           &m_unmap,
@@ -1451,6 +1422,17 @@ namespace umbriel {
           &m_setDecorations}) {
       removeListener(*listener);
     }
+  }
+
+  void View::roleDestroyed() {
+    cancelFadeAnimation();
+    cancelPositionAnimation();
+    m_foreign.reset();
+    m_capture->close();
+
+    clearViewSurfaceWatches();
+
+    removeRoleListeners();
     m_sceneTree->node.data = nullptr;
     m_contentTree->node.data = nullptr;
     if (m_toplevel != nullptr) {

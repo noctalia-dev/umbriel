@@ -13,6 +13,7 @@
 #include "scene/update_batch.h"
 #include "server/color_manager.h"
 #include "server/server.h"
+#include "view/foreign_toplevel.h"
 #include "view/popup.h"
 #include "view/view.h"
 extern "C" {
@@ -395,7 +396,7 @@ namespace umbriel {
       dropOpeningInset();
       m_fade.snap(m_minimized ? 1.0 : 0.0);
       m_minimizeFade = true;
-      m_minimizeTarget = minimizeRectangle();
+      m_minimizeTarget = m_foreign != nullptr ? m_foreign->minimizeRectangle() : std::nullopt;
       if (m_minimizeTarget) {
         const wlr_box area = floatingUsableArea();
         const double x = m_minimizeTarget->x + m_minimizeTarget->width / 2.0 - area.x;
@@ -1390,8 +1391,7 @@ namespace umbriel {
       wlr_scene_node* captureSurface = nullptr;
       if (ownTrees && m_effects.needsSurface()) {
         surface = toplevelSurfaceTreeNode(m_contentTree, rootSurface());
-        captureSurface =
-            m_captureScene != nullptr ? toplevelSurfaceTreeNode(&m_captureScene->tree, rootSurface()) : nullptr;
+        captureSurface = captureTree() != nullptr ? toplevelSurfaceTreeNode(captureTree(), rootSurface()) : nullptr;
       }
       const BorderEffectGate ownGate{
           .focused = m_borderFocusedState,

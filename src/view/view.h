@@ -53,6 +53,8 @@ namespace umbriel {
   class Output;
   class SsdFrame;
   class ScratchpadManager;
+  class ForeignToplevel;
+  class ViewCapture;
   class Workspace;
   enum class LayoutAttachOrigin;
   struct CloseSnapshotOverrides;
@@ -234,11 +236,9 @@ namespace umbriel {
     void setDialog(wlr_xdg_dialog_v1* dialog);
     // The window id the ext-foreign-toplevel protocol hands to clients, which the IPC surface reuses verbatim for its
     // own window identity. Null only while no ext handle exists (the handle lives for the whole map lifetime).
-    const char* extForeignIdentifier() const { return m_extForeign != nullptr ? m_extForeign->identifier : nullptr; }
-    wlr_ext_foreign_toplevel_handle_v1* extForeignHandle() const { return m_extForeign; }
-    bool prepareCaptureScaleClient(wl_client* client, float initialFactor);
-    void setCaptureScaleOverride(wl_client* client, float factor);
-    void removeCaptureScaleController(wl_client* client);
+    const char* extForeignIdentifier() const;
+    wlr_ext_foreign_toplevel_handle_v1* extForeignHandle() const;
+    ViewCapture& capture() const { return *m_capture; }
     // Seat-global activation, tracked independently of the per-workspace focus
     // state the IPC `focused` field reports.
     bool activated() const { return m_activated; }
@@ -286,11 +286,6 @@ namespace umbriel {
     // The toplevel view owning `surface` after walking xdg popup parents, or
     // nullptr when the surface is not under a view (layer surfaces, cursors).
     static View* fromSurface(wlr_surface* surface);
-    // Workspace installs this so a view can report that a fact its workspace's arrangement reads changed (title bar
-    // height, pinned state, alone state) without deciding the arrangement itself.
-    using PlacementObserver = void (*)(Workspace& workspace);
-    static void setPlacementObserver(PlacementObserver observer) { s_placementObserver = observer; }
-
     // Mechanism only: applies seat keyboard, activation chrome, and raise. Policy lives in FocusManager::focusView; do
     // not call from input/event code. `withKeyboard` is false while overview owns the seat: chrome and activation still
     // update, the keyboard enter is deferred to the close.
@@ -614,13 +609,17 @@ namespace umbriel {
     // outputs and track scale changes.
     void notifyOutputScale();
 
+    // Re-applies dynamic effects after a float, pin, scratchpad, or alone transition, because those states select
+    // rules. A transition that also moved focus has already refreshed them, so this is a no-op there. Also keeps the
+    // minimized state and the client's minimize capability in line with the new state. `present` as in
+    // applyDynamicRules.
+    void refreshStateRuleEffects(bool present = true);
+
   private:
-    void placementFactsChanged() const {
-      if (m_workspace != nullptr && s_placementObserver != nullptr) {
-        s_placementObserver(*m_workspace);
-      }
-    }
-    inline static PlacementObserver s_placementObserver = nullptr;
+    // Lays the workspace out again after a fact its placement depends on changed.
+    void placementFactsChanged() const;
+    // Stops listening to the xdg or X11 role. Safe to call again.
+    void removeRoleListeners();
     // `withShadow` copies the shadow. `resolvedWorkspace` is the workspace `handleUnmap` resolved before an attached
     // dialog loses its link; null falls back to this view's own workspace.
     CloseSnapshotId
@@ -739,21 +738,11 @@ namespace umbriel {
     static void onDialogDestroy(wl_listener* listener, void* data);
     static void onSetTitle(wl_listener* listener, void* data);
     static void onSetAppId(wl_listener* listener, void* data);
-    static void onForeignActivate(wl_listener* listener, void* data);
-    static void onForeignClose(wl_listener* listener, void* data);
-    static void onForeignMinimize(wl_listener* listener, void* data);
-    static void onForeignSetRectangle(wl_listener* listener, void* data);
-    static void onForeignDestroy(wl_listener* listener, void* data);
-    static void onMinimizeSurfaceDestroy(wl_listener* listener, void* data);
-    static void onExtForeignDestroy(wl_listener* listener, void* data);
     static void onViewSurfaceCommit(wl_listener* listener, void* data);
     static void onViewSurfaceNewSubsurface(wl_listener* listener, void* data);
     static void onViewSubsurfaceDestroy(wl_listener* listener, void* data);
     static void onViewSurfaceDestroy(wl_listener* listener, void* data);
 
-    static void onCaptureSourceDestroy(wl_listener* listener, void* data);
-    static void onCaptureClientDestroy(wl_listener* listener, void* data);
-    static void onCaptureScaleClientDestroy(wl_listener* listener, void* data);
     void handleMap();
     void handleUnmap(bool animateClose = true);
     void handleCommit(bool reconfigureOpeningState = false);
@@ -778,17 +767,9 @@ namespace umbriel {
     );
     void handleSetTitle();
     void handleSetAppId();
-    void handleForeignActivate();
-    void handleForeignClose();
-    void handleForeignMinimize(void* data);
     // Drop the minimized state of a window that can no longer be minimized, and offer the client and the title bar
     // minimize only while it can be.
     void syncMinimizeEligibility();
-    void handleForeignSetRectangle(void* data);
-    void handleForeignDestroy();
-    void clearMinimizeRectangle();
-    void handleExtForeignDestroy();
-    void clearCaptureSources();
     void updateBorderGeometry();
     void updateBorderGeometry(int contentWidth, int contentHeight);
     ClientSize chromeContentSize() const;
@@ -908,9 +889,6 @@ namespace umbriel {
     std::optional<wlr_fbox> tiledMotionPresentationBox() const;
     // Drop the opening inset and put the node back on its resting origin; the caller settles the presented size.
     void dropOpeningInset();
-    // The rectangle a shell set for this window, in layout coordinates, while its layer surface is mapped on the
-    // window's output.
-    std::optional<wlr_box> minimizeRectangle() const;
     // Fade toward the current minimized state from wherever the window is drawn; the node stays enabled until a
     // minimize lands.
     void beginMinimizeFade();
@@ -1116,11 +1094,6 @@ namespace umbriel {
     void settleOpeningAloneState();
     // Adopts a named scrolling column that only the alone rules select, before the opening attach looks for it.
     void registerOpeningAloneColumn();
-    // Re-applies dynamic effects after a float, pin, scratchpad, or alone transition, because those states select
-    // rules. A transition that also moved focus has already refreshed them, so this is a no-op there. Also keeps the
-    // minimized state and the client's minimize capability in line with the new state. `present` as in
-    // applyDynamicRules.
-    void refreshStateRuleEffects(bool present = true);
     // The live window state the `match.is_*` selectors test.
     WindowRuleState ruleState() const;
     // Window rules, resolved at most once per (config, app-id, titles, XDG tag, content type, window state).
@@ -1257,9 +1230,6 @@ namespace umbriel {
     // Darkens the client content while unfocused: directly above the root surface tree in the content tree, so it
     // travels with content effects while popups, borders, and the title bar stay above it.
     wlr_scene_rect* m_focusShade = nullptr;
-    // A separate scene containing only client-owned surfaces. Window capture
-    // must never sample the composited desktop behind translucent content.
-    wlr_scene* m_captureScene = nullptr;
     ViewDecoration m_decoration;
     std::unique_ptr<ViewChromeAttachment> m_chromeAttachment;
     std::unique_ptr<SsdFrame> m_ssdFrame;
@@ -1320,29 +1290,8 @@ namespace umbriel {
     // Last fractional slot supplied by the workspace, before a tiled popin or zoom
     // applies its inset. Retargeting must not scale that inset a second time.
     wlr_fbox m_presentedTiledBox{};
-    wlr_foreign_toplevel_handle_v1* m_foreign = nullptr;
-    wlr_ext_foreign_toplevel_handle_v1* m_extForeign = nullptr;
-    wlr_output* m_foreignOutput = nullptr;
-    struct CaptureScaleClient {
-      View* view = nullptr;
-      wl_client* client = nullptr;
-      float factor = 1.0F;
-      bool controller = false;
-      bool sourceRequested = false;
-      wl_listener destroy{};
-    };
-    std::vector<std::unique_ptr<CaptureScaleClient>> m_captureScaleClients;
-    CaptureScaleClient& captureScaleClient(wl_client* client);
-    struct CaptureSource {
-      View* view = nullptr;
-      wl_client* client = nullptr;
-      wlr_ext_image_capture_source_v1* source = nullptr;
-      float factor = 1.0F;
-      bool revoked = false;
-      wl_listener sourceDestroy{};
-      wl_listener clientDestroy{};
-    };
-    std::vector<std::unique_ptr<CaptureSource>> m_captureSources;
+    std::unique_ptr<ForeignToplevel> m_foreign;
+    std::unique_ptr<ViewCapture> m_capture;
     bool m_captureBlocked = false;
     bool m_ruleCaptureBlocked = false;
     wlr_xdg_dialog_v1* m_dialog = nullptr;
@@ -1403,10 +1352,6 @@ namespace umbriel {
     bool m_minimizeHorizontally = false;
     // The two end spans in the current presentation box, transposed for horizontal motion.
     std::array<float, 4> m_minimizeEdges{};
-    // The foreign-toplevel set_rectangle hint, relative to its surface. Null without one.
-    wlr_surface* m_minimizeSurface = nullptr;
-    wlr_box m_minimizeSurfaceBox{};
-    wl_listener m_minimizeSurfaceDestroy{};
     bool m_tiled = false;
     // Floating because its workspace uses stacking; tiles again when moved to a tiling layout.
     bool m_floatedByStackingLayout = false;
@@ -1507,12 +1452,6 @@ namespace umbriel {
     wl_listener m_setParent{};
     wl_listener m_setTitle{};
     wl_listener m_setAppId{};
-    wl_listener m_foreignActivate{};
-    wl_listener m_foreignClose{};
-    wl_listener m_foreignMinimize{};
-    wl_listener m_foreignSetRectangle{};
-    wl_listener m_foreignDestroy{};
-    wl_listener m_extForeignDestroy{};
     wl_listener m_xRequestConfigure{};
     wl_listener m_xRequestActivate{};
     wl_listener m_xSetHints{};

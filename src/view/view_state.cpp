@@ -9,6 +9,7 @@
 #include "scene/effect_registry.h"
 #include "scene/surface_blur.h"
 #include "server/server.h"
+#include "view/foreign_toplevel.h"
 #include "view/view.h"
 extern "C" {
 #include <umbrielfx/render/effect.h>
@@ -311,6 +312,12 @@ namespace umbriel {
     return true;
   }
 
+  void View::placementFactsChanged() const {
+    if (m_workspace != nullptr) {
+      m_workspace->markArrange();
+    }
+  }
+
   void View::setMinimized(bool minimized) {
     if (m_minimized == minimized) {
       return;
@@ -331,7 +338,7 @@ namespace umbriel {
       setNodeEnabled(m_mapped && m_onActiveWorkspace);
     }
     if (m_foreign != nullptr) {
-      wlr_foreign_toplevel_handle_v1_set_minimized(m_foreign, minimized);
+      m_foreign->setMinimized(minimized);
     }
     if (m_xsurface != nullptr) {
       wlr_xwayland_surface_set_minimized(m_xsurface, minimized);

@@ -1073,6 +1073,7 @@ core_sources = files(
   'src/core/process.cpp',
   'src/core/process_syscall.cpp',
   'src/core/sd_bus.cpp',
+  'src/view/view_capture.cpp',
   'src/view/view_foreign.cpp',
   'src/view/view_role.cpp',
   'src/view/view_animation.cpp',
