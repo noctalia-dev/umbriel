@@ -19,4 +19,10 @@ void fx_pass_output_size(const struct fx_gles_render_pass* pass, int* out_w, int
 // marks the pass's effects failed.
 struct fx_framebuffer* fx_pass_acquire_scratch(struct fx_gles_render_pass* pass, bool alpha, int width, int height);
 
+// Allocates or reuses the buffer kept in *slot at the requested size. Leaves the pass target bound. On failure returns
+// NULL and marks the pass's effects failed.
+struct fx_framebuffer* fx_pass_ensure_buffer(
+    struct fx_gles_render_pass* pass, struct fx_framebuffer** slot, bool alpha, int width, int height
+);
+
 #endif

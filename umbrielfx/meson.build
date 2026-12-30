@@ -43,6 +43,7 @@ umbrielfx_sources = files(
   'render/fx_renderer/pass/effect_composite.c',
   'render/fx_renderer/pass/effect_draw.c',
   'render/fx_renderer/pass/effect_light.c',
+  'render/fx_renderer/pass/live_blur.c',
   'render/fx_renderer/pass/optimized_blur.c',
   'render/fx_renderer/pass/output_transform.c',
   'render/fx_renderer/pass/shapes.c',
@@ -79,6 +80,7 @@ umbrielfx_sources = files(
   'types/scene/input.c',
   'types/scene/layer_shell_v1.c',
   'types/scene/linked_node.c',
+  'types/scene/live_blur_cache.c',
   'types/scene/output_color.c',
   'types/scene/output_effects.c',
   'types/scene/output_layout.c',
@@ -409,6 +411,7 @@ if build_tests
     'blur-bounds',
     'blur-mask-damage',
     'blur-mask-opaque-cover',
+    'live-blur-cache',
     'border-geometry-tree',
     'border-light',
     'border-light-capture',
@@ -433,7 +436,14 @@ if build_tests
     'output-effects',
     'audio-spectrum',
   ]
-    test('effects-' + case_name, umbrielfx_effects_test, args: case_name, suite: 'umbrielfx')
+    test(
+      'effects-' + case_name,
+      umbrielfx_effects_test,
+      args: case_name,
+      # radeonsi's color compression drops small pixel blocks from this case's partial repaints on RDNA3.
+      env: case_name == 'live-blur-cache' ? ['AMD_DEBUG=nodcc'] : [],
+      suite: 'umbrielfx',
+    )
   endforeach
 
   umbrielfx_perf_budget_test = executable(
@@ -449,6 +459,7 @@ if build_tests
     'scratch-pool-eviction',
     'scratch-large-working-set',
     'scratch-alternating-users',
+    'live-blur-level-budget',
     'persistent-cache-eviction',
     'update-batch',
   ]

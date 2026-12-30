@@ -6,6 +6,7 @@
 #include "types/scene/blur_damage.h"
 #include "types/scene/clip.h"
 #include "types/scene/effects.h"
+#include "types/scene/live_blur_cache.h"
 #include "types/scene/presentation.h"
 #include "types/scene/workspace_render.h"
 #include "types/wlr_scene.h"
@@ -490,6 +491,54 @@ void render_optimized_blur_entry(
   }
 }
 
+// The box of the surface behind a blur's mask, relative to the output. Returns false when the surface is disabled.
+static bool blur_mask_surface_box(struct wlr_scene_buffer* mask, const struct render_data* data, struct wlr_box* box) {
+  const bool enabled = wlr_scene_node_coords(&mask->node, &box->x, &box->y);
+  box->x -= data->logical.x;
+  box->y -= data->logical.y;
+  scene_node_get_size(&mask->node, &box->width, &box->height);
+  return enabled;
+}
+
+void scene_blur_clip_to_drawn(
+    struct wlr_scene_node* node, const struct render_data* data, int x, int y, pixman_region32_t* region
+) {
+  struct wlr_scene_blur* blur = wlr_scene_blur_from_node(node);
+  const pixman_region32_t* blur_clip = wlr_scene_node_get_clip_region(node);
+  // Surface textures sample from a pixel-aligned origin. Rasterize their local blur region against that same
+  // origin; fractional presentation already applied its clip in scene_entry_render.
+  // An analytic shell clip bounds the work, not the ink. Its shader owns coverage, including the far output pixel.
+  // Tiled siblings divide one outline between their clips, so each physical pixel must belong to only one of them.
+  const bool clips_ink = !blur->has_shell_material || blur->shell.tile_count > 0;
+  if (!clips_ink || blur_clip == NULL || scene_presentation_transform(node).active) {
+    return;
+  }
+  struct wlr_scene_buffer* mask = wlr_scene_blur_get_transparency_mask_source(blur);
+  struct wlr_box logical = {0};
+  const bool surface_enabled = mask != NULL && blur_mask_surface_box(mask, data, &logical);
+  pixman_region32_t exact;
+  pixman_region32_init(&exact);
+  pixman_region32_copy(&exact, blur_clip);
+  pixman_region32_translate(&exact, x, y);
+  const bool surface_aligned = mask != NULL
+      && (scene_blur_region_source(blur) != NULL || surface_enabled)
+      && !mask->continuous_sampling
+      && !scene_presentation_transform(&mask->node).active;
+  logical_to_buffer_pixel_centers(
+      &exact, data, surface_aligned ? &logical : NULL, surface_aligned && mask->independent_size
+  );
+  struct wlr_box unmasked_box = blur->unmasked_box;
+  if (surface_aligned && !wlr_box_empty(&unmasked_box)) {
+    // The title follows the frame's rounded edges, independently of the surface origin.
+    unmasked_box.x += x;
+    unmasked_box.y += y;
+    transform_node_box(&unmasked_box, data, node);
+    pixman_region32_union_rect(&exact, &exact, unmasked_box.x, unmasked_box.y, unmasked_box.width, unmasked_box.height);
+  }
+  pixman_region32_intersect(region, region, &exact);
+  pixman_region32_fini(&exact);
+}
+
 void render_blur_entry(
     const struct render_list_entry* entry, const struct render_data* data, const struct wlr_box* node_box,
     pixman_region32_t* render_region
@@ -523,17 +572,12 @@ void render_blur_entry(
   }
   struct wlr_scene_buffer* mask = wlr_scene_blur_get_transparency_mask_source(blur);
   const struct wlr_box* client_region = scene_blur_region_source(blur);
-  const pixman_region32_t* blur_clip = wlr_scene_node_get_clip_region(node);
   // A shared title extends the backdrop, but the request maps to the client alone.
   const int top = blur->unmasked_box.height;
   const struct wlr_box client = {x, y + top, blur->width, blur->height - top};
   struct wlr_box logical = client;
-  bool surface_enabled = false;
-  if (mask != NULL && (client_region != NULL || blur_clip != NULL)) {
-    surface_enabled = wlr_scene_node_coords(&mask->node, &logical.x, &logical.y);
-    logical.x -= data->logical.x;
-    logical.y -= data->logical.y;
-    scene_node_get_size(&mask->node, &logical.width, &logical.height);
+  if (mask != NULL && client_region != NULL) {
+    blur_mask_surface_box(mask, data, &logical);
   }
   struct wlr_box unmasked_box = blur->unmasked_box;
   if (!wlr_box_empty(&unmasked_box)) {
@@ -541,34 +585,9 @@ void render_blur_entry(
     unmasked_box.y += y;
     transform_node_box(&unmasked_box, data, node);
   }
-  // Surface textures sample from a pixel-aligned origin. Rasterize their local blur region against that same
-  // origin; fractional presentation already applied its clip in scene_entry_render.
-  // An analytic shell clip bounds the work, not the ink. Its shader owns coverage, including the far output pixel.
-  // Tiled siblings divide one outline between their clips, so each physical pixel must belong to only one of them.
-  const bool clips_ink = !blur->has_shell_material || blur->shell.tile_count > 0;
-  if (clips_ink && blur_clip != NULL && !scene_presentation_transform(node).active) {
-    pixman_region32_t exact;
-    pixman_region32_init(&exact);
-    pixman_region32_copy(&exact, blur_clip);
-    pixman_region32_translate(&exact, x, y);
-    const bool surface_aligned = mask != NULL
-        && (client_region != NULL || surface_enabled)
-        && !mask->continuous_sampling
-        && !scene_presentation_transform(&mask->node).active;
-    logical_to_buffer_pixel_centers(
-        &exact, data, surface_aligned ? &logical : NULL, surface_aligned && mask->independent_size
-    );
-    if (surface_aligned && !wlr_box_empty(&unmasked_box)) {
-      // The title follows the frame's rounded edges, independently of the surface origin.
-      pixman_region32_union_rect(
-          &exact, &exact, unmasked_box.x, unmasked_box.y, unmasked_box.width, unmasked_box.height
-      );
-    }
-    pixman_region32_intersect(render_region, render_region, &exact);
-    pixman_region32_fini(&exact);
-    if (pixman_region32_empty(render_region)) {
-      return;
-    }
+  scene_blur_clip_to_drawn(node, data, x, y, render_region);
+  if (pixman_region32_empty(render_region)) {
+    return;
   }
 
   struct blur_region_sample region_sample = {0};
@@ -717,7 +736,10 @@ void render_blur_entry(
       .blur_strength = blur->has_shell_material && !live ? 0.0f : blur->strength,
       .clipped_region = blur_clipped_region,
   };
+  struct live_blur_cache_draw cache_draw;
+  scene_live_blur_cache_begin_draw(data, fx_pass, blur, render_region, &blur_options, &cache_draw);
   fx_render_pass_add_blur(fx_pass, &blur_options);
+  scene_live_blur_cache_end_draw(fx_pass, &cache_draw);
   pixman_region32_fini(&mask_pass);
   pixman_region32_fini(&mask_col.opaque_cover);
   free(mask_col.items);

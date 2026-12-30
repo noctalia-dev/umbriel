@@ -45,6 +45,8 @@ struct render_data {
   // A persistent effect draws on this output this frame: veto scanout and keep effect buffers.
   bool persistent_visible;
   bool has_optimized_blur_consumer;
+  // This frame tracks live blur levels kept from earlier frames (see live_blur_cache.h).
+  bool live_blur_cache;
   // What kept blurs hide of the entries after `covered_marker`, in output buffer coordinates. NULL hides nothing.
   const pixman_region32_t* covered;
   const struct render_list_entry* covered_marker;

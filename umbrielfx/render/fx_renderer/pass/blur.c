@@ -7,6 +7,7 @@
 #include "render/fx_renderer/pass/draw.h"
 #include "render/fx_renderer/pass/effect_composite.h"
 #include "render/fx_renderer/pass/effect_draw.h"
+#include "render/fx_renderer/pass/live_blur.h"
 #include "render/fx_renderer/pass/optimized_blur.h"
 #include "render/fx_renderer/pass/shell.h"
 #include "render/fx_renderer/pass/targets.h"
@@ -301,19 +302,23 @@ static bool acquire_live_source(
   if (backdrop_leased) {
     fx_scratch_release(fbos, backdrop);
   }
+  if (fx_options->live_cache == FX_LIVE_BLUR_CACHE_STORE && out->fused && out->buffer != NULL) {
+    *fx_options->live_cache_stored = fx_live_blur_store_level(pass, out->buffer, fx_options->live_cache_store);
+  }
   return out->buffer != NULL;
 }
 
-// Takes the output's optimized blur, upsampled into a leased buffer unless drawing it applies the upsample.
-static bool acquire_optimized_source(
+// Takes a half-resolution level kept with the output, upsampled into a leased buffer unless drawing it applies the
+// upsample.
+static bool acquire_kept_source(
     struct fx_gles_render_pass* pass, const struct fx_render_blur_pass_options* fx_options,
-    const struct blur_data* effective_blur, struct blur_source* out
+    const struct blur_data* effective_blur, struct fx_framebuffer* level, struct blur_source* out
 ) {
   struct fx_offscreen_buffers* fbos = pass->fx_offscreen_buffers;
   fx_pass_output_size(pass, &out->width, &out->height);
   out->upsample = *effective_blur;
   if (out->fused) {
-    out->buffer = fbos->optimized_blur_buffer;
+    out->buffer = level;
     return true;
   }
   const struct wlr_box full_bounds = {0, 0, out->width, out->height};
@@ -337,7 +342,7 @@ static bool acquire_optimized_source(
   if (clip_for_damage != NULL) {
     pixman_region32_fini(&shifted_clip);
   }
-  upsample_opts.current_buffer = fbos->optimized_blur_buffer;
+  upsample_opts.current_buffer = level;
   upsample_opts.blur_data = &out->upsample;
   upsample_opts.tex_options.base.transform = WL_OUTPUT_TRANSFORM_NORMAL;
   upsample_opts.tex_options.base.filter_mode = WLR_SCALE_FILTER_BILINEAR;
@@ -570,12 +575,19 @@ void fx_render_pass_add_blur(struct fx_gles_render_pass* pass, struct fx_render_
   bool acquired;
   if (backdrop) {
     acquired = acquire_backdrop_source(pass, fx_options, blur_data_calc_size(&effective_blur), &source);
+  } else if (fx_options->live_cache == FX_LIVE_BLUR_CACHE_USE) {
+    // The scene checked while planning the frame that the level fits this pass.
+    fx_offscreen_buffers_use_live_blur(pass->fx_offscreen_buffers);
+    acquired =
+        acquire_kept_source(pass, fx_options, &effective_blur, pass->fx_offscreen_buffers->live_blur_level, &source);
   } else if (!use_optimized || has_strength) {
     acquired = acquire_live_source(pass, fx_options, use_optimized, blur_data_calc_size(&effective_blur), &source);
   } else {
     source.x = opt_x;
     source.y = opt_y;
-    acquired = acquire_optimized_source(pass, fx_options, &effective_blur, &source);
+    acquired = acquire_kept_source(
+        pass, fx_options, &effective_blur, pass->fx_offscreen_buffers->optimized_blur_buffer, &source
+    );
   }
   TRACY_ZONE_TEXT_f("Optimized Blur Successfully Used: %d", acquired && use_optimized);
   struct wlr_texture* texture =

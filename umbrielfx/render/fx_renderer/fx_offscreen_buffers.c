@@ -134,6 +134,38 @@ void fx_scratch_release(struct fx_offscreen_buffers* fbos, struct fx_framebuffer
   }
 }
 
+static void drop_live_blur_level(struct fx_offscreen_buffers* fbos) {
+  drop_framebuffer(&fbos->live_blur_level);
+  fbos->live_blur_generation++;
+  fbos->live_blur_idle_frames = 0;
+  fbos->live_blur_used = false;
+}
+
+// The kept live blur level ages like the working set: a frame that used it
+// holds it like a lease, and a pause in the live blur does not drop it. Like
+// scratch_retire, idle cleanup checks its age without counting another frame.
+static void live_blur_retire(struct fx_offscreen_buffers* fbos, uint32_t max_idle_frames, bool age) {
+  if (fbos->live_blur_level == NULL) {
+    return;
+  }
+  if (fbos->live_blur_used) {
+    if (age) {
+      fbos->live_blur_idle_frames = 0;
+      fbos->live_blur_used = false;
+    }
+    return;
+  }
+  const uint32_t kept_set_limit = max_idle_frames > FX_SCRATCH_WORKING_SET_IDLE_FRAME_LIMIT
+      ? max_idle_frames
+      : FX_SCRATCH_WORKING_SET_IDLE_FRAME_LIMIT;
+  if (age && fbos->live_blur_idle_frames < UINT32_MAX) {
+    fbos->live_blur_idle_frames++;
+  }
+  if (fbos->live_blur_idle_frames > kept_set_limit) {
+    drop_live_blur_level(fbos);
+  }
+}
+
 static void scratch_retire(struct fx_scratch_pool* pool, uint32_t max_idle_frames, bool age) {
   const uint32_t kept_set_limit = max_idle_frames > FX_SCRATCH_WORKING_SET_IDLE_FRAME_LIMIT
       ? max_idle_frames
@@ -163,6 +195,7 @@ void fx_renderer_retire_output_scratch(struct wlr_output* output) {
   struct fx_offscreen_buffers* fbos = fx_offscreen_buffers_lookup(output);
   if (fbos != NULL) {
     scratch_retire(&fbos->scratch, FX_SCRATCH_IDLE_FRAME_LIMIT, false);
+    live_blur_retire(fbos, FX_SCRATCH_IDLE_FRAME_LIMIT, false);
   }
 }
 
@@ -197,6 +230,7 @@ void fx_scratch_end_frame(struct fx_offscreen_buffers* fbos, uint32_t max_idle_f
     }
   }
   scratch_retire(pool, max_idle_frames, true);
+  live_blur_retire(fbos, max_idle_frames, true);
 
   // Only buffers outside the working and peak sets and beyond the original
   // two-frame grace period count toward this budget, even when age-based
@@ -287,6 +321,12 @@ bool fx_offscreen_buffers_age_optimized_blur(
   return false;
 }
 
+void fx_offscreen_buffers_use_live_blur(struct fx_offscreen_buffers* fbos) {
+  if (fbos != NULL && fbos->live_blur_level != NULL) {
+    fbos->live_blur_used = true;
+  }
+}
+
 static void clear_effect_buffers(struct fx_offscreen_buffers* fbos) {
   fbos->sdr_composition_valid = false;
   drop_framebuffer(&fbos->sdr_composition_buffer);
@@ -298,6 +338,7 @@ static void clear_effect_buffers(struct fx_offscreen_buffers* fbos) {
   fbos->optimized_blur_source_height = 0;
   fbos->optimized_blur_idle_frames = 0;
   fbos->optimized_no_blur_idle_frames = 0;
+  drop_live_blur_level(fbos);
 }
 
 static void addon_handle_destroy(struct wlr_addon* addon) {

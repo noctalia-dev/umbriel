@@ -48,31 +48,9 @@ bool fx_renderer_optimized_blur_ready(struct wlr_output* output, struct wlr_buff
   return true;
 }
 
-// Allocates or reuses *slot at the requested size. Restores the pass target;
-// returns NULL on allocation failure.
-static struct fx_framebuffer* ensure_offscreen_buffer_size(
-    struct fx_gles_render_pass* pass, struct fx_framebuffer** slot, bool alpha, int width, int height
-) {
-  struct fx_offscreen_buffers* fbos = pass->fx_offscreen_buffers;
-  if (fbos == NULL) {
-    pass->animation_failed = true;
-    return NULL;
-  }
-  const uint32_t format = fx_pass_offscreen_format(pass, alpha);
-  bool failed = false;
-  fx_framebuffer_get_or_create_custom(pass->buffer->renderer, fbos->allocator, width, height, format, slot, &failed);
-  fx_framebuffer_bind(pass->buffer);
-  if (failed) {
-    pass->animation_failed = true;
-    wlr_log(WLR_ERROR, "Failed to create effect framebuffer");
-    return NULL;
-  }
-  return *slot;
-}
-
 static struct fx_framebuffer*
 ensure_offscreen_buffer(struct fx_gles_render_pass* pass, struct fx_framebuffer** slot, bool alpha) {
-  return ensure_offscreen_buffer_size(pass, slot, alpha, pass->buffer->buffer->width, pass->buffer->buffer->height);
+  return fx_pass_ensure_buffer(pass, slot, alpha, pass->buffer->buffer->width, pass->buffer->buffer->height);
 }
 
 static bool offscreen_buffer_matches(
@@ -204,8 +182,7 @@ bool fx_render_pass_add_optimized_blur(
   if (!optimized_buffers_fit(pass, fbos)) {
     fbos->optimized_blur_valid = false;
   }
-  struct fx_framebuffer* blur_buffer =
-      ensure_offscreen_buffer_size(pass, &fbos->optimized_blur_buffer, false, half_w, half_h);
+  struct fx_framebuffer* blur_buffer = fx_pass_ensure_buffer(pass, &fbos->optimized_blur_buffer, false, half_w, half_h);
   if (blur_buffer != NULL) {
     fbos->optimized_blur_source_width = pass->buffer->buffer->width;
     fbos->optimized_blur_source_height = pass->buffer->buffer->height;

@@ -5,6 +5,7 @@
 #include "types/scene/capture_box.h"
 #include "types/scene/cast_shadow.h"
 #include "types/scene/effects.h"
+#include "types/scene/live_blur_cache.h"
 #include "types/scene/output_effects.h"
 #include "types/wlr_scene.h"
 
@@ -15,6 +16,7 @@ void scene_output_damage_box_quiet(struct wlr_scene_output* scene_output, const 
   pixman_region32_t damage;
   pixman_region32_init_rect(&damage, box->x, box->y, box->width, box->height);
   pixman_region32_intersect_rect(&damage, &damage, 0, 0, scene_output->output->width, scene_output->output->height);
+  scene_live_blur_cache_damage(scene_output, &damage);
   wlr_damage_ring_add(&scene_output->damage_ring, &damage);
   pixman_region32_union(&scene_output->pending_commit_damage, &scene_output->pending_commit_damage, &damage);
   pixman_region32_fini(&damage);

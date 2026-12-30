@@ -17,6 +17,12 @@ void scene_buffer_mask_pass_region(
 // The shape a shadow at (x, y) from the output is cut out by, in buffer pixels, before its clip_outset grows it.
 struct clipped_fregion shadow_clip_shape(struct wlr_scene_shadow* shadow, const struct render_data* data, int x, int y);
 
+// Narrows `region`, in buffer coordinates, to the pixels the clip region of a blur node at (x, y) from the output lets
+// it draw. Damage planning uses it too, so the plan covers exactly the drawn pixels.
+void scene_blur_clip_to_drawn(
+    struct wlr_scene_node* node, const struct render_data* data, int x, int y, pixman_region32_t* region
+);
+
 // Each draws one entry over `node_box`, its transformed box, within `render_region`. A blur narrows the region to
 // what its own shape covers.
 void render_border_entry(

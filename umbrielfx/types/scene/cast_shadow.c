@@ -4,6 +4,7 @@
 #include "render/fx_renderer/fx_renderer.h"
 #include "types/scene/capture_box.h"
 #include "types/scene/effects.h"
+#include "types/scene/live_blur_cache.h"
 #include "types/scene/presentation.h"
 #include "types/scene/render_animation.h"
 #include "types/scene/render_fx_nodes.h"
@@ -303,6 +304,8 @@ bool damage_cast_shadows(
   }
   scene_output->cast_shadow_clock = scene_output->scene->cast_shadow_clock;
   pixman_region32_intersect_rect(&cast, &cast, 0, 0, scene_output->output->width, scene_output->output->height);
+  // Before subtracting the source's own damage: a blur drawn between shadow and source ignored that damage.
+  scene_live_blur_cache_damage(scene_output, &cast);
   pixman_region32_subtract(&cast, &cast, damage);
   const bool grew = pixman_region32_not_empty(&cast);
   if (grew) {

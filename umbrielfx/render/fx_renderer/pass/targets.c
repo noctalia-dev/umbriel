@@ -95,6 +95,26 @@ struct fx_framebuffer* fx_pass_acquire_scratch(struct fx_gles_render_pass* pass,
   return fb;
 }
 
+struct fx_framebuffer* fx_pass_ensure_buffer(
+    struct fx_gles_render_pass* pass, struct fx_framebuffer** slot, bool alpha, int width, int height
+) {
+  struct fx_offscreen_buffers* fbos = pass->fx_offscreen_buffers;
+  if (fbos == NULL) {
+    pass->animation_failed = true;
+    return NULL;
+  }
+  const uint32_t format = fx_pass_offscreen_format(pass, alpha);
+  bool failed = false;
+  fx_framebuffer_get_or_create_custom(pass->buffer->renderer, fbos->allocator, width, height, format, slot, &failed);
+  fx_framebuffer_bind(pass->buffer);
+  if (failed) {
+    pass->animation_failed = true;
+    wlr_log(WLR_ERROR, "Failed to create effect framebuffer");
+    return NULL;
+  }
+  return *slot;
+}
+
 struct fx_framebuffer* fx_render_pass_blur_saved_pixels_buffer(struct fx_gles_render_pass* pass) {
   if (pass->fx_offscreen_buffers == NULL) {
     return NULL;
