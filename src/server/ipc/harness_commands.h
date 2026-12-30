@@ -11,6 +11,7 @@ namespace umbriel {
   class Cursor;
   class IpcSubscriptions;
   class DesktopOutputs;
+  class OutputPreview;
   class OutputTopology;
   class WorkspaceInventory;
 
@@ -26,6 +27,7 @@ namespace umbriel {
   nlohmann::json rendererRecover(wlr_renderer* renderer);
   nlohmann::json planeCursor(const OutputTopology& topology, IpcArgs args);
   nlohmann::json outputCommitFail(const OutputTopology& topology, IpcArgs args);
+  nlohmann::json outputPreviewTimeout(OutputPreview& preview, IpcArgs args);
   nlohmann::json effectFrames(const OutputTopology& topology);
   nlohmann::json cursorState(const Cursor& cursor);
 

@@ -18,7 +18,6 @@
 namespace umbriel {
   namespace {
     constexpr Logger kLog("output-preview");
-    constexpr int kTimeoutMs = 15000;
     constexpr const char* kRestoreFailed = "failed to restore the previous output layout";
     using Clock = std::chrono::steady_clock;
 
@@ -101,12 +100,12 @@ namespace umbriel {
         })) {
       return std::unexpected(cancel() ? "failed to apply the output preview" : kRestoreFailed);
     }
-    m_pending->deadline = Clock::now() + std::chrono::milliseconds(kTimeoutMs);
-    if (wl_event_source_timer_update(m_pending->timer, kTimeoutMs) < 0) {
+    m_pending->deadline = Clock::now() + std::chrono::milliseconds(m_timeoutMs);
+    if (wl_event_source_timer_update(m_pending->timer, m_timeoutMs) < 0) {
       return std::unexpected(cancel() ? "cannot start the output preview timer" : kRestoreFailed);
     }
     m_pending->id = ++m_nextId;
-    return Started{.id = m_pending->id, .timeoutMs = kTimeoutMs};
+    return Started{.id = m_pending->id, .timeoutMs = m_timeoutMs};
   }
 
   OutputPreview::Result OutputPreview::find(uint64_t id) const {

@@ -247,6 +247,10 @@ namespace umbriel {
          [](Server& server, const IpcRequest& request) { return planeCursor(server.outputs(), request.args); }},
         {IpcCommand::OutputCommitFail,
          [](Server& server, const IpcRequest& request) { return outputCommitFail(server.outputs(), request.args); }},
+        {IpcCommand::OutputPreviewTimeout,
+         [](Server& server, const IpcRequest& request) {
+           return outputPreviewTimeout(server.outputs().preview(), request.args);
+         }},
         {IpcCommand::EffectFrames, [](Server& server, const IpcRequest&) { return effectFrames(server.outputs()); }},
         {IpcCommand::CursorState, [](Server& server, const IpcRequest&) { return cursorState(*server.cursor()); }},
 #endif

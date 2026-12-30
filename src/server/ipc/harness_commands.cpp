@@ -191,6 +191,16 @@ namespace umbriel {
     return ipcError("no such output: " + name);
   }
 
+  nlohmann::json outputPreviewTimeout(OutputPreview& preview, IpcArgs args) {
+    std::istringstream stream{joinArgs(args)};
+    int ms = 0;
+    if (!(stream >> ms) || ms < 0) {
+      return ipcError("output-preview-timeout needs '<ms>'");
+    }
+    preview.setTimeoutForTest(ms);
+    return ipcOk();
+  }
+
   nlohmann::json effectFrames(const OutputTopology& topology) {
     nlohmann::json outputs = nlohmann::json::array();
     for (const auto& output : topology.all()) {

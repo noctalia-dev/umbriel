@@ -43,6 +43,10 @@ namespace umbriel {
     bool cancel();
     // Forgets it without touching the outputs, which are about to go.
     void abandon();
+#ifdef UMBRIEL_HARNESS
+    // How long the next previews last. 0 is over at once and leaves the revert to whoever asks.
+    void setTimeoutForTest(int ms) { m_timeoutMs = ms; }
+#endif
 
   private:
     struct Pending;
@@ -55,6 +59,7 @@ namespace umbriel {
     const OutputTopology& m_topology;
     Hooks m_hooks;
     std::unique_ptr<Pending> m_pending;
+    int m_timeoutMs = 15000;
     uint64_t m_nextId = 0;
     uint64_t m_failedRestoreId = 0;
   };
