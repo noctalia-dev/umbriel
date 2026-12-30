@@ -32,7 +32,7 @@ void scene_node_exact_bounds(struct wlr_scene_node* node, int x, int y, pixman_r
 
 void scene_node_update(struct wlr_scene_node* node, pixman_region32_t* damage);
 
-bool node_belongs_to(struct wlr_scene_node* node, struct wlr_scene_node* ancestor);
+bool node_belongs_to(struct wlr_scene_node* node, const struct wlr_scene_node* ancestor);
 
 void scale_region(pixman_region32_t* region, float scale, bool round_up);
 
@@ -41,8 +41,6 @@ void output_to_buffer_coords(pixman_region32_t* damage, struct wlr_output* outpu
 void scene_output_damage(struct wlr_scene_output* scene_output, const pixman_region32_t* damage);
 
 void scene_output_damage_whole(struct wlr_scene_output* scene_output);
-
-bool region_touches_box(const pixman_region32_t* region, const struct wlr_box* box);
 
 void scene_node_init(struct wlr_scene_node* node, enum wlr_scene_node_type type, struct wlr_scene_tree* parent);
 

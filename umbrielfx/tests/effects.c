@@ -5,8 +5,8 @@
 
 #include "render/fx_renderer/effect.h"
 #include "render_fixture.h"
+#include "types/scene/effect_damage.h"
 #include "types/scene/render.h"
-#include "types/scene/render_animation.h"
 #include "umbrielfx/render/effect.h"
 #include "umbrielfx/render/pass.h"
 #include "umbrielfx/types/scene_capture.h"

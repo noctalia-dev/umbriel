@@ -5,6 +5,7 @@
 #include "types/scene/effects.h"
 #include "types/scene/output_effects.h"
 #include "types/scene/presentation.h"
+#include "types/scene/workspace_render.h"
 #include "types/wlr_scene.h"
 #include "umbrielfx/render/pass.h"
 #include "umbrielfx/types/scene_capture.h"

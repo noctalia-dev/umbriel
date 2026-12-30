@@ -3,10 +3,11 @@
 #include "render/fx_renderer/corner_shape.h"
 #include "render/fx_renderer/effect.h"
 #include "render/fx_renderer/fx_renderer.h"
+#include "types/scene/capture_box.h"
 #include "types/scene/clip.h"
+#include "types/scene/effect_damage.h"
 #include "types/scene/effects.h"
 #include "types/scene/presentation.h"
-#include "types/scene/render_animation.h"
 #include "types/scene/render_fx_nodes.h"
 #include "umbrielfx/render/pass.h"
 #include "umbrielfx/types/wlr_scene.h"
@@ -63,6 +64,7 @@ struct scene_blur_usage scene_entries_classify_blur(
   }
   return usage;
 }
+
 static bool apply_blur_region(
     struct wlr_scene_node* node, int sample_size, struct render_data* render_data,
     struct wlr_output_state* output_state, const pixman_region32_t* original_damage,
@@ -112,6 +114,7 @@ static bool apply_blur_region(
   pixman_region32_fini(&node_visible_region);
   return touched;
 }
+
 bool blur_samples_composition(
     struct wlr_scene_output* scene_output, struct wlr_buffer* buffer, const struct scene_blur_usage* usage, bool linear,
     bool reads_composition
@@ -130,6 +133,32 @@ bool blur_samples_composition(
       || !fx_renderer_sdr_direct_matches_composition(buffer)
       || (usage->has_optimized_consumer
           && !fx_renderer_optimized_blur_ready(scene_output->output, buffer, usage->has_partial_optimized));
+}
+
+// Whether the blur draws into a capture instead of the output's own buffer.
+static bool blur_node_in_suboutput_capture(
+    struct wlr_scene_node* node, const struct render_data* data, const struct fx_gles_render_pass* pass
+) {
+  if (data->effects == NULL) {
+    return false;
+  }
+  for (struct wlr_scene_node* cur = node->parent != NULL ? &node->parent->node : NULL; cur != NULL;
+       cur = cur->parent != NULL ? &cur->parent->node : NULL) {
+    const struct scene_animation* anc = scene_animation_get(cur);
+    if (anc == NULL) {
+      continue;
+    }
+    if (anc->isolation_group != NULL) {
+      return true;
+    }
+    for (unsigned slot = 0; slot < FX_ANIMATION_SLOTS; slot++) {
+      const struct fx_effect_shader* shader = anc->shaders[slot];
+      if (shader != NULL && shader->renderer == pass->buffer->renderer && !fx_slot_in_place(slot)) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 // A bottom-layer blur skips live drawing and saved-pixel compensation only when the

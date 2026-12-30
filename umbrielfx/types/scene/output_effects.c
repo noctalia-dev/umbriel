@@ -1,6 +1,7 @@
 #include "types/scene/output_effects.h"
 
 #include "render/fx_renderer/fx_renderer.h"
+#include "types/scene/effect_damage.h"
 #include "types/scene/effects.h"
 #include "types/wlr_scene.h"
 #include "umbrielfx/render/pass.h"

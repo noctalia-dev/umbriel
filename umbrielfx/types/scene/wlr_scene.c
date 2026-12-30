@@ -11,15 +11,16 @@
 #include "types/scene/capture_policy.h"
 #include "types/scene/clip.h"
 #include "types/scene/dim.h"
+#include "types/scene/effect_damage.h"
 #include "types/scene/effects.h"
 #include "types/scene/output_color.h"
 #include "types/scene/output_effects.h"
 #include "types/scene/presentation.h"
 #include "types/scene/render.h"
-#include "types/scene/render_animation.h"
 #include "types/scene/render_capture.h"
 #include "types/scene/render_fx_nodes.h"
 #include "types/scene/update.h"
+#include "types/scene/workspace_render.h"
 #include "types/wlr_output.h"
 #include "types/wlr_scene.h"
 #include "umbrielfx/render/fx_renderer/fx_offscreen_buffers.h"
@@ -2471,20 +2472,6 @@ void scene_entry_render(struct render_list_entry* entry, const struct render_dat
 
   pixman_region32_fini(&opaque);
   pixman_region32_fini(&render_region);
-}
-
-bool node_belongs_to(struct wlr_scene_node* node, struct wlr_scene_node* ancestor) {
-  for (; node != NULL; node = node->parent != NULL ? &node->parent->node : NULL) {
-    if (node == ancestor) {
-      return true;
-    }
-  }
-  return false;
-}
-
-bool region_touches_box(const pixman_region32_t* region, const struct wlr_box* box) {
-  const pixman_box32_t rect = {.x1 = box->x, .y1 = box->y, .x2 = box->x + box->width, .y2 = box->y + box->height};
-  return pixman_region32_contains_rectangle(region, &rect) != PIXMAN_REGION_OUT;
 }
 
 static void scene_handle_linux_dmabuf_v1_destroy(struct wl_listener* listener, void* data) {
