@@ -33,6 +33,8 @@
 #include "scene/hint_rect.h"
 #include "scene/screenshot_selection.h"
 #include "scene/update_batch.h"
+#include "server/actions/navigation.h"
+#include "server/actions/targets.h"
 #include "server/activation.h"
 #include "server/allocator.h"
 #include "server/backend_manager.h"
@@ -689,6 +691,8 @@ namespace umbriel {
     );
     m_gestures = std::make_unique<Gestures>(*this);
     m_overview.emplace(*this);
+    m_targets = std::make_unique<ActionTargets>(desktop, *m_focus, m_desktopOutputs, *m_cursor->wlr());
+    m_navigation = std::make_unique<Navigation>(desktop, *m_focus, *m_cursor, m_desktopOutputs);
     m_configReload = std::make_unique<ConfigReload>(
         desktop, *m_focus, m_outputs,
         ConfigReload::Input{

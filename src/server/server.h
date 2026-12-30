@@ -119,6 +119,8 @@ namespace umbriel {
   struct Keybind;
   struct GlobalShortcutBind;
 
+  class ActionTargets;
+  class Navigation;
   class Cursor;
   class EisInput;
   class InputCapture;
@@ -301,6 +303,8 @@ namespace umbriel {
     ScreenshotSelection& screenshotSelection() const { return *m_screenshotSelection; }
     ApplicationLauncher& launcher() { return *m_launcher; }
     ConfigReload& configReload() const { return *m_configReload; }
+    ActionTargets& targets() const { return *m_targets; }
+    Navigation& navigation() const { return *m_navigation; }
     // Re-evaluate application idle inhibitors after a surface's presentation
     // visibility changes.
     void updateIdleInhibit();
@@ -467,6 +471,8 @@ namespace umbriel {
     SessionRuntime m_runtime;
     Late<ApplicationLauncher> m_launcher;
     std::unique_ptr<ConfigReload> m_configReload;
+    std::unique_ptr<ActionTargets> m_targets;
+    std::unique_ptr<Navigation> m_navigation;
 
     std::unique_ptr<Xwayland> m_xwayland;
     std::unique_ptr<EisInput> m_eisInput;

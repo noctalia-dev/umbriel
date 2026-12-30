@@ -50,6 +50,8 @@ extern "C" {
 #include "wlr.h"
 // clang-format on
 #include "workspace/scratchpad.h"
+#include "workspace/window_commands.h"
+#include "workspace/window_focus.h"
 #include "workspace/workspace.h"
 #include "workspace/workspace_inventory.h"
 #include "xwayland/xwayland.h"
@@ -2401,7 +2403,7 @@ namespace umbriel {
       // repeats the focus after teardown to deliver keyboard focus once the real trees own input again.
       m_server->focus().focusView(focus, FocusReason::PointerPress);
       if (focus->workspace() != nullptr && focus->workspace()->layoutConfig().scrolling.centerOnOverviewSelect) {
-        focus->workspace()->centerFocusedColumn();
+        centerColumn(*focus->workspace());
       }
     }
     beginClose(focus, releaseVelocity, warpCursor);
@@ -3762,7 +3764,10 @@ namespace umbriel {
     if (scrolling == nullptr) {
       return true;
     }
-    View* target = vertical ? workspace->focusVertical(sign) : workspace->focusAdjacent(sign);
+    View* target = windowTowards(
+        *workspace, directionOf(!vertical, sign),
+        {.recent = m_server->registry(), .overview = *this, .hold = m_server->pointerHold()}
+    );
     if (target == nullptr) {
       return true;
     }
@@ -4344,7 +4349,10 @@ namespace umbriel {
       }
       const bool alongWorkspaceAxis =
           (workspace->group()->workspaceAxis() == WorkspaceAxis::Horizontal) == horizontalArrow;
-      const View* neighbor = horizontalArrow ? workspace->focusAdjacent(sign) : workspace->focusVertical(sign);
+      const View* neighbor = windowTowards(
+          *workspace, directionOf(horizontalArrow, sign),
+          {.recent = m_server->registry(), .overview = *this, .hold = m_server->pointerHold()}
+      );
       if (neighbor != nullptr || !alongWorkspaceAxis) {
         return dispatch(action);
       }

@@ -9,7 +9,8 @@
 #include "input/cursor.h"
 #include "input/global_shortcuts_controller.h"
 #include "output/color_manager.h"
-#include "server/actions.h"
+#include "server/actions/navigation.h"
+#include "server/actions/targets.h"
 #include "server/ipc.h"
 #include "server/ipc/config_commands.h"
 #include "server/ipc/desktop_snapshots.h"
@@ -83,9 +84,11 @@ namespace umbriel {
       if (args.size() != 2 || args[0].empty() || args[1].empty()) {
         return ipcError("usage: workspace-activate <id> <output>");
       }
-      if (!activateWorkspaceById(server, args[0], args[1])) {
+      Workspace* workspace = server.targets().workspaceById(args[0], args[1]);
+      if (workspace == nullptr) {
         return ipcError("workspace not found on the requested output");
       }
+      server.navigation().showWorkspace(*workspace);
       return ipcOk();
     }
 

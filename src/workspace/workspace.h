@@ -303,67 +303,12 @@ namespace umbriel {
     std::unique_ptr<Layout> previewArrangedLayout() const;
     void refreshAloneRuleStates();
     void syncViewPresentation(View* view);
-    // Directional queries and moves read the layout's arranged targets, so they
-    // apply a pending arrange first.
-    View* focusAdjacent(int direction);
-    View* focusVertical(int direction);
-    View* focusFirstColumn() const;
-    View* focusLastColumn() const;
     View* focusReplacementForRemoval(const View* view) const;
-    View* cycleFocusTarget(int direction) const;
-    bool moveFocusedColumn(int direction);
-    bool moveFocusedColumnFirst();
-    bool moveFocusedColumnLast();
-    bool consumeFocused(int direction);
-    // Pulls the window the neighboring column shows into the focused window's column, leaving focus alone.
-    bool consumeFromFocused(int direction);
-    bool expelFocused(int direction);
-    bool moveFocusedVertical(int direction);
-    // Moves the focused window, not its column, one step left or right: into the neighboring dwindle tile, along a
-    // vertical strip's lane, or out of its column and into the next one.
-    bool moveFocusedHorizontal(int direction);
-    bool swapFocusedInCycle(int direction);
-    // Swaps the focused window with its neighbor on screen in that direction.
-    bool swapFocusedInDirection(bool horizontal, int direction);
-    bool increaseMasterCount();
-    bool decreaseMasterCount();
-    bool toggleDwindleSplit();
-    bool cycleFocusedWidth(int direction);
-    bool cycleFocusedHeight(int direction);
-    bool setFocusedWidth(double fraction);
-    bool centerFocusedColumn();
-    // Incremental width change: step the focused column's current width
-    // fraction by `delta`, as `stepFraction` does.
-    bool modifyFocusedWidth(double delta);
-    bool setFocusedHeight(double fraction);
-    bool modifyFocusedHeight(double delta);
-    // Edge-anchored resize of the focused window: `edges` names the moving edge
-    // (exactly one of WLR_EDGE_LEFT/RIGHT/TOP/BOTTOM) and `delta` is a signed
-    // fraction of the usable extent on that edge's axis. Unlike
-    // modifyFocusedWidth/Height the opposite edge stays put, so a positive delta
-    // grows the window from that edge until the size saturates. An edge the active
-    // layout cannot resize leaves the window untouched.
-    bool resizeFocusedEdge(uint32_t edges, double delta);
-    // Splits the space either side of the edge `view` shares with `across` evenly: two scrolling columns take half the
-    // viewport each, side by side; other tiles get equal sizes, keeping their combined size.
-    void evenOutTiledEdge(View& view, uint32_t edge, View& across);
-    // Moves an outer edge of a scrolling tile out to the screen edge, over the empty space beyond it.
-    void stretchTiledEdge(View& view, uint32_t edge);
-    bool toggleFocusedFullWidth();
-    bool toggleFocusedMaximizedToEdges();
-    bool toggleFocusedFullscreen();
-    bool toggleFocusedFloating();
-    // Show the rows around the focused window as tabs, keeping it on show, or stack its tab group again; nullopt
-    // toggles. False when the layout's columns cannot be tabbed, when no tiled window is focused, or when nothing
-    // changed.
-    bool setFocusedColumnTabbed(std::optional<bool> tabbed);
-    // Move the focused tab one place among its tabs. False at either end or outside a tab group.
-    bool moveFocusedTab(int direction);
-    // Draw or hide the bar of the focused window's tab group; nullopt toggles. False outside a tab group.
-    bool setFocusedTabBar(std::optional<bool> shown);
     // The tab groups' presentation: bars, hidden tabs, and the questions only the bars can answer.
     TabPresenter& tabs() { return m_tabs; }
     const TabPresenter& tabs() const { return m_tabs; }
+    // In Dwindle and Master, takes the tile covering the others out of its maximize (either kind).
+    void endCovering();
     void ensureFocusedVisible();
     void activateFocusedColumn();
     // Re-applies the centering policy after the focused column's extent changed, instead of only fitting it.
@@ -439,31 +384,6 @@ namespace umbriel {
     wlr_box tiledTargetBox(const View* view, const wlr_box& usable, const Layout* layout = nullptr) const;
     std::unique_ptr<Layout> previewLayout() const;
     int layoutAttachIndex(const View* view) const;
-    // Moves one edge of a tile `travel` layout pixels along its axis, as a pointer drag on it would.
-    bool moveTiledEdge(View& view, uint32_t edge, double travel);
-    // Gives the scrolling columns of `first` and the column right after it half the viewport each, shown side by side.
-    // False when the two are not neighbouring scrolling columns.
-    bool halveColumns(View& first, View& second);
-    // Resize the focused floating window by usable-area fractions; an axis
-    // without a fraction keeps its current basis size. False when no float is
-    // focused or the usable area is degenerate.
-    bool resizeFocusedFloating(
-        const std::optional<double>& widthFrac, const std::optional<double>& heightFrac, bool animate = true
-    );
-    // The focused floating window's pixel size and usable extent on one axis,
-    // as {size, extent}; nullopt when unavailable.
-    std::optional<std::array<int, 2>> focusedFloatingAxis(bool width) const;
-    // The focused floating window's size as a fraction of the usable axis; nullopt when unavailable.
-    std::optional<double> focusedFloatingFraction(bool width) const;
-    View* focusAlongStrip(int direction);
-    View* focusWithinLane(int direction);
-    // Directional focus lands on the most recently focused window of the group
-    // the move entered (target column, or crossed dwindle subtree). Moves that
-    // stay inside one group keep `target`.
-    View* preferRecentPeer(View* target) const;
-    View* floatingFocusTarget(bool horizontal, int direction);
-    bool moveLaneAlongStrip(int direction);
-    bool moveWithinLane(int direction);
     // Take `view` out of the layout while holding visible lanes still.
     void detachFromLayout(View* view);
     // Snap or animate every tiled member of the layout into its slot from wherever it is presented now.
@@ -483,8 +403,6 @@ namespace umbriel {
     View* coveringTile() const;
     // In Dwindle and Master, a fullscreen tile, or nullptr.
     View* fullscreenTile() const;
-    // Ends the covering tile's maximize, both kinds.
-    void endCovering();
     // Marks the tiles under the covering tile, keeps the covering tile on top, and clears the maximize flag of a window
     // the layout no longer maximizes.
     void syncCoveredTiles();

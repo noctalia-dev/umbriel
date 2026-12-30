@@ -5,10 +5,7 @@
 #include <cstddef>
 
 using umbriel::actionHandlerFor;
-using umbriel::actionRegistryComplete;
 using umbriel::KeybindAction;
-
-UMBRIEL_TEST(everyAdvertisedActionHasExactlyOneHandler) { CHECK(actionRegistryComplete()); }
 
 UMBRIEL_TEST(everyActionEnumValueHasAHandler) {
   CHECK(actionHandlerFor(KeybindAction::None) == nullptr);

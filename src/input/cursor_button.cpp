@@ -16,6 +16,7 @@
 #include "view/view.h"
 #include "wlr.h"
 #include "workspace/scratchpad.h"
+#include "workspace/window_resize.h"
 #include "workspace/workspace.h"
 #include "xwayland/xwayland.h"
 
@@ -179,9 +180,9 @@ namespace umbriel {
         && dx * dx + dy * dy <= kDoubleClickSlop * kDoubleClickSlop) {
       m_lastTiledEdgeClick = {};
       if (Workspace* workspace = hit->view->workspace(); workspace != nullptr && hit->across != nullptr) {
-        workspace->evenOutTiledEdge(*hit->view, hit->edges, *hit->across);
+        evenOutTiledEdge(*workspace, *hit->view, hit->edges, *hit->across);
       } else if (workspace != nullptr && std::has_single_bit(hit->edges)) {
-        workspace->stretchTiledEdge(*hit->view, hit->edges);
+        stretchTiledEdge(*workspace, *hit->view, hit->edges);
       }
       m_swallowedButtons.push_back(button);
       return true;

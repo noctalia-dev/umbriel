@@ -89,6 +89,7 @@ view -> workspace
 view -> xwayland
 workspace -> config
 workspace -> core
+workspace -> focus
 workspace -> input
 workspace -> layout
 workspace -> overview

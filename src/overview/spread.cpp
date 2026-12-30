@@ -2,10 +2,10 @@
 #include "input/cursor.h"
 #include "overview/overview.h"
 #include "scene/desktop_output.h"
-#include "server/actions.h"
 #include "server/server.h"
 #include "view/view.h"
 #include "wlr.h"
+#include "workspace/window_transfer.h"
 #include "workspace/workspace.h"
 
 #include <algorithm>
@@ -390,7 +390,7 @@ namespace umbriel {
     const double releasedScale = card->spread.scale;
     View* view = card->view;
     if (target != nullptr && view->mapped() && view->workspace() != nullptr && view->workspace() != target) {
-      moveViewToWorkspace(*m_server, *view, *target, /*follow=*/false);
+      moveWindowToWorkspace(*view, *target, /*follow=*/false, *m_server->scratchpadManager(), m_server->focus());
     }
     // A fresh layout restarts the reflow; the card then glides from where it was let go into its cell.
     refreshSpreadLayout();
