@@ -34,6 +34,8 @@ namespace umbriel {
 
     // Advances every owner once per msec and reports whether anything is still animating.
     bool tick(double nowMsec);
+    // Lets the next tick run even at an instant already ticked, for owners that bind what they show as they tick.
+    void repeatTick() { m_repeatTick = true; }
     bool active() const;
     bool activeFor(const DesktopOutput* output) const;
 
@@ -57,6 +59,7 @@ namespace umbriel {
     std::vector<Animatable*> m_scratch;
     // The last tick's instant: an output's earlier one is skipped, and several outputs can tick per vblank.
     double m_lastTickMsec = 0;
+    bool m_repeatTick = false;
 #ifdef UMBRIEL_HARNESS
     std::optional<uint64_t> m_frozenMsec;
     int64_t m_offsetMsec = 0;

@@ -1,5 +1,6 @@
 #include "server/renderer_recovery.h"
 
+#include "core/animation_clock.h"
 #include "core/log.h"
 #include "core/session_state.h"
 #include "layer/layer_surface.h"
@@ -126,7 +127,7 @@ namespace umbriel {
     kLog.info("renderer recreated");
   }
 
-  // A frozen clock may deduplicate every later animation tick, so nothing else would rebind these.
+  // What sits still binds here. What animates binds as it ticks, which a frozen clock would skip as a repeat.
   void RendererRecovery::rebindEffects() {
     m_scene.effects.prepare(m_device.renderer());
     for (const auto& layer : m_desktop.layers.all()) {
@@ -140,6 +141,7 @@ namespace umbriel {
       }
     }
     m_desktop.overview.refreshEffectBindings();
+    m_scene.clock.repeatTick();
   }
 
 } // namespace umbriel

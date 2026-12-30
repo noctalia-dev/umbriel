@@ -35,8 +35,12 @@ namespace umbriel {
     // Outputs tick at their own vblank instants, which interleave. Animation state is shared, so an earlier instant
     // than the last tick never moves it backwards.
     if (nowMsec <= m_lastTickMsec) {
-      return active();
+      if (!m_repeatTick) {
+        return active();
+      }
+      nowMsec = m_lastTickMsec;
     }
+    m_repeatTick = false;
     m_lastTickMsec = nowMsec;
 
     bool active = false;
