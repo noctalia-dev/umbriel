@@ -83,7 +83,7 @@ namespace {
 
   void handleEvent(State& state, const xcb_generic_event_t& event);
 
-  bool createWindow(State& state, size_t index) {
+  bool createWindow(State& state, size_t index, bool transient = false) {
     Window& window = state.windows[index];
     window.id = xcb_generate_id(state.connection);
     const uint32_t color = index == 0 ? 0x00306090U : 0x0060C030U;
@@ -129,12 +129,12 @@ namespace {
         state.connection, XCB_PROP_MODE_REPLACE, window.id, internAtom(state, "_NET_WM_PID"), XCB_ATOM_CARDINAL, 32, 1,
         &pid
     );
-    const xcb_atom_t type = internAtom(state, index == 0 ? "_NET_WM_WINDOW_TYPE_NORMAL" : "_NET_WM_WINDOW_TYPE_DIALOG");
+    const xcb_atom_t type = internAtom(state, transient ? "_NET_WM_WINDOW_TYPE_DIALOG" : "_NET_WM_WINDOW_TYPE_NORMAL");
     xcb_change_property(
         state.connection, XCB_PROP_MODE_REPLACE, window.id, internAtom(state, "_NET_WM_WINDOW_TYPE"), XCB_ATOM_ATOM, 32,
         1, &type
     );
-    if (index != 0) {
+    if (transient) {
       xcb_change_property(
           state.connection, XCB_PROP_MODE_REPLACE, window.id, XCB_ATOM_WM_TRANSIENT_FOR, XCB_ATOM_WINDOW, 32, 1,
           &state.windows[0].id
@@ -385,7 +385,8 @@ namespace {
   }
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
+  const bool independent = argc == 2 && std::string_view(argv[1]) == "--independent";
   setvbuf(stdout, nullptr, _IOLBF, 0);
   State state;
   int screenNumber = 0;
@@ -414,7 +415,7 @@ int main() {
       || state.wmDeleteWindow == XCB_ATOM_NONE
       || !enableRawMotion(state)
       || !createWindow(state, 0)
-      || !createWindow(state, 1)) {
+      || !createWindow(state, 1, !independent)) {
     std::println(stderr, "xwayland-dialog-client: failed to create windows");
     xcb_disconnect(state.connection);
     return 1;

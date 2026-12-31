@@ -22,7 +22,7 @@ files = []
 
 # ==============================================================================
 # General
-# Optional session examples. XWayland support is enabled by default.
+# Optional session examples. XWayland support is enabled by default, unless Umbriel was built without it.
 # https://docs.noctalia.dev/umbriel/configuration/#general
 # Native sessions report the lock state to logind automatically when available.
 # https://docs.noctalia.dev/umbriel/getting-started/#session-lock-status
@@ -374,6 +374,11 @@ numlock_toggle = true
 "Mod+Equal" = "window-modify-primary-extent +0.02"
 "Mod+Ctrl+Minus" = "window-modify-secondary-extent -0.02"
 "Mod+Ctrl+Equal" = "window-modify-secondary-extent +0.02"
+# Optional: move a shared tile divider in the arrow's direction, whichever side is focused.
+# "Mod+Ctrl+Left" = "window-move-split -0.02 0"
+# "Mod+Ctrl+Down" = "window-move-split 0 0.02"
+# "Mod+Ctrl+Up" = "window-move-split 0 -0.02"
+# "Mod+Ctrl+Right" = "window-move-split 0.02 0"
 "Mod+Comma" = "window-consume-left"
 "Mod+Period" = "window-consume-right"
 "Mod+Ctrl+Comma" = "window-consume-from-left"
@@ -670,6 +675,12 @@ default_pinned = true
 # [[window_rule]]
 # match.app_id = "^spotify$"
 # default_scratchpad = "music"
+
+# Let independent windows follow the focused app into its scratchpad.
+# [[window_rule]]
+# match.app_id = "^steam$"
+# match.title = "^(Steam Settings|Friends List)$"
+# inherit_scratchpad = true
 
 # Keep Firefox's fullscreen video inside its tile or floating window.
 # [[window_rule]]

@@ -552,6 +552,7 @@ namespace umbriel {
         return CompletionOutcome::Candidates;
       case ActionArgKind::WindowMoveBy:
       case ActionArgKind::WindowOpacityModify:
+      case ActionArgKind::WindowMoveSplit:
         return CompletionOutcome::Candidates;
       case ActionArgKind::WindowOpacitySet:
         if (index == 0) {

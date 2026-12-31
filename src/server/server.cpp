@@ -43,14 +43,14 @@
 #include "view/popup.h"
 #include "view/view.h"
 #include "view/window_protocols.h"
-#include "view/xwayland_role.h"
 #include "wlr.h"
 #include "workspace/scratchpad.h"
 #include "workspace/workspace.h"
 #include "workspace/workspace_displacement.h"
 #include "workspace/workspace_group.h"
-#include "xwayland/window.h"
+#if UMBRIEL_HAS_XWAYLAND
 #include "xwayland/xwayland.h"
+#endif
 
 extern "C" {
 #include <umbrielfx/render/effect.h>
@@ -256,10 +256,14 @@ namespace umbriel {
     if (wlr_primary_selection_v1_device_manager_create(m_display) == nullptr) {
       throw std::runtime_error("failed to create primary-selection manager");
     }
-    m_clientPolicy =
-        std::make_unique<ClientPolicy>(m_display, [this](const wl_client* client, const wl_global* global) {
-          return m_xwayland == nullptr || m_xwayland->advertiseOutputManager(client, global);
-        });
+#if UMBRIEL_HAS_XWAYLAND
+    const auto advertiseOutputManager = [this](const wl_client* client, const wl_global* global) {
+      return m_xwayland == nullptr || m_xwayland->advertiseOutputManager(client, global);
+    };
+#else
+    const auto advertiseOutputManager = [](const wl_client*, const wl_global*) { return true; };
+#endif
+    m_clientPolicy = std::make_unique<ClientPolicy>(m_display, advertiseOutputManager);
     m_drmLeaseManager = std::make_unique<DrmLeaseManager>(m_display, m_backend);
     syncSessionActive();
     wlr_viewporter_create(m_display);
@@ -417,7 +421,9 @@ namespace umbriel {
     m_permissions.emplace(
         sessionContext(), m_overlays->confirmation(), m_bindings.ref(),
         Permissions::Requesters{
+#if UMBRIEL_HAS_XWAYLAND
             .emulation = m_eisInput.ref(),
+#endif
             .capture = m_inputCapture.ref(),
             .shortcuts = m_globalShortcuts.ref(),
         },
@@ -471,7 +477,11 @@ namespace umbriel {
     m_outputs->connect(m_display, m_backend);
 
     m_activation.emplace(m_display, m_desktopOutputs, sessionContext(), desktop, *m_focus);
+#if UMBRIEL_HAS_XWAYLAND
     m_launcher.emplace(*m_activation, [this] { return m_xwayland != nullptr ? m_xwayland->displayName() : nullptr; });
+#else
+    m_launcher.emplace(*m_activation, []() -> const char* { return nullptr; });
+#endif
 
     m_actions.emplace(desktop, m_desktopOutputs, [this](const Keybind& bind, std::string* error) {
       const ActionHandlerFn handler = actionHandlerFor(bind.action);
@@ -631,9 +641,11 @@ namespace umbriel {
     m_registry.clear();
     m_overview.reset();
     m_sessionState.dismantle();
+#if UMBRIEL_HAS_XWAYLAND
     // After the views, which hold listeners on X11 surfaces, and before the seat, which unmanaged X11 windows release
     // keyboard focus through. The Xwayland client itself goes with the other Wayland clients below.
     m_xwayland.reset();
+#endif
     destroyInput();
     m_outputs->clear();
     m_workspaceInventory->clearParked();
@@ -806,12 +818,14 @@ namespace umbriel {
 
     startInputSharing();
 
+#if UMBRIEL_HAS_XWAYLAND
     // Create the Xwayland server before session services and autostart so X11
     // applications can connect. It starts lazily: the X display socket exists
     // now, and Xwayland itself spawns when the first X client connects.
     if (config().general.xwayland) {
       startXwayland();
     }
+#endif
 
     // Wait before applying configured values locally, so the importer keeps
     // the inherited PATH and bus addresses. Readiness and autostart must not
@@ -868,12 +882,14 @@ namespace umbriel {
     return {
         .cancelPreview = [this] { m_outputs->preview().cancel(); },
         .shortcutsChanged = [this] { m_globalShortcuts->refreshConfig(); },
+#if UMBRIEL_HAS_XWAYLAND
         .generalChanged =
             [this] {
               if (m_xwayland != nullptr) {
                 m_xwayland->updatePrimaryOutput();
               }
             },
+#endif
         .themeChanged =
             [this] {
               if (m_ipc != nullptr) {
@@ -900,6 +916,7 @@ namespace umbriel {
 
   void Server::showConfigDiagnostics() {
     std::vector<ConfigDiagnostic> diagnostics = configDiagnostics();
+#if UMBRIEL_HAS_XWAYLAND
     if (config().general.xwayland && m_xwayland == nullptr) {
       // Derived from runtime state rather than recorded while reading the configuration, so it is re-drawn on every
       // reload; the failure itself is logged once, where it happens.
@@ -909,6 +926,7 @@ namespace umbriel {
           "general.xwayland is enabled, but the Xwayland server could not be created; X11 applications will not work";
       diagnostics.push_back(std::move(diagnostic));
     }
+#endif
     m_overlays->banner().show(diagnostics);
   }
 

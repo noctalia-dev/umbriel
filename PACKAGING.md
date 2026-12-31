@@ -61,7 +61,7 @@ The archive is linked as a whole so its internal utility symbols survive distrib
 
 ### Build and link dependencies
 
-- wlroots 0.20.1 or newer, and strictly below 0.21, built with session, libinput, and Xwayland support: `umbrielfx` compiles against wlroots' private struct layouts
+- wlroots 0.20.1 or newer, and strictly below 0.21, built with session and libinput support, plus Xwayland support unless `-Dxwayland=disabled` is set: `umbrielfx` compiles against wlroots' private struct layouts
 - wayland-server 1.24 or newer, plus the Wayland client library
 - wayland-protocols 1.47 or newer
 - libxkbcommon 1.10.0 or newer (pkg-config: `xkbcommon`), required for server-side keyboard lock and latch updates
@@ -74,8 +74,8 @@ The archive is linked as a whole so its internal utility symbols survive distrib
 - Cairo, PangoCairo and libpng
 - tomlplusplus
 - nlohmann-json
-- xcb, xcb-icccm, xcb-ewmh, and xcb-shape
-- xcb-present, xcb-render, xcb-xfixes, xcb-xinput, xcb-xtest, and libei 1.3 or newer when the `tests` feature is enabled
+- xcb, xcb-icccm, xcb-ewmh, xcb-shape, and xcb-randr, unless `-Dxwayland=disabled` is set
+- libei 1.3 or newer when the `tests` feature is enabled, plus xcb-present, xcb-render, xcb-xfixes, xcb-xinput, and xcb-xtest when Xwayland support is built
 - EGL, GLES2, and GBM
 - lcms2, optional (the single `lcms2` meson feature option gates both ICC paths); without it `umbrielfx` rejects client ICC profiles and keeps only its parametric color transforms, the compositor's ICC characterization for `color_profile` falls back to a warning plus the EDID chain, and `icc_v2_v4` is not advertised
 - jemalloc on glibc, optional
@@ -94,7 +94,7 @@ The canonical dependency declarations are in [`meson.build`](meson.build). Distr
 | A Wayland-capable graphics and input stack | DRM or nested compositor operation through wlroots                                    |
 | `libsystemd`/`libelogind` 243+, optional   | Loaded at runtime for the systemd-localed keymap and the logind `LockedHint` property |
 
-`Xwayland` must be discoverable on `PATH`. It may be omitted when a package or installation deliberately disables Xwayland in the configuration.
+`Xwayland` must be discoverable on `PATH`. It may be omitted when a package or installation deliberately disables Xwayland in the configuration, or when Umbriel is built with `-Dxwayland=disabled`. Such a build accepts the `general.xwayland*` and `input.x11_input_allow` keys, so configurations stay portable, but they have no effect.
 
 For a native launch with a working systemd user manager, `start-umbriel` runs the compositor as `umbriel.service`. Umbriel uses `systemd-run` from that existing systemd installation to place application commands in transient scopes under `app.slice`. Systemd-managed sessions require systemd 254 or newer so command arguments can be passed without systemd-side environment expansion. A running dinit user manager can supervise session services instead, while the compositor stays in the login session. dinit is an optional runtime integration; direct and nested launches need neither manager.
 

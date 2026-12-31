@@ -134,7 +134,8 @@ namespace umbriel {
            .level = level,
            .cover = true,
            .shadowScale = zoom,
-           .wallpaperOpacity = static_cast<float>(level)}
+           .wallpaperOpacity = static_cast<float>(level),
+           .bottomLayerOpacity = config().overview.workspaceWallpaper ? static_cast<float>(level) : 0.0F}
       );
       const wlr_box thumb = roundedPreviewBox(tile.thumb);
       const bool active = group.active() == tile.workspace;

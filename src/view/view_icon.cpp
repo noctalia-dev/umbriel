@@ -3,10 +3,12 @@
 #include "overview/overview.h"
 #include "view/toplevel_icon_protocol.h"
 #include "view/view.h"
-#include "view/xwayland_role.h"
 #include "wlr.h"
+#if UMBRIEL_HAS_XWAYLAND
+#include "view/xwayland_role.h"
 #include "xwayland/wm_icon.h"
 #include "xwayland/xwayland.h"
+#endif
 
 #include <cstdint>
 #include <cstring>
@@ -132,6 +134,7 @@ namespace umbriel {
     notifyChanged();
   }
 
+#if UMBRIEL_HAS_XWAYLAND
   void ViewIcon::syncXwayland() {
     const XwaylandRole& xwayland = *m_view.role().xwayland();
     // Only the size is kept. The pixels stay with the X server until an observer requests them.
@@ -148,6 +151,7 @@ namespace umbriel {
     m_xwaylandSize = size;
     notifyChanged();
   }
+#endif
 
   void ViewIcon::notifyChanged() {
     static uint64_t nextSerial = 0;
@@ -157,6 +161,7 @@ namespace umbriel {
   }
 
   std::optional<ViewIcon::BufferInfo> ViewIcon::bufferInfo() const {
+#if UMBRIEL_HAS_XWAYLAND
     if (m_xwaylandSize.has_value()) {
       return BufferInfo{
           .width = m_xwaylandSize->width,
@@ -165,6 +170,7 @@ namespace umbriel {
           .format = DRM_FORMAT_ARGB8888,
       };
     }
+#endif
     const wlr_xdg_toplevel_icon_v1_buffer* bestEntry = bestBuffer(m_xdgIcon);
     if (bestEntry == nullptr) {
       return std::nullopt;
@@ -193,6 +199,7 @@ namespace umbriel {
   }
 
   std::optional<ViewIcon::ExportedShm> ViewIcon::exportShm() const {
+#if UMBRIEL_HAS_XWAYLAND
     if (m_xwaylandSize.has_value()) {
       const XwaylandRole& xwayland = *m_view.role().xwayland();
       // Read again rather than kept: a request costs one bounded round trip, an icon change none beyond its size.
@@ -206,6 +213,7 @@ namespace umbriel {
         premultiplyWmIcon(image->argb, out);
       });
     }
+#endif
     const wlr_xdg_toplevel_icon_v1_buffer* bestEntry = bestBuffer(m_xdgIcon);
     if (bestEntry == nullptr) {
       return std::nullopt;

@@ -165,6 +165,7 @@ namespace umbriel {
     WindowModifyWidthRight,
     WindowModifyHeightUp,
     WindowModifyHeightDown,
+    WindowMoveSplit,
     WindowCycleSecondaryExtent,
     WindowCycleSecondaryExtentBack,
     WindowFocusLast,

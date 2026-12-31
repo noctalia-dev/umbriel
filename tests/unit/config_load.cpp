@@ -2078,10 +2078,10 @@ UMBRIEL_TEST(hoverRaiseDelayLoadsAndDefaultsImmediate) {
   CHECK_EQ(store.config().input.focus.hoverRaiseDelayMs, 0);
   CHECK(containsDiagnostic(store, "input.focus.hover_raise_delay_ms = -1 out of range"));
 
-  file.write("[input.focus]\nhover_raise_delay_ms = 10001\n");
+  file.write("[input.focus]\nhover_raise_delay_ms = 2001\n");
   CHECK(store.reload().success);
-  CHECK_EQ(store.config().input.focus.hoverRaiseDelayMs, 10000);
-  CHECK(containsDiagnostic(store, "input.focus.hover_raise_delay_ms = 10001 out of range"));
+  CHECK_EQ(store.config().input.focus.hoverRaiseDelayMs, 2000);
+  CHECK(containsDiagnostic(store, "input.focus.hover_raise_delay_ms = 2001 out of range"));
 
   file.write("[input.focus]\n");
   CHECK(store.reload().success);
@@ -2614,6 +2614,17 @@ UMBRIEL_TEST(windowRuleWorkspaceTargetPreservesIntegerAndStringSelectors) {
   CHECK(store.reload().success);
   CHECK_EQ(store.config().windowRules.size(), size_t{1});
   CHECK(!store.config().windowRules[0].defaultWorkspace.has_value());
+}
+
+UMBRIEL_TEST(windowRuleInheritScratchpadIsOptIn) {
+  const TempConfig file;
+  ConfigStore& store = umbriel::configStore();
+  store.setRootPath(file.path(), true);
+  file.write("[[window_rule]]\ndefault_floating = true\n[[window_rule]]\ninherit_scratchpad = true\n");
+  CHECK(store.reload().success);
+  CHECK_EQ(store.config().windowRules.size(), size_t{2});
+  CHECK(!store.config().windowRules[0].inheritScratchpad.has_value());
+  CHECK(store.config().windowRules[1].inheritScratchpad == true);
 }
 
 UMBRIEL_TEST(windowRuleDefaultScratchpadTargetsConfiguredInventory) {

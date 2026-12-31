@@ -25,10 +25,12 @@ namespace umbriel {
     ScreenCastCommandKind kind = ScreenCastCommandKind::Clear;
     std::string value;
   };
+#if UMBRIEL_HAS_XWAYLAND
   struct InputEmulationPrompt {
     uint64_t id = 0;
     std::string application;
   };
+#endif
   struct InputCapturePrompt {
     uint64_t id = 0;
     std::string application;
@@ -43,15 +45,20 @@ namespace umbriel {
     GlobalShortcutEdit edit;
   };
   using PermissionPrompt = std::variant<
-      SessionQuitPrompt, ScreenCastPrompt, InputEmulationPrompt, InputCapturePrompt, ShortcutSessionPrompt,
-      ShortcutEditPrompt>;
+      SessionQuitPrompt, ScreenCastPrompt,
+#if UMBRIEL_HAS_XWAYLAND
+      InputEmulationPrompt,
+#endif
+      InputCapturePrompt, ShortcutSessionPrompt, ShortcutEditPrompt>;
 
   // A client-supplied application name as shown and logged: anything but printable ASCII is replaced.
   std::string printableApplication(std::string_view name);
 
   QuitConfirm::Question question(const SessionQuitPrompt& prompt);
   QuitConfirm::Question question(const ScreenCastPrompt& prompt);
+#if UMBRIEL_HAS_XWAYLAND
   QuitConfirm::Question question(const InputEmulationPrompt& prompt);
+#endif
   QuitConfirm::Question question(const InputCapturePrompt& prompt);
 
 } // namespace umbriel

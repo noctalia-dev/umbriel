@@ -53,7 +53,9 @@ namespace umbriel {
       std::function<void()> cancelPreview;
       // Shortcuts, or something their review depends on, changed.
       std::function<void()> shortcutsChanged;
+#if UMBRIEL_HAS_XWAYLAND
       std::function<void()> generalChanged;
+#endif
       std::function<void()> themeChanged;
       // The flat colors behind the desktop and the lock changed.
       std::function<void()> backdropChanged;

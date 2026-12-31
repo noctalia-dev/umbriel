@@ -691,4 +691,9 @@ namespace umbriel {
     return beginScrollingResize(*this, view, edges, usable);
   }
 
+  std::unique_ptr<ResizeGrab>
+  ScrollingLayout::beginSplitResize(View* view, uint32_t preferred, uint32_t opposite, const wlr_box& usable) {
+    return beginScrollingSplitResize(*this, view, preferred, opposite, usable);
+  }
+
 } // namespace umbriel

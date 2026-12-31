@@ -240,6 +240,39 @@ namespace umbriel {
     return moveTiledEdge(workspace, *view, edges, outwardNegative ? -pixels : pixels);
   }
 
+  bool moveSplit(Workspace& workspace, double dx, double dy) {
+    View* view = workspace.focusedView();
+    if (view == nullptr || !view->placement().tiled() || view->role().scheduledFullscreen()) {
+      return false;
+    }
+    const wlr_box usable = workspace.tiledArea();
+    const auto moveDivider = [&](double travel, uint32_t start, uint32_t end, bool horizontal) {
+      if (travel == 0.0) {
+        return false;
+      }
+      const auto session =
+          workspace.layout().beginSplitResize(view, travel < 0 ? start : end, travel < 0 ? end : start, usable);
+      if (session == nullptr) {
+        return false;
+      }
+      session->applyDelta(horizontal ? travel * usable.width : 0.0, horizontal ? 0.0 : travel * usable.height, usable);
+      return true;
+    };
+    const bool movedX = moveDivider(dx, WLR_EDGE_LEFT, WLR_EDGE_RIGHT, true);
+    const bool movedY = moveDivider(dy, WLR_EDGE_TOP, WLR_EDGE_BOTTOM, false);
+    if (!movedX && !movedY) {
+      return false;
+    }
+    if (view->maximize().toEdges()) {
+      view->maximize().setToEdges(false, true, false);
+    }
+    const int column = workspace.layout().columnOf(view);
+    view->maximize().setState(column >= 0 && workspace.layout().isFullWidth(column));
+    workspace.reevaluateFocusedColumn();
+    workspace.markArrange();
+    return true;
+  }
+
   void evenOutTiledEdge(Workspace& workspace, View& view, uint32_t edge, View& across) {
     const bool horizontal = (edge & (WLR_EDGE_LEFT | WLR_EDGE_RIGHT)) != 0;
     const bool towardsEnd = (edge & (WLR_EDGE_RIGHT | WLR_EDGE_BOTTOM)) != 0;

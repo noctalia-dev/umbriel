@@ -17,6 +17,7 @@ default_floating_size = { width = 0.5, height = 0.6 }
 | `default_output`                 | connector or monitor name          | Open on this output.                                              |
 | `default_workspace`              | position or name                   | Open on this workspace.                                           |
 | `default_scratchpad`             | scratchpad name                    | Store in a scratchpad.                                            |
+| `inherit_scratchpad`             | bool                               | Follow the focused application into its scratchpad.               |
 | `default_floating`               | bool                               | Force floating or tiling.                                         |
 | `default_floating_size`          | `{ width, height }` fractions      | Floating size as a fraction of the usable area.                   |
 | `default_floating_size_px`       | `{ width, height }` logical pixels | Floating size in pixels.                                          |
@@ -123,6 +124,25 @@ default_floating_size = { width = 0.7, height = 0.7 }
 - A hidden scratchpad keeps the new window hidden unless `default_focused = true` is also set.
 - The window opens with its `default_floating_size*` and `default_position`, centered without a position, or fullscreen or maximized to the edges with those keys. A window moved into a scratchpad later keeps its size.
 - Output, workspace, and floating rules decide where and how it returns when restored.
+
+### Follow the focused application
+
+Set `inherit_scratchpad = true` on independent windows that should follow the focused application into its scratchpad. The default is off. Windows with a parent use the usual parent placement rules.
+
+```toml
+[[window_rule]]
+match.app_id = "^steam$"
+match.title = "^(Steam Settings|Friends List)$"
+inherit_scratchpad = true
+default_floating = true
+```
+
+- Umbriel checks the rule once, at the first configure on native Wayland or at map on Xwayland. Later title or focus changes cannot redirect inheritance. Remapping a native Wayland window does not trigger another check.
+- Both windows must share a protocol (native Wayland or Xwayland), a positive PID and a nonempty app ID (the `WM_CLASS` class on X11).
+- The scratchpad must be visible, active and accept launches (`capture_launches = true`) when Umbriel checks the rule. `match.output` uses the scratchpad's monitor even if the pointer is elsewhere.
+- Explicit output, workspace or scratchpad rules and pinning take priority. Launch placement and fullscreen output requests already present at the check also take priority. Windows already attached to a native Wayland drag stay under pointer control.
+- If the scratchpad hides or loses keyboard focus before the window maps, the window joins it silently. In [single-window mode](scratchpad.md#one-window-at-a-time), it replaces the visible window only if it takes focus.
+- Restoring the window returns it to the workspace that was active under the scratchpad when it opened, if that workspace still exists.
 
 ## Rules for a lone window
 

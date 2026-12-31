@@ -36,6 +36,8 @@ Windows travel from their desktop positions. Inactive workspaces supply virtual 
 
 Each output shows its active workspace's background as a rounded inset behind the grid: the mirrored wallpaper with `workspace_wallpaper = true`, otherwise the `workspace_background` fill. Its corners follow `appearance.corner_radius` and its shadow follows `[appearance.shadow]`, colored by `colors.overview.shadow` (falling back to `colors.shadow` when omitted). Workspace thumbnails scale the shadow's softness and offset to their size.
 
+Desktop widgets and other bottom-layer surfaces fade out while the spread is open. With `workspace_wallpaper = true` they still show in the workspace miniatures.
+
 Pinned and minimized windows are included. Attached dialogs appear with their parent, and scratchpads are hidden as in the workspace overview.
 
 ## Settings

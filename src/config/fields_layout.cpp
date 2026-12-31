@@ -251,7 +251,7 @@ namespace umbriel {
       };
       static const Fields<L> fields{
           choice("mode", &L::mode, layoutModes()),
-          integer("gap", 0, 500, &L::gap),
+          integer("gap", 0, 100, &L::gap),
           table("struts", &L::struts, struts),
           custom<L>(
               "extent_presets", registry::KeyDescription("float_array").withRange(0.1, kMaxWideFraction),

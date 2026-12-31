@@ -27,6 +27,7 @@ Arguments follow the action name as separate words. On the command line each wor
 | `[skip-confirmation]`                                              | `session-quit` only: quit without the on-screen confirmation                                                                                                                                                                                                         |
 | `<anchor> <x> <y> [--window <window-id>]`                          | `window-move-to` only: an anchor from [Float, size, and position](window-rules-placement.md#float-size-and-position) and signed offsets in logical pixels. Right and bottom anchors measure inward from those edges; the result is kept inside the usable area       |
 | `<delta-x> <delta-y> [--window <window-id>]`                       | `window-move-by` only: signed offsets in logical pixels from the current position, kept inside the usable area                                                                                                                                                       |
+| `<dx> <dy>`                                                        | `window-move-split` only: signed fractions of the usable width and height, each `-0.9` to `0.9`, right and down positive; `0` skips that axis                                                                                                                        |
 | `<opacity\|reset> [--window <window-id>]`                          | `window-set-opacity` only: opacity in `0.0` to `1.0`, or `reset` to return to the window rules. The value overrides window rules until reset or the window closes                                                                                                    |
 | `<delta> [--window <window-id>]`                                   | `window-modify-opacity` only: signed non-zero opacity change in `-1.0` to `1.0`, clamped to `0.0`..`1.0`                                                                                                                                                             |
 
@@ -217,6 +218,7 @@ Sizing rules per layout live in [Window sizing and states](window-states.md#exte
 | `window-move-or-workspace-down`                                                                | Move down, or to the next workspace at the edge             |
 | `window-move-or-workspace-up`                                                                  | Move up, or to the previous workspace at the edge           |
 | `window-move-right`                                                                            | Move the focused window right, or a float to the right edge |
+| `window-move-split <dx> <dy>`                                                                  | Move a divider beside the focused tile by a fraction        |
 | `window-move-to <anchor> <x> <y> [--window <window-id>]`                                       | Move the floating window to an anchored position            |
 | `window-move-to-output-down`                                                                   | Move the focused window to the output below                 |
 | `window-move-to-output-left`                                                                   | Move the focused window to the output left                  |
@@ -238,6 +240,16 @@ Sizing rules per layout live in [Window sizing and states](window-states.md#exte
 | `window-swap-up`                                                                               | Swap with the window above                                  |
 
 `window-set-region` works on ordinary eligible windows in stacking, including explicitly floating windows and windows of a floating scratchpad. It rejects windows above tiling layouts, tiled, attached, fullscreen, and pinned windows, and regions smaller than the client's minimum size. Invalid requests leave placement and restore geometry unchanged. Repeating the current region is idempotent; choosing another region preserves the original normal box. `window-clear-region` restores that box and is a no-op without a placement. Setting a retained region while maximized leaves maximize and applies the region. Maximize and fullscreen round trips preserve placement within stacking; manual movement or resizing ends it. These actions remain available when `layout.stacking.drop_zones` is disabled, since that option controls pointer drop zones only.
+
+`window-move-split` takes signed fractions of the usable width and height: negative is left/up, positive is right/down, and zero skips that axis. The numbers say where the divider goes, so the focused window grows or shrinks depending on which side of it the divider lies. It moves the shared divider on the requested side of the focused tile, or the opposite divider in the same direction if there is none on the requested side. The divider stops at the layout's size limits. An axis without a shared divider does nothing, as does the whole action for floating or fullscreen focus. In centered master, the other master edge moves too, keeping the master centered.
+
+```toml
+[keybinds]
+"Mod+Ctrl+Left" = "window-move-split -0.02 0"
+"Mod+Ctrl+Down" = "window-move-split 0 0.02"
+"Mod+Ctrl+Up" = "window-move-split 0 -0.02"
+"Mod+Ctrl+Right" = "window-move-split 0.02 0"
+```
 
 ## Windows
 

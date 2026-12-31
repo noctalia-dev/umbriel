@@ -7,7 +7,9 @@
 #include "view/pointer_hold.h"
 #include "view/view.h"
 #include "view/view_capture.h"
+#if UMBRIEL_HAS_XWAYLAND
 #include "view/xwayland_role.h"
+#endif
 #include "wlr.h"
 #include "workspace/workspace.h"
 
@@ -139,9 +141,11 @@ namespace umbriel {
   void WindowPresentation::applyCrop(const wlr_box& content, const wlr_box& surfaceClip) {
     m_size.applyCrop(m_view.contentTree(), m_view.role().surface(), m_view.role().geometry(), content, surfaceClip);
     m_cropActive = true;
+#if UMBRIEL_HAS_XWAYLAND
     if (XwaylandRole* xwayland = m_view.role().xwayland()) {
       xwayland->syncShape();
     }
+#endif
   }
 
   void WindowPresentation::resetCrop() {
@@ -483,9 +487,11 @@ namespace umbriel {
     }
     // Fullscreen policy can change the compositor multiplier even when the clip stays the same.
     m_view.opacity().apply();
+#if UMBRIEL_HAS_XWAYLAND
     if (XwaylandRole* xwayland = m_view.role().xwayland()) {
       xwayland->syncShape();
     }
+#endif
   }
 
   void WindowPresentation::resetClip() {

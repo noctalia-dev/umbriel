@@ -11,10 +11,7 @@ unit_tests = [
   ['presented-crop', ['unit/presented_crop.cpp'], []],
   ['scene-node', ['unit/scene_node.cpp'], []],
   ['scene-clip', ['unit/scene_clip.cpp'], [wayland_server_dep]],
-  ['xwayland-outputs', ['unit/xwayland_outputs.cpp'], [umbriel_core_dep]],
-  ['xwayland-xsettings', ['unit/xwayland_xsettings.cpp'], []],
-  ['xwayland-extents', ['unit/xwayland_extents.cpp'], []],
-  ['xwayland-wm-icon', ['unit/xwayland_wm_icon.cpp'], []],
+  ['scratchpad-inheritance', ['unit/scratchpad_inheritance.cpp'], []],
   ['workspace-displacement', ['unit/workspace_displacement.cpp'], [umbriel_core_dep, wayland_server_dep]],
   ['presentation', ['unit/presentation.cpp'], [umbriel_core_dep]],
   ['animation', ['unit/animation.cpp'], [umbriel_core_dep]],
@@ -51,7 +48,6 @@ unit_tests = [
   ['keyboard-state', ['unit/keyboard_state.cpp'], [wayland_server_dep]],
   ['input-capture-geometry', ['unit/input_capture_geometry.cpp'], []],
   ['input-capture-permissions', ['unit/input_capture_permissions.cpp'], [umbriel_core_dep]],
-  ['eis-socket', ['unit/eis_socket.cpp'], [umbriel_core_dep, wayland_server_dep]],
   ['surface-layouts', ['unit/surface_layouts.cpp'], []],
   ['shortcuts-inhibit', ['unit/shortcuts_inhibit.cpp'], []],
   ['shortcut-keysym', ['unit/shortcut_keysym.cpp'], []],
@@ -147,6 +143,16 @@ unit_tests = [
     ['-DUMBRIEL_DOCS_ACTIONS_MD="' + meson.project_source_root() / 'docs/user/actions.md' + '"'],
   ],
 ]
+
+if build_xwayland
+  unit_tests += [
+    ['xwayland-outputs', ['unit/xwayland_outputs.cpp'], [umbriel_core_dep]],
+    ['xwayland-xsettings', ['unit/xwayland_xsettings.cpp'], []],
+    ['xwayland-extents', ['unit/xwayland_extents.cpp'], []],
+    ['xwayland-wm-icon', ['unit/xwayland_wm_icon.cpp'], []],
+    ['eis-socket', ['unit/eis_socket.cpp'], [umbriel_core_dep, wayland_server_dep]],
+  ]
+endif
 
 if native_drm_policy_supported
   # Meson enables 64-bit file offsets; glibc redirects stat to stat64.
@@ -355,6 +361,10 @@ screenshot_client = executable(
   dependencies: [wayland_client_dep],
 )
 
+toplevel_icon_deps = [wayland_client_dep, libdrm_dep]
+if build_xwayland
+  toplevel_icon_deps += [xcb_dep]
+endif
 toplevel_icon_client = executable(
   'toplevel-icon-client',
   [
@@ -368,7 +378,7 @@ toplevel_icon_client = executable(
     toplevel_icon_client_h,
     toplevel_icon_protocol_c,
   ],
-  dependencies: [wayland_client_dep, libdrm_dep, xcb_dep],
+  dependencies: toplevel_icon_deps,
 )
 
 # Harness helper that unmaps its toplevel on a close request without destroying
@@ -548,89 +558,91 @@ seat_log_client = executable(
   dependencies: [wayland_client_dep],
 )
 
-# Harness helper that maps an X11 window, logs its keyboard events, and
-# reports the X input focus together with the root active-window property.
-xwayland_focus_client = executable(
-  'xwayland-focus-client',
-  ['harness/clients/xwayland_focus_client.cpp'],
-  dependencies: [xcb_dep],
-)
+if build_xwayland
+  # Harness helper that maps an X11 window, logs its keyboard events, and
+  # reports the X input focus together with the root active-window property.
+  xwayland_focus_client = executable(
+    'xwayland-focus-client',
+    ['harness/clients/xwayland_focus_client.cpp'],
+    dependencies: [xcb_dep],
+  )
 
-xwayland_output_client = executable(
-  'xwayland-output-client',
-  ['harness/clients/xwayland_output_client.cpp'],
-  dependencies: [xcb_dep, xcb_randr_dep, nlohmann_json_dep],
-)
+  xwayland_output_client = executable(
+    'xwayland-output-client',
+    ['harness/clients/xwayland_output_client.cpp'],
+    dependencies: [xcb_dep, xcb_randr_dep, nlohmann_json_dep],
+  )
 
-# An idle X11 client for controlled first-buffer and association ordering.
-xwayland_association_client = executable(
-  'xwayland-association-client',
-  ['harness/clients/xwayland_association_client.cpp'],
-  dependencies: [xcb_dep],
-)
+  # An idle X11 client for controlled first-buffer and association ordering.
+  xwayland_association_client = executable(
+    'xwayland-association-client',
+    ['harness/clients/xwayland_association_client.cpp'],
+    dependencies: [xcb_dep],
+  )
 
-xwayland_dialog_client = executable(
-  'xwayland-dialog-client',
-  ['harness/clients/xwayland_dialog_client.cpp'],
-  dependencies: [xcb_dep, dependency('xcb-xfixes'), dependency('xcb-xinput')],
-)
+  xwayland_dialog_client = executable(
+    'xwayland-dialog-client',
+    ['harness/clients/xwayland_dialog_client.cpp'],
+    dependencies: [xcb_dep, dependency('xcb-xfixes'), dependency('xcb-xinput')],
+  )
 
-xwayland_popup_client = executable(
-  'xwayland-popup-client',
-  ['harness/clients/xwayland_popup_client.cpp'],
-  dependencies: [xcb_dep, xcb_icccm_dep],
-)
+  xwayland_popup_client = executable(
+    'xwayland-popup-client',
+    ['harness/clients/xwayland_popup_client.cpp'],
+    dependencies: [xcb_dep, xcb_icccm_dep],
+  )
 
-xwayland_input_client = executable(
-  'xwayland-input-client',
-  ['harness/clients/xwayland_input_client.cpp'],
-  dependencies: [xcb_dep, dependency('xcb-xtest')],
-)
+  xwayland_input_client = executable(
+    'xwayland-input-client',
+    ['harness/clients/xwayland_input_client.cpp'],
+    dependencies: [xcb_dep, dependency('xcb-xtest')],
+  )
 
-ei_peer_client = executable(
-  'ei-peer-client',
-  ['harness/clients/ei_peer_client.cpp'],
-  dependencies: [dependency('libei-1.0', version: '>=1.3')],
-)
+  ei_peer_client = executable(
+    'ei-peer-client',
+    ['harness/clients/ei_peer_client.cpp'],
+    dependencies: [dependency('libei-1.0', version: '>=1.3')],
+  )
 
-# Eager X11 selection reader and owner for clipboard focus transitions.
-xwayland_selection_client = executable(
-  'xwayland-selection-client',
-  ['harness/clients/xwayland_selection_client.cpp'],
-  dependencies: [xcb_dep, dependency('xcb-xfixes')],
-)
+  # Eager X11 selection reader and owner for clipboard focus transitions.
+  xwayland_selection_client = executable(
+    'xwayland-selection-client',
+    ['harness/clients/xwayland_selection_client.cpp'],
+    dependencies: [xcb_dep, dependency('xcb-xfixes')],
+  )
 
-# ARGB windows whose bounding and input shapes change independently.
-xwayland_shape_client = executable(
-  'xwayland-shape-client',
-  ['harness/clients/xwayland_shape_client.cpp'],
-  dependencies: [xcb_dep, xcb_shape_dep],
-)
+  # ARGB windows whose bounding and input shapes change independently.
+  xwayland_shape_client = executable(
+    'xwayland-shape-client',
+    ['harness/clients/xwayland_shape_client.cpp'],
+    dependencies: [xcb_dep, xcb_shape_dep],
+  )
 
-# Harness pair that proves only Xwayland-owned theme cursor surfaces are
-# promoted to compositor Xcursors. The X11 fixture also supplies an unmatched
-# custom cursor, while the native fixture supplies matching theme pixels as an
-# ownership control.
-xwayland_cursor_client = executable(
-  'xwayland-cursor-client',
-  ['harness/clients/xwayland_cursor_client.cpp'],
-  dependencies: [xcb_dep, xcb_render_dep, wlroots_dep],
-)
+  # Harness pair that proves only Xwayland-owned theme cursor surfaces are
+  # promoted to compositor Xcursors. The X11 fixture also supplies an unmatched
+  # custom cursor, while the native fixture supplies matching theme pixels as an
+  # ownership control.
+  xwayland_cursor_client = executable(
+    'xwayland-cursor-client',
+    ['harness/clients/xwayland_cursor_client.cpp'],
+    dependencies: [xcb_dep, dependency('xcb-render'), wlroots_dep],
+  )
 
-# Presents full-window pixmaps back to back through X Present and logs each completion, so a check can measure the
-# frame-callback rate Xwayland sees for a window.
-xwayland_present_client = executable(
-  'xwayland-present-client',
-  ['harness/clients/xwayland_present_client.cpp'],
-  dependencies: [xcb_dep, dependency('xcb-present')],
-)
+  # Presents full-window pixmaps back to back through X Present and logs each completion, so a check can measure the
+  # frame-callback rate Xwayland sees for a window.
+  xwayland_present_client = executable(
+    'xwayland-present-client',
+    ['harness/clients/xwayland_present_client.cpp'],
+    dependencies: [xcb_dep, dependency('xcb-present')],
+  )
 
-# Reads the XSETTINGS manager's selection and settings property on DISPLAY.
-xsettings_client = executable(
-  'xsettings-client',
-  ['harness/clients/xsettings_client.cpp'],
-  dependencies: [xcb_dep],
-)
+  # Reads the XSETTINGS manager's selection and settings property on DISPLAY.
+  xsettings_client = executable(
+    'xsettings-client',
+    ['harness/clients/xsettings_client.cpp'],
+    dependencies: [xcb_dep],
+  )
+endif
 
 wayland_cursor_client = executable(
   'wayland-cursor-client',
@@ -730,18 +742,23 @@ harness_client_targets = [
   lock_client,
   security_context_client,
   seat_log_client,
-  xwayland_focus_client,
-  xwayland_output_client,
-  xwayland_association_client,
-  xwayland_dialog_client,
-  xwayland_popup_client,
-  xwayland_input_client,
-  ei_peer_client,
-  xwayland_selection_client,
-  xwayland_shape_client,
-  xwayland_cursor_client,
-  xwayland_present_client,
-  xsettings_client,
   wayland_cursor_client,
   output_management_client,
 ]
+
+if build_xwayland
+  harness_client_targets += [
+    xwayland_focus_client,
+    xwayland_output_client,
+    xwayland_association_client,
+    xwayland_dialog_client,
+    xwayland_popup_client,
+    xwayland_input_client,
+    ei_peer_client,
+    xwayland_selection_client,
+    xwayland_shape_client,
+    xwayland_cursor_client,
+    xwayland_present_client,
+    xsettings_client,
+  ]
+endif

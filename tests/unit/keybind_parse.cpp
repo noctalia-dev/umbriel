@@ -816,6 +816,25 @@ UMBRIEL_TEST(screenshotPipeTakesOneCommandAndOnlyOutputTakesATarget) {
   CHECK(!parseAction("screenshot-window --pipe cat --pipe cat", bind));
 }
 
+UMBRIEL_TEST(moveSplitTakesTwoSignedFractions) {
+  Keybind bind;
+  CHECK(parseAction("window-move-split -0.02 +0.03", bind));
+  CHECK(bind.action == KeybindAction::WindowMoveSplit);
+  const auto* arg = umbriel::payloadIf<umbriel::WindowMoveSplitArg>(bind);
+  CHECK(arg != nullptr);
+  if (arg != nullptr) {
+    CHECK_EQ(arg->deltaX, -0.02);
+    CHECK_EQ(arg->deltaY, 0.03);
+  }
+  CHECK(parseAction("window-move-split 0 0.9", bind));
+  CHECK(!parseAction("window-move-split -0.02", bind));
+  CHECK(!parseAction("window-move-split 0 0.02 0.03", bind));
+  CHECK(!parseAction("window-move-split +-0.02 0", bind));
+  CHECK(!parseAction("window-move-split 20 0", bind));
+  CHECK(!parseAction("window-move-split 0 -0.91", bind));
+  CHECK(!parseAction("window-move-split nan 0", bind));
+}
+
 UMBRIEL_TEST(screenshotOptionsKeepOnlyWhatWasGiven) {
   using umbriel::ScreenshotOption;
   Keybind bind;
@@ -933,6 +952,9 @@ UMBRIEL_TEST(payloadAlternativeMatchesTheDeclaredArgKind) {
     case ActionArgKind::WindowMoveBy:
       input += " 1 1";
       break;
+    case ActionArgKind::WindowMoveSplit:
+      input += " 0.02 0";
+      break;
     case ActionArgKind::WindowOpacitySet:
       input += " 0.5";
       break;
@@ -1026,6 +1048,9 @@ UMBRIEL_TEST(payloadAlternativeMatchesTheDeclaredArgKind) {
       break;
     case ActionArgKind::WindowMoveTo:
       CHECK(umbriel::payloadIf<umbriel::WindowMoveToArg>(bind) != nullptr);
+      break;
+    case ActionArgKind::WindowMoveSplit:
+      CHECK(umbriel::payloadIf<umbriel::WindowMoveSplitArg>(bind) != nullptr);
       break;
     case ActionArgKind::WindowMoveBy:
       CHECK(umbriel::payloadIf<umbriel::WindowMoveByArg>(bind) != nullptr);
@@ -1136,6 +1161,9 @@ UMBRIEL_TEST(everyActionSpecRoundTripsThroughParseAction) {
       break;
     case ActionArgKind::WindowMoveBy:
       input += " 1 1";
+      break;
+    case ActionArgKind::WindowMoveSplit:
+      input += " 0.02 0";
       break;
     case ActionArgKind::WindowOpacitySet:
       input += " 0.5";
@@ -1299,6 +1327,8 @@ UMBRIEL_TEST(everyAdvertisedActionParsesWithItsDeclaredArgument) {
       return " center 1 1";
     case ActionArgKind::WindowMoveBy:
       return " 1 1";
+    case ActionArgKind::WindowMoveSplit:
+      return " 0.02 0";
     case ActionArgKind::WindowOpacitySet:
       return " 0.5";
     case ActionArgKind::WindowOpacityModify:

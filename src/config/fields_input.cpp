@@ -308,8 +308,8 @@ namespace umbriel {
           text("variant", &In::Keyboard::variant),
           text("options", &In::Keyboard::options),
           text("model", &In::Keyboard::model),
-          integer("repeat_rate", 0, 1000, &In::Keyboard::repeatRate),
-          integer("repeat_delay", 0, 10000, &In::Keyboard::repeatDelay),
+          integer("repeat_rate", 0, 100, &In::Keyboard::repeatRate),
+          integer("repeat_delay", 100, 2000, &In::Keyboard::repeatDelay),
           boolean("numlock_toggle", &In::Keyboard::numlockToggle),
           choice(
               "track_layout", &In::Keyboard::trackLayout,
@@ -395,7 +395,7 @@ namespace umbriel {
           ),
           real("follows_mouse_max_scroll", 0.0, kMaxFollowsMouseScroll, &In::Focus::followsMouseMaxScroll),
           boolean("hover_raises", &In::Focus::hoverRaises),
-          integer("hover_raise_delay_ms", 0, 10000, &In::Focus::hoverRaiseDelayMs),
+          integer("hover_raise_delay_ms", 0, 2000, &In::Focus::hoverRaiseDelayMs),
           boolean("refocus_raises", &In::Focus::refocusRaises),
       };
       static const Fields<In::Device> device{
@@ -413,8 +413,8 @@ namespace umbriel {
           text("variant", &In::Device::variant),
           text("options", &In::Device::options),
           text("model", &In::Device::model),
-          integer("repeat_rate", 0, 1000, &In::Device::repeatRate),
-          integer("repeat_delay", 0, 10000, &In::Device::repeatDelay),
+          integer("repeat_rate", 0, 100, &In::Device::repeatRate),
+          integer("repeat_delay", 100, 2000, &In::Device::repeatDelay),
           boolean("enabled", &In::Device::enabled),
           boolean("tap", &In::Device::tap),
           boolean("tap_and_drag", &In::Device::tapAndDrag),

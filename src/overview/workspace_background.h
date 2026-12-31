@@ -32,6 +32,8 @@ namespace umbriel {
       bool cover = false;
       double shadowScale = 1.0;
       float wallpaperOpacity = 1.0F;
+      // Copies of bottom-layer surfaces, such as desktop widgets.
+      float bottomLayerOpacity = 1.0F;
     };
     void layout(const PreviewMetrics& metrics, const Placement& placement);
     void hide();

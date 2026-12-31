@@ -520,6 +520,17 @@ namespace umbriel {
         }
         return arg;
       }
+      case ActionArgKind::WindowMoveSplit: {
+        WindowMoveSplitArg arg;
+        if (!fields.number("dx", arg.deltaX) || !fields.number("dy", arg.deltaY)) {
+          return std::nullopt;
+        }
+        if (!validActionSplitTravel(arg.deltaX) || !validActionSplitTravel(arg.deltaY)) {
+          fields.fail(R"("dx" and "dy" must be within -0.9 to 0.9)");
+          return std::nullopt;
+        }
+        return arg;
+      }
       case ActionArgKind::WindowOpacitySet: {
         WindowOpacitySetArg arg;
         if (!fields.string("window", false, arg.id)) {
@@ -650,6 +661,9 @@ namespace umbriel {
             request["submap"] = arg.name;
           } else if constexpr (std::is_same_v<Arg, FractionArg>) {
             request[actionArgSpec(spec->argKind).fields.front()] = arg.fraction;
+          } else if constexpr (std::is_same_v<Arg, WindowMoveSplitArg>) {
+            request["dx"] = arg.deltaX;
+            request["dy"] = arg.deltaY;
           } else if constexpr (std::is_same_v<Arg, WorkspaceArg>) {
             putWorkspace(request, arg);
           } else if constexpr (std::is_same_v<Arg, WorkspaceMoveToOutputArg>) {

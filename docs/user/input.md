@@ -29,8 +29,8 @@ track_layout = "global"
 | `variant`        | `""`       | XKB variants, one per layout.                                                                       |
 | `options`        | `""`       | XKB options, such as `caps:escape` or `compose:ralt`.                                               |
 | `model`          | `""`       | XKB keyboard model.                                                                                 |
-| `repeat_rate`    | `25`       | Key repeats per second, 0 to 1000; `0` disables repeat.                                             |
-| `repeat_delay`   | `600`      | Milliseconds before a held key repeats, 0 to 10000.                                                 |
+| `repeat_rate`    | `25`       | Key repeats per second, 0 to 100; `0` disables repeat.                                              |
+| `repeat_delay`   | `600`      | Milliseconds before a held key repeats, 100 to 2000.                                                |
 | `numlock_toggle` | `true`     | Turn NumLock on for the first keyboard.                                                             |
 | `track_layout`   | `"global"` | `"global"` for one layout for the session, or `"window"` to remember the layout per focused window. |
 

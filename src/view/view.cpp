@@ -27,7 +27,9 @@
 #include "view/view_capture.h"
 #include "view/view_services.h"
 #include "view/xdg_role.h"
+#if UMBRIEL_HAS_XWAYLAND
 #include "view/xwayland_role.h"
+#endif
 #include "wlr.h"
 #include "workspace/displaced_workspace.h"
 #include "workspace/scratchpad.h"
@@ -67,6 +69,7 @@ namespace umbriel {
             )
         ) {}
 
+#if UMBRIEL_HAS_XWAYLAND
   View::View(const ViewServices& services, XwaylandWindow& window)
       : View(
             services,
@@ -74,6 +77,7 @@ namespace umbriel {
                 *this, services.session.events, services.focus, services.desktop.overview, services.pointer.grab, window
             )
         ) {}
+#endif
 
   View::View(const ViewServices& services, std::unique_ptr<ShellRole> role)
       : SceneNode(SceneNodeKind::View), m_services(services), m_role(std::move(role)),
@@ -493,10 +497,12 @@ namespace umbriel {
       if (wlr_xdg_toplevel* toplevel = wlr_xdg_toplevel_try_from_wlr_surface(walk)) {
         return viewFromContentTree(toplevel->base->data);
       }
+#if UMBRIEL_HAS_XWAYLAND
       // Override-redirect X11 windows carry no content tree and resolve to no view.
       if (wlr_xwayland_surface* xsurface = wlr_xwayland_surface_try_from_wlr_surface(walk)) {
         return viewFromContentTree(xsurface->data);
       }
+#endif
       if (wlr_xdg_popup* popup = wlr_xdg_popup_try_from_wlr_surface(walk)) {
         walk = popup->parent;
         continue;
@@ -543,10 +549,12 @@ namespace umbriel {
 
   void View::handleSetParent() {
     refreshCaptureProtection();
+#if UMBRIEL_HAS_XWAYLAND
     if (XwaylandRole* xwayland = m_role->xwayland()) {
       xwayland->updateUtilityOffset();
       m_services.focus.xwaylandHintsChanged(this);
     }
+#endif
     if (m_mapped) {
       m_attachment.reconcile();
       // `match.is_dialog` follows the parent.
@@ -675,6 +683,7 @@ namespace umbriel {
     // keep its cached double-buffered state authoritative.
     m_content.sync(m_role->surface());
     m_icon.applyPending();
+#if UMBRIEL_HAS_XWAYLAND
     XwaylandRole* xwayland = m_role->xwayland();
     const bool utility = xwayland != nullptr && m_attachment.wantsAttach();
     if (xwayland != nullptr) {
@@ -687,6 +696,9 @@ namespace umbriel {
       // size.
       handleCommit(!utility);
     }
+#else
+    constexpr bool utility = false;
+#endif
     const std::array<int, 2> configuredSize = m_openingConfigure.takeFloatingSize();
     m_rules.noteInitialTitle();
     m_mapped = true;
@@ -743,6 +755,7 @@ namespace umbriel {
       // A remap can retain membership in an empty workspace without going through addView().
       m_workspace->group()->reconcileDynamic();
     }
+#if UMBRIEL_HAS_XWAYLAND
     // Qt can map its tools before the window that owns them.
     if (xwayland != nullptr) {
       wlr_xwayland_surface* child = nullptr;
@@ -752,6 +765,7 @@ namespace umbriel {
         }
       }
     }
+#endif
     // Warp once the map has placed the view: warping flushes the pending arrange. An attached dialog hands focus to its
     // placement root and does not warp, and a held button or drag keeps the pointer where the user has it.
     const wlr_seat* seat = m_services.session.seat.seat();
@@ -910,10 +924,11 @@ namespace umbriel {
       m_presentation.syncFullscreenOpaque();
     }
     m_presentation.syncCaptureClip();
-    XwaylandRole* xwayland = m_role->xwayland();
-    if (xwayland != nullptr) {
+#if UMBRIEL_HAS_XWAYLAND
+    if (XwaylandRole* xwayland = m_role->xwayland()) {
       xwayland->syncShape();
     }
+#endif
     if (m_role->openingConfigurePending() || reconfigureOpening) {
       // The scratchpad must be known before the opening size is chosen (scratchpad/launcher_environment).
       m_services.activation.claimInheritedLauncherOrigin(*this);

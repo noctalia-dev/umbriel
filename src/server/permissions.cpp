@@ -5,7 +5,9 @@
 #include "core/session_state.h"
 #include "core/state_events.h"
 #include "input/bindings.h"
+#if UMBRIEL_HAS_XWAYLAND
 #include "input/eis.h"
+#endif
 #include "input/global_shortcuts_controller.h"
 #include "input/input_capture.h"
 #include "scene/desktop_output.h"
@@ -37,8 +39,12 @@ namespace umbriel {
       SessionContext session, QuitConfirm& dialog, const Bindings& bindings, Requesters requesters,
       std::function<void()> endSession
   )
-      : m_session(session), m_dialog(dialog), m_bindings(bindings), m_emulation(requesters.emulation),
-        m_capture(requesters.capture), m_shortcuts(requesters.shortcuts), m_endSession(std::move(endSession)) {}
+      : m_session(session), m_dialog(dialog), m_bindings(bindings),
+#if UMBRIEL_HAS_XWAYLAND
+        m_emulation(requesters.emulation),
+#endif
+        m_capture(requesters.capture), m_shortcuts(requesters.shortcuts), m_endSession(std::move(endSession)) {
+  }
 
   bool Permissions::inputPromptAllowed() const { return m_session.state.interactive() && !m_capture.active(); }
 
@@ -93,6 +99,7 @@ namespace umbriel {
             [](const SessionQuitPrompt&) {},
             [](const ScreenCastPrompt&) {},
             [](const ShortcutEditPrompt&) {},
+#if UMBRIEL_HAS_XWAYLAND
             [this, refusal](const InputEmulationPrompt& asked) {
               if (refusal == Refusal::Denied) {
                 m_deniedApplications.insert(asked.application);
@@ -100,6 +107,7 @@ namespace umbriel {
               kLog.info("input permission denied id={} app='{}'", asked.id, printableApplication(asked.application));
               m_emulation.authorizeClient(asked.id, false);
             },
+#endif
             [this](const InputCapturePrompt& asked) { m_capture.authorizeSession(asked.id, false); },
             [this, refusal](const ShortcutSessionPrompt& asked) {
               m_shortcuts.authorizeSession(
@@ -149,7 +157,9 @@ namespace umbriel {
       refuse(Refusal::Denied);
       suspendInputSharing();
     }
+#if UMBRIEL_HAS_XWAYLAND
     m_emulation.setSessionLocked(hidden);
+#endif
   }
 
   void Permissions::setScreenCastActive(bool active) {
@@ -223,6 +233,7 @@ namespace umbriel {
     return requestScreenCastCommand(ScreenCastCommandKind::FollowOutput, {}, error);
   }
 
+#if UMBRIEL_HAS_XWAYLAND
   void Permissions::requestInputEmulation(uint64_t id, std::string_view name) {
     std::string application(name);
     if ((config().input.x11InputAllow || m_allowedApplications.contains(application)) && !m_session.state.hidden()) {
@@ -257,6 +268,7 @@ namespace umbriel {
       closePrompt();
     }
   }
+#endif
 
   void Permissions::requestInputCapture(uint64_t id, std::string_view name, uint32_t persistMode) {
     if (!inputPromptAllowed() || name.size() > kMaxApplicationName || m_dialog.visible()) {
@@ -345,7 +357,9 @@ namespace umbriel {
               m_screenCastDynamicConfirmed = true;
               publishScreenCast(asked.kind, std::move(asked.value));
             },
+#if UMBRIEL_HAS_XWAYLAND
             [this](const InputEmulationPrompt&) { confirmInputEmulation(); },
+#endif
             [this, rememberCapture](const InputCapturePrompt&) { confirmInputCapture(rememberCapture); },
             [this](const ShortcutSessionPrompt&) { confirmGlobalShortcuts(); },
             [this](const ShortcutEditPrompt&) { confirmGlobalShortcuts(); },
@@ -355,10 +369,13 @@ namespace umbriel {
   }
 
   void Permissions::handlePointerPress() {
+#if UMBRIEL_HAS_XWAYLAND
     // A stray click must not deny desktop control; only Escape does.
-    if (!asks<InputEmulationPrompt>()) {
-      refuse(Refusal::Denied);
+    if (asks<InputEmulationPrompt>()) {
+      return;
     }
+#endif
+    refuse(Refusal::Denied);
   }
 
   void Permissions::handleDialogLost() { refuse(Refusal::Unavailable); }
@@ -393,6 +410,7 @@ namespace umbriel {
       confirm(true);
       return true;
     }
+#if UMBRIEL_HAS_XWAYLAND
     if (asks<InputEmulationPrompt>()) {
       // Only Enter or Escape decide, so a stray key does not deny desktop control by accident.
       if (enterPressed) {
@@ -402,6 +420,7 @@ namespace umbriel {
       }
       return true;
     }
+#endif
     if (shortcutsPending()) {
       // Each page needs a fresh physical press; repeats and virtual keyboards cannot advance or approve.
       if (!fromVirtualKeyboard && freshPress) {

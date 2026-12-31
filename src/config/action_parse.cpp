@@ -375,6 +375,20 @@ namespace umbriel {
         }
         break;
       }
+      case ActionArgKind::WindowMoveSplit: {
+        const std::string_view second = split->positional[1];
+        const auto deltaX = parseSigned<double>(word);
+        const auto deltaY = parseSigned<double>(second);
+        if (deltaX
+            && deltaY
+            && validActionSplitTravel(*deltaX)
+            && validActionSplitTravel(*deltaY)
+            && !word.starts_with("+-")
+            && !second.starts_with("+-")) {
+          return WindowMoveSplitArg{.deltaX = *deltaX, .deltaY = *deltaY};
+        }
+        break;
+      }
       case ActionArgKind::WindowOpacitySet: {
         const auto opacity = parseNumber<double>(word);
         if (word == kOpacityResetWord || (opacity && validActionOpacity(*opacity))) {

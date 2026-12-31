@@ -24,7 +24,9 @@ struct wlr_surface;
 struct xkb_keymap;
 
 namespace umbriel {
+#if UMBRIEL_HAS_XWAYLAND
   class EisInput;
+#endif
   class InputMethodRelay;
   class KeyRouter;
   class Keyboard;
@@ -36,16 +38,21 @@ namespace umbriel {
   class Keyboards {
   public:
     struct Hooks {
+#if UMBRIEL_HAS_XWAYLAND
       // Keyboard focus moved from an X11 window to a Wayland one.
       std::function<void()> leftXwayland;
+#endif
       // A keyboard arrived or left.
       std::function<void()> countChanged;
     };
 
     // Construct after the seat exists. Also accepts the keyboards that clients create.
     Keyboards(
-        SessionContext session, InputPath path, InputMethodRelay& inputMethod, EisInput& emulation, KeyRouter& router,
-        Hooks hooks
+        SessionContext session, InputPath path, InputMethodRelay& inputMethod,
+#if UMBRIEL_HAS_XWAYLAND
+        EisInput& emulation,
+#endif
+        KeyRouter& router, Hooks hooks
     );
     ~Keyboards();
 
@@ -135,7 +142,9 @@ namespace umbriel {
     SessionContext m_session;
     InputPath m_path;
     InputMethodRelay& m_inputMethod;
+#if UMBRIEL_HAS_XWAYLAND
     EisInput& m_emulation;
+#endif
     KeyRouter& m_router;
     Hooks m_hooks;
     std::vector<std::unique_ptr<Keyboard>> m_keyboards;

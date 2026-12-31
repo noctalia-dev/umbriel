@@ -9,7 +9,9 @@
 #include "view/foreign_toplevel.h"
 #include "view/registry.h"
 #include "view/view.h"
+#if UMBRIEL_HAS_XWAYLAND
 #include "view/xwayland_role.h"
+#endif
 #include "wlr.h"
 #include "workspace/scratchpad.h"
 #include "workspace/workspace.h"
@@ -209,12 +211,14 @@ namespace umbriel {
       if (m_view.role().scheduledFullscreen() || m_view.role().currentFullscreen()) {
         m_view.fullscreen().set(false);
       }
+#if UMBRIEL_HAS_XWAYLAND
       if (m_view.role().xwayland()) {
         // A previously independent tool returns to its fixed client size, even mid-resize.
         m_view.presentation().cancelSizeAnimation();
         m_view.floatingSize().clearRequest();
         m_view.role().xwayland()->releaseSize();
       }
+#endif
       m_view.placement().dropPinned();
       m_view.fullscreen().forgetPinned();
       m_scratchpads.remove(&m_view);
@@ -394,14 +398,19 @@ namespace umbriel {
     const int restX = m_view.motion().targetX();
     const int restY = m_view.motion().targetY();
     for (View* attachment : m_children) {
+#if UMBRIEL_HAS_XWAYLAND
       const bool utility = attachment->attachment().utility();
       if (utility) {
         attachment->role().xwayland()->applyScale(m_view.role().xwayland()->scale());
       }
+#else
+      constexpr bool utility = false;
+#endif
       const auto [width, height] = attachment->floatingSize().current();
       const wlr_box sized{.x = 0, .y = 0, .width = width, .height = height};
       const int inset = attachment->chrome().borderInset();
       FloatingPoint offset;
+#if UMBRIEL_HAS_XWAYLAND
       if (utility) {
         const XwaylandRole& ownerRole = *m_view.role().xwayland();
         const XwaylandRole& toolRole = *attachment->role().xwayland();
@@ -412,6 +421,7 @@ namespace umbriel {
             toolRole.utilityOffset().y + ownerRole.toLayout(tool.top - owner.top),
         };
       }
+#endif
       const WindowPresentation& shown = attachment->presentation();
       const wlr_box& parentBox = m_view.presentation().box();
       const int x = attachmentOffset(

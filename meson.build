@@ -99,9 +99,36 @@ add_project_arguments(
 if cpp.get_define('WLR_HAS_LIBINPUT_BACKEND', prefix: '#include <wlr/config.h>', dependencies: wlroots_dep) != '1'
   error('Umbriel requires wlroots built with the libinput backend')
 endif
-if cpp.get_define('WLR_HAS_XWAYLAND', prefix: '#include <wlr/config.h>', dependencies: wlroots_dep) != '1'
-  error('Umbriel requires wlroots built with Xwayland support')
+# X11 application support needs both an Xwayland-capable wlroots and every xcb library.
+xwayland_opt = get_option('xwayland')
+build_xwayland = false
+xcb_deps = []
+if not xwayland_opt.disabled()
+  build_xwayland = cpp.get_define(
+    'WLR_HAS_XWAYLAND',
+    prefix: '#include <wlr/config.h>',
+    dependencies: wlroots_dep,
+  ) == '1'
+  if xwayland_opt.enabled() and not build_xwayland
+    error('Umbriel requires wlroots built with Xwayland support; pass -Dxwayland=disabled to build without it')
+  endif
 endif
+if build_xwayland
+  xcb_dep = dependency('xcb', required: xwayland_opt)
+  xcb_icccm_dep = dependency('xcb-icccm', required: xwayland_opt)
+  xcb_ewmh_dep = dependency('xcb-ewmh', required: xwayland_opt)
+  xcb_shape_dep = dependency('xcb-shape', required: xwayland_opt)
+  xcb_randr_dep = dependency('xcb-randr', required: xwayland_opt)
+  xcb_deps = [xcb_dep, xcb_icccm_dep, xcb_ewmh_dep, xcb_shape_dep, xcb_randr_dep]
+  foreach dep : xcb_deps
+    build_xwayland = build_xwayland and dep.found()
+  endforeach
+endif
+add_project_arguments(
+  '-DUMBRIEL_HAS_XWAYLAND=' + build_xwayland.to_int().to_string(),
+  language: ['c', 'cpp'],
+)
+summary('Xwayland', build_xwayland, bool_yn: true)
 
 # jemalloc keeps a long-running compositor's heap compact: fewer arenas and fast page decay bound RSS. It interposes malloc only on glibc, so other libc builds
 # skip it (auto) or fail (enabled).
@@ -142,11 +169,6 @@ add_project_arguments(
   '-DUMBRIEL_HAS_LCMS2=' + lcms2_dep.found().to_int().to_string(),
   language: ['c', 'cpp'],
 )
-xcb_dep = dependency('xcb')
-xcb_icccm_dep = dependency('xcb-icccm')
-xcb_ewmh_dep = dependency('xcb-ewmh')
-xcb_shape_dep = dependency('xcb-shape')
-xcb_randr_dep = dependency('xcb-randr')
 native_drm_policy_supported = wlr_has_drm_backend and libudev_dep.found()
 native_drm_policy_deps = []
 if native_drm_policy_supported
@@ -963,9 +985,14 @@ pure_sources = files(
   'src/config/window_region.cpp',
   'src/view/drag_physics.cpp',
   'src/view/popup_constraint.cpp',
-  'src/xwayland/wm_icon.cpp',
-  'src/xwayland/xsettings.cpp',
 )
+
+if build_xwayland
+  pure_sources += files(
+    'src/xwayland/wm_icon.cpp',
+    'src/xwayland/xsettings.cpp',
+  )
+endif
 
 umbriel_pure_deps = [
   wlroots_dep,
@@ -1205,16 +1232,11 @@ core_sources = files(
   'src/view/window_rules.cpp',
   'src/view/window_snapshots.cpp',
   'src/view/xdg_role.cpp',
-  'src/view/xwayland_role.cpp',
   'src/view/decoration.cpp',
   'src/view/effects.cpp',
   'src/view/presentation.cpp',
   'src/view/registry.cpp',
   'src/view/idle_inhibitors.cpp',
-  'src/xwayland/xwayland.cpp',
-  'src/xwayland/frame_extents.cpp',
-  'src/xwayland/shape.cpp',
-  'src/input/eis.cpp',
   'src/input/input_capture.cpp',
   'src/input/input_capture_permissions.cpp',
   'src/input/global_shortcuts.cpp',
@@ -1222,12 +1244,6 @@ core_sources = files(
   'src/input/global_shortcuts_controller.cpp',
   'src/input/global_shortcuts_input.cpp',
   'src/input/global_shortcuts_store.cpp',
-  'src/input/eis_socket.cpp',
-  'src/xwayland/window.cpp',
-  'src/xwayland/managed_geometry.cpp',
-  'src/xwayland/unmanaged.cpp',
-  'src/xwayland/outputs.cpp',
-  'src/xwayland/primary.cpp',
   'src/core/file_transfer.cpp',
   'src/core/process.cpp',
   'src/core/process_syscall.cpp',
@@ -1363,6 +1379,22 @@ if build_harness
   core_sources += files('src/server/ipc/harness_commands.cpp')
 endif
 
+if build_xwayland
+  core_sources += files(
+    'src/input/eis.cpp',
+    'src/input/eis_socket.cpp',
+    'src/view/xwayland_role.cpp',
+    'src/xwayland/frame_extents.cpp',
+    'src/xwayland/managed_geometry.cpp',
+    'src/xwayland/outputs.cpp',
+    'src/xwayland/primary.cpp',
+    'src/xwayland/shape.cpp',
+    'src/xwayland/unmanaged.cpp',
+    'src/xwayland/window.cpp',
+    'src/xwayland/xwayland.cpp',
+  )
+endif
+
 # The ICC characterization unit has two shapes: lcms2 parsing, or an inert
 # fallback that reports "ICC unsupported" (mirroring umbrielfx's color_fallback).
 if lcms2_dep.found()
@@ -1390,12 +1422,10 @@ umbriel_core_deps = [
   native_drm_policy_deps,
   nlohmann_json_dep,
   layer_shell_protocol_dep,
-  xcb_dep,
-  xcb_icccm_dep,
-  xcb_ewmh_dep,
-  xcb_shape_dep,
-  xcb_randr_dep,
 ]
+if build_xwayland
+  umbriel_core_deps += xcb_deps
+endif
 if lcms2_dep.found()
   umbriel_core_deps += lcms2_dep
 endif
@@ -1461,7 +1491,6 @@ umbriel = executable(
 
 # Unit tests and the harness clients check.sh drives.
 if build_tests
-  xcb_render_dep = dependency('xcb-render')
   subdir('tests')
   alias_target('unit-tests', unit_test_targets)
   alias_target('harness-clients', harness_client_targets)

@@ -31,10 +31,11 @@ namespace umbriel {
   // far the filmstrip is scrolled.
   class OutputPresentation {
   public:
+    // `mirrorBottomLayer` copies the bottom layer into the previews, for when the real one is hidden.
     // `desktopCommitted` runs when a wallpaper or panel copied into the previews committed.
     OutputPresentation(
         const PreviewContext& context, const LayerSurfaces& layers, const WorkspaceInventory& workspaces,
-        DesktopOutput& output, std::function<void(OutputPresentation&)> desktopCommitted
+        DesktopOutput& output, bool mirrorBottomLayer, std::function<void(OutputPresentation&)> desktopCommitted
     );
     // Moves close snapshots still fading here to the overview root, for their owner to reap.
     ~OutputPresentation();

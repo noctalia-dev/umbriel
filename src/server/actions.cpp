@@ -183,6 +183,7 @@ namespace umbriel {
         {KeybindAction::WindowModifyWidthRight, with<&actions::resizeEdge, WLR_EDGE_RIGHT>},
         {KeybindAction::WindowModifyHeightUp, with<&actions::resizeEdge, WLR_EDGE_TOP>},
         {KeybindAction::WindowModifyHeightDown, with<&actions::resizeEdge, WLR_EDGE_BOTTOM>},
+        {KeybindAction::WindowMoveSplit, &actions::moveSplit},
         {KeybindAction::WindowCycleSecondaryExtent, with<&actions::cycleHeight, 1>},
         {KeybindAction::WindowCycleSecondaryExtentBack, with<&actions::cycleHeight, -1>},
         {KeybindAction::WindowFocusLast, &actions::focusLastWindow},
