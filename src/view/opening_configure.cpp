@@ -8,7 +8,9 @@
 #include "view/rule_destination.h"
 #include "view/size_hints.h"
 #include "view/view.h"
+#if UMBRIEL_HAS_XWAYLAND
 #include "view/xwayland_role.h"
+#endif
 #include "wlr.h"
 #include "workspace/scratchpad.h"
 #include "workspace/workspace.h"
@@ -270,10 +272,12 @@ namespace umbriel {
     if (m_view.opening().floating() && !rule.defaultFloating) {
       rule.defaultFloating = true;
     }
+#if UMBRIEL_HAS_XWAYLAND
     if (m_view.role().passiveUtility()) {
       // The opening configure carries the frame's position, so start it where the client put the window.
       m_view.role().xwayland()->placeAtClientPosition();
     }
+#endif
     const Destination destination = resolveDestination(rule);
     // The request policy sees the opening placement before the layout knows the window.
     state.floating = !destination.tiled;

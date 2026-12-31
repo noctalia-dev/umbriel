@@ -27,14 +27,14 @@
 #include "server/screenshot.h"
 #include "server/server.h"
 #include "view/view.h"
-#include "view/xwayland_role.h"
 #include "wlr.h"
 #include "workspace/scratchpad.h"
 #include "workspace/workspace.h"
 #include "workspace/workspace_displacement.h"
 #include "workspace/workspace_group.h"
-#include "xwayland/window.h"
+#if UMBRIEL_HAS_XWAYLAND
 #include "xwayland/xwayland.h"
+#endif
 
 #include <memory>
 #include <string>
@@ -169,10 +169,12 @@ namespace umbriel {
               m_screenshotSelection->cancel();
               m_chrome->markDirty(Dirty::Backdrop);
               m_cursor->handleOutputLayoutChange();
+#if UMBRIEL_HAS_XWAYLAND
               if (m_xwayland != nullptr) {
                 m_xwayland->handleOutputLayoutChange();
               }
               m_eisInput->updateOutputs();
+#endif
               m_inputCapture->updateOutputs();
             },
         .published =

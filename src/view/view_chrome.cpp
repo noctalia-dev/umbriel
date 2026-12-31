@@ -11,7 +11,9 @@
 #include "scene/tab_label_cache.h"
 #include "view/size_hints.h"
 #include "view/view.h"
+#if UMBRIEL_HAS_XWAYLAND
 #include "view/xwayland_role.h"
+#endif
 #include "wlr.h"
 #include "workspace/workspace.h"
 
@@ -64,9 +66,11 @@ namespace umbriel {
     if (mode == TitleBarMode::Forced) {
       return true;
     }
+#if UMBRIEL_HAS_XWAYLAND
     if (m_view.role().xwayland() != nullptr) {
       return m_view.role().xwayland()->xsurface()->decorations == WLR_XWAYLAND_SURFACE_DECORATIONS_ALL;
     }
+#endif
     return m_xdgPreference.value_or(m_legacyPreference.value_or(mode == TitleBarMode::On));
   }
 

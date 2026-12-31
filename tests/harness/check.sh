@@ -146,6 +146,31 @@ fi
 BINARY=$(realpath "$BINARY")
 BINARY_DIR=$(dirname "$BINARY")
 
+check_xwayland() {
+  local declared
+  declared=$(sed -n '2,12p' "$CHECKS_DIR/$1.sh" | sed -n 's/^# harness: xwayland=\(true\|native\)$/\1/p' | head -1)
+  echo "${declared:-false}"
+}
+
+UMBRIEL_HAS_XWAYLAND=true
+if [[ -r $BINARY_DIR/meson-info/intro-targets.json ]]; then
+  UMBRIEL_HAS_XWAYLAND=$(jq -r 'any(.[]; .name == "xwayland-focus-client")' "$BINARY_DIR/meson-info/intro-targets.json")
+fi
+export UMBRIEL_HAS_XWAYLAND
+
+if [[ $UMBRIEL_HAS_XWAYLAND == false ]]; then
+  native_checks=()
+  for name in "${SELECTED[@]}"; do
+    if [[ $(check_xwayland "$name") == false ]]; then
+      native_checks+=("$name")
+    else
+      echo "SKIP $name: Xwayland support is disabled"
+    fi
+  done
+  SELECTED=("${native_checks[@]}")
+  ((${#SELECTED[@]} > 0)) || exit 0
+fi
+
 # Checks drive harness-only IPC commands, which only a build with the harness option has.
 # Captured first: grep -q exits on the match, and under pipefail the binary's resulting SIGPIPE would read as a miss.
 if ! grep -qw settle <<< "$("$BINARY" --help 2>/dev/null)"; then
@@ -388,12 +413,6 @@ check_keyboard() {
   else
     echo virtual
   fi
-}
-
-check_xwayland() {
-  local declared
-  declared=$(sed -n '2,12p' "$CHECKS_DIR/$1.sh" | sed -n 's/^# harness: xwayland=\(true\|native\)$/\1/p' | head -1)
-  echo "${declared:-false}"
 }
 
 check_xwayland_proxy() {

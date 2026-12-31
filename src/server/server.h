@@ -10,7 +10,9 @@
 #include "focus/hit_test.h"
 #include "input/bindings.h"
 #include "input/cursor.h"
+#if UMBRIEL_HAS_XWAYLAND
 #include "input/eis.h"
+#endif
 #include "input/gestures.h"
 #include "input/global_shortcuts_controller.h"
 #include "input/input_activity.h"
@@ -101,7 +103,9 @@ namespace umbriel {
   class BufferProtocols;
   class DrmLeaseManager;
   class FocusManager;
+#if UMBRIEL_HAS_XWAYLAND
   class Xwayland;
+#endif
   class ConfigWatcher;
   class ColorManager;
   class DesktopFrame;
@@ -141,9 +145,11 @@ namespace umbriel {
 
     wl_display* display() const { return m_display; }
     wlr_compositor* compositor() const { return m_compositor; }
+#if UMBRIEL_HAS_XWAYLAND
     // Null when general.xwayland is off or the Xwayland server could not be created.
     Xwayland* xwayland() const { return m_xwayland.get(); }
     EisInput& eisInput() { return *m_eisInput; }
+#endif
     InputCapture& inputCapture() { return *m_inputCapture; }
     GlobalShortcuts& globalShortcuts() { return *m_globalShortcuts; }
     wlr_backend* backend() const { return m_backend; }
@@ -240,7 +246,9 @@ namespace umbriel {
     SessionContext sessionContext();
     SceneContext sceneContext();
     bool startBackend();
+#if UMBRIEL_HAS_XWAYLAND
     void startXwayland();
+#endif
     void createScreenshots();
     OverviewHooks overviewHooks();
     void createInput(const Desktop& desktop);
@@ -330,7 +338,9 @@ namespace umbriel {
     Late<InputMethodRelay> m_inputMethodRelay;
     Late<Cursor> m_cursor;
     Late<Gestures> m_gestures;
+#if UMBRIEL_HAS_XWAYLAND
     Late<EisInput> m_eisInput;
+#endif
     Late<KeyRouter> m_keyRouter;
     Late<Keyboards> m_keyboards;
     Late<PointerDevices> m_pointers;
@@ -353,7 +363,9 @@ namespace umbriel {
     std::unique_ptr<ActionTargets> m_targets;
     std::unique_ptr<Navigation> m_navigation;
 
+#if UMBRIEL_HAS_XWAYLAND
     std::unique_ptr<Xwayland> m_xwayland;
+#endif
     // One-shot refresh when dynamic startup rules expire.
     wl_event_source* m_startupRulesTimer = nullptr;
     // SIGINT / SIGTERM, delivered on the event loop rather than in a signal

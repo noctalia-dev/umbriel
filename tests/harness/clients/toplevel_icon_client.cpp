@@ -21,7 +21,9 @@
 #include <unistd.h>
 #include <vector>
 #include <wayland-client.h>
+#if UMBRIEL_HAS_XWAYLAND
 #include <xcb/xcb.h>
+#endif
 
 namespace {
   struct ShmBuffer {
@@ -285,6 +287,7 @@ namespace {
     return true;
   }
 
+#if UMBRIEL_HAS_XWAYLAND
   constexpr char kX11AppId[] = "toplevel-icon-x11";
   // WM_CLASS: instance and class, each NUL-terminated.
   constexpr char kX11WmClass[] = "toplevel-icon-x11\0toplevel-icon-x11";
@@ -479,10 +482,17 @@ namespace {
     );
     return EXIT_SUCCESS;
   }
+#endif
 } // namespace
 
 int main(int argc, char** argv) {
   const bool x11 = argc > 1 && std::string_view(argv[1]) == "--x11";
+#if !UMBRIEL_HAS_XWAYLAND
+  if (x11) {
+    std::println(stderr, "Xwayland support is disabled");
+    return EXIT_FAILURE;
+  }
+#endif
   State state{};
   state.display = wl_display_connect(nullptr);
   if (state.display == nullptr) {
@@ -494,6 +504,7 @@ int main(int argc, char** argv) {
   wl_registry_add_listener(registry, &kRegistryListener, &state);
   wl_display_roundtrip(state.display);
 
+#if UMBRIEL_HAS_XWAYLAND
   if (x11) {
     if (state.extList == nullptr || state.umbrielIconManager == nullptr) {
       std::println(stderr, "missing required Wayland globals");
@@ -503,6 +514,7 @@ int main(int argc, char** argv) {
     wl_display_disconnect(state.display);
     return status;
   }
+#endif
 
   if (state.compositor == nullptr
       || state.shm == nullptr

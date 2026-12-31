@@ -1,7 +1,6 @@
 #include "config/config.h"
 #include "input/bindings.h"
 #include "input/cursor.h"
-#include "input/eis.h"
 #include "input/gestures.h"
 #include "input/global_shortcuts_controller.h"
 #include "input/input_activity.h"
@@ -25,7 +24,9 @@
 #include "view/view.h"
 #include "view/window_protocols.h"
 #include "wlr.h"
+#if UMBRIEL_HAS_XWAYLAND
 #include "xwayland/xwayland.h"
+#endif
 
 #include <stdexcept>
 
@@ -84,17 +85,25 @@ namespace umbriel {
     m_gestures.emplace(*m_cursor, session, targets, path);
     m_pointerWarpProtocol = std::make_unique<PointerWarpProtocol>(m_display, *m_cursor);
 
+#if UMBRIEL_HAS_XWAYLAND
     m_eisInput.emplace(m_sessionState, m_desktopOutputs, *m_cursor, m_keyboards.ref(), m_pointers.ref());
+#endif
     m_keyRouter.emplace(session, path, m_keyboards.ref(), *m_cursor, m_overview.ref(), keyRouterHooks());
     m_keyboards.emplace(
-        session, path, *m_inputMethodRelay, *m_eisInput, *m_keyRouter,
+        session, path, *m_inputMethodRelay,
+#if UMBRIEL_HAS_XWAYLAND
+        *m_eisInput,
+#endif
+        *m_keyRouter,
         Keyboards::Hooks{
+#if UMBRIEL_HAS_XWAYLAND
             .leftXwayland =
                 [this] {
                   if (m_xwayland != nullptr) {
                     m_xwayland->scheduleFocusClear();
                   }
                 },
+#endif
             .countChanged = [this] { updateSeatCapabilities(); },
         }
     );
@@ -121,6 +130,7 @@ namespace umbriel {
                                    ) { return m_overlays->dismissForPress(lx, ly, screenshotShortcut); },
                 .hideCheatsheet = [this] { return m_overlays->hideCheatsheet(); },
             },
+#if UMBRIEL_HAS_XWAYLAND
         .surfaceScale =
             [this](wlr_surface* surface) { return m_xwayland != nullptr ? m_xwayland->surfaceScale(surface) : 1.0; },
         .fromXwayland =
@@ -131,6 +141,11 @@ namespace umbriel {
                 m_xwayland->applyCursor(theme);
               }
             },
+#else
+        .surfaceScale = [](wlr_surface*) { return 1.0; },
+        .fromXwayland = [](const wlr_surface*) { return false; },
+        .themeChanged = {},
+#endif
     };
   }
 
@@ -200,9 +215,11 @@ namespace umbriel {
       m_keyboards->setCaptured(active);
       if (!active && !m_sessionState.hidden()) {
         m_focus->refocus();
+#if UMBRIEL_HAS_XWAYLAND
         if (const wlr_keyboard* current = wlr_seat_get_keyboard(m_seat->wlr()); current != nullptr) {
           m_eisInput->updateModifiers(current->modifiers);
         }
+#endif
       }
     }
     if (pointer) {
@@ -244,7 +261,9 @@ namespace umbriel {
 
   // The backend destroys physical input devices after the seat and cursor, so their watchers go first.
   void Server::destroyInput() {
+#if UMBRIEL_HAS_XWAYLAND
     m_eisInput->stop();
+#endif
     m_keyboards.reset();
     m_shortcutsInhibitors->clearManual();
     m_pointers.reset();

@@ -130,7 +130,7 @@ honor_restored_maximize = false
 | `attach_modal_dialogs`       | bool         | `true`                    | Attach a modal dialog to its parent, so it follows the parent and holds its input. See [Dialogs](window-states.md#dialogs).                                                                |
 | `honor_restored_maximize`    | bool         | `false`                   | Honor maximize requests an application makes while its window opens, until it acknowledges its opening layout.                                                                             |
 
-`Xwayland` must be installed and available on `PATH` when X11 support is enabled. It starts when the first X11 application connects. See [X11 applications](xwayland.md) for an overview and for running xwayland-satellite instead.
+`Xwayland` must be installed and available on `PATH` when X11 support is enabled. It starts when the first X11 application connects. If Umbriel was [built without X11 support](building.md#library-requirements), the `xwayland` settings are accepted but have no effect. See [X11 applications](xwayland.md) for an overview and for running xwayland-satellite instead.
 
 X11 bounding shapes clip windows to their visible regions, including holes and separate rectangles. Shape changes apply while the window is open and are preserved in overview previews, window captures, and close animations. Input shapes remain independent, so a click-through overlay can keep drawing its visible widgets.
 

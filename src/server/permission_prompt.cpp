@@ -26,6 +26,7 @@ namespace umbriel {
     };
   }
 
+#if UMBRIEL_HAS_XWAYLAND
   QuitConfirm::Question question(const InputEmulationPrompt& prompt) {
     return {
         .heading = "Allow desktop control?",
@@ -36,6 +37,7 @@ namespace umbriel {
         )
     };
   }
+#endif
 
   QuitConfirm::Question question(const InputCapturePrompt& prompt) {
     std::string_view choices = "Enter allows this capture session.\n"
