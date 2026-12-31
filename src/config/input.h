@@ -255,21 +255,10 @@ namespace umbriel {
 
     // Click by holding the pointer still.
     struct DwellClick {
-      struct Indicator {
-        bool enabled = true;
-        std::array<float, 4> color{127.0F / 255.0F, 200.0F / 255.0F, 1.0F, 160.0F / 255.0F};
-        double width = 4.0;
-        // Unset follows the cursor size.
-        std::optional<double> radius;
-        bool operator==(const Indicator&) const = default;
-      } indicator;
-
       bool enabled = false;
-      int delayMs = 150;
       int dwellMs = 500;
       double motionThreshold = 5.0;
-      DwellClickMode defaultMode = DwellClickMode::Left;
-      bool modeLocked = false;
+      std::array<float, 4> color{127.0F / 255.0F, 200.0F / 255.0F, 1.0F, 160.0F / 255.0F};
       bool operator==(const DwellClick&) const = default;
     } dwellClick;
 

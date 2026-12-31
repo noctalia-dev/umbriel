@@ -28,14 +28,6 @@ namespace umbriel {
     // Well past any real layout: a value this large already means "no limit".
     constexpr double kMaxFollowsMouseScroll = 100.0;
 
-    registry::Choices<DwellClickMode> dwellClickModes() {
-      registry::Choices<DwellClickMode> choices;
-      for (const auto& [mode, name] : kDwellClickModes) {
-        choices.push_back({.name = name, .value = mode});
-      }
-      return choices;
-    }
-
     std::vector<std::string_view> splitWhitespace(std::string_view text) {
       std::vector<std::string_view> tokens;
       size_t offset = 0;
@@ -385,20 +377,11 @@ namespace umbriel {
           integer("delay_ms", 0, 10000, &In::DragEdgeScroll::delayMs),
           real("max_speed", 1.0, 100000.0, &In::DragEdgeScroll::maxSpeed),
       };
-      static const Fields<In::DwellClick::Indicator> dwellClickIndicator{
-          boolean("enabled", &In::DwellClick::Indicator::enabled),
-          registry::color("color", &In::DwellClick::Indicator::color),
-          real("width", 1.0, 64.0, &In::DwellClick::Indicator::width),
-          real("radius", 4.0, 256.0, &In::DwellClick::Indicator::radius),
-      };
       static const Fields<In::DwellClick> dwellClick{
           boolean("enabled", &In::DwellClick::enabled),
-          integer("delay_ms", 0, 10000, &In::DwellClick::delayMs),
           integer("dwell_ms", 1, 10000, &In::DwellClick::dwellMs),
           real("motion_threshold", 0.0, 1000.0, &In::DwellClick::motionThreshold),
-          choice("default_mode", &In::DwellClick::defaultMode, dwellClickModes()),
-          boolean("mode_locked", &In::DwellClick::modeLocked),
-          table("indicator", &In::DwellClick::indicator, dwellClickIndicator),
+          registry::color("color", &In::DwellClick::color),
       };
       // The limit is measured in viewport widths and the quantity it is compared against is unbounded: revealing a
       // column three screens away is 3.0. The upper bound here is a nonsense-catcher, not a ceiling. Below zero would

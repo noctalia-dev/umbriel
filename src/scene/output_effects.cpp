@@ -47,13 +47,15 @@ namespace umbriel {
     // Fills the ring's uniforms and returns the radius it draws within.
     int fillDwellUniforms(fx_animation_parameters& parameters, const DwellVisualState& dwell) {
       const InputConfig& input = config().input;
-      const InputConfig::DwellClick::Indicator& indicator = input.dwellClick.indicator;
-      const double radius = std::max(indicator.radius.value_or(static_cast<double>(input.cursor.size) * 0.75), 4.0);
+      const auto cursorSize = static_cast<float>(input.cursor.size);
+      const float radius = std::max(cursorSize * 0.75F, 4.0F);
+      const float width = std::clamp(cursorSize / 6.0F, 1.0F, radius);
       if (fx_uniform* color = fx_parameters_add_uniform(&parameters, "color", FX_UNIFORM_VEC4, 1)) {
-        const float alpha = indicator.color[3];
-        color->floats[0] = indicator.color[0] * alpha;
-        color->floats[1] = indicator.color[1] * alpha;
-        color->floats[2] = indicator.color[2] * alpha;
+        const std::array<float, 4>& rgba = input.dwellClick.color;
+        const float alpha = rgba[3];
+        color->floats[0] = rgba[0] * alpha;
+        color->floats[1] = rgba[1] * alpha;
+        color->floats[2] = rgba[2] * alpha;
         color->floats[3] = alpha;
       }
       const auto add = [&parameters](const char* name, float value) {
@@ -63,8 +65,8 @@ namespace umbriel {
       };
       add("dwell_progress", dwell.dwellProgress);
       add("clicked_progress", dwell.clickedProgress);
-      add("stroke_width", static_cast<float>(std::clamp(indicator.width, 1.0, radius)));
-      add("outer_radius", static_cast<float>(radius));
+      add("stroke_width", width);
+      add("outer_radius", radius);
       return static_cast<int>(std::ceil(radius)) + 2;
     }
   } // namespace

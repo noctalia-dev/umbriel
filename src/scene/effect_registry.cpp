@@ -496,14 +496,11 @@ vec4 cursor(vec2 uv) {
     } else if (!taperNeeded) {
       m_minimizeTaper.reset();
     }
-    const bool indicatorNeeded = settings.input.dwellClick.indicator.enabled;
-    if (indicatorNeeded && m_dwellIndicator == nullptr) {
+    if (m_dwellIndicator == nullptr) {
       m_dwellIndicator = {
           fx_effect_shader_create(m_renderer, FX_EFFECT_CURSOR, kDwellIndicator, "cursor.dwell_indicator"),
           fx_effect_shader_unref
       };
-    } else if (!indicatorNeeded) {
-      m_dwellIndicator.reset();
     }
     if (!deformationEnabled(settings.animation)) {
       dropDeformation();

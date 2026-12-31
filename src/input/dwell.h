@@ -10,6 +10,7 @@
 
 namespace umbriel {
 
+  inline constexpr int kDwellDelayMs = 150;
   inline constexpr std::chrono::milliseconds kDwellClickFeedbackDuration{100};
 
   enum class DwellPhase : uint8_t {

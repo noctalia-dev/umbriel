@@ -17,8 +17,7 @@ namespace umbriel {
 
   } // namespace
 
-  DwellClicker::DwellClicker(const InputConfig::DwellClick& config)
-      : m_config(config), m_mode(m_config.defaultMode), m_modeLocked(m_config.modeLocked) {}
+  DwellClicker::DwellClicker(const InputConfig::DwellClick& config) : m_config(config) {}
 
   bool DwellClicker::isEnabled() const { return m_enabledOverride.value_or(m_config.enabled); }
 
@@ -26,22 +25,20 @@ namespace umbriel {
     return DwellClickState{
         .enabled = isEnabled(),
         .mode = m_mode,
-        .defaultMode = m_config.defaultMode,
+        .defaultMode = DwellClickMode::Left,
         .modeLocked = m_modeLocked,
         .dragging = m_dragging,
     };
   }
 
   bool DwellClicker::areAnimationsOngoing() const {
-    return m_config.indicator.enabled
-        && isEnabled()
-        && (m_phase == DwellPhase::Dwelling || m_phase == DwellPhase::ClickFeedback);
+    return isEnabled() && (m_phase == DwellPhase::Dwelling || m_phase == DwellPhase::ClickFeedback);
   }
 
   std::optional<int> DwellClicker::timerDurationMs() const {
     switch (m_phase) {
     case DwellPhase::Delaying:
-      return m_config.delayMs;
+      return kDwellDelayMs;
     case DwellPhase::Dwelling:
       return std::max(m_config.dwellMs, 1);
     case DwellPhase::ClickFeedback:
@@ -62,19 +59,11 @@ namespace umbriel {
     if (config.enabled != oldConfig.enabled) {
       m_enabledOverride.reset();
     }
-    if (config.defaultMode != oldConfig.defaultMode && !m_dragging) {
-      m_mode = config.defaultMode;
-    }
-    if (config.modeLocked != oldConfig.modeLocked) {
-      m_modeLocked = config.modeLocked;
-    }
 
     if (wasEnabled && !isEnabled()) {
       return resetAll();
     }
-    if (config.delayMs != oldConfig.delayMs
-        || config.dwellMs != oldConfig.dwellMs
-        || config.motionThreshold != oldConfig.motionThreshold) {
+    if (config.dwellMs != oldConfig.dwellMs || config.motionThreshold != oldConfig.motionThreshold) {
       resetPending();
     }
     return false;
@@ -129,8 +118,7 @@ namespace umbriel {
     }
 
     m_anchor = pos;
-    const DwellPhase phase = m_config.delayMs > 0 ? DwellPhase::Delaying : DwellPhase::Dwelling;
-    enterTimedPhase(phase, now);
+    enterTimedPhase(DwellPhase::Delaying, now);
   }
 
   std::optional<DwellClickAction> DwellClicker::onTimer(TimePoint now) {
@@ -162,7 +150,7 @@ namespace umbriel {
 
   void DwellClicker::resetModeIfUnlocked() {
     if (!m_modeLocked) {
-      m_mode = m_config.defaultMode;
+      m_mode = DwellClickMode::Left;
     }
   }
 
@@ -235,7 +223,7 @@ namespace umbriel {
   }
 
   std::optional<DwellVisualState> DwellClicker::visualState(TimePoint now) const {
-    if (!m_config.indicator.enabled || !isEnabled() || !m_stageStartedAt.has_value()) {
+    if (!isEnabled() || !m_stageStartedAt.has_value()) {
       return std::nullopt;
     }
 

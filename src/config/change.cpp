@@ -291,7 +291,6 @@ namespace umbriel {
         || (outputNamesChanged && (selectsScreenEffect(before) || selectsScreenEffect(after)))
         || outputProjectionChanged(before, after, sameOutputScreenEffect)
         || !sameAnimationEffects(before.animation, after.animation)
-        || before.input.dwellClick.indicator.enabled != after.input.dwellClick.indicator.enabled
         || (before.windowRules != after.windowRules
             && (selectsEffect(before.windowRules)
                 || selectsEffect(after.windowRules)

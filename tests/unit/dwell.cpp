@@ -193,9 +193,8 @@ UMBRIEL_TEST(configReloadOverridesRuntimeToggleOnlyWhenEnabledChanges) {
   CHECK(!dc.isEnabled());
 }
 
-UMBRIEL_TEST(visualStateProgressRestartAndOffFlag) {
+UMBRIEL_TEST(visualStateProgressRestartAndDisable) {
   auto cfg = enabledConfig();
-  cfg.delayMs = 0;
   cfg.dwellMs = 500;
   DwellClicker dc(cfg);
 
@@ -205,6 +204,11 @@ UMBRIEL_TEST(visualStateProgressRestartAndOffFlag) {
 
   dc.onMotion(DwellPoint{0.0, 0.0}, t0);
   dc.onMotion(DwellPoint{10.0, 0.0}, t0);
+  CHECK(dc.phase() == DwellPhase::Delaying);
+  CHECK(!dc.areAnimationsOngoing());
+  CHECK(!dc.visualState(t0).has_value());
+
+  CHECK(!dc.onTimer(t0).has_value());
   CHECK(dc.areAnimationsOngoing());
   CHECK(dc.visualState(t0) == (DwellVisualState{0.0F, 0.0F}));
   CHECK(dc.visualState(ms(10250)) == (DwellVisualState{0.5F, 0.0F}));
@@ -216,9 +220,12 @@ UMBRIEL_TEST(visualStateProgressRestartAndOffFlag) {
   CHECK_EQ(dc.timerSeq(), seqBefore);
   CHECK(dc.visualState(tMid) == (DwellVisualState{0.5F, 0.0F}));
 
-  // Restarting directly in Dwelling (delayMs = 0) bumps timerSeq and resets timestamp.
   dc.onMotion(DwellPoint{30.0, 0.0}, tMid);
   CHECK(dc.timerSeq() != seqBefore);
+  CHECK(dc.phase() == DwellPhase::Delaying);
+  CHECK(!dc.visualState(tMid).has_value());
+
+  CHECK(!dc.onTimer(tMid).has_value());
   CHECK(dc.visualState(tMid) == (DwellVisualState{0.0F, 0.0F}));
 
   const auto t1 = ms(10750);
@@ -226,7 +233,7 @@ UMBRIEL_TEST(visualStateProgressRestartAndOffFlag) {
   CHECK(dc.areAnimationsOngoing());
   CHECK(dc.visualState(ms(10800)) == (DwellVisualState{1.0F, 0.5F}));
 
-  cfg.indicator.enabled = false;
+  cfg.enabled = false;
   dc.updateConfig(cfg);
   CHECK(!dc.areAnimationsOngoing());
   CHECK(!dc.visualState(ms(10800)).has_value());
