@@ -902,4 +902,17 @@ namespace umbriel {
     return std::make_unique<DwindleResizeGrab>(this, view, horizontal, vertical);
   }
 
+  std::unique_ptr<ResizeGrab>
+  DwindleLayout::beginSplitResize(View* view, uint32_t preferred, uint32_t opposite, const wlr_box& usable) {
+    const uint32_t shared = sanitizeResizeEdges(view, preferred | opposite);
+    if (shared == 0) {
+      return nullptr;
+    }
+    const uint32_t edge = (shared & preferred) != 0 ? preferred : opposite;
+    // A drag can store a ratio past the ones arrangeNode() shows; a step starts from the divider on screen.
+    Node* split = boundaryNode(view, edge);
+    split->ratio = std::clamp(split->ratio, 0.1, 0.9);
+    return beginResize(view, edge, usable);
+  }
+
 } // namespace umbriel

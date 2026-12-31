@@ -4,7 +4,9 @@
 #include "core/log.h"
 #include "core/session_state.h"
 #include "core/state_events.h"
+#if UMBRIEL_HAS_XWAYLAND
 #include "input/eis.h"
+#endif
 #include "input/input_activity.h"
 #include "input/input_capture.h"
 #include "input/key_router.h"
@@ -62,11 +64,18 @@ namespace umbriel {
   };
 
   Keyboards::Keyboards(
-      SessionContext session, InputPath path, InputMethodRelay& inputMethod, EisInput& emulation, KeyRouter& router,
-      Hooks hooks
+      SessionContext session, InputPath path, InputMethodRelay& inputMethod,
+#if UMBRIEL_HAS_XWAYLAND
+      EisInput& emulation,
+#endif
+      KeyRouter& router, Hooks hooks
   )
-      : m_session(session), m_path(path), m_inputMethod(inputMethod), m_emulation(emulation), m_router(router),
-        m_hooks(std::move(hooks)), m_leds(std::make_unique<KeyboardLeds>(eventLoop(), [this](wlr_keyboard* keyboard) {
+      : m_session(session), m_path(path), m_inputMethod(inputMethod),
+#if UMBRIEL_HAS_XWAYLAND
+        m_emulation(emulation),
+#endif
+        m_router(router), m_hooks(std::move(hooks)),
+        m_leds(std::make_unique<KeyboardLeds>(eventLoop(), [this](wlr_keyboard* keyboard) {
           return !m_inputMethod.ownsKeyboard(keyboard);
         })) {
     wlr_virtual_keyboard_manager_v1* manager = wlr_virtual_keyboard_manager_v1_create(session.seat.seat()->display);
@@ -258,10 +267,12 @@ namespace umbriel {
     }
     wlr_seat* seat = m_session.seat.seat();
     wlr_surface* previous = seat->keyboard_state.focused_surface;
+#if UMBRIEL_HAS_XWAYLAND
     const bool leavesXwayland = previous != nullptr
         && wlr_xwayland_surface_try_from_wlr_surface(previous) != nullptr
         && surface != nullptr
         && wlr_xwayland_surface_try_from_wlr_surface(surface) == nullptr;
+#endif
 
     if (config().input.keyboard.trackLayout == TrackLayout::Window) {
       if (const auto state = layoutState();
@@ -290,22 +301,23 @@ namespace umbriel {
     }
 
     // An active grab's enter handler decides where focus goes; an xdg_popup grab ignores it entirely.
-    const auto enter =
-        [seat,
-         grab](wlr_surface* target, const uint32_t* keycodes, size_t count, const wlr_keyboard_modifiers* modifiers) {
-          if (grab == SeatFocus::Grab::Bypass) {
-            wlr_seat_keyboard_enter(seat, target, keycodes, count, modifiers);
-          } else {
-            wlr_seat_keyboard_notify_enter(seat, target, keycodes, count, modifiers);
-          }
-        };
+    const auto enter = [&](wlr_surface* target, const uint32_t* keycodes, size_t count,
+                           const wlr_keyboard_modifiers* modifiers) {
+      if (grab == SeatFocus::Grab::Bypass) {
+        wlr_seat_keyboard_enter(seat, target, keycodes, count, modifiers);
+      } else {
+        wlr_seat_keyboard_notify_enter(seat, target, keycodes, count, modifiers);
+      }
+#if UMBRIEL_HAS_XWAYLAND
+      if (leavesXwayland) {
+        m_hooks.leftXwayland();
+      }
+#endif
+    };
 
     wlr_keyboard* keyboard = wlr_seat_get_keyboard(seat);
     if (keyboard == nullptr) {
       enter(surface, nullptr, 0, nullptr);
-      if (leavesXwayland) {
-        m_hooks.leftXwayland();
-      }
       return;
     }
 
@@ -321,9 +333,6 @@ namespace umbriel {
     }
     if (consumed == nullptr || consumed->empty()) {
       enter(surface, keyboard->keycodes, keyboard->num_keycodes, &keyboard->modifiers);
-      if (leavesXwayland) {
-        m_hooks.leftXwayland();
-      }
       return;
     }
     std::array<uint32_t, WLR_KEYBOARD_KEYS_CAP> forwarded{};
@@ -334,9 +343,6 @@ namespace umbriel {
       }
     }
     enter(surface, forwarded.data(), count, &keyboard->modifiers);
-    if (leavesXwayland) {
-      m_hooks.leftXwayland();
-    }
   }
 
   void Keyboards::forgetConsumedKeycodes() {
@@ -414,9 +420,11 @@ namespace umbriel {
   }
 
   void Keyboards::modifiersChanged(Keyboard& keyboard) {
+#if UMBRIEL_HAS_XWAYLAND
     if (!keyboard.virtualDevice()) {
       m_emulation.updateModifiers(keyboard.wlr()->modifiers);
     }
+#endif
     rememberInputSource(keyboard);
     keyboard.cancelRepeat();
     m_path.activity.noteContinued();
@@ -505,7 +513,9 @@ namespace umbriel {
       // shared state after the per-device restoration has finished.
       refreshLeds();
     }
+#if UMBRIEL_HAS_XWAYLAND
     m_emulation.applyConfig();
+#endif
     if (m_layoutSource != nullptr) {
       syncLayout(m_layoutSource);
       notifyLayoutIpc();

@@ -8,7 +8,9 @@
 #include "view/pointer_hold.h"
 #include "view/size_hints.h"
 #include "view/view.h"
+#if UMBRIEL_HAS_XWAYLAND
 #include "view/xwayland_role.h"
+#endif
 #include "wlr.h"
 #include "workspace/scratchpad.h"
 #include "workspace/workspace.h"
@@ -570,9 +572,11 @@ namespace umbriel {
     }
     if (position) {
       m_memory.rememberPositionFraction(*origin, usable);
+#if UMBRIEL_HAS_XWAYLAND
     } else if (m_view.role().passiveUtility()) {
       m_view.role().xwayland()->placeAtClientPosition();
       return;
+#endif
     } else if (const View* parent = m_view.attachment().transientParent()) {
       // Where the parent is headed, not where its node is mid-animation right after it mapped. A fullscreen parent
       // shows over any panel, so the whole output counts as visible for it.

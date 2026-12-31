@@ -121,8 +121,8 @@ saturation = 1.1
 | `client_requests`   | `true`  | Default for honoring client blur requests; window rules can override it. |
 | `optimized`         | `true`  | Share one cached background blur across surfaces on an output.           |
 | `include_title_bar` | `false` | Combine eligible live native title-bar/client blur.                      |
-| `passes`            | `2`     | Blur passes from 0 to 8.                                                 |
-| `radius`            | `5`     | Blur radius from 0 to 100.                                               |
+| `passes`            | `2`     | Blur passes from 1 to 5.                                                 |
+| `radius`            | `5`     | Blur radius from 0 to 16.                                                |
 | `noise`             | `0.02`  | Noise overlay from 0.0 to 1.0.                                           |
 | `brightness`        | `0.9`   | Brightness multiplier from 0.0 to 2.0.                                   |
 | `contrast`          | `0.9`   | Contrast multiplier from 0.0 to 2.0.                                     |
@@ -181,7 +181,7 @@ offset_y = 2
 | Key        | Default | Description                         |
 | ---------- | ------- | ----------------------------------- |
 | `enabled`  | `true`  | Draw window and shell shadows.      |
-| `softness` | `10`    | Blur softness from 0 to 200.        |
+| `softness` | `10`    | Blur softness from 0 to 100.        |
 | `offset_x` | `2`     | Horizontal offset from -200 to 200. |
 | `offset_y` | `2`     | Vertical offset from -200 to 200.   |
 

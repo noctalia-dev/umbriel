@@ -55,7 +55,13 @@
       <arg name="radius" type="fixed"/>
       <arg name="depth" type="fixed" summary="visible extent from the bar, zero when hidden"/>
     </request>
-    <request name="clear"/>
+    <request name="clear">
+      <description summary="draw no backdrop for this surface">
+        A cleared surface does not keep materials of the same client below and
+        above it from joining. Their common backdrop is then drawn below it. A
+        surface that never had a request committed does keep them apart.
+      </description>
+    </request>
     <request name="set_detached">
       <arg name="edge" type="int" enum="edge"/>
       <arg name="x" type="fixed"/>

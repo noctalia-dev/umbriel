@@ -189,16 +189,19 @@ await_strip() {
 }
 await_strip "$origin" 1 30
 start=$pos
-t0=$EPOCHREALTIME
+t0=${EPOCHREALTIME/[.,]/}
 await_strip "$start" 1 75
-t1=$EPOCHREALTIME
+t1=${EPOCHREALTIME/[.,]/}
 middle=$pos
 pointer_step deep
 await_strip "$middle" 1 300
-t2=$EPOCHREALTIME
-awk -v slow="$((start - middle))" -v fast="$((middle - pos))" -v a="$t0" -v b="$t1" -v c="$t2" 'BEGIN {
-  print "strip speeds", slow/(b-a), fast/(c-b)
-  exit !(fast/(c-b) > 4*slow/(b-a))
+t2=${EPOCHREALTIME/[.,]/}
+awk -v slow_px="$((start - middle))" -v fast_px="$((middle - pos))" \
+    -v slow_us="$((t1 - t0))" -v fast_us="$((t2 - t1))" 'BEGIN {
+  slow = slow_px * 1000000 / slow_us
+  fast = fast_px * 1000000 / fast_us
+  print "strip speeds", slow, fast
+  exit !(fast > 4 * slow)
 }'
 
 # At the usable area's top there is no output edge. Moving onto the panel at the real top reverses the strip.

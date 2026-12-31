@@ -659,6 +659,70 @@ UMBRIEL_TEST(leadingEdgeOfACenteredUnderfullStripFollowsThePointerPastTheViewpor
   }
 }
 
+UMBRIEL_TEST(splitStepsTradeColumnExtentFromEitherSide) {
+  for (const bool vertical : {false, true}) {
+    Fixture fixture(vertical ? ScrollingDirection::Vertical : ScrollingDirection::Horizontal);
+    fixture.addColumns(3);
+    for (int column = 0; column < 3; ++column) {
+      CHECK(fixture.layout.setWidthFraction(column, 0.3));
+    }
+    fixture.layout.arrange(kUsable);
+    const uint32_t startEdge = vertical ? WLR_EDGE_TOP : WLR_EDGE_LEFT;
+    const uint32_t endEdge = vertical ? WLR_EDGE_BOTTOM : WLR_EDGE_RIGHT;
+    const auto start = [&](int id) {
+      const wlr_box box = fixture.layout.targetBox(stub(id));
+      return vertical ? box.y : box.x;
+    };
+    const auto end = [&](int id) {
+      const wlr_box box = fixture.layout.targetBox(stub(id));
+      return vertical ? box.y + box.height : box.x + box.width;
+    };
+    // Moves the divider between the first two columns, seen from `id`.
+    const auto step = [&](int id, uint32_t preferred, double travel) {
+      const std::array outer{start(0), end(1), start(2), end(2)};
+      const int divider = end(0);
+      auto resize =
+          fixture.layout.beginSplitResize(stub(id), preferred, preferred == startEdge ? endEdge : startEdge, kUsable);
+      CHECK(resize != nullptr);
+      if (resize == nullptr) {
+        return 0;
+      }
+      resize->applyDelta(vertical ? 0.0 : travel, vertical ? travel : 0.0, kUsable);
+      fixture.layout.arrange(kUsable);
+      CHECK((outer == std::array{start(0), end(1), start(2), end(2)}));
+      return end(0) - divider;
+    };
+    CHECK_EQ(step(0, startEdge, -20), -20);
+    CHECK_EQ(step(1, startEdge, -20), -20);
+    CHECK_EQ(step(0, endEdge, 20), 20);
+    // The divider stops at the first column's minimum and leaves it on the next step back.
+    CHECK(step(1, startEdge, -10000) < 0);
+    CHECK_EQ(step(1, startEdge, -20), 0);
+    CHECK_EQ(step(0, endEdge, 20), 20);
+  }
+}
+
+UMBRIEL_TEST(splitStepsLeaveFullWidthColumnsAlone) {
+  Fixture fixture;
+  fixture.addColumns(2);
+  fixture.layout.insertViewIntoColumn(stub(2), 0, 1);
+  fixture.layout.toggleFullWidth(0);
+  fixture.layout.arrange(kUsable);
+  for (const int id : {0, 1}) {
+    CHECK(fixture.layout.beginSplitResize(stub(id), WLR_EDGE_LEFT, WLR_EDGE_RIGHT, kUsable) == nullptr);
+  }
+  // The row divider inside the maximized column still moves, and the column stays maximized.
+  const int height = fixture.layout.targetBox(stub(0)).height;
+  auto resize = fixture.layout.beginSplitResize(stub(2), WLR_EDGE_BOTTOM, WLR_EDGE_TOP, kUsable);
+  CHECK(resize != nullptr);
+  if (resize != nullptr) {
+    resize->applyDelta(0.0, 20.0, kUsable);
+  }
+  fixture.layout.arrange(kUsable);
+  CHECK(fixture.layout.isFullWidth(0));
+  CHECK_EQ(fixture.layout.targetBox(stub(0)).height, height + 20);
+}
+
 UMBRIEL_TEST(resizingAColumnCenteredInAnUnderfullStripHoldsTheOppositeEdge) {
   for (const bool leading : {true, false}) {
     Fixture fixture;

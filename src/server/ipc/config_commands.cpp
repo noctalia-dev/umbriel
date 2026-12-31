@@ -2,6 +2,7 @@
 
 #include "config/config.h"
 #include "config/overrides.h"
+#include "config/schema.h"
 #include "config/store.h"
 #include "core/ipc_commands.h"
 
@@ -125,6 +126,8 @@ namespace umbriel {
          store.overridesPath() ? nlohmann::json(store.overridesPath()->string()) : nlohmann::json(nullptr)},
     });
   }
+
+  nlohmann::json configSchema() { return ipcOk(configSchemaOptions(registry::describeConfig(Config{}))); }
 
   nlohmann::json configOverrides(ConfigStore& store, const nlohmann::json& request, const ConfigLoadedFn& loaded) {
     auto next = configoverrides::batch(store.persistedOverrides(), request);

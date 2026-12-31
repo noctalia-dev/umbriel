@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Background frame callbacks leave optimized blur idle, while parent pixels, desynchronized child pixels, child
-# placement, and layer geometry still update the cached backdrop seen through a translucent window.
+# placement, and layer geometry still update the cached backdrop seen through a translucent window. A backdrop change
+# made while an opaque window hides that window also reaches the cache.
 set -euo pipefail
 
 source "$UMBRIEL_HARNESS_LIB"
@@ -35,6 +36,11 @@ default_floating = true
 default_position = { x = 100, y = 100, anchor = "top_left" }
 blur = true
 blur_optimized = true
+[[window_rule]]
+match.title = "^optimized-blur-cover$"
+default_floating = true
+default_position = { x = 100, y = 100, anchor = "top_left" }
+opacity = 0.5
 EOF
 "$UMBRIEL" msg config-reload > /dev/null
 
@@ -49,7 +55,7 @@ env TRANSLUCENT_CONTENT=1 "$UMBRIEL_SUBSURFACE_CLIENT" optimized-blur-idle 900 6
 await_lines "$UMBRIEL_RUNTIME_DIR/blur-idle-window.log" mapped 1
 "$UMBRIEL" settle > /dev/null
 
-env CAPTURE_CONTROL=1 "$UMBRIEL_CAPTURE_CLIENT" --output HEADLESS-1 \
+env CAPTURE_CONTROL=1 CAPTURE_PROBES="150 150" "$UMBRIEL_CAPTURE_CLIENT" --output HEADLESS-1 \
   < "$UMBRIEL_RUNTIME_DIR/capture.fifo" > "$CAPTURE_LOG" 2>&1 &
 exec {capture_fd}> "$UMBRIEL_RUNTIME_DIR/capture.fifo"
 await_lines "$CAPTURE_LOG" 'session-ready HEADLESS-1' 1
@@ -133,4 +139,25 @@ read -r margin_r margin_g margin_b < <(sample)
   exit 1
 }
 
-echo 'optimized blur ignores callback-only commits and follows parent, child, placement, and layer geometry changes'
+# Change the backdrop while an opaque window hides the translucent window.
+# When the blur cache rebuilds, it must capture the new backdrop across the entire output.
+OPAQUE_BUFFER=1 FILL_COLOR=0xFFFF0000 "$UMBRIEL_UNMAP_CLIENT" optimized-blur-cover 900 600 \
+  > "$UMBRIEL_RUNTIME_DIR/cover.log" 2>&1 &
+await_lines "$UMBRIEL_RUNTIME_DIR/cover.log" mapped 1
+"$UMBRIEL" settle > /dev/null
+sed -i 's/^opacity = 0.5$/opacity = 1.0/; s/#00FF00FF/#0000FFFF/' "$UMBRIEL_CONFIG"
+"$UMBRIEL" msg config-reload > /dev/null
+# Observe the opaque frame without requesting a second idle frame, which would evict the cache.
+await_lines "$CAPTURE_LOG" 'probe HEADLESS-1 .*x=150 y=150 rgb=ff0000' 1
+
+# Reveal a strip on the right to rebuild the cache while the sample on the left is still covered.
+id=$(window_by_title optimized-blur-idle | jq -r .id)
+"$UMBRIEL" msg window-move-to top_left 350 100 --window "$id" > /dev/null
+"$UMBRIEL" settle > /dev/null
+"$UMBRIEL" msg window-focus "$id" > /dev/null
+"$UMBRIEL" msg window-move-to top_left 100 100 > /dev/null
+"$UMBRIEL" settle > /dev/null
+grim "$IMAGE"
+assert_region_rgb "$IMAGE" 40x40+130+130 128 0 255 "half-alpha magenta over the new blue backdrop"
+
+echo 'optimized blur ignores callback-only commits and follows backdrop changes even behind an opaque window'

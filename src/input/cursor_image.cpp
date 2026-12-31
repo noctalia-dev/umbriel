@@ -60,7 +60,9 @@ namespace umbriel {
     if (xwaylandCursor && !m_client.shape().empty()) {
       m_client.finishFrame();
     }
-    m_hooks.themeChanged(theme);
+    if (m_hooks.themeChanged) {
+      m_hooks.themeChanged(theme);
+    }
     wlr_xcursor_manager_destroy(previous);
   }
 

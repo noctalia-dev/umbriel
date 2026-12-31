@@ -616,7 +616,26 @@ namespace umbriel {
     return masterIsCenter() && (edge & (WLR_EDGE_LEFT | WLR_EDGE_RIGHT)) != 0 ? 3.0 : 2.0;
   }
 
+  std::unique_ptr<ResizeGrab>
+  MasterStackLayout::beginSplitResize(View* view, uint32_t preferred, uint32_t opposite, const wlr_box& usable) {
+    uint32_t edges = sanitizeResizeEdges(view, preferred | opposite);
+    if (masterIsCenter() && m_areas.holding(view) == &m_areas.master()) {
+      if (m_areas.stack().empty()) {
+        edges &= ~WLR_EDGE_LEFT;
+      }
+      if (m_areas.secondStack().empty()) {
+        edges &= ~WLR_EDGE_RIGHT;
+      }
+    }
+    return beginResize(view, (edges & preferred) != 0 ? preferred : edges, usable, true);
+  }
+
   std::unique_ptr<ResizeGrab> MasterStackLayout::beginResize(View* view, uint32_t edges, const wlr_box& usable) {
+    return beginResize(view, edges, usable, false);
+  }
+
+  std::unique_ptr<ResizeGrab>
+  MasterStackLayout::beginResize(View* view, uint32_t edges, const wlr_box& usable, bool useLogicalSizes) {
     MasterArea* area = m_areas.holding(view);
     if (area == nullptr) {
       return nullptr;
@@ -649,10 +668,18 @@ namespace umbriel {
       rows.upper = row;
     }
     if (rows.upper >= 0) {
-      rows.weightSum =
-          area->weights[static_cast<size_t>(rows.upper)] + area->weights[static_cast<size_t>(rows.upper + 1)];
-      rows.upperHeight = targetBox(area->views[static_cast<size_t>(rows.upper)]).height;
-      rows.lowerHeight = targetBox(area->views[static_cast<size_t>(rows.upper + 1)]).height;
+      const auto upper = static_cast<size_t>(rows.upper);
+      rows.weightSum = area->weights[upper] + area->weights[upper + 1];
+      if (useLogicalSizes) {
+        // Read the logical sizes so multiple resize steps before the next arrange still accumulate.
+        const int gaps = static_cast<int>(area->views.size() - 1) * m_config->totalGap;
+        const double scale = std::max(0, contentArea(usable).height - gaps) / area->totalWeight();
+        rows.upperHeight = area->weights[upper] * scale;
+        rows.lowerHeight = area->weights[upper + 1] * scale;
+      } else {
+        rows.upperHeight = targetBox(area->views[upper]).height;
+        rows.lowerHeight = targetBox(area->views[upper + 1]).height;
+      }
     }
 
     if (split.fraction == nullptr && rows.upper < 0) {

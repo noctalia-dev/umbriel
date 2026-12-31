@@ -28,14 +28,16 @@
 #include "view/popup.h"
 #include "view/view.h"
 #include "view/window_protocols.h"
-#include "view/xwayland_role.h"
 #include "wlr.h"
 #include "workspace/scratchpad.h"
 #include "workspace/workspace.h"
 #include "workspace/workspace_displacement.h"
 #include "workspace/workspace_group.h"
+#if UMBRIEL_HAS_XWAYLAND
+#include "view/xwayland_role.h"
 #include "xwayland/window.h"
 #include "xwayland/xwayland.h"
+#endif
 
 #include <algorithm>
 #include <memory>
@@ -43,10 +45,6 @@
 #include <utility>
 
 namespace umbriel {
-
-  namespace {
-    constexpr Logger kLog("server");
-  } // namespace
 
   OverviewHooks Server::overviewHooks() {
     return {
@@ -86,11 +84,16 @@ namespace umbriel {
   }
 
   void Server::createViewServices(const Desktop& desktop) {
-    m_captureProtection.emplace(m_registry, m_desktopOutputs, m_displacement.ref(), *m_clientFrames, [this] {
+#if UMBRIEL_HAS_XWAYLAND
+    const auto refreshUnmanaged = [this] {
       if (m_xwayland != nullptr) {
         m_xwayland->refreshCaptureProtection();
       }
-    });
+    };
+#else
+    const auto refreshUnmanaged = [] {};
+#endif
+    m_captureProtection.emplace(m_registry, m_desktopOutputs, m_displacement.ref(), *m_clientFrames, refreshUnmanaged);
     m_viewServices.emplace(
         ViewServices{
             .scene =
@@ -210,7 +213,9 @@ namespace umbriel {
     }
   }
 
+#if UMBRIEL_HAS_XWAYLAND
   void Server::startXwayland() {
+    constexpr Logger kLog("server");
     const int inputSocket = m_eisInput->start(
         wl_display_get_event_loop(m_display),
         {
@@ -262,5 +267,6 @@ namespace umbriel {
       m_eisInput->stop();
     }
   }
+#endif
 
 } // namespace umbriel

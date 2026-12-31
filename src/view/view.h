@@ -49,7 +49,9 @@ namespace umbriel {
 
   class DesktopOutput;
   class Workspace;
+#if UMBRIEL_HAS_XWAYLAND
   class XwaylandWindow;
+#endif
   enum class LayoutAttachOrigin;
   struct ViewServices;
 
@@ -58,7 +60,9 @@ namespace umbriel {
   class View : public SceneNode, public Animatable {
   public:
     View(const ViewServices& services, wlr_xdg_toplevel* toplevel);
+#if UMBRIEL_HAS_XWAYLAND
     View(const ViewServices& services, XwaylandWindow& window);
+#endif
     ~View() override;
 
     View(const View&) = delete;

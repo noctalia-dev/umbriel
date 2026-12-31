@@ -136,6 +136,8 @@ namespace umbriel {
     // An edge drag also moves an anchored outer strip edge: the tile slides back on release.
     uint32_t sanitizeEdgeDragEdges(const View* /*view*/, uint32_t edges) const override { return edges; }
     std::unique_ptr<ResizeGrab> beginResize(View* view, uint32_t edges, const wlr_box& usable) override;
+    std::unique_ptr<ResizeGrab>
+    beginSplitResize(View* view, uint32_t preferred, uint32_t opposite, const wlr_box& usable) override;
 
     bool setRowBoundary(int columnIndex, int upperRow, double upperWeight, double lowerWeight);
     bool setHeightWeight(int columnIndex, int row, double weight);

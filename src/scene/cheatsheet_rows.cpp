@@ -254,6 +254,9 @@ namespace {
     std::string operator()(const umbriel::WindowMoveByArg& arg) const {
       return withFlag(std::format("{} {}", arg.deltaX, arg.deltaY), umbriel::kActionFlagWindowWord, arg.id);
     }
+    std::string operator()(const umbriel::WindowMoveSplitArg& arg) const {
+      return std::format("{:.2g} {:.2g}", arg.deltaX, arg.deltaY);
+    }
     std::string operator()(const umbriel::WindowOpacitySetArg& arg) const {
       return withFlag(
           arg.opacity ? std::format("{:g}", *arg.opacity) : std::string(umbriel::kOpacityResetWord),

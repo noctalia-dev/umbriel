@@ -126,28 +126,19 @@ static bool apply_blur_region(
   pixman_region32_t intersection;
   pixman_region32_init(&intersection);
   blur_region_reaching_damage(&intersection, node, sample_size, render_data, original_damage);
-  struct wlr_output* output = render_data->output->output;
 
   const bool touched = !pixman_region32_empty(&intersection);
   if (touched) {
-    if (blur_padding_region == NULL) {
-      // Dirty optimized blur only needs the backdrop redrawn under its damaged region.
-      wlr_region_expand(&intersection, &intersection, sample_size);
-      pixman_region32_intersect_rect(&intersection, &intersection, 0, 0, output->width, output->height);
-    }
     // Expand the render damage to re-render surrounding blur nodes, and make
     // sure the backend knows about the new damage.
     pixman_region32_union(&render_data->damage, &render_data->damage, &intersection);
     output_state->committed |= WLR_OUTPUT_STATE_DAMAGE;
     pixman_region32_union(&output_state->damage, &output_state->damage, &intersection);
-    if (blur_padding_region != NULL) {
-      // Expand it once more to get the blur padding region
-      // which is key for artifact removal :)
-      wlr_region_expand(&intersection, &intersection, sample_size);
-      // Don't re-add already added rectangles
-      pixman_region32_subtract(&intersection, &intersection, blur_padding_region);
-      pixman_region32_union(blur_padding_region, blur_padding_region, &intersection);
-    }
+    // Include the neighboring pixels that the blur samples outside the updated region.
+    wlr_region_expand(&intersection, &intersection, sample_size);
+    // Skip padding that other nodes already requested.
+    pixman_region32_subtract(&intersection, &intersection, blur_padding_region);
+    pixman_region32_union(blur_padding_region, blur_padding_region, &intersection);
   }
 
   pixman_region32_fini(&intersection);
@@ -389,16 +380,10 @@ bool scene_output_prepare_blur_damage(
           if (!blur_usage->has_optimized_consumer || !optimized_node->dirty || !is_scene_blur_enabled(&blur_data)) {
             continue;
           }
-          bool opt_touched = full_damage;
-          if (!opt_touched) {
-            opt_touched = apply_blur_region(node, blur_data_calc_size(&blur_data), data, state, &original_damage, NULL);
-            opt_touched |= rebuild_box != NULL;
-          }
-          if (opt_touched) {
-            fx_pass->has_blur = true;
-            optimized_ready = true;
-            optimized_no_blur_ready |= blur_usage->has_partial_optimized;
-          }
+          // The render damage already covers the marker and its padding on this output.
+          fx_pass->has_blur = true;
+          optimized_ready = true;
+          optimized_no_blur_ready |= blur_usage->has_partial_optimized;
           continue;
         }
         struct scene_animation* backdrop = scene_backdrop_animation(data->effects, node);
@@ -513,11 +498,14 @@ bool scene_output_revive_optimized_blur(
   const bool has_blur = fbos != NULL && fbos->optimized_blur_buffer != NULL && fbos->optimized_blur_valid;
   const bool has_no_blur = fbos != NULL && fbos->optimized_no_blur_buffer != NULL;
   struct wlr_scene* scene = data->output->scene;
+  // When no visible node uses optimized blur, a backdrop change can leave the marker dirty and the cache valid.
+  // The marker captures its entire area, so a partial redraw can copy pixels from an earlier frame into the cache.
   if (!usage->has_optimized_consumer
-      || (has_blur && (!usage->has_partial_optimized || has_no_blur))
+      || (!usage->has_dirty_optimized_marker && has_blur && (!usage->has_partial_optimized || has_no_blur))
       || !scene_output_mark_optimized_blur_dirty(&data->logical, &scene->tree.node, false, rebuild_box)) {
     return false;
   }
+  // Include the pixels that the blur samples beyond the marker's edges.
   const int pad = data->scale > 0.0f ? (int)ceilf((float)blur_data_calc_size(&scene->blur_data) / data->scale) : 0;
   rebuild_box->x -= pad;
   rebuild_box->y -= pad;
@@ -526,6 +514,7 @@ bool scene_output_revive_optimized_blur(
   if (!wlr_box_intersection(rebuild_box, rebuild_box, &data->logical)) {
     *rebuild_box = data->logical;
   }
+  // Recompute visibility across the full area so the render list includes the backdrop behind opaque nodes.
   pixman_region32_t logical_region;
   pixman_region32_init_rect(&logical_region, rebuild_box->x, rebuild_box->y, rebuild_box->width, rebuild_box->height);
   scene_update_region_collect(scene, &logical_region, NULL);

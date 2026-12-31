@@ -271,6 +271,7 @@ namespace umbriel {
     m_outputs.presentationChanged();
   }
 
+#if UMBRIEL_HAS_XWAYLAND
   void FocusManager::xwaylandHintsChanged(View* view) {
     if (view->mapped()
         && !view->role().acceptsKeyboardFocus()
@@ -280,6 +281,7 @@ namespace umbriel {
       refocus();
     }
   }
+#endif
 
   void FocusManager::restoreActivatedViewKeyboardFocus() {
     if (frozen() || m_desktop.layers.exclusiveKeyboard() != nullptr) {

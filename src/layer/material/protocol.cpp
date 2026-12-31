@@ -217,7 +217,7 @@ namespace umbriel::shellMaterial {
 
     void setAlphaBlur(wl_client*, wl_resource* resource) { submit(resource, {.role = Role::AlphaBlur}); }
 
-    void clear(wl_client*, wl_resource* resource) { submit(resource, {}); }
+    void clear(wl_client*, wl_resource* resource) { submit(resource, {.role = Role::Cleared}); }
 
     void destroy(wl_client*, wl_resource* resource) { wl_resource_destroy(resource); }
 

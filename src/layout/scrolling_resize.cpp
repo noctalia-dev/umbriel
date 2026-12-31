@@ -49,6 +49,21 @@ namespace umbriel {
       return {gap, unit};
     }
 
+    // The extents a resize may give a column that started `startPx` wide. The wide ceiling, not the viewport, bounds
+    // interactive growth unless limitToViewport lowered it (same slot arithmetic as StripGeometry::width), and a column
+    // that started wider keeps its width. A client minimum floors only within one viewport, as in StripGeometry::width.
+    PrimaryLimits resizeLimits(
+        const ScrollingLayout& layout, int column, int startPx, double maxFraction, int viewport, bool vertical
+    ) {
+      const PrimaryLimits client = primaryLimits(layout.columns()[static_cast<size_t>(column)], layout, vertical);
+      const int minimum = std::min(std::max(static_cast<int>(std::lround(0.15 * viewport)), client.minimum), viewport);
+      int maximum = std::max(layout.fractionalWidth(viewport, maxFraction), startPx);
+      if (client.maximum > 0) {
+        maximum = std::min(maximum, client.maximum);
+      }
+      return {.minimum = minimum, .maximum = std::max(minimum, maximum)};
+    }
+
     // Holds the state captured at grab start and derives the width fraction and row weights from the pointer delta.
     class ScrollingResizeGrab final : public ResizeGrab {
     public:
@@ -132,19 +147,10 @@ namespace umbriel {
           growth = growth <= centeredEdgeTravel ? 2.0 * growth : growth + centeredEdgeTravel;
         }
 
-        // The wide ceiling, not the viewport, bounds interactive growth unless limitToViewport lowered it (same slot
-        // arithmetic as StripGeometry::width), and a column that started wider keeps its width. A client minimum floors
-        // only within one viewport, as in StripGeometry::width.
         const PrimaryLimits limits =
-            primaryLimits(m_layout.columns()[static_cast<size_t>(m_start.column)], m_layout, m_start.vertical);
-        const int minimum =
-            std::min(std::max(static_cast<int>(std::lround(0.15 * viewport)), limits.minimum), viewport);
-        int maximum = std::max(m_layout.fractionalWidth(viewport, m_maxFraction), m_start.primaryPx);
-        if (limits.maximum > 0) {
-          maximum = std::min(maximum, limits.maximum);
-        }
+            resizeLimits(m_layout, m_start.column, m_start.primaryPx, m_maxFraction, viewport, m_start.vertical);
         const int extent =
-            std::clamp(m_start.primaryPx + static_cast<int>(std::lround(growth)), minimum, std::max(minimum, maximum));
+            std::clamp(m_start.primaryPx + static_cast<int>(std::lround(growth)), limits.minimum, limits.maximum);
         m_layout.setWidthFraction(
             m_start.column, static_cast<double>(extent + gap) / static_cast<double>(viewport + gap)
         );
@@ -199,6 +205,46 @@ namespace umbriel {
       double m_maxFraction = kMaxWideFraction;
     };
 
+    // Moves the divider between column `previous` and the next one, which trade extent: the pair's outer edges and the
+    // strip's scroll position stay put.
+    class ColumnSplitGrab final : public ResizeGrab {
+    public:
+      ColumnSplitGrab(ScrollingLayout& layout, int previous, int viewport, bool vertical)
+          : m_layout(layout), m_previous(previous), m_viewport(viewport), m_vertical(vertical),
+            m_previousPx(layout.columnWidth(previous, viewport)), m_nextPx(layout.columnWidth(previous + 1, viewport)) {
+      }
+
+      const Layout* ownerLayout() const override { return &m_layout; }
+
+      void applyDelta(double dx, double dy, const wlr_box& /*usable*/) override {
+        const PrimaryLimits previous = limits(m_previous, m_previousPx);
+        const PrimaryLimits next = limits(m_previous + 1, m_nextPx);
+        const int pair = m_previousPx + m_nextPx;
+        // Where a column is already past its limit, the divider stays rather than jumping back to it.
+        const int low = std::min(std::max(previous.minimum, pair - next.maximum), m_previousPx);
+        const int high = std::max(std::min(previous.maximum, pair - next.minimum), m_previousPx);
+        const double wanted = m_previousPx + (m_vertical ? dy : dx);
+        const int extent =
+            static_cast<int>(std::lround(std::clamp(wanted, static_cast<double>(low), static_cast<double>(high))));
+        if (extent != m_previousPx) {
+          m_layout.setWidthFromPixels(m_previous, m_viewport, extent);
+          m_layout.setWidthFromPixels(m_previous + 1, m_viewport, pair - extent);
+        }
+      }
+
+    private:
+      PrimaryLimits limits(int column, int startPx) const {
+        return resizeLimits(m_layout, column, startPx, kMaxWideFraction, m_viewport, m_vertical);
+      }
+
+      ScrollingLayout& m_layout;
+      int m_previous;
+      int m_viewport;
+      bool m_vertical;
+      int m_previousPx;
+      int m_nextPx;
+    };
+
     // The boundary dragged lies between the unit holding row `row`, which may be a tab group, and the unit or edge gap
     // beside it.
     ScrollingResizeGrab::Boundary
@@ -221,6 +267,41 @@ namespace umbriel {
       return boundary;
     }
 
+    bool isVertical(const ScrollingLayout& layout) {
+      return layout.layoutConfig()->scrolling.direction == ScrollingDirection::Vertical;
+    }
+
+    int viewportExtent(const ScrollingLayout& layout, const wlr_box& usable) {
+      const wlr_box content = layout.contentArea(usable);
+      return isVertical(layout) ? content.height : content.width;
+    }
+
+    std::unique_ptr<ResizeGrab> grabColumn(
+        ScrollingLayout& layout, const View* view, uint32_t edges, const wlr_box& usable, bool clearedFullWidth
+    ) {
+      const int column = layout.columnOf(view);
+      const bool vertical = isVertical(layout);
+      const StripEdges axes = stripEdges(vertical);
+      const StripGeometry strip(layout.columns(), layout, viewportExtent(layout, usable));
+      ScrollingResizeGrab::Start start{
+          .column = column,
+          .edges = edges,
+          .vertical = vertical,
+          .clearedFullWidth = clearedFullWidth,
+          .scroll = layout.scroll(),
+          .centeredRest = layout.centeredRest(),
+          .columnX = strip.x(column),
+          // The column's own extent, not the window's: a tab group's bar can take part of it.
+          .primaryPx = strip.width(column),
+          .stripPrimaryPx = strip.total(),
+          .boundary = {},
+      };
+      if ((edges & (axes.crossStart | axes.crossEnd)) != 0) {
+        start.boundary = grabbedBoundary(layout, column, layout.rowOf(view), (edges & axes.crossStart) != 0);
+      }
+      return std::make_unique<ScrollingResizeGrab>(layout, start);
+    }
+
   } // namespace
 
   std::unique_ptr<ResizeGrab>
@@ -233,27 +314,39 @@ namespace umbriel {
     if (clearedFullWidth) {
       layout.clearFullWidthState(column);
     }
-    const bool vertical = layout.layoutConfig()->scrolling.direction == ScrollingDirection::Vertical;
-    const StripEdges axes = stripEdges(vertical);
-    const wlr_box content = layout.contentArea(usable);
-    const StripGeometry strip(layout.columns(), layout, vertical ? content.height : content.width);
-    ScrollingResizeGrab::Start start{
-        .column = column,
-        .edges = edges,
-        .vertical = vertical,
-        .clearedFullWidth = clearedFullWidth,
-        .scroll = layout.scroll(),
-        .centeredRest = layout.centeredRest(),
-        .columnX = strip.x(column),
-        // The column's own extent, not the window's: a tab group's bar can take part of it.
-        .primaryPx = strip.width(column),
-        .stripPrimaryPx = strip.total(),
-        .boundary = {},
-    };
-    if ((edges & (axes.crossStart | axes.crossEnd)) != 0) {
-      start.boundary = grabbedBoundary(layout, column, layout.rowOf(view), (edges & axes.crossStart) != 0);
+    return grabColumn(layout, view, edges, usable, clearedFullWidth);
+  }
+
+  std::unique_ptr<ResizeGrab> beginScrollingSplitResize(
+      ScrollingLayout& layout, const View* view, uint32_t preferred, uint32_t opposite, const wlr_box& usable
+  ) {
+    const int index = layout.columnOf(view);
+    if (index < 0) {
+      return nullptr;
     }
-    return std::make_unique<ScrollingResizeGrab>(layout, start);
+    const bool vertical = isVertical(layout);
+    const StripEdges axes = stripEdges(vertical);
+    if ((preferred & (axes.primaryStart | axes.primaryEnd)) != 0) {
+      const bool hasPrevious = index > 0;
+      const bool hasNext = index + 1 < static_cast<int>(layout.columns().size());
+      if (!hasPrevious && !hasNext) {
+        return nullptr;
+      }
+      const int previous = hasPrevious && (preferred == axes.primaryStart || !hasNext) ? index - 1 : index;
+      if (layout.isFullWidth(previous) || layout.isFullWidth(previous + 1)) {
+        return nullptr;
+      }
+      return std::make_unique<ColumnSplitGrab>(layout, previous, viewportExtent(layout, usable), vertical);
+    }
+    const Column& column = layout.columns()[static_cast<size_t>(index)];
+    const auto row = static_cast<size_t>(layout.rowOf(view));
+    const uint32_t shared = (column.tabs.unitStart(row) > 0 ? axes.crossStart : 0U)
+        | (column.tabs.unitEnd(row) < column.views.size() ? axes.crossEnd : 0U);
+    if (shared == 0) {
+      return nullptr;
+    }
+    // The column keeps its extent, so a full-width one stays so.
+    return grabColumn(layout, view, (shared & preferred) != 0 ? preferred : opposite, usable, false);
   }
 
 } // namespace umbriel

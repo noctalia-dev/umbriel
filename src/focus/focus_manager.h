@@ -79,7 +79,9 @@ namespace umbriel {
     FocusManager& operator=(const FocusManager&) = delete;
 
     void focusView(View* view, FocusReason reason = FocusReason::Startup);
+#if UMBRIEL_HAS_XWAYLAND
     void xwaylandHintsChanged(View* view);
+#endif
     // A hit test reports continuous hover; a real re-entry can restart a cancelled dwell.
     void notePointerHover(View* view, bool entered = false) { m_hoverRaise.noteHover(view, entered); }
     void cancelHoverRaise() { m_hoverRaise.cancel(); }

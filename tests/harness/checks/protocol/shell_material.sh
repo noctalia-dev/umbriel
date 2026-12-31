@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # harness: outputs=1
 # umbriel_shell_material_v1: requests wait for the commit and are ignored outside their ranges, a panel joins its host
-# only while nothing is stacked between them, touching bodies and the output frame share one outline, the frame reserves
-# its thickness, and every backing goes away with its material, its surface or its client.
+# only while no surface that has not cleared its material is stacked between them, touching bodies and the output frame
+# share one outline, the frame reserves its thickness, and every backing goes away with its material, its surface or its
+# client.
 set -euo pipefail
 source "$UMBRIEL_HARNESS_LIB"
 
@@ -122,6 +123,17 @@ commit panel
 EOF_COMMANDS
 expect 350 38 "$WHITE"
 expect 350 100 "$RED"
+frame cleared-between << EOF_COMMANDS
+clear between
+commit between
+EOF_COMMANDS
+expect 350 38 "$RED"
+expect 350 100 "$RED"
+frame released-between << EOF_COMMANDS
+release between
+commit between
+EOF_COMMANDS
+expect 350 38 "$WHITE"
 frame unobstructed <<< 'destroy between'
 expect 350 38 "$RED"
 expect 350 100 "$RED"

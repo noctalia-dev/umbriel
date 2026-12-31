@@ -44,31 +44,6 @@ namespace umbriel {
     return normalizedSizeHints(hints);
   }
 
-  // WM_NORMAL_HINTS of an X11 window. Only the program-specified min and max sizes constrain the window.
-  inline SizeHints x11SizeHints(const xcb_size_hints_t* sizeHints) {
-    SizeHints hints;
-    if (sizeHints == nullptr) {
-      return hints;
-    }
-    if ((sizeHints->flags & XCB_ICCCM_SIZE_HINT_P_MIN_SIZE) != 0) {
-      if (sizeHints->min_width > 0) {
-        hints.minWidth = sizeHints->min_width;
-      }
-      if (sizeHints->min_height > 0) {
-        hints.minHeight = sizeHints->min_height;
-      }
-    }
-    if ((sizeHints->flags & XCB_ICCCM_SIZE_HINT_P_MAX_SIZE) != 0) {
-      if (sizeHints->max_width > 0) {
-        hints.maxWidth = sizeHints->max_width;
-      }
-      if (sizeHints->max_height > 0) {
-        hints.maxHeight = sizeHints->max_height;
-      }
-    }
-    return normalizedSizeHints(hints);
-  }
-
   inline int clampWidth(int width, const SizeHints& hints) {
     width = std::max(width, hints.minWidth);
     if (hints.maxWidth > 0) {

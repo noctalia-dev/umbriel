@@ -434,15 +434,18 @@ namespace umbriel {
       }
       return;
     }
+#if UMBRIEL_HAS_XWAYLAND
     // A press on an override-redirect X11 menu leaves the keyboard with the menu.
-    if (target.surface == nullptr || wlr_xwayland_surface_try_from_wlr_surface(target.surface) == nullptr) {
-      DesktopOutput* output = m_targets.outputs.at(m_cursor.wlr()->x, m_cursor.wlr()->y);
-      // A press on a modal scratchpad's backdrop dismisses it.
-      if (ScratchpadManager& scratchpads = m_targets.desktop.scratchpads; scratchpads.pads().modalOn(output)) {
-        scratchpads.dismissOn(output);
-      }
-      m_targets.focus.refocusExplicit(output);
+    if (target.surface != nullptr && wlr_xwayland_surface_try_from_wlr_surface(target.surface) != nullptr) {
+      return;
     }
+#endif
+    DesktopOutput* output = m_targets.outputs.at(m_cursor.wlr()->x, m_cursor.wlr()->y);
+    // A press on a modal scratchpad's backdrop dismisses it.
+    if (ScratchpadManager& scratchpads = m_targets.desktop.scratchpads; scratchpads.pads().modalOn(output)) {
+      scratchpads.dismissOn(output);
+    }
+    m_targets.focus.refocusExplicit(output);
   }
 
 } // namespace umbriel

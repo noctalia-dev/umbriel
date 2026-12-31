@@ -136,6 +136,11 @@ namespace umbriel {
     int deltaY = 0;
     bool operator==(const WindowMoveByArg&) const = default;
   };
+  struct WindowMoveSplitArg {
+    double deltaX = 0.0; // fractions of the usable tiled area; 0 skips the axis
+    double deltaY = 0.0;
+    bool operator==(const WindowMoveSplitArg&) const = default;
+  };
   struct WindowOpacitySetArg {
     std::string id;                // empty = the focused window
     std::optional<double> opacity; // nullopt = reset
@@ -152,6 +157,6 @@ namespace umbriel {
       WindowIdArg, LayoutModeArg, ArrangeLayoutArg, ColumnDisplayArg, IndexArg, QuitArg, OverviewModeArg,
       WindowSwitcherArg, EffectWindowArg, EffectScreenArg, EffectCursorArg, SdrWhiteArg, WindowMoveToArg,
       WindowMoveByArg, WindowOpacitySetArg, WindowOpacityModifyArg, WindowRegionArg, WorkspaceMoveToOutputArg,
-      WorkspaceReturnHomeArg>;
+      WorkspaceReturnHomeArg, WindowMoveSplitArg>;
 
 } // namespace umbriel

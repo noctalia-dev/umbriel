@@ -40,9 +40,9 @@ bool scene_output_mark_optimized_blur_dirty(
     const struct wlr_box* output_box, struct wlr_scene_node* node, bool emit_damage, struct wlr_box* dirty_bounds
 );
 
-// Marks the optimized blur dirty when a consumer in the render list needs a cache that was evicted or never held the
-// unblurred copy, and un-culls the nodes beneath it so this frame captures the needed backdrop. When true, the
-// render list must be built again and `rebuild_box` holds the area to repaint, in layout coordinates.
+// Marks the optimized blur dirty and restores backdrop visibility when a visible node needs optimized blur and the
+// cache is dirty, invalid, or incomplete. When true, the render list must be built again and `rebuild_box` holds the
+// area to repaint, in layout coordinates.
 bool scene_output_revive_optimized_blur(
     const struct render_data* data, const struct fx_offscreen_buffers* fbos, const struct scene_blur_usage* usage,
     struct wlr_box* rebuild_box

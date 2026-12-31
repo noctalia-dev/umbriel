@@ -65,7 +65,7 @@
 #include <wlr/util/region.h>
 #include <wlr/util/transform.h>
 
-#if WLR_HAS_XWAYLAND
+#if UMBRIEL_HAS_XWAYLAND
 #include <wlr/xwayland/xwayland.h>
 #endif
 
@@ -417,7 +417,7 @@ struct scene_update_data {
   // A batch already damaged changed nodes' old pixels. Collect visibility gains only.
   pixman_region32_t* visible_out;
 
-#if WLR_HAS_XWAYLAND
+#if UMBRIEL_HAS_XWAYLAND
   struct wlr_xwayland_surface* restack_above;
 #endif
 };
@@ -667,7 +667,7 @@ static void update_node_update_outputs(
   wl_signal_emit_mutable(&scene_buffer->events.outputs_update, &event);
 }
 
-#if WLR_HAS_XWAYLAND
+#if UMBRIEL_HAS_XWAYLAND
 static struct wlr_xwayland_surface* scene_node_try_get_managed_xwayland_surface(struct wlr_scene_node* node) {
   if (node->type != WLR_SCENE_NODE_BUFFER) {
     return NULL;
@@ -715,9 +715,7 @@ static bool scene_node_update_iterator(
   if (node->type == WLR_SCENE_NODE_OPTIMIZED_BLUR) {
     struct wlr_scene_optimized_blur* scene_blur = wlr_scene_optimized_blur_from_node(node);
     if (scene_blur->dirty && data->seen_optimized_blur_consumer) {
-      // Restore the visible region back to default, without any opaque
-      // regions. This ensures that all nodes below are fully re-rendered
-      // and not culled by above nodes.
+      // Restore backdrop visibility behind opaque nodes within this update region.
       pixman_region32_clear(data->visible);
       pixman_region32_copy(data->visible, data->update_region);
     }
@@ -781,7 +779,7 @@ static bool scene_node_update_iterator(
   }
 
   update_node_update_outputs(node, data->outputs, NULL, NULL);
-#if WLR_HAS_XWAYLAND
+#if UMBRIEL_HAS_XWAYLAND
   if (data->restack_xwayland_surfaces) {
     restack_xwayland_surface(node, &box, data);
   }
@@ -894,7 +892,7 @@ scene_node_cleanup_when_disabled(struct wlr_scene_node* node, bool xwayland_rest
   pixman_region32_clear(&node->visible);
   update_node_update_outputs(node, outputs, NULL, NULL);
 
-#if WLR_HAS_XWAYLAND
+#if UMBRIEL_HAS_XWAYLAND
   if (xwayland_restack) {
     struct wlr_xwayland_surface* xwayland_surface = scene_node_try_get_managed_xwayland_surface(node);
     if (!xwayland_surface || !xwayland_surface->surface->mapped) {

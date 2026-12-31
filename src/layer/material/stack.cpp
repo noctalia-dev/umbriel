@@ -11,7 +11,7 @@
 
 namespace umbriel::shellMaterial {
   namespace {
-    LayerSurface* layerFor(wlr_scene_node* node) {
+    LayerSurface* layerFor(const wlr_scene_node* node) {
       auto* tag = sceneNodeFrom(node->data);
       return tag != nullptr && tag->kind == SceneNodeKind::LayerSurface ? static_cast<LayerSurface*>(tag) : nullptr;
     }
@@ -89,6 +89,7 @@ namespace umbriel::shellMaterial {
       const Protocol& protocol, const wlr_scene_node* lower, const wlr_scene_node* upper, const Region& area,
       std::span<wlr_scene_node* const> members
   ) {
+    const auto* client = materialOf(protocol, layerFor(upper))->client();
     for (auto* link = lower->link.next; link != &upper->link; link = link->next) {
       wlr_scene_node* node;
       node = wl_container_of(link, node, link);
@@ -102,13 +103,17 @@ namespace umbriel::shellMaterial {
       if (!layer->mapped()) {
         continue;
       }
+      auto* blocker = materialOf(protocol, layer);
+      if (blocker != nullptr && blocker->current().role == Role::Cleared && blocker->client() == client) {
+        continue;
+      }
       Region occupied(area.width(), area.height());
       wlr_box extents{};
       wlr_surface_get_extents(layer->layerSurface()->surface, &extents);
       const float x = static_cast<float>(node->x) + extents.x;
       const float y = static_cast<float>(node->y) + extents.y;
       occupied.add(x, y, x + extents.width, y + extents.height);
-      if (auto* blocker = materialOf(protocol, layer); blocker != nullptr && drawsMaterial(blocker->current().role)) {
+      if (blocker != nullptr && drawsMaterial(blocker->current().role)) {
         occupied.include(placed(*blocker, *node));
       }
       occupied.intersect(area);

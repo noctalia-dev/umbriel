@@ -38,7 +38,8 @@ namespace umbriel::shellMaterial {
   // Appends the surfaces to draw, bottom first, and hides the backings of the others.
   void collectEntries(const Protocol& protocol, LayerTrees trees, std::vector<Entry>& entries);
 
-  // Whether nothing visible between two siblings, `lower` and `upper`, touches `area`. `members` do not count.
+  // Whether nothing between two siblings, `lower` and `upper`, touches `area`. `members` and surfaces that their client
+  // cleared do not count.
   bool unobstructed(
       const Protocol& protocol, const wlr_scene_node* lower, const wlr_scene_node* upper, const Region& area,
       std::span<wlr_scene_node* const> members = {}
