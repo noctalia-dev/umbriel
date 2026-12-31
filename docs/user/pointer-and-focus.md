@@ -178,4 +178,4 @@ Click automatically after keeping the pointer still within `motion_threshold` lo
 | `indicator.width`   | `4.0`         | Ring stroke width in logical pixels, 1.0 to 64.0.                                   |
 | `indicator.radius`  | unset         | Outer ring radius in logical pixels, 4.0 to 256.0 (defaults to 75% of cursor size). |
 
-Use `dwell-click-toggle`, `dwell-click-set-mode`, `dwell-click-toggle-lock`, and `dwell-click-cancel-drag` in keybinds or `umbriel msg action`, and `umbriel dwell-click-state` to inspect the live state.
+Use `dwell-click-toggle`, `dwell-click-set-mode`, `dwell-click-toggle-lock`, and `dwell-click-cancel-drag` in keybinds or `umbriel msg`, and `umbriel dwell-click-state` to inspect the live state.
