@@ -41,7 +41,8 @@ namespace umbriel {
     OverviewStage& operator=(const OverviewStage&) = delete;
 
     // Presents every output that has workspaces, as the window spread when `spread` is given. False when none has.
-    [[nodiscard]] bool build(std::unique_ptr<Spread> spread);
+    // `mirrorBottomLayer` copies the bottom layer into the previews, for when the real one is hidden.
+    [[nodiscard]] bool build(std::unique_ptr<Spread> spread, bool mirrorBottomLayer);
     void clear();
     void remove(OutputPresentation& output);
 

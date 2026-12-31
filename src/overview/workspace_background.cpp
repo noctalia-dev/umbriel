@@ -54,14 +54,16 @@ namespace umbriel {
       wlr_fbox wallpaper{};
       int radius = 0;
       bool cover = false;
-      float opacity = 1.0F;
+      float wallpaperOpacity = 1.0F;
+      float bottomLayerOpacity = 1.0F;
     };
 
     void placeCopy(const DesktopMirrors::Copy& copy, const CopyPlacement& placement) {
       const PreviewMetrics& metrics = placement.metrics;
       const wlr_box box = copy.source->box();
-      const bool visible = box.width > 0 && box.height > 0;
-      wlr_scene_buffer_set_opacity(copy.buffer, placement.opacity);
+      const float opacity = copy.source->bottomLayer ? placement.bottomLayerOpacity : placement.wallpaperOpacity;
+      const bool visible = box.width > 0 && box.height > 0 && opacity > 0.0F;
+      wlr_scene_buffer_set_opacity(copy.buffer, opacity);
       wlr_scene_node_set_enabled(&copy.buffer->node, visible);
       if (!visible) {
         return;
@@ -169,7 +171,8 @@ namespace umbriel {
             : wlr_fbox{0, 0, static_cast<double>(full.width), static_cast<double>(full.height)},
         .radius = placement.radius,
         .cover = placement.cover,
-        .opacity = placement.wallpaperOpacity,
+        .wallpaperOpacity = placement.wallpaperOpacity,
+        .bottomLayerOpacity = placement.bottomLayerOpacity,
     };
     for (const DesktopMirrors::Copy& copy : m_viewport->copies) {
       placeCopy(copy, copies);

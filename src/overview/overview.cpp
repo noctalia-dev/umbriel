@@ -132,8 +132,11 @@ namespace umbriel {
     // are built: reconciling dynamic workspaces must not invalidate them midway.
     const SwipePick swipe = m_hooks.takeSwipe();
     m_hidden.settle(swipe);
+    // The spread fades the bottom layer out, which takes copies even without wallpaper previews.
+    const bool mirrorBottomLayer = spread || config().overview.workspaceWallpaper;
     if (!m_stage.build(
-            spread ? std::make_unique<Spread>(m_stage, m_focus, m_desktop.scratchpads, m_hooks, *preferred) : nullptr
+            spread ? std::make_unique<Spread>(m_stage, m_focus, m_desktop.scratchpads, m_hooks, *preferred) : nullptr,
+            mirrorBottomLayer
         )) {
       m_stage.clear();
       return false;
@@ -159,7 +162,7 @@ namespace umbriel {
       m_stage.moveRows(*output, row, swipe.velocity);
     }
     m_stage.rearrange();
-    m_hidden.hide(config().overview.workspaceWallpaper && !spread);
+    m_hidden.hide(mirrorBottomLayer);
 
     m_focus.clearKeyboardFocus();
     activateLiveTarget();

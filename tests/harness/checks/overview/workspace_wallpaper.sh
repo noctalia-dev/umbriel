@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Each workspace preview mirrors the output's background- and bottom-layer surfaces. With `workspace_wallpaper` off
 # the same pixels fall back to the flat `colors.overview.workspace_background` fill and the real bottom layer stays.
+# The spread hides the real bottom layer either way: its copy behind the grid fades out, and only the mirrored workspace
+# miniatures keep one.
 set -euo pipefail
 
 readonly LAYER="${UMBRIEL_LAYER_CLIENT:-./build-debug/tests/layer-client}"
@@ -129,4 +131,56 @@ assert_rgb "adjacent fill beside" "$HORIZONTAL_FLAT" 1100 352 255 0 0
 assert_rgb "gap between previews" "$HORIZONTAL_FLAT" 990 352 85 119 170
 assert_rgb "nothing below the previews" "$HORIZONTAL_FLAT" 632 620 85 119 170
 
-echo "workspace previews mirror the background- and bottom-layer surfaces, and fall back to the flat fill when disabled"
+"$UMBRIEL" msg overview-close > /dev/null
+"$UMBRIEL" settle
+
+green_pixels() {
+  "$UMBRIEL_PIXEL_PROBE" "$1" count "$2"
+}
+
+# The one miniature is 160x90, so its copy of the 200x200 surface is a 25x25 square.
+check_spread() {
+  local wallpaper=$1 min=$2 max=$3 count
+  local shot="$UMBRIEL_RUNTIME_DIR/spread-wallpaper-$wallpaper.png"
+  {
+    sed '/^\[animation.overview\]$/,/^enabled = false$/c [animation.overview]\nduration_ms = 1000\ncurve = "linear"' \
+      "$BASE_CONFIG"
+    printf 'shortcuts = false\nworkspace_wallpaper = %s\n' "$wallpaper"
+  } > "$UMBRIEL_CONFIG"
+  "$UMBRIEL" msg config-reload > /dev/null
+  "$UMBRIEL" settle
+
+  "$UMBRIEL" clock-freeze
+  "$UMBRIEL" msg overview-open spread > /dev/null
+  "$UMBRIEL" clock-advance 300
+  grim "$shot"
+  # Partly faded: neither the solid surface nor gone.
+  count=$(green_pixels "$shot" 'g > 0.6 && g < 0.95')
+  if ((count < 5000)); then
+    echo "spread, workspace_wallpaper = $wallpaper: the bottom layer is not fading while it opens ($count pixels)"
+    exit 1
+  fi
+  "$UMBRIEL" clock-advance 1000
+  grim "$shot"
+  count=$(green_pixels "$shot" 'g > 0.6 && r < 0.2 && b < 0.2')
+  if ((count < min || count > max)); then
+    echo "spread, workspace_wallpaper = $wallpaper: $count bottom-layer pixels, expected $min to $max"
+    exit 1
+  fi
+  "$UMBRIEL" msg overview-close > /dev/null
+  "$UMBRIEL" clock-advance 700
+  grim "$shot"
+  count=$(green_pixels "$shot" 'g > 0.6 && g < 0.95')
+  if ((count < 5000)); then
+    echo "spread, workspace_wallpaper = $wallpaper: the bottom layer is not fading back while it closes ($count pixels)"
+    exit 1
+  fi
+  "$UMBRIEL" clock-advance 1000
+  grim "$shot"
+  assert_rgb "bottom layer back after the spread" "$shot" 40 40 0 255 0
+}
+
+check_spread true 500 750
+check_spread false 0 0
+
+echo "previews mirror the background and bottom layers or show the flat fill, and the spread fades the bottom layer out"

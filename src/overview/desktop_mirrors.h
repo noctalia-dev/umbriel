@@ -20,8 +20,8 @@ namespace umbriel {
   class SurfaceColors;
   class SurfaceMirror;
 
-  // The background- and bottom-layer surfaces of one output, copied into every workspace preview on it. The real bottom
-  // layer is hidden while the filmstrip is up, so the copies are the only place its surfaces are sampled.
+  // The background- and bottom-layer surfaces of one output, copied into every workspace preview on it. Bottom-layer
+  // surfaces are copied only while the real layer is hidden, so the copies are the only place they are sampled.
   class DesktopMirrors {
   public:
     struct Source {
@@ -29,6 +29,7 @@ namespace umbriel {
       wlr_surface* surface = nullptr;
       // The layer surface's own scene tree, re-resolved on every refresh: the source of the copies' geometry and color.
       wlr_scene_tree* tree = nullptr;
+      bool bottomLayer = false;
       std::unique_ptr<SurfaceMirror> mirror;
 
       // The surface's box on its output, or an empty one while it is hidden.
@@ -48,7 +49,7 @@ namespace umbriel {
 
     // `committed` runs when a mirrored surface committed and its copies need placing again.
     DesktopMirrors(
-        const DesktopOutput& output, const LayerSurfaces& layers, const SurfaceColors& colors,
+        const DesktopOutput& output, const LayerSurfaces& layers, const SurfaceColors& colors, bool mirrorBottomLayer,
         std::function<void()> committed
     );
     ~DesktopMirrors();
@@ -66,6 +67,7 @@ namespace umbriel {
     struct Entry {
       wlr_surface* surface = nullptr;
       wlr_scene_tree* tree = nullptr;
+      bool bottomLayer = false;
     };
     static void onCommit(void* data);
     static void onDestroy(void* data);
@@ -76,6 +78,7 @@ namespace umbriel {
     const DesktopOutput& m_output;
     const LayerSurfaces& m_layers;
     const SurfaceColors& m_colors;
+    bool m_mirrorBottomLayer = false;
     std::function<void()> m_committed;
     std::vector<std::unique_ptr<Source>> m_sources;
     std::list<Viewport> m_viewports;
