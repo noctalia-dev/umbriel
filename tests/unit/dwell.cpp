@@ -156,7 +156,7 @@ UMBRIEL_TEST(physicalClickCancelsPendingAndSyncsDrag) {
   dc.onMotion(DwellPoint{10.0, 0.0}, t);
   CHECK(dc.phase() == DwellPhase::Delaying);
 
-  dc.onPhysicalButton(BTN_LEFT, true);
+  CHECK(!dc.onPhysicalButton(BTN_LEFT, true));
   CHECK(dc.phase() == DwellPhase::Idle);
 
   dc.setMode(DwellClickMode::Drag);
@@ -166,7 +166,8 @@ UMBRIEL_TEST(physicalClickCancelsPendingAndSyncsDrag) {
   CHECK(dc.onTimer(t).has_value());
   CHECK(dc.isDragging());
 
-  dc.onPhysicalButton(BTN_LEFT, false);
+  // The caller has to release the button that the drag still holds.
+  CHECK(dc.onPhysicalButton(BTN_LEFT, false));
   CHECK(!dc.isDragging());
   CHECK(dc.state().mode == DwellClickMode::Left);
 }

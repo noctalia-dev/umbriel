@@ -51,8 +51,7 @@ namespace umbriel {
     bool operator==(const DwellClickState&) const = default;
   };
 
-  // Accessibility dwell clicker state machine (ported from niri#4851).
-  // Pure C++23 with no compositor dependencies so unit tests run standalone.
+  // Decides when a pointer held still clicks, and with what. Knows nothing of the seat: the caller sends the buttons.
   class DwellClicker {
   public:
     using Clock = std::chrono::steady_clock;
@@ -78,7 +77,8 @@ namespace umbriel {
 
     void onMotion(DwellPoint pos, TimePoint now);
     [[nodiscard]] std::optional<DwellClickAction> onTimer(TimePoint now);
-    void onPhysicalButton(uint32_t button, bool pressed);
+    // Returns whether it ended a drag, like the calls above.
+    [[nodiscard]] bool onPhysicalButton(uint32_t button, bool pressed);
 
     void resetPending();
     bool resetAll();

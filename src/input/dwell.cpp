@@ -155,11 +155,9 @@ namespace umbriel {
     return std::nullopt;
   }
 
-  void DwellClicker::onPhysicalButton(uint32_t button, bool pressed) {
+  bool DwellClicker::onPhysicalButton(uint32_t button, bool pressed) {
     resetPending();
-    if (button == BTN_LEFT && !pressed) {
-      clearDrag();
-    }
+    return button == BTN_LEFT && !pressed && clearDrag();
   }
 
   void DwellClicker::resetModeIfUnlocked() {

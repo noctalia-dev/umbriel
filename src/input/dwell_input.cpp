@@ -28,8 +28,8 @@ namespace umbriel {
     sync();
   }
 
-  void DwellInput::pointerMoved() {
-    if (!m_clicker.isEnabled()) {
+  void DwellInput::pointerMoved(bool busy) {
+    if (!m_clicker.isEnabled() || (busy && !m_clicker.isDragging())) {
       return;
     }
     m_clicker.onMotion({m_pointer.x, m_pointer.y}, DwellClicker::Clock::now());
@@ -37,7 +37,7 @@ namespace umbriel {
   }
 
   void DwellInput::deviceButton(uint32_t button, bool pressed) {
-    m_clicker.onPhysicalButton(button, pressed);
+    releaseDrag(m_clicker.onPhysicalButton(button, pressed));
     sync();
   }
 
@@ -53,6 +53,11 @@ namespace umbriel {
 
   void DwellInput::cancelDrag() {
     releaseDrag(m_clicker.cancelDrag());
+    sync();
+  }
+
+  void DwellInput::cancel() {
+    releaseDrag(m_clicker.resetAll());
     sync();
   }
 

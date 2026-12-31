@@ -27,13 +27,17 @@ namespace umbriel {
     const DwellClicker& clicker() const { return m_clicker; }
 
     void applyConfig();
-    void pointerMoved();
+    // A device moved the pointer. Compositor warps do not count: the user aimed at nothing. `busy` while the user holds
+    // a button or drags something, when a dwell must not click.
+    void pointerMoved(bool busy);
     void deviceButton(uint32_t button, bool pressed);
 
     void toggleEnabled();
     void setMode(DwellClickMode mode);
     void toggleLock() { m_clicker.toggleLock(); }
     void cancelDrag();
+    // Something else takes the pointer: drops a pending click and ends a drag.
+    void cancel();
 
   private:
     static int onTimer(void* data);
