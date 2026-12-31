@@ -155,7 +155,7 @@ motion_threshold = 5.0
 color = "#7fc8ffa0"
 ```
 
-Click automatically after keeping the pointer still within `motion_threshold` logical pixels. The delay before the timer starts is fixed at 150 ms, mode starts unlocked in `"left"`, and the ring scales with `input.cursor.size`.
+Click automatically after keeping the pointer still within `motion_threshold` logical pixels. The timer starts 150 ms after the pointer stops, and a ring around the pointer fills until the click. The ring scales with `input.cursor.size`.
 
 | Key                | Default       | Description                                                                  |
 | ------------------ | ------------- | ---------------------------------------------------------------------------- |
@@ -164,4 +164,6 @@ Click automatically after keeping the pointer still within `motion_threshold` lo
 | `motion_threshold` | `5.0`         | Movement radius in logical pixels allowed without restarting, 0.0 to 1000.0. |
 | `color`            | `"#7fc8ffa0"` | Progress ring color.                                                         |
 
-Use `dwell-click-toggle`, `dwell-click-set-mode`, `dwell-click-toggle-lock`, and `dwell-click-cancel-drag` in keybinds or `umbriel msg`, and `umbriel dwell-click-state` to inspect the live state.
+A dwell sends a left click unless you pick another mode with `dwell-click-set-mode`. The mode returns to `left` after one click; `dwell-click-toggle-lock` keeps it until you unlock it. `drag` presses the left button on one dwell and releases it on the next, and `dwell-click-cancel-drag` releases it early.
+
+Run these actions and `dwell-click-toggle` from keybinds or `umbriel msg`. `umbriel dwell-click-state` shows the live state.
