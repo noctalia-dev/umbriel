@@ -317,6 +317,7 @@ namespace umbriel {
     if (watch == nullptr || watch->launchClaimed || watch->launchWorkspace == nullptr) {
       return false;
     }
+    watch->launchClaimed = true;
     std::shared_ptr<WorkspaceLaunchAnchor> launchWorkspace = watch->launchWorkspace;
     Workspace* workspace = launchWorkspace->workspace;
     WorkspaceGroup* sourceGroup = workspace != nullptr ? workspace->group() : nullptr;
@@ -356,10 +357,7 @@ namespace umbriel {
         && view.opening().assign(
             tokenName, std::move(launchWorkspace), timeoutMsec, watch->launchScratchpad, watch->launchFloating
         );
-    if (assigned) {
-      watch->launchClaimed = true;
-      watch->launchWorkspace.reset();
-    }
+    watch->launchWorkspace.reset();
     if (sourceGroup != nullptr && !m_session.state.stopping()) {
       sourceGroup->reconcileDynamic();
     }
