@@ -18,10 +18,11 @@ extern "C" {
 namespace umbriel {
 
   DesktopMirrors::DesktopMirrors(
-      const DesktopOutput& output, const LayerSurfaces& layers, const SurfaceColors& colors,
+      const DesktopOutput& output, const LayerSurfaces& layers, const SurfaceColors& colors, bool mirrorBottomLayer,
       std::function<void()> committed
   )
-      : m_output(output), m_layers(layers), m_colors(colors), m_committed(std::move(committed)) {}
+      : m_output(output), m_layers(layers), m_colors(colors), m_mirrorBottomLayer(mirrorBottomLayer),
+        m_committed(std::move(committed)) {}
 
   // Viewports hold plain pointers to the copies; destroying each source's mirror destroys its copies.
   DesktopMirrors::~DesktopMirrors() = default;
@@ -53,13 +54,14 @@ namespace umbriel {
 
   std::vector<DesktopMirrors::Entry> DesktopMirrors::resolve() const {
     std::vector<Entry> stack;
-    if (!config().overview.workspaceWallpaper) {
-      return stack;
-    }
     // Scene child order is bottom to top, so walking the two layer trees in place reproduces what renders below the
     // windows. Children that are not a mapped layer surface (an unmap snapshot, for instance) have no surface to
     // mirror and drop out here.
     for (const uint32_t layer : {ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND, ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM}) {
+      const bool bottomLayer = layer == ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM;
+      if (bottomLayer ? !m_mirrorBottomLayer : !config().overview.workspaceWallpaper) {
+        continue;
+      }
       wlr_scene_tree* layerTree = m_output.layerTree(layer);
       if (layerTree == nullptr) {
         continue;
@@ -78,7 +80,7 @@ namespace umbriel {
         }
         wlr_surface* surface = (*shown)->layerSurface()->surface;
         if (surface->buffer != nullptr && surface->current.width > 0 && surface->current.height > 0) {
-          stack.push_back({.surface = surface, .tree = tree});
+          stack.push_back({.surface = surface, .tree = tree, .bottomLayer = bottomLayer});
         }
       }
     }
@@ -88,10 +90,11 @@ namespace umbriel {
   void DesktopMirrors::refresh() {
     const std::vector<Entry> stack = resolve();
     if (std::ranges::equal(stack, m_sources, {}, &Entry::surface, [](const auto& source) { return source->surface; })) {
-      // A surface keeps its scene tree, but the tree can be reparented between layers, so refresh the pointer the copy
-      // geometry reads.
+      // A surface keeps its scene tree, but the tree can be reparented between layers, so refresh what the copies are
+      // placed from.
       for (size_t index = 0; index < stack.size(); ++index) {
         m_sources[index]->tree = stack[index].tree;
+        m_sources[index]->bottomLayer = stack[index].bottomLayer;
       }
       return;
     }
@@ -102,9 +105,13 @@ namespace umbriel {
     m_sources.clear();
     m_sources.reserve(stack.size());
     for (const Entry& entry : stack) {
-      auto source = std::make_unique<Source>(
-          Source{.owner = this, .surface = entry.surface, .tree = entry.tree, .mirror = nullptr}
-      );
+      auto source = std::make_unique<Source>(Source{
+          .owner = this,
+          .surface = entry.surface,
+          .tree = entry.tree,
+          .bottomLayer = entry.bottomLayer,
+          .mirror = nullptr,
+      });
       source->mirror =
           std::make_unique<SurfaceMirror>(entry.surface, SurfaceMirrorOwner{onCommit, onDestroy, source.get()});
       m_sources.push_back(std::move(source));

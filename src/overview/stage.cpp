@@ -52,7 +52,7 @@ namespace umbriel {
 
   // -: lifecycle
 
-  bool OverviewStage::build(std::unique_ptr<Spread> spread) {
+  bool OverviewStage::build(std::unique_ptr<Spread> spread, bool mirrorBottomLayer) {
     UMBRIEL_ZONE("OverviewStage::build");
     m_spread = std::move(spread);
     m_badges.invalidate();
@@ -65,7 +65,8 @@ namespace umbriel {
         continue;
       }
       auto presentation = std::make_unique<OutputPresentation>(
-          m_context, m_layers, m_workspaces, *output, [this](OutputPresentation& committed) { layout(committed); }
+          m_context, m_layers, m_workspaces, *output, mirrorBottomLayer,
+          [this](OutputPresentation& committed) { layout(committed); }
       );
       if (presentation->tree() == nullptr) {
         continue;

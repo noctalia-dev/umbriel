@@ -26,13 +26,14 @@ namespace umbriel {
 
   OutputPresentation::OutputPresentation(
       const PreviewContext& context, const LayerSurfaces& layers, const WorkspaceInventory& workspaces,
-      DesktopOutput& output, std::function<void(OutputPresentation&)> desktopCommitted
+      DesktopOutput& output, bool mirrorBottomLayer, std::function<void(OutputPresentation&)> desktopCommitted
   )
       : m_context(context), m_workspaces(workspaces), m_output(output),
         m_tree(wlr_scene_tree_create(context.scene.roots.tree(SceneRoot::Overview))),
-        m_desktop(output, layers, context.surfaces.colors, [this, committed = std::move(desktopCommitted)] {
-          committed(*this);
-        }) {
+        m_desktop(
+            output, layers, context.surfaces.colors, mirrorBottomLayer,
+            [this, committed = std::move(desktopCommitted)] { committed(*this); }
+        ) {
     if (m_tree == nullptr) {
       return;
     }
@@ -296,8 +297,14 @@ namespace umbriel {
         m_rows[row]->hide();
         continue;
       }
+      // The grid covers the widgets, so they fade out with the opening instead of cluttering the cards.
       m_rows[row]->layout(
-          metrics, {.box = inset, .radius = WorkspaceBackground::radiusAt(level), .level = level, .cover = true}
+          metrics,
+          {.box = inset,
+           .radius = WorkspaceBackground::radiusAt(level),
+           .level = level,
+           .cover = true,
+           .bottomLayerOpacity = static_cast<float>(1.0 - level)}
       );
     }
   }
