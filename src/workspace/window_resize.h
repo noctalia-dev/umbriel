@@ -21,6 +21,9 @@ namespace umbriel {
   // `edge` names the moving edge, exactly one of WLR_EDGE_LEFT/RIGHT/TOP/BOTTOM, and the opposite one stays put, so a
   // positive delta grows the window there until the size saturates. An edge the layout cannot resize changes nothing.
   bool resizeEdge(Workspace& workspace, uint32_t edge, double delta);
+  // Moves a divider the focused tile shares with a neighbour, whichever tile grows, by fractions of the tiled area.
+  // The divider on the side of the travel comes first, then the opposite one; an axis without either stays put.
+  bool moveSplit(Workspace& workspace, double dx, double dy);
 
   // Splits the space either side of the edge `view` shares with `across` evenly: two scrolling columns take half the
   // viewport each, side by side; other tiles get equal sizes, keeping their combined size.

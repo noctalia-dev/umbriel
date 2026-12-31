@@ -290,6 +290,8 @@ namespace umbriel {
          KeybindAction::WindowMoveOrWorkspaceUp, ActionGroup::MoveSize},
         {"window-move-right", "Move the focused window right, or a float to the right edge",
          KeybindAction::WindowMoveRight, ActionGroup::MoveSize},
+        {"window-move-split", "Move a divider beside the focused tile by a fraction", KeybindAction::WindowMoveSplit,
+         ActionGroup::MoveSize, ActionArgKind::WindowMoveSplit},
         {"window-move-to", "Move the floating window to an anchored position", KeybindAction::WindowMoveTo,
          ActionGroup::MoveSize, ActionArgKind::WindowMoveTo},
         {"window-move-to-output-down", "Move the focused window to the output below",

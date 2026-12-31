@@ -366,6 +366,11 @@ numlock_toggle = true
 "Mod+Equal" = "window-modify-primary-extent +0.02"
 "Mod+Ctrl+Minus" = "window-modify-secondary-extent -0.02"
 "Mod+Ctrl+Equal" = "window-modify-secondary-extent +0.02"
+# Optional: move a shared tile divider in the arrow's direction, whichever side is focused.
+# "Mod+Ctrl+Left" = "window-move-split -0.02 0"
+# "Mod+Ctrl+Down" = "window-move-split 0 0.02"
+# "Mod+Ctrl+Up" = "window-move-split 0 -0.02"
+# "Mod+Ctrl+Right" = "window-move-split 0.02 0"
 "Mod+Comma" = "window-consume-left"
 "Mod+Period" = "window-consume-right"
 "Mod+Ctrl+Comma" = "window-consume-from-left"

@@ -47,6 +47,7 @@ namespace umbriel {
     WindowMoveBy,
     WindowOpacitySet,
     WindowOpacityModify,
+    WindowMoveSplit,
   };
 
   inline constexpr std::string_view kActionFlagOutputWord = "--output";
@@ -110,6 +111,8 @@ namespace umbriel {
   bool validActionFraction(double fraction);
   // A signed, non-zero extent change of at most 0.9.
   bool validActionFractionDelta(double delta);
+  // A signed divider travel; unlike a delta it may be zero, which skips its axis.
+  bool validActionSplitTravel(double travel);
   bool validActionOpacity(double opacity);
   bool validActionOpacityDelta(double delta);
   // The span the config's `output.<name>.sdr_white` accepts.
