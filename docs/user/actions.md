@@ -374,7 +374,7 @@ Dragging windows between previews and creating workspaces by dropping into a gap
 | `dpms-off [<output>]`                                      | Power off one output, or every output when bare        |
 | `dpms-on [<output>]`                                       | Power on one output, or every output when bare         |
 | `dwell-click-cancel-drag`                                  | Cancel an active dwell drag                            |
-| `dwell-click-set-mode <left\|right\|middle\|double\|drag>` | Select the next dwell click mode                       |
+| `dwell-click-set-mode <left\|right\|middle\|double\|drag>` | Set the dwell click mode                               |
 | `dwell-click-toggle`                                       | Enable or disable dwell clicking                       |
 | `dwell-click-toggle-lock`                                  | Lock or unlock the current dwell click mode            |
 | `effect-backdrop-cycle [<pool>] [--window <window-id>]`    | Cycle the current or named backdrop pool               |
