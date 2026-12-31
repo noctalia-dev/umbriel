@@ -215,16 +215,15 @@ namespace umbriel {
   }
 
   void IccCreators::create(wl_resource* managerResource, uint32_t id) {
-#if !UMBRIEL_HAS_LCMS2
-    // feature.icc_v2_v4 is advertised only with lcms2, and the XML pairs that
-    // advertisement with this request, so an unadvertised request owes its
-    // own error instead of a creator no profile can satisfy.
-    (void)id;
-    wl_resource_post_error(
-        managerResource, WP_COLOR_MANAGER_V1_ERROR_UNSUPPORTED_FEATURE,
-        "ICC profiles are unsupported (built without lcms2)"
-    );
-#else
+    if constexpr (!UMBRIEL_HAS_LCMS2) {
+      // The protocol requires unsupported_feature when icc_v2_v4 was not advertised.
+      wl_resource_post_error(
+          managerResource, WP_COLOR_MANAGER_V1_ERROR_UNSUPPORTED_FEATURE,
+          "ICC profiles are unsupported (built without lcms2)"
+      );
+      return;
+    }
+
     wl_client* client = wl_resource_get_client(managerResource);
     std::shared_ptr<IccBudget> budget = budgetFor(client);
     if (budget->creators >= kMaxIccCreatorsPerClient) {
@@ -252,7 +251,6 @@ namespace umbriel {
         .charge = nullptr,
     };
     wl_resource_set_implementation(resource, &iccCreatorImplementation(), creator, handleIccCreatorResourceDestroy);
-#endif
   }
 
   std::shared_ptr<IccBudget> IccCreators::budgetFor(wl_client* client) {
