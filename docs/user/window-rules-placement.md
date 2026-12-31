@@ -142,7 +142,7 @@ default_floating = true
 - The scratchpad must be visible, active and accept launches (`capture_launches = true`) when Umbriel checks the rule. `match.output` uses the scratchpad's monitor even if the pointer is elsewhere.
 - Explicit output, workspace or scratchpad rules and pinning take priority. Launch placement and fullscreen output requests already present at the check also take priority. Windows already attached to a native Wayland drag stay under pointer control.
 - If the scratchpad hides or loses keyboard focus before the window maps, the window joins it silently. In [single-window mode](scratchpad.md#one-window-at-a-time), it replaces the visible window only if it takes focus.
-- Restoring the window returns it to the workspace that was active under the scratchpad when it opened, if that workspace still exists. A pending window does not keep an empty dynamic workspace alive.
+- Restoring the window returns it to the workspace that was active under the scratchpad when it opened, if that workspace still exists.
 
 ## Rules for a lone window
 
