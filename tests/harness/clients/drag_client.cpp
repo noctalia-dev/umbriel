@@ -65,6 +65,7 @@ namespace {
     xdg_toplevel_drag_v1* toplevelDrag = nullptr;
     bool toplevelMode = false;
     bool existingToplevel = false;
+    bool sameAppId = false;
     bool attachAfterMap = false;
     bool attachBeforeStart = false;
     xdg_activation_v1* activation = nullptr;
@@ -598,7 +599,7 @@ namespace {
     state.detachedToplevel = xdg_surface_get_toplevel(state.detachedXdgSurface);
     xdg_toplevel_add_listener(state.detachedToplevel, &kToplevelListener, &state);
     xdg_toplevel_set_title(state.detachedToplevel, state.toplevelMode ? "toplevel-drag-window" : "tear-off-window");
-    xdg_toplevel_set_app_id(state.detachedToplevel, "tear-off-window");
+    xdg_toplevel_set_app_id(state.detachedToplevel, state.sameAppId ? state.title : "tear-off-window");
     if (state.toplevelMode) {
       if (!state.attachAfterMap) {
         xdg_toplevel_drag_v1_attach(state.toplevelDrag, state.detachedToplevel, 20, 30);
@@ -681,6 +682,7 @@ int main(int argc, char* argv[]) {
   state.keepTargetAfterDrop = targetMode && std::getenv("UMBRIEL_DRAG_TARGET_KEEP_ALIVE") != nullptr;
   state.xkb = (modifierMode || state.keepTargetAfterDrop) ? xkb_context_new(XKB_CONTEXT_NO_FLAGS) : nullptr;
   state.toplevelMode = toplevelMode;
+  state.sameAppId = toplevelMode && argc == 3 && std::string_view(argv[2]) == "same-app";
   state.existingToplevel = toplevelMode && argc == 3 && std::string_view(argv[2]) == "existing";
   state.attachAfterMap = toplevelMode && argc == 3 && std::string_view(argv[2]) == "after-map";
   state.attachBeforeStart = toplevelMode && argc == 3 && std::string_view(argv[2]) == "before-start";

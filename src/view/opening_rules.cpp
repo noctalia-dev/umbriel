@@ -9,6 +9,7 @@
 #include "scene/desktop_outputs.h"
 #include "view/foreign_toplevel.h"
 #include "view/rule_destination.h"
+#include "view/scratchpad_inheritance.h"
 #include "view/view.h"
 #include "wlr.h"
 #include "workspace/scratchpad.h"
@@ -73,6 +74,44 @@ namespace umbriel {
       : m_view(view), m_outputs(destinations.outputs), m_session(session), m_workspaces(destinations.workspaces),
         m_scratchpads(destinations.scratchpads), m_displacement(destinations.displacement), m_overview(overview),
         m_focus(focus), m_dragCarries(dragCarries) {}
+
+  void OpeningRules::claimInheritedScratchpad(const WindowRuleState& state) {
+    OpeningPlacement& opening = m_view.opening();
+    const ShellRole& role = m_view.role();
+    if (opening.pending()
+        || (role.xwayland() == nullptr && m_view.everMapped())
+        || m_view.fullscreen().requestedOutput() != nullptr
+        || opening.parented()
+        || role.passiveUtility()
+        || m_dragCarries(role.toplevel())) {
+      return;
+    }
+    const View* source = m_focus.scratchpadWindow();
+    if (source == nullptr) {
+      return;
+    }
+    const ShellRole& peer = source->role();
+    if (!sameScratchpadApplication(
+            {role.pid(), role.appId(), role.xwayland() != nullptr},
+            {peer.pid(), peer.appId(), peer.xwayland() != nullptr}
+        )) {
+      return;
+    }
+    const DesktopOutput* output = m_scratchpads.outputFor(source);
+    const auto& pads = m_scratchpads.pads();
+    const std::string_view name = pads.launchDestination(pads.activeOn(output));
+    if (name.empty() || name != m_scratchpads.nameFor(source)) {
+      return;
+    }
+
+    // Keyboard focus may be on a different output from the pointer. Match and restore under the pad.
+    const WorkspaceGroup* group = m_workspaces.groupOn(output);
+    if (group != nullptr
+        && group->active() != nullptr
+        && allowsScratchpadInheritance(m_view.rules().resolve(state, output))) {
+      opening.inheritScratchpad(*group->active(), name);
+    }
+  }
 
   void OpeningRules::windowUnmapped() {
     m_columnName.reset();
@@ -152,7 +191,10 @@ namespace umbriel {
       const ScratchpadManager::AutomaticAdmission admission = padAdmission(m_view, pass.restoreTiled);
       pass.inLaunchScratchpad =
           m_scratchpads.assignAutomatic(&m_view, launch.scratchpad(), admission.restoreOutput, admission);
-      if (pass.inLaunchScratchpad && m_scratchpads.pads().activeOn(admission.restoreOutput) == launch.scratchpad()) {
+      pass.inheritedScratchpad = pass.inLaunchScratchpad && launch.fromFocusedApp();
+      if (pass.inLaunchScratchpad
+          && !pass.inheritedScratchpad
+          && m_scratchpads.pads().activeOn(admission.restoreOutput) == launch.scratchpad()) {
         m_scratchpads.summon(launch.scratchpad(), admission.restoreOutput, &m_view);
       }
       pass.inScratchpad = pass.inLaunchScratchpad;
@@ -185,13 +227,20 @@ namespace umbriel {
     Workspace* workspace = m_view.ownWorkspace();
     const bool used = !pass.launchRuleOverride
         && (pass.inLaunchScratchpad
-            || (!pass.inScratchpad && workspace != nullptr && workspace->id() == launch.workspaceId()));
-    DesktopOutput* preferredOutput = m_outputs.preferred();
-    const WorkspaceGroup* preferredGroup = preferredOutput != nullptr ? m_workspaces.groupOn(preferredOutput) : nullptr;
-    const bool silent = used
-        && (pass.inLaunchScratchpad ? m_scratchpads.pads().activeOn(preferredOutput) != m_scratchpads.nameFor(&m_view)
-                                    : workspace != (preferredGroup != nullptr ? preferredGroup->active() : nullptr));
-    launch.clear(!used, !used);
+            || (!pass.inScratchpad && workspace != nullptr && workspace == launch.launchWorkspace()));
+    bool silent = false;
+    if (pass.inheritedScratchpad) {
+      // The seat can leave a visible pad while it still remembers its last focused member.
+      const View* focused = m_focus.scratchpadWindow();
+      silent = focused == nullptr || m_scratchpads.nameFor(focused) != launch.scratchpad();
+    } else if (used) {
+      DesktopOutput* preferredOutput = m_outputs.preferred();
+      const WorkspaceGroup* preferredGroup =
+          preferredOutput != nullptr ? m_workspaces.groupOn(preferredOutput) : nullptr;
+      silent = pass.inLaunchScratchpad ? m_scratchpads.pads().activeOn(preferredOutput) != launch.scratchpad()
+                                       : workspace != (preferredGroup != nullptr ? preferredGroup->active() : nullptr);
+    }
+    launch.clear(!used || pass.inLaunchScratchpad, !used);
     return silent;
   }
 
@@ -217,6 +266,15 @@ namespace umbriel {
     pass.focus = !pass.utility
         && (activateOnMap
             || (!deferredActivation.value_or(false) && rule.defaultFocused.value_or(!protectsFullscreen)));
+    // In single-window mode a background peer must not replace the window that keeps focus.
+    if (pass.inheritedScratchpad
+        && !launchSilent
+        && !m_view.ownWorkspaceShown()
+        && pass.focus
+        && !m_session.hidden()
+        && m_view.role().acceptsKeyboardFocus()) {
+      m_scratchpads.summon(m_scratchpads.nameFor(&m_view), m_scratchpads.outputFor(&m_view), &m_view);
+    }
     const bool hiddenScratchpad = pass.inScratchpad && !m_view.ownWorkspaceShown();
     if (!m_session.hidden() && pass.focus && !hiddenScratchpad && !launchSilent) {
       if (m_view.placement().tiled() && workspace != nullptr) {

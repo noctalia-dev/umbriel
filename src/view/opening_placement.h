@@ -47,10 +47,12 @@ namespace umbriel {
     bool cancel(std::string_view token);
     // Ends the reservation. `reconcile` lets the reserved workspace go when nothing else keeps it.
     void clear(bool reconcile, bool clearToken);
-    bool pending() const { return m_pending; }
-    // The reserved workspace while it still exists.
+    // A same-app window remembers the workspace under the pad without keeping an empty workspace alive.
+    void inheritScratchpad(const Workspace& workspace, std::string_view scratchpad);
+    bool pending() const { return m_pending.has_value(); }
+    bool fromFocusedApp() const { return m_pending == Origin::FocusedApp; }
+    // The launch workspace while it still exists.
     Workspace* launchWorkspace() const;
-    const std::string& workspaceId() const { return m_workspaceId; }
     const std::string& scratchpad() const { return m_scratchpad; }
     bool floating() const { return m_floating; }
     // True when the rules name a place of their own, which wins over the launcher's.
@@ -96,13 +98,14 @@ namespace umbriel {
     ScratchpadManager& m_scratchpads;
     wl_event_loop* m_loop;
 
-    bool m_pending = false;
-    std::shared_ptr<WorkspaceLaunchAnchor> m_anchor;
+    enum class Origin : std::uint8_t { Token, FocusedApp };
+    std::optional<Origin> m_pending;
+    std::weak_ptr<WorkspaceLaunchAnchor> m_anchor;
+    std::shared_ptr<WorkspaceLaunchAnchor> m_reservation;
     std::string m_scratchpad;
     bool m_floating = false;
     std::optional<std::string> m_token;
     std::string m_inheritedToken;
-    std::string m_workspaceId;
     wl_event_source* m_timer = nullptr;
     // The raw pre-map set_parent request. wlroots discards an unmapped target,
     // but its presence still determines the window's opening layout policy.

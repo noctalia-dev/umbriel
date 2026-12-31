@@ -29,7 +29,16 @@ namespace umbriel {
 
   OpeningPlacement::~OpeningPlacement() { clear(true, true); }
 
-  Workspace* OpeningPlacement::launchWorkspace() const { return m_anchor != nullptr ? m_anchor->workspace : nullptr; }
+  Workspace* OpeningPlacement::launchWorkspace() const {
+    const auto anchor = m_anchor.lock();
+    return anchor != nullptr ? anchor->workspace : nullptr;
+  }
+
+  void OpeningPlacement::inheritScratchpad(const Workspace& workspace, std::string_view scratchpad) {
+    m_anchor = workspace.reserveForLaunch();
+    m_scratchpad = scratchpad;
+    m_pending = Origin::FocusedApp;
+  }
 
   bool OpeningPlacement::overriddenBy(const ResolvedWindowRule& rule) const {
     return m_pending
@@ -113,13 +122,13 @@ namespace umbriel {
         return false;
       }
     }
-    m_anchor = std::move(workspace);
-    ++m_anchor->pendingViews;
+    m_reservation = std::move(workspace);
+    ++m_reservation->pendingViews;
+    m_anchor = m_reservation;
     m_scratchpad = scratchpad;
     m_floating = floating;
     m_token = token;
-    m_workspaceId = target->id();
-    m_pending = true;
+    m_pending = Origin::Token;
     m_timer = timer;
     if (target->group() != nullptr) {
       target->group()->restoreLaunchWorkspace(*target);
@@ -148,20 +157,20 @@ namespace umbriel {
   }
 
   void OpeningPlacement::clear(bool reconcile, bool clearToken) {
-    Workspace* workspace = launchWorkspace();
+    Workspace* workspace = m_reservation != nullptr ? m_reservation->workspace : nullptr;
     WorkspaceGroup* group = workspace != nullptr ? workspace->group() : nullptr;
     if (m_timer != nullptr) {
       wl_event_source_remove(m_timer);
       m_timer = nullptr;
     }
-    if (m_anchor != nullptr && m_pending) {
-      --m_anchor->pendingViews;
+    if (m_reservation != nullptr) {
+      --m_reservation->pendingViews;
+      m_reservation.reset();
     }
     m_anchor.reset();
     m_scratchpad.clear();
     m_floating = false;
-    m_pending = false;
-    m_workspaceId.clear();
+    m_pending.reset();
     if (clearToken) {
       m_token.reset();
     }

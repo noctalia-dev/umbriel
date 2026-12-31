@@ -268,6 +268,11 @@ namespace umbriel {
     state.focused = false;
     state.floating = !m_view.opening().looksTiled();
     state.alone = false;
+    // Only the initial XDG commit or the X11 map can claim a pad, never a fullscreen or maximize request.
+    const ShellRole& role = m_view.role();
+    if (!reconfigure || (role.xwayland() != nullptr && role.surface() != nullptr && role.surface()->mapped)) {
+      m_view.openingRules().claimInheritedScratchpad(state);
+    }
     ResolvedWindowRule rule = m_view.opening().resolveRules(state);
     if (m_view.opening().floating() && !rule.defaultFloating) {
       rule.defaultFloating = true;

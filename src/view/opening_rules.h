@@ -34,6 +34,9 @@ namespace umbriel {
     OpeningRules(const OpeningRules&) = delete;
     OpeningRules& operator=(const OpeningRules&) = delete;
 
+    // Claim the focused application's pad once, before choosing the first size.
+    void claimInheritedScratchpad(const WindowRuleState& state);
+
     struct Admission {
       // A pointer drag carries the window, so the drop places it.
       bool dragged = false;
@@ -68,6 +71,7 @@ namespace umbriel {
       bool launchRuleOverride = false;
       bool inScratchpad = false;
       bool inLaunchScratchpad = false;
+      bool inheritedScratchpad = false;
       bool focus = false;
       bool warpPointer = false;
     };

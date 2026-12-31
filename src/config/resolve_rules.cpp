@@ -120,6 +120,7 @@ namespace umbriel {
         &ResolvedWindowRule::defaultMaximizeToEdges,
         &ResolvedWindowRule::defaultMaximize,
         &ResolvedWindowRule::defaultFocused,
+        &ResolvedWindowRule::inheritScratchpad,
         &ResolvedWindowRule::defaultPinned,
         &ResolvedWindowRule::focusOnActivate,
         &ResolvedWindowRule::windowedFullscreen,

@@ -15,7 +15,7 @@ The keys are grouped by what they change: [Placement rules](window-rules-placeme
 
 - Every matching rule contributes its keys. When two rules set the same key, the later rule wins.
 - A rule with no `match.*` selector matches every window.
-- Placement keys (`default_*`) apply once, when a window opens. All other keys follow the window: they update when its identity or state changes, and on config reload.
+- Placement keys (`default_*` and `inherit_scratchpad`) apply once, when a window opens. All other keys follow the window: they update when its identity or state changes, and on config reload.
 - A rule cannot select on a floating or pinned state that it creates itself.
 
 ## Common tasks
