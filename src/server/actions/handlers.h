@@ -160,6 +160,10 @@ namespace umbriel {
     bool toggleShortcutsInhibit(Server& server, const Keybind& bind, std::string* error);
     bool changeSubmap(Server& server, const Keybind& bind, std::string* error);
     bool startPointerDrag(Server& server, const Keybind& bind, std::string* error);
+    bool toggleDwellClick(Server& server, const Keybind& bind, std::string* error);
+    bool setDwellClickMode(Server& server, const Keybind& bind, std::string* error);
+    bool toggleDwellClickLock(Server& server, const Keybind& bind, std::string* error);
+    bool cancelDwellClickDrag(Server& server, const Keybind& bind, std::string* error);
 
     // effects.cpp
     bool

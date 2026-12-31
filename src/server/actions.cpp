@@ -238,6 +238,10 @@ namespace umbriel {
         {KeybindAction::ScreenshotRegion, &actions::takeScreenshot},
         {KeybindAction::WindowSetOpacity, &actions::setOpacity},
         {KeybindAction::WindowModifyOpacity, &actions::modifyOpacity},
+        {KeybindAction::DwellClickToggle, &actions::toggleDwellClick},
+        {KeybindAction::DwellClickSetMode, &actions::setDwellClickMode},
+        {KeybindAction::DwellClickToggleLock, &actions::toggleDwellClickLock},
+        {KeybindAction::DwellClickCancelDrag, &actions::cancelDwellClickDrag},
     };
 
     // Indexed by action. A duplicate, missing or sentinel entry fails to compile.

@@ -12,6 +12,8 @@ extern "C" {
 #include <umbrielfx/render/effect.h>
 }
 
+#include <algorithm>
+#include <cmath>
 #include <ctime>
 
 namespace umbriel {
@@ -41,6 +43,32 @@ namespace umbriel {
       }
       return result;
     }
+
+    // Fills the ring's uniforms and returns the radius it draws within.
+    int fillDwellUniforms(fx_animation_parameters& parameters, const DwellVisualState& dwell) {
+      const InputConfig& input = config().input;
+      const auto cursorSize = static_cast<float>(input.cursor.size);
+      const float radius = std::max(cursorSize * 0.75F, 4.0F);
+      const float width = std::clamp(cursorSize / 6.0F, 1.0F, radius);
+      if (fx_uniform* color = fx_parameters_add_uniform(&parameters, "color", FX_UNIFORM_VEC4, 1)) {
+        const std::array<float, 4>& rgba = input.dwellClick.color;
+        const float alpha = rgba[3];
+        color->floats[0] = rgba[0] * alpha;
+        color->floats[1] = rgba[1] * alpha;
+        color->floats[2] = rgba[2] * alpha;
+        color->floats[3] = alpha;
+      }
+      const auto add = [&parameters](const char* name, float value) {
+        if (fx_uniform* uniform = fx_parameters_add_uniform(&parameters, name, FX_UNIFORM_FLOAT, 1)) {
+          uniform->floats[0] = value;
+        }
+      };
+      add("dwell_progress", dwell.dwellProgress);
+      add("clicked_progress", dwell.clickedProgress);
+      add("stroke_width", width);
+      add("outer_radius", radius);
+      return static_cast<int>(std::ceil(radius)) + 2;
+    }
   } // namespace
 
   OutputEffects::OutputEffects(
@@ -48,7 +76,7 @@ namespace umbriel {
   )
       : m_output(output), m_registry(registry), m_clock(clock), m_session(session), m_cadence(output.wlr()) {}
 
-  unsigned OutputEffects::eligible() const { return m_registry.ledger().eligible(&m_output); }
+  unsigned OutputEffects::eligible() const { return m_registry.ledger().eligible(&m_output, m_session.hidden()); }
 
   void OutputEffects::requestFrame() {
     if (m_inFrame) {
@@ -93,13 +121,14 @@ namespace umbriel {
 
   // Persistent effects reading time keep an output drawing on their own timer, never through the animation registry:
   // settle, tearing, and the render lock keep their meanings.
-  bool OutputEffects::needsFrames() const { return !m_session.hidden() && eligible() > 0; }
+  bool OutputEffects::needsFrames() const { return eligible() > 0; }
 
   void OutputEffects::apply() {
     const Effects& settings = config().effects;
+    const std::optional<DwellVisualState> dwell = m_registry.dwellIndicator();
     // Nothing configured: touch nothing (no addon, no scene calls). The registry's counts are zero too; a bound
     // screen or cursor slot keeps a ledger instance, so it is still detached below.
-    if (settings.presets.empty() && !m_registry.active() && !m_registry.persistentReferenced()) {
+    if (settings.presets.empty() && !m_registry.active() && !m_registry.persistentReferenced() && !dwell) {
       m_liveUniforms.reset();
       return;
     }
@@ -113,6 +142,8 @@ namespace umbriel {
     const EffectPreset* screenPreset = screen != nullptr ? m_registry.presetConfig(screenName) : nullptr;
     fx_effect_shader* cursor = suspended ? nullptr : m_registry.preset(cursorName, EffectKind::Cursor);
     const EffectPreset* cursorPreset = cursor != nullptr ? m_registry.presetConfig(cursorName) : nullptr;
+    // Dwell clicks reach a lock screen, so their ring shows there too.
+    fx_effect_shader* ring = dwell ? m_registry.dwellIndicatorShader() : nullptr;
     bool advancing = true;
 #ifdef UMBRIEL_HARNESS
     advancing = !m_clock.frozen();
@@ -124,11 +155,17 @@ namespace umbriel {
     const auto bind = [&](const void* owner, fx_effect_shader* shader, bool visible) {
       const bool motion = fx_effect_shader_reads(shader, "umbriel_pointer_history")
           || fx_effect_shader_reads(shader, "umbriel_pointer_path");
-      const bool readsTime =
-          fx_effect_shader_reads(shader, "umbriel_time") || (motion && wlr_scene_output_cursor_motion_active(scene));
+      const bool readsTime = shader == ring
+          || fx_effect_shader_reads(shader, "umbriel_time")
+          || (motion && wlr_scene_output_cursor_motion_active(scene));
       m_timed = m_timed || (readsTime && visible);
       m_registry.updateInstance(
-          owner, {.output = &m_output, .visible = visible, .readsTime = readsTime, .advancing = advancing}
+          owner,
+          {.output = &m_output,
+           .visible = visible,
+           .readsTime = readsTime,
+           .advancing = advancing,
+           .whileLocked = shader == ring}
       );
     };
     if (screenPreset != nullptr) {
@@ -157,11 +194,18 @@ namespace umbriel {
       m_registry.removeInstance(this);
     }
     const std::optional<EffectPointer> pointer =
-        cursorPreset != nullptr ? m_registry.pointer() : std::optional<EffectPointer>();
+        cursorPreset != nullptr || ring != nullptr ? m_registry.pointer() : std::optional<EffectPointer>();
     if (pointer) {
       fx_animation_parameters parameters{};
-      m_registry.fillTimeUniforms(parameters, m_seconds, *cursorPreset, cursor);
-      wlr_scene_output_set_cursor_effect(scene, cursor, &parameters, cursorPreset->radius);
+      int radius = 0;
+      if (ring != nullptr) {
+        cursor = ring;
+        radius = fillDwellUniforms(parameters, *dwell);
+      } else {
+        m_registry.fillTimeUniforms(parameters, m_seconds, *cursorPreset, cursor);
+        radius = cursorPreset->radius;
+      }
+      wlr_scene_output_set_cursor_effect(scene, cursor, &parameters, radius);
       // A newly set cursor program draws nothing until the pointer is pushed after it.
       wlr_scene_output_set_effect_time(scene, m_clock.nowMsec());
       wlr_scene_output_set_effect_pointer(scene, pointer->lx, pointer->ly, pointer->visible);
@@ -178,8 +222,7 @@ namespace umbriel {
     // supplies the frames nothing else asks for.
     Frame frame{
         .advances = m_cadence.takeRequest()
-            || (!m_session.hidden()
-                && (eligible() > 0 || audioPending() || liveUniformsPending())
+            || ((eligible() > 0 || (!m_session.hidden() && (audioPending() || liveUniformsPending())))
                 && m_cadence.intervalElapsed(nowMsec))
     };
     if (frame.advances) {

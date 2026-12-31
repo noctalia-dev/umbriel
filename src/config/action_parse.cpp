@@ -326,6 +326,11 @@ namespace umbriel {
           return WindowRegionArg{.region = *region};
         }
         break;
+      case ActionArgKind::DwellClickMode:
+        if (const auto mode = dwellClickModeNamed(word)) {
+          return DwellClickModeArg{.mode = *mode};
+        }
+        break;
       case ActionArgKind::ColumnDisplay:
         if (const auto display = columnDisplayNamed(word)) {
           return ColumnDisplayArg{.display = *display};

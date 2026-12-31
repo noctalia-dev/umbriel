@@ -377,6 +377,12 @@ namespace umbriel {
           integer("delay_ms", 0, 10000, &In::DragEdgeScroll::delayMs),
           real("max_speed", 1.0, 100000.0, &In::DragEdgeScroll::maxSpeed),
       };
+      static const Fields<In::DwellClick> dwellClick{
+          boolean("enabled", &In::DwellClick::enabled),
+          integer("dwell_ms", 1, 10000, &In::DwellClick::dwellMs),
+          real("motion_threshold", 0.0, 1000.0, &In::DwellClick::motionThreshold),
+          registry::color("color", &In::DwellClick::color),
+      };
       // The limit is measured in viewport widths and the quantity it is compared against is unbounded: revealing a
       // column three screens away is 3.0. The upper bound here is a nonsense-catcher, not a ceiling. Below zero would
       // refuse focus even for a window already fully visible, which disables hover focus rather than limiting it.
@@ -458,6 +464,7 @@ namespace umbriel {
           table("touch", &In::touch, touch),
           table("cursor", &In::cursor, cursor),
           table("drag_edge_scroll", &In::dragEdgeScroll, dragEdgeScroll),
+          table("dwell_click", &In::dwellClick, dwellClick),
           table("focus", &In::focus, focus),
           registry::rules("device", &In::devices, device, registry::Shape::Error, acceptDevice),
       };

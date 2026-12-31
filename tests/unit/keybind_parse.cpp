@@ -909,6 +909,9 @@ UMBRIEL_TEST(payloadAlternativeMatchesTheDeclaredArgKind) {
     case ActionArgKind::WindowRegion:
       input += " left";
       break;
+    case ActionArgKind::DwellClickMode:
+      input += " right";
+      break;
     case ActionArgKind::ColumnDisplay:
       input += " tabbed";
       break;
@@ -987,6 +990,9 @@ UMBRIEL_TEST(payloadAlternativeMatchesTheDeclaredArgKind) {
       break;
     case ActionArgKind::WindowRegion:
       CHECK(umbriel::payloadIf<umbriel::WindowRegionArg>(bind) != nullptr);
+      break;
+    case ActionArgKind::DwellClickMode:
+      CHECK(umbriel::payloadIf<umbriel::DwellClickModeArg>(bind) != nullptr);
       break;
     case ActionArgKind::ColumnDisplay:
       CHECK(umbriel::payloadIf<umbriel::ColumnDisplayArg>(bind) != nullptr);
@@ -1112,6 +1118,9 @@ UMBRIEL_TEST(everyActionSpecRoundTripsThroughParseAction) {
       break;
     case ActionArgKind::WindowRegion:
       input += " left";
+      break;
+    case ActionArgKind::DwellClickMode:
+      input += " right";
       break;
     case ActionArgKind::ColumnDisplay:
       input += " tabbed";
@@ -1300,6 +1309,8 @@ UMBRIEL_TEST(everyAdvertisedActionParsesWithItsDeclaredArgument) {
       return " master";
     case ActionArgKind::WindowRegion:
       return " top_left";
+    case ActionArgKind::DwellClickMode:
+      return " right";
     case ActionArgKind::ColumnDisplay:
       return " normal";
     case ActionArgKind::Index:

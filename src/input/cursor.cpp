@@ -69,8 +69,8 @@ namespace umbriel {
         m_hotZones(*wlr(), session, targets, m_hover, path.bindings), m_tiledEdges(targets, scene.roots),
         m_grab(*this, session, scene, targets, gestures), m_dragEdgeScroll(*wlr(), session, targets, m_grab),
         m_frameControls(*this, session, targets, path.bindings), m_wheel(*this, session, targets, path),
-        m_buttons(*this, session, targets, path, m_hooks.buttons), m_touchPoints(*this, session, targets, path),
-        m_tabletTools(*this, session, targets, path) {
+        m_buttons(*this, session, targets, path, m_hooks.buttons), m_dwell(*wlr(), session, scene.effects, m_buttons),
+        m_touchPoints(*this, session, targets, path), m_tabletTools(*this, session, targets, path) {
     wlr_cursor_attach_output_layout(wlr(), m_targets.outputs.layout());
     auto& events = wlr()->events;
     m_motion.notify = onMotion;
@@ -119,6 +119,7 @@ namespace umbriel {
   void Cursor::applyConfig() {
     m_image.applyConfig();
     m_hotZones.applyConfig();
+    m_dwell.applyConfig();
   }
 
   void Cursor::noteActivity() {
@@ -397,6 +398,7 @@ namespace umbriel {
       m_hotZones.resetEdges();
     }
     processMotion(event.time_msec, motion);
+    m_dwell.pointerMoved(pointerBusy());
   }
 
   void Cursor::handleMotionAbsolute(const wlr_pointer_motion_absolute_event& event) {
@@ -438,11 +440,13 @@ namespace umbriel {
     m_grab.promotePendingResize(wlr()->x + dx, wlr()->y + dy);
     wlr_cursor_move(wlr(), device, dx, dy);
     processMotion(event.time_msec, motion);
+    m_dwell.pointerMoved(pointerBusy());
   }
 
   void Cursor::handleButton(const wlr_pointer_button_event& event) {
     const wlr_input_device* device = &event.pointer->base;
     if (!m_path.capture.capturesPointer()) {
+      m_dwell.deviceButton(event.button, event.state == WL_POINTER_BUTTON_STATE_PRESSED);
       m_buttons.handle(device, event.time_msec, event.button, event.state);
       return;
     }
@@ -528,6 +532,7 @@ namespace umbriel {
   void Cursor::beginSelection() {
     // The frozen frame is already captured. Settle the interrupted swipe before it loses its end event.
     m_gestures.cancelActive();
+    m_dwell.cancel();
     m_targets.desktop.overview.navigation().cancel();
     m_hotZones.cancelCorner();
     if (!m_constraints.beginSelection()) {
@@ -551,6 +556,7 @@ namespace umbriel {
 
   void Cursor::setInputCaptured(bool captured) {
     if (captured) {
+      m_dwell.cancel();
       m_hotZones.cancelCorner();
       m_focus.clear();
       m_image.hide();

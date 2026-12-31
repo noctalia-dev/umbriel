@@ -479,6 +479,13 @@ namespace umbriel {
           }
         }
         return CompletionOutcome::Candidates;
+      case ActionArgKind::DwellClickMode:
+        if (index == 0) {
+          for (const auto& [mode, name] : kDwellClickModes) {
+            emit(name, "dwell click mode");
+          }
+        }
+        return CompletionOutcome::Candidates;
       case ActionArgKind::ColumnDisplay:
         if (index == 0) {
           for (const std::string_view name : registry::choiceNames(columnDisplays())) {

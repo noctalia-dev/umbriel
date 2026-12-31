@@ -2,6 +2,7 @@
 #include "core/session_context.h"
 #include "input/cursor_image.h"
 #include "input/drag_edge_scroll.h"
+#include "input/dwell_input.h"
 #include "input/frame_controls.h"
 #include "input/hit_rules.h"
 #include "input/hot_zones.h"
@@ -86,6 +87,7 @@ namespace umbriel {
     FrameControls& frameControls() { return m_frameControls; }
     WheelInput& wheel() { return m_wheel; }
     PointerButtons& buttons() { return m_buttons; }
+    DwellInput& dwell() { return m_dwell; }
     TabletTools& tabletTools() { return m_tabletTools; }
 
     void applyConfig();
@@ -215,6 +217,7 @@ namespace umbriel {
     FrameControls m_frameControls;
     WheelInput m_wheel;
     PointerButtons m_buttons;
+    DwellInput m_dwell;
     TouchPoints m_touchPoints;
     TabletTools m_tabletTools;
     bool m_placedOnOutput = false;

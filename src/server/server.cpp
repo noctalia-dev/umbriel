@@ -155,6 +155,10 @@ namespace umbriel {
                       .output = wlr_output_layout_output_at(m_desktopOutputs.layout(), lx, ly),
                   };
                 },
+                .dwellIndicator = [this] -> std::optional<DwellVisualState> {
+                  return m_cursor.alive() ? m_cursor->dwell().clicker().visualState(DwellClicker::Clock::now())
+                                          : std::nullopt;
+                },
             }
         ),
         m_effectSelections(

@@ -169,6 +169,8 @@ namespace umbriel {
       };
     case ActionArgKind::WindowMoveSplit:
       return {.usage = "<dx> <dy>", .fields = {"dx", "dy"}, .minWords = 2, .maxWords = 2};
+    case ActionArgKind::DwellClickMode:
+      return {.usage = "<left|right|middle|double|drag>", .fields = {"mode"}, .minWords = 1, .maxWords = 1};
     }
     std::unreachable();
   }

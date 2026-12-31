@@ -1,5 +1,6 @@
 #pragma once
 
+#include "config/input.h"
 #include "config/layout.h"
 #include "config/screenshot_options.h"
 #include "config/window_position.h"
@@ -151,12 +152,16 @@ namespace umbriel {
     double delta = 0.0;
     bool operator==(const WindowOpacityModifyArg&) const = default;
   };
+  struct DwellClickModeArg {
+    DwellClickMode mode = DwellClickMode::Left;
+    bool operator==(const DwellClickModeArg&) const = default;
+  };
 
   using KeybindPayload = std::variant<
       std::monostate, SpawnArg, ScreenshotArg, SubmapArg, FractionArg, WorkspaceArg, OutputArg, ScratchpadArg,
       WindowIdArg, LayoutModeArg, ArrangeLayoutArg, ColumnDisplayArg, IndexArg, QuitArg, OverviewModeArg,
       WindowSwitcherArg, EffectWindowArg, EffectScreenArg, EffectCursorArg, SdrWhiteArg, WindowMoveToArg,
       WindowMoveByArg, WindowOpacitySetArg, WindowOpacityModifyArg, WindowRegionArg, WorkspaceMoveToOutputArg,
-      WorkspaceReturnHomeArg, WindowMoveSplitArg>;
+      WorkspaceReturnHomeArg, WindowMoveSplitArg, DwellClickModeArg>;
 
 } // namespace umbriel

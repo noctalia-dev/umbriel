@@ -3,6 +3,7 @@
 #include "config/config.h"
 #include "core/color.h"
 #include "input/bindings.h"
+#include "input/dwell.h"
 #include "input/keyboards.h"
 #include "overview/overview.h"
 #include "scene/cheatsheet_rows.h"
@@ -64,6 +65,16 @@ namespace umbriel {
       return nullptr;
     }
     return {{"names", state->names}, {"current_index", state->currentIndex}};
+  }
+
+  nlohmann::json dwellClickSnapshot(const DwellClicker& clicker) {
+    const DwellClickState state = clicker.state();
+    return {
+        {"enabled", state.enabled},
+        {"mode", dwellClickModeName(state.mode)},
+        {"mode_locked", state.modeLocked},
+        {"dragging", state.dragging},
+    };
   }
 
   nlohmann::json submapSnapshot(const Bindings& bindings) {

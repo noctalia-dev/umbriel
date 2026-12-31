@@ -5,9 +5,40 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace umbriel {
+
+  // What a dwell click does. A drag presses on one dwell and releases on the next.
+  enum class DwellClickMode : uint8_t {
+    Left,
+    Right,
+    Middle,
+    Double,
+    Drag,
+  };
+
+  inline constexpr std::array<std::pair<DwellClickMode, std::string_view>, 5> kDwellClickModes{{
+      {DwellClickMode::Left, "left"},
+      {DwellClickMode::Right, "right"},
+      {DwellClickMode::Middle, "middle"},
+      {DwellClickMode::Double, "double"},
+      {DwellClickMode::Drag, "drag"},
+  }};
+
+  constexpr std::string_view dwellClickModeName(DwellClickMode mode) {
+    return kDwellClickModes[static_cast<size_t>(mode)].second;
+  }
+
+  constexpr std::optional<DwellClickMode> dwellClickModeNamed(std::string_view name) {
+    for (const auto& [mode, modeName] : kDwellClickModes) {
+      if (modeName == name) {
+        return mode;
+      }
+    }
+    return std::nullopt;
+  }
 
   // Whether a keyboard layout change applies to the whole session or only to the
   // surface that was focused when it happened.
@@ -221,6 +252,15 @@ namespace umbriel {
       double maxSpeed = 1500.0;
       bool operator==(const DragEdgeScroll&) const = default;
     } dragEdgeScroll;
+
+    // Click by holding the pointer still.
+    struct DwellClick {
+      bool enabled = false;
+      int dwellMs = 500;
+      double motionThreshold = 5.0;
+      std::array<float, 4> color{127.0F / 255.0F, 200.0F / 255.0F, 1.0F, 160.0F / 255.0F};
+      bool operator==(const DwellClick&) const = default;
+    } dwellClick;
 
     struct Focus {
       FollowsMouse followsMouse = FollowsMouse::Off;

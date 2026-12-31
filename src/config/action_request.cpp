@@ -403,6 +403,18 @@ namespace umbriel {
         }
         return WindowRegionArg{.region = *named};
       }
+      case ActionArgKind::DwellClickMode: {
+        std::string mode;
+        if (!fields.string("mode", true, mode)) {
+          return std::nullopt;
+        }
+        const auto named = dwellClickModeNamed(mode);
+        if (!named) {
+          fields.fail(std::format("unknown dwell click mode \"{}\"", mode));
+          return std::nullopt;
+        }
+        return DwellClickModeArg{.mode = *named};
+      }
       case ActionArgKind::ColumnDisplay: {
         std::string display;
         if (!fields.string("display", true, display)) {
@@ -738,6 +750,8 @@ namespace umbriel {
             putIfSet(request, "window", arg.id);
           } else if constexpr (std::is_same_v<Arg, WindowRegionArg>) {
             request["region"] = windowRegionName(arg.region);
+          } else if constexpr (std::is_same_v<Arg, DwellClickModeArg>) {
+            request["mode"] = dwellClickModeName(arg.mode);
           }
         },
         bind.payload

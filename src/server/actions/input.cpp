@@ -49,6 +49,30 @@ namespace umbriel::actions {
     return true;
   }
 
+  bool toggleDwellClick(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
+    server.cursor()->dwell().toggleEnabled();
+    return true;
+  }
+
+  bool setDwellClickMode(Server& server, const Keybind& bind, std::string* error) {
+    const auto* arg = payloadIf<DwellClickModeArg>(bind);
+    if (arg == nullptr) {
+      return reject(error, "dwell click mode is required");
+    }
+    server.cursor()->dwell().setMode(arg->mode);
+    return true;
+  }
+
+  bool toggleDwellClickLock(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
+    server.cursor()->dwell().toggleLock();
+    return true;
+  }
+
+  bool cancelDwellClickDrag(Server& server, const Keybind& /*bind*/, std::string* /*error*/) {
+    server.cursor()->dwell().cancelDrag();
+    return true;
+  }
+
   // Cursor owns the motion and release portion of this press-triggered action.
   bool startPointerDrag(Server& /*server*/, const Keybind& bind, std::string* error) {
     return bind.mouseButton != 0 || decline(error, "a drag action requires a mouse-button binding");

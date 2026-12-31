@@ -217,6 +217,10 @@ namespace umbriel {
     ScreenshotRegion,
     WindowSetOpacity,
     WindowModifyOpacity,
+    DwellClickToggle,
+    DwellClickSetMode,
+    DwellClickToggleLock,
+    DwellClickCancelDrag,
     Count,
   };
 

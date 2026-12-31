@@ -76,7 +76,7 @@ namespace umbriel {
     std::optional<LiveEffectUniforms> m_liveUniforms; // values latched for the selected screen program
     float m_seconds = 0.0F;
     uint64_t m_framesDrawn = 0;
-    bool m_timed = false; // a visible screen or cursor instance here reads umbriel_time
+    bool m_timed = false; // a visible screen or cursor instance here changes with time
     bool m_inFrame = false;
     char m_cursorOwner{}; // ledger identity of the cursor slot; the screen slot uses `this`
   };

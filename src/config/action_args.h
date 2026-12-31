@@ -48,6 +48,7 @@ namespace umbriel {
     WindowOpacitySet,
     WindowOpacityModify,
     WindowMoveSplit,
+    DwellClickMode,
   };
 
   inline constexpr std::string_view kActionFlagOutputWord = "--output";

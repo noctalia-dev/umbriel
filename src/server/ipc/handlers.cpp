@@ -196,6 +196,10 @@ namespace umbriel {
         {IpcCommand::Color, &color},
         {IpcCommand::Tearing, &tearing},
         {IpcCommand::KeyboardLayouts, &keyboardLayouts},
+        {IpcCommand::DwellClickState,
+         [](Server& server, const IpcRequest&) {
+           return ipcOk(dwellClickSnapshot(server.cursor()->dwell().clicker()));
+         }},
         {IpcCommand::Action, &action},
         {IpcCommand::Actions, [](Server&, const IpcRequest&) { return ipcOk(actionsSnapshot()); }},
         {IpcCommand::OutputPreview,

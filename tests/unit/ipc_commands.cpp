@@ -453,6 +453,8 @@ namespace {
       return {"", " w1"};
     case ActionArgKind::WindowRegion:
       return {" bottom_left"};
+    case ActionArgKind::DwellClickMode:
+      return {" left", " drag"};
     case ActionArgKind::ColumnDisplay:
       return {" tabbed"};
     case ActionArgKind::Index:

@@ -5,6 +5,7 @@
 namespace umbriel {
 
   class Bindings;
+  class DwellClicker;
   class Keyboards;
   class LockController;
   class Overview;
@@ -17,6 +18,7 @@ namespace umbriel {
   nlohmann::json overviewSnapshot(const Overview* overview);
   // Null without a physical keyboard.
   nlohmann::json keyboardLayoutSnapshot(const Keyboards& keyboards);
+  nlohmann::json dwellClickSnapshot(const DwellClicker& clicker);
   // Null outside every submap.
   nlohmann::json submapSnapshot(const Bindings& bindings);
   nlohmann::json lockSnapshot(const LockController& lock);

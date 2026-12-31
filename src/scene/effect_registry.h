@@ -3,6 +3,7 @@
 #include "config/effects.h"
 #include "core/animated_color.h"
 #include "core/animated_value.h"
+#include "scene/dwell_indicator.h"
 #include "scene/effect_audio.h"
 #include "scene/effect_ledger.h"
 #include "scene/live_effect_uniforms.h"
@@ -54,6 +55,8 @@ namespace umbriel {
       std::function<std::vector<std::string>()> runtimeSelectors;
       // Empty while there is no pointer.
       std::function<std::optional<EffectPointer>()> pointer;
+      // Empty while no dwell click shows its progress ring, which takes the cursor slot.
+      std::function<std::optional<DwellVisualState>()> dwellIndicator;
     };
 
     // Held while an output builds a frame. Focus and rules can change under its callbacks; an effect selection they
@@ -98,6 +101,8 @@ namespace umbriel {
     // animations are off, while neither [animation] nor a rule enables windows_resize, or when it failed to compile.
     fx_effect_shader* resizeCrossfadeShader() const;
     fx_effect_shader* minimizeTaperShader() const { return m_minimizeTaper.get(); }
+    // Null when it failed to compile.
+    fx_effect_shader* dwellIndicatorShader() const { return m_dwellIndicator.get(); }
     // The preset bound to an animation event through `effect =`, or null (also null for the built-in fade).
     const EffectPreset* animationPreset(AnimationEvent event, const std::string* effectOverride = nullptr) const;
     // The animation clock in seconds, read only when a program needs it. Measured from an epoch
@@ -118,11 +123,14 @@ namespace umbriel {
     bool active() const { return m_ledger.active() > 0; }
     // Prepared programs and retained snapshots both keep rendering requirements alive.
     bool persistentReferenced() const { return m_persistentReferenced || m_retainedPersistent > 0; }
-    bool inPlaceReferenced() const { return m_inPlaceReferenced || m_retainedInPlace > 0; }
-    // Pointer motion reaches outputs only while the selected cursor effect is active.
-    bool cursorEffectActive() const { return m_cursorActive; }
+    bool inPlaceReferenced() const {
+      return m_inPlaceReferenced || m_retainedInPlace > 0 || dwellIndicator().has_value();
+    }
+    // Pointer motion reaches outputs only while the selected cursor effect or the dwell ring is active.
+    bool cursorEffectActive() const { return m_cursorActive || dwellIndicator().has_value(); }
     std::string_view cursorPreset() const { return m_hooks.cursorPreset(); }
     std::optional<EffectPointer> pointer() const { return m_hooks.pointer(); }
+    std::optional<DwellVisualState> dwellIndicator() const { return m_hooks.dwellIndicator(); }
     EffectLedger& ledger() { return m_ledger; }
     void setSuspended(bool suspended);
     void setAudio(const EffectAudio& audio);
@@ -149,7 +157,7 @@ namespace umbriel {
     void applyOutputEffects();
     // Forwards the pointer to every output's cursor slot; call only while cursorEffectActive().
     void pointerMoved(double lx, double ly, bool visible);
-    // The output layout changed: the next pointerMoved() re-applies every output.
+    // The last forwarded pointer is out of date: the next pointerMoved() re-applies every output.
     void forgetPointerOutput() { m_pointerWlrOutput = nullptr; }
 
   private:
@@ -191,6 +199,7 @@ namespace umbriel {
     std::shared_ptr<fx_effect_shader> m_deformation; // null once compilation failed
     std::shared_ptr<fx_effect_shader> m_resizeCrossfade;
     std::shared_ptr<fx_effect_shader> m_minimizeTaper;
+    std::shared_ptr<fx_effect_shader> m_dwellIndicator;
     bool m_deformationCompiled = false;
     bool m_persistentReferenced = false;
     bool m_inPlaceReferenced = false;

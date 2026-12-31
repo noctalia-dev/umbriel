@@ -269,6 +269,9 @@ namespace {
     std::string operator()(const umbriel::WindowRegionArg& arg) const {
       return std::string(umbriel::windowRegionName(arg.region));
     }
+    std::string operator()(const umbriel::DwellClickModeArg& arg) const {
+      return std::string(umbriel::dwellClickModeName(arg.mode));
+    }
     std::string operator()(const umbriel::WorkspaceMoveToOutputArg& arg) const {
       return arg.workspace ? std::format("{} {}", arg.destination, workspaceText(*arg.workspace)) : arg.destination;
     }

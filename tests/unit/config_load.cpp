@@ -4096,6 +4096,35 @@ max_speed = 900.0
   CHECK(containsDiagnostic(store, "unknown key input.drag_edge_scroll.trigger"));
 }
 
+UMBRIEL_TEST(dwellClickLoads) {
+  const umbriel::Config defaults;
+  CHECK(!defaults.input.dwellClick.enabled);
+  CHECK_EQ(defaults.input.dwellClick.dwellMs, 500);
+  CHECK_EQ(defaults.input.dwellClick.motionThreshold, 5.0);
+
+  const TempConfig file;
+  file.write(R"(
+[input.dwell_click]
+enabled = true
+dwell_ms = 800
+motion_threshold = 12.5
+color = "#ff000080"
+)");
+
+  ConfigStore& store = umbriel::configStore();
+  store.setRootPath(file.path(), true);
+  const umbriel::ConfigReloadResult result = store.reload();
+
+  CHECK(result.success);
+  CHECK(store.config().input.dwellClick.enabled);
+  CHECK_EQ(store.config().input.dwellClick.dwellMs, 800);
+  CHECK_EQ(store.config().input.dwellClick.motionThreshold, 12.5);
+  CHECK_EQ(store.config().input.dwellClick.color[0], 1.0F);
+  CHECK_EQ(store.config().input.dwellClick.color[1], 0.0F);
+  CHECK_EQ(store.config().input.dwellClick.color[2], 0.0F);
+  CHECK_EQ(store.config().input.dwellClick.color[3], 128.0F / 255.0F);
+}
+
 UMBRIEL_TEST(invalidCustomAccelerationCurveIsRejected) {
   const TempConfig file;
   file.write(R"(

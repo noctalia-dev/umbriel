@@ -144,3 +144,26 @@ When dragging a card in overview, the zone starts at the screen edge, even with 
 ## Detached tabs and panels
 
 Applications that support `xdg-toplevel-drag-v1`, such as Chromium-based browsers, can tear off a tab and drop it back onto another window to merge or dock it. No configuration is needed.
+
+## Dwell click
+
+```toml
+[input.dwell_click]
+enabled = false
+dwell_ms = 500
+motion_threshold = 5.0
+color = "#7fc8ffa0"
+```
+
+Click automatically after keeping the pointer still within `motion_threshold` logical pixels. The timer starts 150 ms after the pointer stops, and a ring around the pointer fills until the click. The ring scales with `input.cursor.size`.
+
+| Key                | Default       | Description                                                                  |
+| ------------------ | ------------- | ---------------------------------------------------------------------------- |
+| `enabled`          | `false`       | Turn dwell clicking on or off.                                               |
+| `dwell_ms`         | `500`         | Time the pointer must stay still to trigger a click, 1 to 10000.             |
+| `motion_threshold` | `5.0`         | Movement radius in logical pixels allowed without restarting, 0.0 to 1000.0. |
+| `color`            | `"#7fc8ffa0"` | Progress ring color.                                                         |
+
+A dwell sends a left click unless you pick another mode with `dwell-click-set-mode`. The mode returns to `left` after one click; `dwell-click-toggle-lock` keeps it until you unlock it. `drag` presses the left button on one dwell and releases it on the next, and `dwell-click-cancel-drag` releases it early.
+
+Run these actions and `dwell-click-toggle` from keybinds or `umbriel msg`. `umbriel dwell-click-state` shows the live state.

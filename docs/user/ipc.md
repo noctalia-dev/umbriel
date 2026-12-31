@@ -77,6 +77,7 @@ Programs run an [action](actions.md) with a typed request instead of the words p
 | layout mode                                              | `layout`: `"scrolling"`, `"dwindle"`, `"master"`, `"stacking"`, or `"toggle"`; with `"toggle"`, optional `cycle`                                                                                                                                                                          |
 | arrangement layout                                       | `layout`: `"scrolling"`, `"dwindle"`, or `"master"` for `workspace-arrange`                                                                                                                                                                                                               |
 | `<normal\|tabbed>`                                       | `display`: `"normal"` or `"tabbed"`                                                                                                                                                                                                                                                       |
+| `<left\|right\|middle\|double\|drag>`                    | `mode`: `"left"`, `"right"`, `"middle"`, `"double"`, or `"drag"`                                                                                                                                                                                                                          |
 | `<index>`                                                | `index`: integer                                                                                                                                                                                                                                                                          |
 | `[skip-confirmation]`                                    | optional `skip_confirmation`: boolean                                                                                                                                                                                                                                                     |
 | region                                                   | `region`: string                                                                                                                                                                                                                                                                          |
@@ -357,7 +358,7 @@ Declare matching uniforms in the screen shader. The compositor supplies only uni
 
 ## Inspection commands
 
-`umbriel outputs`, `umbriel color`, `umbriel tearing`, `umbriel layers`, and `umbriel keyboard-layouts` print human-readable state. Each accepts `--json`.
+`umbriel outputs`, `umbriel color`, `umbriel tearing`, `umbriel layers`, `umbriel keyboard-layouts`, and `umbriel dwell-click-state` print human-readable state. Each accepts `--json`.
 
 `{"cmd":"actions"}` returns every action that keybinds and `umbriel msg` accept, as `{"ok":[{"name": ..., "arguments": ..., "summary": ..., "group": ...}, ...]}`. `arguments` is empty for an action that takes none, and `group` is its [cheatsheet](actions.md) section. The list stays the same while the compositor runs.
 

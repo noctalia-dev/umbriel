@@ -88,6 +88,56 @@ vec4 animation(vec2 uv) {
   return umbriel_sample(source * (1.0 - 2.0 * umbriel_expand) + umbriel_expand);
 })";
 
+    // A ring around the pointer that fills clockwise with the dwell and shrinks away once it clicks.
+    constexpr const char* kDwellIndicator = R"(uniform vec4 color;
+uniform float dwell_progress;
+uniform float clicked_progress;
+uniform float stroke_width;
+uniform float outer_radius;
+
+vec4 cursor(vec2 uv) {
+  vec2 p = (uv - 0.5) * umbriel_size;
+  float r = length(p);
+
+  float current_outer_r = outer_radius * (1.0 - clamp(clicked_progress, 0.0, 1.0));
+  if (current_outer_r <= 0.0) {
+    return umbriel_sample(uv);
+  }
+
+  float half_w = min(stroke_width * 0.5, current_outer_r * 0.5);
+  float ring_r = max(current_outer_r - half_w, 0.0);
+
+  float d_radial = abs(r - ring_r) - half_w;
+  float px = 1.0 / max(umbriel_scale, 1.0);
+  float alpha_radial =
+      (1.0 - smoothstep(-0.5 * px, 0.5 * px, d_radial)) * clamp(current_outer_r, 0.0, 1.0);
+
+  float progress = clamp(dwell_progress, 0.0, 1.0);
+  float alpha_arc = 0.0;
+  if (progress >= 1.0) {
+    alpha_arc = 1.0;
+  } else if (progress > 0.0 && r >= 0.001) {
+    float pi = 3.141592653589793;
+    float two_pi = 6.283185307179586;
+    float angle = atan(p.x, -p.y);
+    if (angle < 0.0) {
+      angle += two_pi;
+    }
+
+    float half_sweep = progress * pi;
+    float delta = mod(angle - half_sweep + pi, two_pi) - pi;
+    float arc_dist = (half_sweep - abs(delta)) * r;
+    float arc_len = half_sweep * r * 2.0;
+    float gap_len = (pi - half_sweep) * r * 2.0;
+    alpha_arc = smoothstep(-0.5 * px, 0.5 * px, arc_dist) * clamp(arc_len, 0.0, 1.0);
+    alpha_arc = max(alpha_arc, 1.0 - clamp(gap_len, 0.0, 1.0));
+  }
+
+  vec4 ring = color * (alpha_radial * alpha_arc);
+  vec4 bg = umbriel_sample(uv);
+  return ring + bg * (1.0 - ring.a);
+})";
+
     // Slide keeps per-buffer alpha: its opacity curve differs from the lifecycle progress.
     bool builtinFadeApplies(const AnimationConfig& settings, AnimationEvent event) {
       return settings.enabled
@@ -177,6 +227,7 @@ vec4 animation(vec2 uv) {
     m_builtinFade.reset();
     m_resizeCrossfade.reset();
     m_minimizeTaper.reset();
+    m_dwellIndicator.reset();
     dropDeformation();
     m_persistentReferenced = false;
     m_inPlaceReferenced = false;
@@ -370,6 +421,7 @@ vec4 animation(vec2 uv) {
       m_builtinFade.reset();
       m_resizeCrossfade.reset();
       m_minimizeTaper.reset();
+      m_dwellIndicator.reset();
       dropDeformation();
       m_renderer = renderer;
     }
@@ -443,6 +495,12 @@ vec4 animation(vec2 uv) {
       }
     } else if (!taperNeeded) {
       m_minimizeTaper.reset();
+    }
+    if (m_dwellIndicator == nullptr) {
+      m_dwellIndicator = {
+          fx_effect_shader_create(m_renderer, FX_EFFECT_CURSOR, kDwellIndicator, "cursor.dwell_indicator"),
+          fx_effect_shader_unref
+      };
     }
     if (!deformationEnabled(settings.animation)) {
       dropDeformation();
