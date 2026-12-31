@@ -3,6 +3,7 @@
 // clang-format off
 #include <algorithm>
 #include <cmath>
+#include <vector>
 #include "wlr.h"
 // clang-format on
 
@@ -13,8 +14,6 @@ namespace umbriel {
       wlr_scene_node_set_clip_region(&buffer->node, nullptr);
       return;
     }
-    pixman_region32_t clip;
-    pixman_region32_init(&clip);
     wlr_fbox full{};
     wlr_surface_get_buffer_source_box(surface, &full);
     wlr_fbox source = buffer->src_box;
@@ -23,6 +22,7 @@ namespace umbriel {
     }
     const int width = buffer->dst_width > 0 ? buffer->dst_width : surface->current.width;
     const int height = buffer->dst_height > 0 ? buffer->dst_height : surface->current.height;
+    std::vector<pixman_box32_t> boxes;
     if (surface->current.width > 0
         && surface->current.height > 0
         && source.width > 0
@@ -35,6 +35,7 @@ namespace umbriel {
       const double sy = full.height / surface->current.height;
       int count = 0;
       const pixman_box32_t* rectangles = pixman_region32_rectangles(shape, &count);
+      boxes.reserve(count);
       for (int index = 0; index < count; ++index) {
         const pixman_box32_t& rect = rectangles[index];
         const double left = (full.x + rect.x1 * sx - source.x) * width / source.width;
@@ -46,10 +47,13 @@ namespace umbriel {
         const int x2 = static_cast<int>(std::lround(std::clamp(right, 0.0, static_cast<double>(width))));
         const int y2 = static_cast<int>(std::lround(std::clamp(bottom, 0.0, static_cast<double>(height))));
         if (x2 > x1 && y2 > y1) {
-          pixman_region32_union_rect(&clip, &clip, x1, y1, x2 - x1, y2 - y1);
+          boxes.push_back({x1, y1, x2, y2});
         }
       }
     }
+    // One validation pass: a union per rectangle is quadratic in the shape's rows, and this runs on every commit.
+    pixman_region32_t clip;
+    pixman_region32_init_rects(&clip, boxes.data(), static_cast<int>(boxes.size()));
     wlr_scene_node_set_clip_region(&buffer->node, &clip);
     pixman_region32_fini(&clip);
   }

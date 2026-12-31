@@ -10,19 +10,22 @@ struct wlr_input_method_v2;
 struct wlr_input_popup_surface_v2;
 struct wlr_keyboard;
 struct wlr_scene_tree;
+struct wlr_seat;
 struct wlr_surface;
 struct wlr_text_input_manager_v3;
 struct wlr_text_input_v3;
 
 namespace umbriel {
 
-  class Server;
+  class DesktopOutputs;
+  class Keyboards;
+  class SceneRoots;
 
   // Bridges text input clients and the single input method client on the seat.
   // It forwards focus, state, and edits, and owns candidate popup scene nodes.
   class InputMethodRelay {
   public:
-    explicit InputMethodRelay(Server& server);
+    InputMethodRelay(wlr_seat* seat, const DesktopOutputs& outputs, SceneRoots& roots, Keyboards& keyboards);
     ~InputMethodRelay();
 
     InputMethodRelay(const InputMethodRelay&) = delete;
@@ -87,7 +90,10 @@ namespace umbriel {
     void updatePopupPosition(Popup& popup);
     void updatePopupPositions();
 
-    Server* m_server = nullptr;
+    wlr_seat* m_seat;
+    const DesktopOutputs& m_outputs;
+    SceneRoots& m_roots;
+    Keyboards& m_keyboards;
     wlr_text_input_manager_v3* m_textInputManager = nullptr;
     wlr_input_method_manager_v2* m_inputMethodManager = nullptr;
     wlr_input_method_v2* m_inputMethod = nullptr;

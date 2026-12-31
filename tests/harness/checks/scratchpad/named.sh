@@ -125,6 +125,7 @@ write_config "$COMMON_CONFIG"
 "$CLIENT" "$DEFAULT_WINDOW" > "$UMBRIEL_RUNTIME_DIR/$DEFAULT_WINDOW.log" 2>&1 &
 wait_for_count 1
 focus_window "$DEFAULT_WINDOW"
+home=$(field_of "$DEFAULT_WINDOW" workspace)
 "$UMBRIEL" msg window-move-to-scratchpad > /dev/null
 wait_for_field "$DEFAULT_WINDOW" scratchpad default
 "$UMBRIEL" msg scratchpad-toggle > /dev/null
@@ -136,16 +137,30 @@ wait_for_field "$DEFAULT_WINDOW" active true
 write_config "$COMMON_CONFIG
 
 [[scratchpad]]
-name = \"term\"
+name = \"shell\"
 
 [[scratchpad]]
 name = \"music\""
 "$UMBRIEL" msg config-reload > /dev/null
 wait_for_field "$DEFAULT_WINDOW" scratchpad ""
-if [[ -z $(field_of "$DEFAULT_WINDOW" workspace) ]]; then
-  echo "the removed implicit default did not restore its window: $(windows)"
+wait_for_field "$DEFAULT_WINDOW" workspace "$home"
+
+# Renaming a hidden pad must draw the client's green and blue stripes on its saved workspace again.
+focus_window "$DEFAULT_WINDOW"
+"$UMBRIEL" msg window-move-to-scratchpad shell > /dev/null
+wait_for_field "$DEFAULT_WINDOW" scratchpad shell
+wait_for_field "$DEFAULT_WINDOW" visible false
+sed -i 's/^name = "shell"$/name = "term"/' "$UMBRIEL_CONFIG"
+"$UMBRIEL" msg config-reload > /dev/null
+wait_for_field "$DEFAULT_WINDOW" workspace "$home"
+"$UMBRIEL" settle
+grim -o HEADLESS-1 "$UMBRIEL_RUNTIME_DIR/restored.png"
+pixels=$("$UMBRIEL_PIXEL_PROBE" "$UMBRIEL_RUNTIME_DIR/restored.png" count 'r < 0.1 && (g > 0.9 || b > 0.9)')
+if ((pixels < 10000)); then
+  echo "renaming a hidden scratchpad left its restored window invisible: $pixels client pixels, $(windows)"
   exit 1
 fi
+
 expect_rejected scratchpad-toggle "scratchpad name"
 expect_rejected "scratchpad-toggle missing" "unknown scratchpad"
 

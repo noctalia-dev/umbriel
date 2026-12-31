@@ -6,7 +6,7 @@
 
 namespace umbriel {
 
-  // Sorted, unique names reached by retained keybinds and enabled hot corners.
+  // Sorted, unique names reached by retained keybinds and enabled hot corners and edges.
   std::vector<std::string> configuredEffectActionRoots(const Config& config);
 
   // Which source sections a reload altered. Runtime effects are derived
@@ -17,6 +17,7 @@ namespace umbriel {
     bool animation = false;
     bool overview = false;
     bool hotCorners = false;
+    bool hotEdges = false;
     bool layout = false;
     bool workspaces = false;
     bool general = false;
@@ -40,6 +41,7 @@ namespace umbriel {
           || animation
           || overview
           || hotCorners
+          || hotEdges
           || layout
           || workspaces
           || general
@@ -86,7 +88,7 @@ namespace umbriel {
     bool overviewPresentation = false;
     bool internalUi = false;
     bool effects = false;
-    // Whether a modal dialog attaches to its parent: the global switch or a rule that may opt one out.
+    // Recheck attachments when the modal dialog setting or a parent attachment rule changes.
     bool dialogAttachment = false;
 
     bool any() const {

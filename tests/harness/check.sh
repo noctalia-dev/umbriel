@@ -147,7 +147,8 @@ BINARY=$(realpath "$BINARY")
 BINARY_DIR=$(dirname "$BINARY")
 
 # Checks drive harness-only IPC commands, which only a build with the harness option has.
-if ! "$BINARY" --help 2>/dev/null | grep -qw settle; then
+# Captured first: grep -q exits on the match, and under pipefail the binary's resulting SIGPIPE would read as a miss.
+if ! grep -qw settle <<< "$("$BINARY" --help 2>/dev/null)"; then
   echo "check: '$BINARY' lacks the harness IPC commands; configure it with -Dharness=enabled" >&2
   exit 1
 fi
@@ -163,6 +164,8 @@ export UMBRIEL_KEYBOARD_KEYMAP_CLIENT="$CLIENT_DIR/keyboard-keymap-client"
 export UMBRIEL_INPUT_METHOD_CLIENT="$CLIENT_DIR/input-method-client"
 export UMBRIEL_DRAG_CLIENT="$CLIENT_DIR/drag-client"
 export UMBRIEL_LAYER_CLIENT="$CLIENT_DIR/layer-client"
+export UMBRIEL_SHELL_MATERIAL_CLIENT="$CLIENT_DIR/shell-material-client"
+export UMBRIEL_SCREENSHOT_CLIENT="$CLIENT_DIR/screenshot-client"
 export UMBRIEL_GLOBAL_CLIENT="$CLIENT_DIR/global-client"
 export UMBRIEL_DATA_CONTROL_CLIENT="$CLIENT_DIR/data-control-client"
 export UMBRIEL_WORKSPACE_CLIENT="$CLIENT_DIR/workspace-client"
@@ -190,12 +193,15 @@ export UMBRIEL_EI_PEER_CLIENT="$CLIENT_DIR/ei-peer-client"
 export UMBRIEL_XWAYLAND_SELECTION_CLIENT="$CLIENT_DIR/xwayland-selection-client"
 export UMBRIEL_XWAYLAND_SHAPE_CLIENT="$CLIENT_DIR/xwayland-shape-client"
 export UMBRIEL_XWAYLAND_CURSOR_CLIENT="$CLIENT_DIR/xwayland-cursor-client"
+export UMBRIEL_XWAYLAND_PRESENT_CLIENT="$CLIENT_DIR/xwayland-present-client"
 export UMBRIEL_XSETTINGS_CLIENT="$CLIENT_DIR/xsettings-client"
 export UMBRIEL_WAYLAND_CURSOR_CLIENT="$CLIENT_DIR/wayland-cursor-client"
 export UMBRIEL_OUTPUT_MANAGEMENT_CLIENT="$CLIENT_DIR/output-management-client"
 export UMBRIEL_PIXEL_PROBE="$CLIENT_DIR/pixel-probe"
 export UMBRIEL_CAPTURE_CLIENT="$CLIENT_DIR/capture-client"
 export UMBRIEL_GLOBAL_SHORTCUTS_CLIENT="$CLIENT_DIR/global-shortcuts-client"
+export UMBRIEL_INPUT_CAPTURE_CLIENT="$CLIENT_DIR/input-capture-client"
+export UMBRIEL_INPUT_CAPTURE_COMPOSITOR="$CLIENT_DIR/input-capture-compositor"
 export UMBRIEL_HARNESS_LIB="$HARNESS_DIR/lib.sh"
 export UMBRIEL=$BINARY
 
@@ -403,6 +409,15 @@ check_config_watch() {
   fi
 }
 
+# The persisted overrides file is off unless the header declares `# harness: overrides=true`.
+check_overrides() {
+  if sed -n '2,12p' "$CHECKS_DIR/$1.sh" | grep -q '^# harness: overrides=true'; then
+    echo 1
+  else
+    echo 0
+  fi
+}
+
 check_xcursor_theme() {
   if sed -n '2,12p' "$CHECKS_DIR/$1.sh" | grep -q '^# harness: xcursor-theme=true'; then
     echo umbriel-harness
@@ -513,6 +528,8 @@ start_instance() {
   local cursor_theme=$3
   local xwayland_proxy=$4
   local config_watch=$5
+  local overrides=$6
+  local override_args=()
   # sockaddr_un caps paths at 108 bytes and the compositor appends
   # "/umbriel-wayland-0.sock" (23) to XDG_RUNTIME_DIR, so keep the root short. A
   # long path makes wl_display_add_socket fail and the boot abort.
@@ -520,6 +537,9 @@ start_instance() {
   local log=$RUNTIME_DIR/compositor.log
   local config=$RUNTIME_DIR/config.toml
   local socket=$RUNTIME_DIR/umbriel-wayland-0.sock
+  if ((overrides)); then
+    override_args=(--overrides "$RUNTIME_DIR/overrides.toml")
+  fi
   if [[ -n $cursor_theme ]]; then
     export XCURSOR_PATH="$RUNTIME_DIR/icons"
     export XCURSOR_THEME=$cursor_theme
@@ -562,7 +582,7 @@ start_instance() {
     WLR_LIBINPUT_NO_DEVICES=1 \
     WLR_HEADLESS_OUTPUTS="$outputs" \
     bash -c 'echo $$ > "$1"; shift; exec "$@"' _ "$pgid_file" \
-    "$BINARY" -c "$config" > "$log" 2>&1 &
+    "$BINARY" -c "$config" "${override_args[@]}" > "$log" 2>&1 &
   SERVER_PID=$!
   INSTANCE_PGID=$(child_pgid "$pgid_file" "$SERVER_PID")
 
@@ -728,7 +748,7 @@ run_one() {
 
   BOOT_ERROR=
   if ! start_instance "$(check_outputs "$name")" "$(check_xwayland "$name")" "$cursor_theme" \
-    "$(check_xwayland_proxy "$name")" "$(check_config_watch "$name")"; then
+    "$(check_xwayland_proxy "$name")" "$(check_config_watch "$name")" "$(check_overrides "$name")"; then
     publish "$prefix" 1 "$check_start" "$BOOT_ERROR"
     return 0
   fi

@@ -32,8 +32,7 @@ EOF
 
 settle_map "$TITLE" 400 300 0xFF00FF00
 
-home_out=$(settle_workspace "$TITLE")
-home_out=${home_out%%:*}
+home_out=$(window_by_title "$TITLE" | jq -r '.output')
 if [[ $home_out == HEADLESS-1 ]]; then dest_out=HEADLESS-2; else dest_out=HEADLESS-1; fi
 workspace=$(settle_workspace_name "$(settle_workspace "$TITLE")")
 if [[ -z $workspace ]]; then

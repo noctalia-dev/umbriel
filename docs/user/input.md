@@ -34,6 +34,8 @@ track_layout = "global"
 | `numlock_toggle` | `true`     | Turn NumLock on for the first keyboard.                                                             |
 | `track_layout`   | `"global"` | `"global"` for one layout for the session, or `"window"` to remember the layout per focused window. |
 
+With per-window tracking, panels and their popups keep the current layout when they take focus.
+
 When none of `layout`, `variant`, `options`, and `model` is set:
 
 - Umbriel uses the keymap set with `localectl set-x11-keymap`, read at startup and on reload. Run `umbriel msg config-reload` after changing it.
@@ -48,14 +50,16 @@ In `"window"` tracking, a window that has never had focus starts on the first la
 
 ### Several layouts
 
-Bind `keyboard-layout-next` to cycle the configured layouts; scripts can run `umbriel msg keyboard-layout-next`.
+Bind `keyboard-layout-next` to cycle the configured layouts, or `keyboard-layout-set <index>` to select one by its position in that list, counted from 1; a negative index counts from the end. Scripts can run the same actions through `umbriel msg`.
 
 ```toml
 [keybinds]
 "Mod+Shift+K" = "keyboard-layout-next"
+"Mod+Shift+1" = "keyboard-layout-set 1"
+"Mod+Shift+2" = "keyboard-layout-set 2"
 ```
 
-`umbriel keyboard-layouts` lists the layouts and marks the active one with `*`. Virtual keyboards from applications keep their own keymap.
+`umbriel keyboard-layouts` lists the layouts in index order and marks the active one with `*`. Virtual keyboards from applications keep their own keymap.
 
 ## Touchpad
 
@@ -100,12 +104,16 @@ up = "workspaces"
 down = "workspaces"
 left = "workspaces"
 right = "workspaces"
+pinch = "none"
+pinch_multiplier = 1.0
 
 [input.touchpad.gestures.four_finger]
 up = "overview"
 down = "overview_spread"
 left = "none"
 right = "none"
+pinch = "none"
+pinch_multiplier = 1.0
 ```
 
 Each key is the direction the fingers move, independent of `natural_scroll`. The direction is decided after a short travel, and the swipe then follows the fingers.
@@ -118,6 +126,17 @@ Each key is the direction the fingers move, independent of `natural_scroll`. The
 | `"none"`            | Nothing. When all four directions of a finger count are `"none"`, its swipes go to the focused application.                                                                                                                    |
 
 While the overview or the spread is open, a swipe opposite to the direction that opens it closes it. A mode opened another way closes with a swipe opposite to any overview direction.
+
+`pinch` sets what a pinch with that finger count does. Swipes and pinches are independent.
+
+| Value               | Pinch                                                                                                               |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `"zoom"`            | Drives the [screen magnifier](actions.md) continuously: spreading zooms in and pinching zooms out.                  |
+| `"overview"`        | Opens the [workspace overview](workspaces-overview.md) as the fingers pinch together, and closes it as they spread. |
+| `"overview_spread"` | Opens the [spread overview](spread-overview.md) as the fingers pinch together, and closes it as they spread.        |
+| `"none"`            | Nothing. The pinch is forwarded to the focused application.                                                         |
+
+`pinch_multiplier` scales how far a pinch moves the zoom for `"zoom"`: the pinch scale is raised to this power, so `2.0` zooms twice as fast and `0.5` half as fast. It defaults to `1.0`, accepts `0.0` to `10.0`, and does not affect the overview pinches.
 
 ## Mouse
 

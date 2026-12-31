@@ -9,7 +9,7 @@ match.app_id = "^firefox$"
 default_workspace = 2
 ```
 
-The keys are grouped by what they change: [Placement rules](window-rules-placement.md), [Appearance rules](window-rules-appearance.md), and [Behavior rules](window-rules-behavior.md).
+The keys are grouped by what they change: [Placement rules](window-rules-placement.md), [Appearance rules](window-rules-appearance.md), [Behavior rules](window-rules-behavior.md), and [Animation rules](window-rules-animation.md).
 
 ## How rules combine
 
@@ -34,10 +34,12 @@ The keys are grouped by what they change: [Placement rules](window-rules-placeme
 | Keep shortcuts in a virtual machine   | `allow_shortcuts_inhibit`                   | [Behavior](window-rules-behavior.md#keep-compositor-shortcuts)                   |
 | Keep app fullscreen inside its window | `windowed_fullscreen`                       | [Behavior](window-rules-behavior.md#fullscreen-inside-a-window)                  |
 | Hide a window from screen sharing     | `block_capture`                             | [Behavior](window-rules-behavior.md#hide-a-window-from-screenshots)              |
+| Keep a window where it is             | `block_move`                                | [Behavior](window-rules-behavior.md#keep-a-window-in-place)                      |
+| Animate one app or kind differently   | `animation.windows_in.style`                | [Animation](window-rules-animation.md)                                           |
 
 ## Match windows
 
-Patterns are regular expressions that match any part of the value; use `^` and `$` for an exact match. `match.app_id`, `match.title`, `match.xdg_tag`, `match.output`, and `match.layout` also take an array: any entry matching is enough, and an empty array places no constraint.
+Patterns are regular expressions that match any part of the value; use `^` and `$` for an exact match. `match.app_id`, `match.title`, `match.initial_title`, `match.xdg_tag`, `match.sandbox_engine`, `match.output`, and `match.layout` also take an array: any entry matching is enough, and an empty array places no constraint.
 
 ```toml
 # Scanlines on two video players
@@ -51,16 +53,30 @@ window_effect = "scanlines"
 
 ### Identity selectors
 
-| Selector             | Matches                                               |
-| -------------------- | ----------------------------------------------------- |
-| `match.app_id`       | The application ID.                                   |
-| `match.title`        | The window title.                                     |
-| `match.xdg_tag`      | A tag the application sets on its window.             |
-| `match.content_type` | `"none"`, `"photo"`, `"video"`, or `"game"`.          |
-| `match.is_dialog`    | Whether the application named a parent window for it. |
-| `match.at_startup`   | Whether the session is within its first 60 seconds.   |
+| Selector               | Matches                                                                                                                |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `match.app_id`         | The application ID.                                                                                                    |
+| `match.title`          | The window title.                                                                                                      |
+| `match.initial_title`  | The title the window opened with.                                                                                      |
+| `match.xdg_tag`        | A tag the application sets on its window.                                                                              |
+| `match.sandbox_engine` | The sandbox engine of the [security context](security.md#sandboxed-wayland-clients) the application connected through. |
+| `match.content_type`   | `"none"`, `"photo"`, `"video"`, or `"game"`.                                                                           |
+| `match.is_dialog`      | Whether the application named a parent window for it.                                                                  |
+| `match.at_startup`     | Whether the session is within its first 60 seconds.                                                                    |
+
+`match.sandbox_engine` never matches a window whose application did not connect through a security context, including every X11 window. Unlike the app ID and title, the application cannot change it: the sandbox that created its connection sets it. See [Rules for sandboxed windows](security.md#rules-for-sandboxed-windows).
 
 `match.title = "^$"` matches an empty title. The `-` shown for untitled windows in `umbriel windows` is only a placeholder and does not match.
+
+Some applications open a window under a generic title and set the real one later. `match.initial_title` keeps matching the generic one:
+
+```toml
+# Float Chromium popups, which are untitled until their page loads
+[[window_rule]]
+match.app_id = "^chromium$"
+match.initial_title = "^Untitled - Chromium$"
+default_floating = true
+```
 
 ### State selectors
 
@@ -69,6 +85,7 @@ These update while the window is open.
 | Selector                      | Matches                                                                                                                                                    |
 | ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `match.output`                | The output the window is on, or for an opening window, the output its placement rules select. See [Per-monitor rules](#per-monitor-rules).                 |
+| `match.workspace`             | Exact workspace name (string) or one-based position on its output (integer). Combine with `match.output` to restrict a position to one monitor.            |
 | `match.layout`                | The workspace layout: `"scrolling"`, `"dwindle"`, `"master"`, or `"stacking"`.                                                                             |
 | `match.is_focused`            | Focus.                                                                                                                                                     |
 | `match.is_floating`           | Floating.                                                                                                                                                  |
@@ -83,6 +100,26 @@ These update while the window is open.
 
 > [!NOTE]
 > `match.layout` follows the workspace layout, floating windows included. A window without a workspace does not match it, so use it for live settings, not for where a window opens.
+
+### Per-workspace rules
+
+```toml
+# Hide this app only while it belongs to the named workspace "work".
+[[window_rule]]
+match.app_id = "^org.signal.Signal$"
+match.workspace = "work"
+block_capture = true
+
+# Apply a dynamic setting to windows at position 3 on one monitor.
+[[window_rule]]
+match.workspace = 3
+match.output = "^DP-1$"
+opacity = 0.9
+```
+
+Strings match exact, case-sensitive names, not regular expressions or anonymous workspace labels: `"3"` is a name, whereas `3` is a position. Names follow workspaces between monitors; positions follow the current order on each output, including when dynamic workspaces are removed. Combine separate rules to select several workspaces.
+
+Rules update when a window changes workspace, its workspace changes name or position, or the configuration reloads. Attached dialogs match their parent's workspace. Use this selector for live settings rather than initial placement: a window without a workspace does not match. Scratchpads do not match it; use `match.is_scratchpad` instead. A detached named workspace still matches its name, but has no current output position.
 
 ### Per-monitor rules
 

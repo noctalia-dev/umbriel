@@ -1,5 +1,6 @@
 #include "umbrielfx/types/linux_drm_syncobj.h"
 
+#include <wlr/render/drm_syncobj.h>
 #include <wlr/types/wlr_compositor.h>
 #include <wlr/types/wlr_linux_drm_syncobj_v1.h>
 
@@ -52,4 +53,49 @@ struct wlr_drm_syncobj_timeline* umbrielfx_linux_drm_syncobj_state_acquire_point
   }
   *point = state->acquire_point;
   return state->acquire_timeline;
+}
+
+bool umbrielfx_linux_drm_syncobj_take_pending_points(
+    struct wlr_surface* surface, struct wlr_drm_syncobj_timeline** acquireTimeline, uint64_t* acquirePoint,
+    struct wlr_drm_syncobj_timeline** releaseTimeline, uint64_t* releasePoint
+) {
+  *acquireTimeline = NULL;
+  *acquirePoint = 0;
+  *releaseTimeline = NULL;
+  *releasePoint = 0;
+  struct wlr_linux_drm_syncobj_surface_v1_state* state = syncobj_state(surface, &surface->pending);
+  if (state == NULL || (state->acquire_timeline == NULL && state->release_timeline == NULL)) {
+    return false;
+  }
+  *acquireTimeline = state->acquire_timeline;
+  *acquirePoint = state->acquire_point;
+  state->acquire_timeline = NULL;
+  state->acquire_point = 0;
+  *releaseTimeline = state->release_timeline;
+  *releasePoint = state->release_point;
+  state->release_timeline = NULL;
+  state->release_point = 0;
+  return true;
+}
+
+bool umbrielfx_linux_drm_syncobj_fill_pending_points(
+    struct wlr_surface* surface, struct wlr_drm_syncobj_timeline* acquireTimeline, uint64_t acquirePoint,
+    struct wlr_drm_syncobj_timeline* releaseTimeline, uint64_t releasePoint
+) {
+  struct wlr_linux_drm_syncobj_surface_v1_state* state = syncobj_state(surface, &surface->pending);
+  if (state == NULL) {
+    return false;
+  }
+  bool filled = false;
+  if (state->acquire_timeline == NULL && acquireTimeline != NULL) {
+    state->acquire_timeline = wlr_drm_syncobj_timeline_ref(acquireTimeline);
+    state->acquire_point = acquirePoint;
+    filled = true;
+  }
+  if (state->release_timeline == NULL && releaseTimeline != NULL) {
+    state->release_timeline = wlr_drm_syncobj_timeline_ref(releaseTimeline);
+    state->release_point = releasePoint;
+    filled = true;
+  }
+  return filled;
 }

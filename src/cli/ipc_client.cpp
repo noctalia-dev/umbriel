@@ -1,13 +1,16 @@
 #include "cli/ipc_client.h"
 
-#include "config/keybind_parse.h"
-#include "server/action_request.h"
-#include "server/ipc_commands.h"
+#include "cli/ipc_print.h"
+#include "config/action_parse.h"
+#include "config/action_request.h"
+#include "core/ipc_commands.h"
 
-#include <array>
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <expected>
+#include <filesystem>
 #include <nlohmann/json.hpp>
 #include <optional>
 #include <print>
@@ -129,35 +132,52 @@ namespace umbriel {
       return true;
     }
 
-    // A reply is one JSON line from a compositor this CLI started talking to; the cap only keeps a peer from growing
-    // the buffer without bound while the deadline runs down.
-    constexpr size_t kMaxReplySize = 1U << 20;
+    // Replies and events are one JSON line each. The cap only keeps a peer from growing the buffer without bound.
+    constexpr size_t kMaxLineSize = 1U << 20;
 
-    // One reply line without its terminator, or nullopt when the peer closed without one, the reply exceeded the cap,
-    // or the deadline passed. A timeout covers a single `recv`, so a peer that trickles the reply is re-armed against
-    // the same deadline, and reading stops at the first newline.
-    std::optional<std::string> receiveLine(int fd, Deadline deadline) {
-      std::string buf;
-      char chunk[4096];
-      while (true) {
-        if (!setTimeout(fd, SO_RCVTIMEO, deadline)) {
-          return std::nullopt;
-        }
-        const ssize_t received = recv(fd, chunk, sizeof(chunk), 0);
-        if (received <= 0) {
-          return std::nullopt;
-        }
-        buf.append(chunk, static_cast<size_t>(received));
-        const size_t newline = buf.find('\n');
-        if (newline != std::string::npos) {
-          buf.resize(newline);
-          return buf;
-        }
-        if (buf.size() > kMaxReplySize) {
-          return std::nullopt;
+    enum class LineError {
+      Ended, // the peer closed without a terminated line, or the deadline passed
+      TooLong,
+    };
+
+    // Splits what the compositor sends into lines. The cap bounds one line, so a stream may run as long as it likes.
+    class LineReader {
+    public:
+      explicit LineReader(int fd) : m_fd(fd) {}
+
+      // The next line without its terminator. A timeout covers a single `recv`, so a peer that trickles a line is
+      // re-armed against the same deadline.
+      std::expected<std::string, LineError> next(Deadline deadline) {
+        char chunk[4096];
+        while (true) {
+          const size_t newline = m_buffer.find('\n', m_scanned);
+          if (std::min(newline, m_buffer.size()) > kMaxLineSize) {
+            return std::unexpected(LineError::TooLong);
+          }
+          if (newline != std::string::npos) {
+            std::string line = m_buffer.substr(0, newline);
+            m_buffer.erase(0, newline + 1);
+            m_scanned = 0;
+            return line;
+          }
+          m_scanned = m_buffer.size();
+          if (!setTimeout(m_fd, SO_RCVTIMEO, deadline)) {
+            return std::unexpected(LineError::Ended);
+          }
+          const ssize_t received = recv(m_fd, chunk, sizeof(chunk), 0);
+          if (received <= 0) {
+            return std::unexpected(LineError::Ended);
+          }
+          m_buffer.append(chunk, static_cast<size_t>(received));
         }
       }
-    }
+
+    private:
+      int m_fd;
+      std::string m_buffer;
+      // Bytes of the buffer known to hold no newline.
+      size_t m_scanned = 0;
+    };
 
     std::string requestPayload(nlohmann::json request) {
       if (const char* token = std::getenv("UMBRIEL_LAUNCH_TOKEN"); token != nullptr && token[0] != '\0') {
@@ -173,12 +193,19 @@ namespace umbriel {
         return std::nullopt;
       }
       const bool sent = sendAll(fd, payload, deadline, report);
-      const std::optional<std::string> line = sent ? receiveLine(fd, deadline) : std::nullopt;
-      close(fd);
-      if (sent && !line && report == Report::Errors) {
-        std::println(stderr, "error: malformed response");
+      if (!sent) {
+        close(fd);
+        return std::nullopt;
       }
-      return line;
+      auto line = LineReader(fd).next(deadline);
+      close(fd);
+      if (!line) {
+        if (report == Report::Errors) {
+          std::println(stderr, "error: malformed response");
+        }
+        return std::nullopt;
+      }
+      return std::move(*line);
     }
 
     // The `ok` value of a reply, or nullopt when the peer refused the request or answered with anything else.
@@ -212,8 +239,7 @@ namespace umbriel {
     }
 
     // Prints one reply: the `ok` value as JSON, through `printHuman`, or nothing.
-    int
-    exchange(const nlohmann::json& request, int replyTimeoutSec, void (*printHuman)(const nlohmann::json&), bool json) {
+    int exchange(const nlohmann::json& request, int replyTimeoutSec, IpcReplyPrinter printHuman, bool json) {
       // One deadline for the whole exchange, so a stalled compositor cannot hold the command past its limit.
       const Deadline deadline = std::chrono::steady_clock::now() + std::chrono::seconds(replyTimeoutSec);
       const std::optional<nlohmann::json> ok = requestOk(requestPayload(request), deadline, Report::Errors);
@@ -232,29 +258,34 @@ namespace umbriel {
   int runIpcCommand(const IpcCommandSpec& spec, std::span<const std::string> args, bool json) {
     nlohmann::json req;
     req["cmd"] = spec.name;
-    if (spec.takesArgs) {
+    if (spec.arguments == IpcArguments::Words) {
       nlohmann::json array = nlohmann::json::array();
       for (const auto& arg : args) {
         array.push_back(arg);
       }
       req["args"] = std::move(array);
     }
-    return exchange(req, spec.replyTimeoutSec, spec.printHuman, json);
+    return exchange(req, spec.replyTimeoutSec, ipcReplyPrinter(spec.command), json);
   }
 
   int runIpcAction(std::span<const std::string> words, bool json) {
-    const ActionSpec* spec = words.empty() ? nullptr : findActionSpec(words.front());
-    if (spec == nullptr) {
+    Keybind bind;
+    const auto parsed = parseActionWords(words, bind);
+    if (parsed.spec == nullptr) {
       std::println(stderr, "error: unknown action: {}", words.empty() ? std::string{} : words.front());
       return EXIT_FAILURE;
     }
-    Keybind bind;
-    if (!parseActionWords(words, bind)) {
-      std::println(
-          stderr, "error: invalid arguments for {}; usage: {}{}{}", spec->name, spec->name,
-          spec->param.empty() ? "" : " ", spec->param
-      );
+    if (!parsed) {
+      std::println(stderr, "error: invalid arguments for {}; usage: {}", parsed.spec->name, parsed.spec->usage());
       return EXIT_FAILURE;
+    }
+    // The compositor has its own working directory.
+    if (auto* screenshot = std::get_if<ScreenshotArg>(&bind.payload)) {
+      for (auto& given : screenshot->options) {
+        if (given.option == ScreenshotOption::Directory && !given.value.starts_with("~/")) {
+          given.value = std::filesystem::absolute(given.value).lexically_normal().string();
+        }
+      }
     }
     return exchange(actionRequest(bind), 2, nullptr, json);
   }
@@ -266,7 +297,7 @@ namespace umbriel {
     }
 
     nlohmann::json req;
-    req["cmd"] = "subscribe";
+    req["cmd"] = ipcCommandSpec(IpcCommand::Subscribe).name;
     req["events"] = events;
     if (!sendAll(fd, requestPayload(std::move(req)), std::nullopt, Report::Errors)) {
       close(fd);
@@ -276,38 +307,33 @@ namespace umbriel {
     // Deliberately no SO_RCVTIMEO: a stream is idle exactly as often as the compositor is. Lines are relayed
     // unparsed, except the first, which is the rejection when a subscription name is unknown - the compositor
     // answers that and closes, so no event can be mistaken for it.
-    std::string buf;
-    std::array<char, 4096> chunk{};
+    LineReader reader(fd);
     bool sawLine = false;
-    while (true) {
-      const ssize_t received = recv(fd, chunk.data(), chunk.size(), 0);
-      if (received <= 0) {
-        break;
-      }
-      buf.append(chunk.data(), static_cast<size_t>(received));
-      for (size_t newline = buf.find('\n'); newline != std::string::npos; newline = buf.find('\n')) {
-        const std::string line = buf.substr(0, newline);
-        buf.erase(0, newline + 1);
-        if (!sawLine) {
-          sawLine = true;
-          const auto parsed = nlohmann::json::parse(line, nullptr, false);
-          if (!parsed.is_discarded() && parsed.is_object() && parsed.contains("err")) {
-            std::println(stderr, "error: {}", parsed["err"].get<std::string>());
-            close(fd);
-            return EXIT_FAILURE;
-          }
-        }
-        std::println("{}", line);
-        // Line-buffered by hand: a bar reading this pipe must see an event when it happens, and a closed reader
-        // ends the stream instead of filling a buffer nobody drains.
-        if (std::fflush(stdout) != 0) {
+    auto line = reader.next(std::nullopt);
+    for (; line; line = reader.next(std::nullopt)) {
+      if (!sawLine) {
+        sawLine = true;
+        const auto parsed = nlohmann::json::parse(*line, nullptr, false);
+        if (!parsed.is_discarded() && parsed.is_object() && parsed.contains("err")) {
+          std::println(stderr, "error: {}", parsed["err"].get<std::string>());
           close(fd);
           return EXIT_FAILURE;
         }
       }
+      std::println("{}", *line);
+      // Line-buffered by hand: a bar reading this pipe must see an event when it happens, and a closed reader
+      // ends the stream instead of filling a buffer nobody drains.
+      if (std::fflush(stdout) != 0) {
+        close(fd);
+        return EXIT_FAILURE;
+      }
     }
     close(fd);
 
+    if (line.error() == LineError::TooLong) {
+      std::println(stderr, "error: the compositor sent an oversized event");
+      return EXIT_FAILURE;
+    }
     if (!sawLine) {
       std::println(stderr, "error: compositor closed the stream without sending anything");
       return EXIT_FAILURE;
@@ -315,10 +341,10 @@ namespace umbriel {
     return EXIT_SUCCESS;
   }
 
-  std::optional<nlohmann::json> queryIpcJson(std::string_view command, std::chrono::steady_clock::time_point deadline) {
+  std::optional<nlohmann::json> queryIpcJson(IpcCommand command, std::chrono::steady_clock::time_point deadline) {
     // Silent and bounded end to end: completion degrades to the compiled-in vocabulary rather than print or block.
     nlohmann::json request;
-    request["cmd"] = command;
+    request["cmd"] = ipcCommandSpec(command).name;
     return requestOk(request.dump() + "\n", deadline, Report::Silent);
   }
 

@@ -117,33 +117,33 @@ namespace umbriel {
       const bool revealed = view->tabHidden() && !hidden;
       view->setTabHidden(hidden);
       if (revealed) {
-        m_workspace.syncViewPresentation(view);
+        m_workspace.projection().sync(view);
       }
       // A hidden tab keeps its bar, hidden along with it, for the next time it shows.
       if (hidden) {
         continue;
       }
       if (!withBar) {
-        view->setChromeAttachment(nullptr);
+        view->chrome().setAttachment(nullptr);
         continue;
       }
       TabBar* bar = barOf(view);
       if (bar == nullptr) {
-        auto created = std::make_unique<TabBar>(view->chromeParent(), m_labels);
+        auto created = std::make_unique<TabBar>(view->chrome().parent(), m_labels);
         bar = created.get();
-        view->setChromeAttachment(std::move(created));
+        view->chrome().setAttachment(std::move(created));
       }
       bar->setModel(model);
-      view->syncSsdFrame();
+      view->chrome().syncSsdFrame();
     }
   }
 
   void TabPresenter::clear(View* view) {
     view->setTabHidden(false);
     if (barOf(view) != nullptr) {
-      view->setChromeAttachment(nullptr);
+      view->chrome().setAttachment(nullptr);
     }
-    view->syncSsdFrame();
+    view->chrome().syncSsdFrame();
   }
 
   bool TabPresenter::barShown(const TabGroup& group) const {
@@ -160,11 +160,11 @@ namespace umbriel {
       model.tabs.push_back({
           .title = view != nullptr ? titleFor(view, row - group.first) : std::string{},
           // The tab on show needs no flag: its window can say so itself.
-          .urgent = view != nullptr && row != group.active && view->urgent(),
+          .urgent = view != nullptr && row != group.active && view->activation().urgent(),
       });
     }
     // Beyond max_tabs a scrolling bar shows a run of tabs that follows the active one from where it was.
-    const Config::Appearance::TabBar& bar = config().appearance.tabBar;
+    const AppearanceConfig::TabBar& bar = config().appearance.tabBar;
     const size_t maxVisible = bar.overflow == TabOverflow::Scroll ? static_cast<size_t>(std::max(0, bar.maxTabs)) : 0;
     const TabBarModel* previous = previousModel(column, group);
     model.strip =
@@ -184,11 +184,15 @@ namespace umbriel {
   }
 
   std::string TabPresenter::titleFor(const View* view, size_t index) const {
-    const char* title = view->title();
-    const char* appId = view->appId();
+    const std::string& format = config().appearance.tabBar.titleFormat;
+    if (format.empty()) {
+      return {};
+    }
+    const char* title = view->role().title();
+    const char* appId = view->role().appId();
     const std::string_view titleText = title != nullptr ? title : "";
     const std::string_view appIdText = appId != nullptr ? appId : "";
-    std::string label = config().appearance.tabBar.titleFormat;
+    std::string label = format;
     replaceAll(label, "{title}", titleText.empty() ? appIdText : titleText);
     replaceAll(label, "{app_id}", appIdText);
     replaceAll(label, "{index}", std::to_string(index + 1));
@@ -210,7 +214,7 @@ namespace umbriel {
   }
 
   TabBar* TabPresenter::barOf(const View* view) {
-    return view != nullptr ? dynamic_cast<TabBar*>(view->chromeAttachment()) : nullptr;
+    return view != nullptr ? dynamic_cast<TabBar*>(view->chrome().attachment()) : nullptr;
   }
 
   std::optional<TabHit> TabPresenter::tabAt(double lx, double ly) const {
@@ -278,7 +282,7 @@ namespace umbriel {
       }
       // Over the middle half of the group's tabs the drop goes where new tabs go, and the whole bar lights up. The
       // quarters at either end are left to the drop beside the group.
-      const wlr_box tabs = layout.targetBox(column.views[group.active]);
+      const wlr_box tabs = m_workspace.projection().scrolledBox(column.views[group.active]);
       const int start = stackAlongX ? tabs.x : tabs.y;
       const int extent = stackAlongX ? tabs.width : tabs.height;
       const double along = stackAlongX ? lx : ly;

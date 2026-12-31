@@ -6,9 +6,8 @@ struct wlr_compositor;
 
 namespace umbriel {
 
-  // Holds each dmabuf commit that has no linux-drm-syncobj acquire point until every plane's implicit write fence has
-  // signalled, which the dmabuf fd reports by becoming readable. NVIDIA does not reliably wait on these fences when the
-  // renderer samples the buffer, so an unfinished Chromium frame would otherwise reach the screen.
+  // Wait for implicit DMA-BUF writers before composition. Direct scanout can pipeline one buffer
+  // unless the renderer would ignore its fences on a transition back to composition.
   class DmabufImplicitBarrier {
   public:
     explicit DmabufImplicitBarrier(wlr_compositor* compositor);

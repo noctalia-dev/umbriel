@@ -1,36 +1,30 @@
 #include "input/system_keymap.h"
 
-#if UMBRIEL_HAS_SD_BUS
 #include "core/log.h"
+#include "core/sd_bus.h"
 
+#include <cstdint>
 #include <cstdlib>
 #include <memory>
-#include <systemd/sd-bus.h>
-#endif
 
 namespace umbriel {
 
-#if UMBRIEL_HAS_SD_BUS
   namespace {
     constexpr Logger kLog("keyboard");
 
     // localed is bus-activated, so the first call may wait for it to start. The compositor blocks meanwhile.
     constexpr uint64_t kLocaledTimeoutUsec = 2'000'000;
 
-    struct BusDeleter {
-      void operator()(sd_bus* bus) const { sd_bus_flush_close_unref(bus); }
-    };
-
     // Missing properties read as empty, as localed reports for an unset field.
-    bool readProperty(sd_bus* bus, const char* name, std::string& value) {
-      sd_bus_error error = SD_BUS_ERROR_NULL;
+    bool readProperty(const SdBus& api, sd_bus* bus, const char* name, std::string& value) {
+      sd_bus_error error{};
       char* text = nullptr;
-      const int result = sd_bus_get_property_string(
+      const int result = api.getPropertyString(
           bus, "org.freedesktop.locale1", "/org/freedesktop/locale1", "org.freedesktop.locale1", name, &error, &text
       );
       if (result < 0) {
         kLog.debug("systemd-localed {} unavailable: {}", name, error.message != nullptr ? error.message : "no reply");
-        sd_bus_error_free(&error);
+        api.errorFree(&error);
         return false;
       }
       value = text != nullptr ? text : "";
@@ -57,22 +51,25 @@ namespace umbriel {
       return valid;
     }
   } // namespace
-#endif
 
   XkbNames querySystemKeymap() {
-#if UMBRIEL_HAS_SD_BUS
+    const SdBus* api = sdBus();
+    if (api == nullptr) {
+      return {};
+    }
     sd_bus* rawBus = nullptr;
-    if (sd_bus_open_system(&rawBus) < 0) {
+    if (api->openSystem(&rawBus) < 0) {
       kLog.debug("system bus unavailable; using the libxkbcommon default keymap");
       return {};
     }
-    const std::unique_ptr<sd_bus, BusDeleter> bus(rawBus);
-    sd_bus_set_method_call_timeout(bus.get(), kLocaledTimeoutUsec);
+    const auto closeBus = [api](sd_bus* bus) { api->flushCloseUnref(bus); };
+    const std::unique_ptr<sd_bus, decltype(closeBus)> bus(rawBus, closeBus);
+    api->setMethodCallTimeout(bus.get(), kLocaledTimeoutUsec);
     XkbNames names;
-    if (!readProperty(bus.get(), "X11Layout", names.layout)
-        || !readProperty(bus.get(), "X11Variant", names.variant)
-        || !readProperty(bus.get(), "X11Options", names.options)
-        || !readProperty(bus.get(), "X11Model", names.model)) {
+    if (!readProperty(*api, bus.get(), "X11Layout", names.layout)
+        || !readProperty(*api, bus.get(), "X11Variant", names.variant)
+        || !readProperty(*api, bus.get(), "X11Options", names.options)
+        || !readProperty(*api, bus.get(), "X11Model", names.model)) {
       return {};
     }
     if (names.empty()) {
@@ -87,9 +84,6 @@ namespace umbriel {
       return {};
     }
     return names;
-#else
-    return {};
-#endif
   }
 
 } // namespace umbriel

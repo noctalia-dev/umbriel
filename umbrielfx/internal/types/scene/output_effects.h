@@ -40,6 +40,12 @@ struct wlr_box output_effects_cursor_box(const struct scene_output_effects* effe
 
 bool output_effects_active(const struct scene_output_effects* effects);
 
+// Marks which effects draw in this frame's render list: persistent slots (and output effects) set
+// `persistent_visible`, bounded transient slots set `transient_effects`. Returns whether an in-place slot is visible,
+// the only thing that makes a pending capture differ from the display.
+bool scene_entries_classify_effects(
+    struct render_data* data, const struct scene_output_effects* output_effects, bool capture_pending
+);
 void render_output_effects(struct scene_output_effects* effects, const struct render_data* data);
 
 // Magnifies what the target holds, software cursors included.

@@ -20,6 +20,20 @@ id=$(window_by_title protected | jq -r .id)
 "$UMBRIEL" settle > /dev/null
 [[ $(window_by_title protected | jq -c '[.x,.y,.w,.h]') == '[0,0,1280,720]' ]]
 
+# Pipe delivery is asynchronous. Publish each PNG only once the command has read it completely.
+native_capture() {
+  local file="$UMBRIEL_RUNTIME_DIR/$1.png" tries=0
+  shift
+  "$UMBRIEL" msg "$@" --pipe "cat > '$file.part' && mv '$file.part' '$file'" > /dev/null
+  until [[ -f $file ]]; do
+    ((++tries < 100)) || { echo "missing $file"; return 1; }
+    sleep 0.02
+  done
+}
+native_capture window screenshot-window
+magenta=$("$UMBRIEL_PIXEL_PROBE" "$UMBRIEL_RUNTIME_DIR/window.png" count 'r>0.9&&b>0.9&&g<0.1')
+((magenta > 10000)) || { echo "missing focused window"; exit 1; }
+
 # Two active sessions share the owned source. Protection must stop both, and a
 # new request must receive a valid, stopped session rather than a protocol error.
 for n in 1 2; do
@@ -27,6 +41,13 @@ for n in 1 2; do
   await_lines "$UMBRIEL_RUNTIME_DIR/window-$n.log" 'session-ready ' 1
 done
 capture_set_protection true
+if "$UMBRIEL" msg screenshot-window --pipe cat; then
+  echo "captured a protected window"
+  exit 1
+fi
+native_capture output screenshot-output HEADLESS-1
+read -r hidden visible < <("$UMBRIEL_PIXEL_PROBE" "$UMBRIEL_RUNTIME_DIR/output.png" count 'r>0.9&&b>0.9&&g<0.1' 'g>0.9&&r<0.1&&b<0.1')
+((hidden == 0 && visible > 10000)) || { echo "incorrect native capture: $hidden $visible"; exit 1; }
 for n in 1 2; do await_lines "$UMBRIEL_RUNTIME_DIR/window-$n.log" 'session-stopped ' 1; done
 "$UMBRIEL_CAPTURE_CLIENT" --window "$id" > "$UMBRIEL_RUNTIME_DIR/denied.log" 2>&1 &
 await_lines "$UMBRIEL_RUNTIME_DIR/denied.log" 'session-stopped ' 1

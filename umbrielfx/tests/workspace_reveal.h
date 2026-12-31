@@ -125,7 +125,7 @@ static bool test_workspace_reveal(struct fixture* fixture) {
   ok &= check(state.buffer != NULL, "strict success supplies a frame");
   wlr_output_state_finish(&state);
   wlr_output_state_init(&state);
-  wlr_scene_output_damage_whole_for_test(output);
+  scene_output_damage_whole(output);
   counter.count = 0;
   counter.fail_after_sample = true;
   ok &= check(!wlr_scene_output_build_state(output, &state, &options), "capture failure rejects reveal frame");

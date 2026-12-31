@@ -1,6 +1,6 @@
 #include "layout/layout.h"
 
-#include "config/config.h"
+#include "config/layout.h"
 #include "layout/dwindle.h"
 #include "layout/master.h"
 #include "layout/scrolling.h"
@@ -181,18 +181,23 @@ namespace umbriel {
     return tabs;
   }
 
-  namespace {
-    std::optional<size_t> rowIn(const Column& column, const View* view) {
-      const auto it = std::ranges::find(column.views, view);
-      if (view == nullptr || it == column.views.end()) {
-        return std::nullopt;
-      }
-      return static_cast<size_t>(it - column.views.begin());
+  int columnHolding(std::span<const Column> columns, const View* view) {
+    const auto it = std::ranges::find_if(columns, [view](const Column& column) {
+      return std::ranges::contains(column.views, view);
+    });
+    return it == columns.end() ? -1 : static_cast<int>(it - columns.begin());
+  }
+
+  std::optional<size_t> rowHolding(const Column& column, const View* view) {
+    const auto it = std::ranges::find(column.views, view);
+    if (view == nullptr || it == column.views.end()) {
+      return std::nullopt;
     }
-  } // namespace
+    return static_cast<size_t>(it - column.views.begin());
+  }
 
   const TabGroup* tabGroupOf(const Column& column, const View* view) {
-    const std::optional<size_t> row = rowIn(column, view);
+    const std::optional<size_t> row = rowHolding(column, view);
     return row ? column.tabs.groupAt(*row) : nullptr;
   }
 
@@ -207,7 +212,7 @@ namespace umbriel {
   View* columnEntry(const Column& column) { return unitEntry(column, 0); }
 
   bool hiddenTab(const Column& column, const View* view) {
-    const std::optional<size_t> row = rowIn(column, view);
+    const std::optional<size_t> row = rowHolding(column, view);
     return row && column.tabs.hidden(*row);
   }
 
@@ -229,6 +234,53 @@ namespace umbriel {
       }
     }
     return shown;
+  }
+
+  wlr_box boxOf(std::span<const LayoutTarget> targets, const View* view) {
+    const auto it = std::ranges::find(targets, view, &LayoutTarget::view);
+    if (it == targets.end()) {
+      return {};
+    }
+    return {.x = it->x, .y = it->y, .width = it->width, .height = it->height};
+  }
+
+  void swapTargetViews(std::span<LayoutTarget> targets, View* a, View* b) {
+    for (LayoutTarget& target : targets) {
+      if (target.view == a) {
+        target.view = b;
+      } else if (target.view == b) {
+        target.view = a;
+      }
+    }
+  }
+
+  View* spatialFocusNeighbor(
+      const LayoutTarget& source, std::span<const LayoutTarget> candidates, bool horizontal, int direction
+  ) {
+    if (source.width <= 0 || source.height <= 0 || direction == 0) {
+      return nullptr;
+    }
+    const double centerX = source.x + source.width / 2.0;
+    const double centerY = source.y + source.height / 2.0;
+    View* best = nullptr;
+    double bestDistanceSquared = std::numeric_limits<double>::infinity();
+    for (const auto& box : candidates) {
+      if (box.view == nullptr || box.view == source.view || box.width <= 0 || box.height <= 0) {
+        continue;
+      }
+      const double dx = box.x + box.width / 2.0 - centerX;
+      const double dy = box.y + box.height / 2.0 - centerY;
+      // Assign exact diagonals to the horizontal sectors so each center has only one direction.
+      if (horizontal != (std::abs(dx) >= std::abs(dy)) || (horizontal ? dx : dy) * direction <= 0) {
+        continue;
+      }
+      const double distanceSquared = dx * dx + dy * dy;
+      if (distanceSquared < bestDistanceSquared) {
+        best = box.view;
+        bestDistanceSquared = distanceSquared;
+      }
+    }
+    return best;
   }
 
   View* directionalNeighbor(std::span<const LayoutTarget> targets, const View* view, bool horizontal, int direction) {

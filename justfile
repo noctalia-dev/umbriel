@@ -16,13 +16,14 @@ default:
 configure m=mode install_prefix=prefix:
     #!/usr/bin/env bash
     set -euo pipefail
-    args=(-Dcpp_std={{cpp-std}} -Dtests=auto --prefix "{{install_prefix}}")
+    # Warnings fail every developer build; meson.build keeps werror off for packagers.
+    args=(-Dcpp_std={{cpp-std}} -Dtests=auto -Dwerror=true --prefix "{{install_prefix}}")
     case "{{m}}" in
       release)
         args+=(--buildtype=release -Db_lto=true)
         ;;
       asan)
-        args+=(--buildtype=debug -Db_sanitize=address -Dwerror=true)
+        args+=(--buildtype=debug -Db_sanitize=address)
         ;;
       tracy)
         # Packaged Tracy clients are the no-op stub; build one under ~/.local.
@@ -32,7 +33,7 @@ configure m=mode install_prefix=prefix:
         args+=(-Dpkg_config_path="$HOME/.local/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}")
         ;;
       debug)
-        args+=(--buildtype=debug -Dwerror=true)
+        args+=(--buildtype=debug)
         ;;
       *)
         # Recipes that build take the mode as their first argument, so a stray
@@ -172,6 +173,10 @@ check-stress name n="32": (_ensure-configured mode) (_enable-tests mode "yes")
         exit 1
     fi
     mapfile -t matches < <(bash tests/harness/check.sh ./build-{{mode}}/umbriel --list {{name}})
+    # An exact name wins over the longer names it is part of.
+    for match in "${matches[@]}"; do
+        [[ $match == {{name}} ]] && matches=("$match") && break
+    done
     if ((${#matches[@]} != 1)); then
         echo "check-stress: '{{name}}' must match exactly one check, matched ${#matches[@]}: ${matches[*]}" >&2
         exit 2
@@ -214,7 +219,7 @@ format-docs: _docs_formatter
 format-docs-check: _docs_formatter
     git ls-files -z '*.md' '*.mdx' | xargs -0 -r node tools/remark/format.mjs --check
 
-# clang-tidy over src and tests, or only the given files: `just lint`, `just lint src/core/animation.cpp`. Headers are
+# clang-tidy over src and tests, or only the given files: `just lint`, `just lint src/core/easing.cpp`. Headers are
 # checked through the sources that include them. Another build directory is `mode=`, as in `just mode=asan lint`.
 # The compile database carries -Werror for the compiler; -Wno-error keeps clang-only warnings out of clang-tidy's errors.
 [no-exit-message]
@@ -228,6 +233,16 @@ lint *files: (_ensure-configured mode) (_enable-tests mode)
     pattern="$(realpath src)/.*|$(realpath tests)/.*"
     if (($# > 0)); then pattern="$(realpath -e -- "$@" | sed 's/[.]/\\./g' | paste -sd'|')"; fi
     run-clang-tidy -use-color -quiet -p "build-{{mode}}" -j "$(nproc)" -warnings-as-errors='*' -extra-arg=-Wno-error "^($pattern)$"
+
+# Optimized build of everything, tests included, with warnings as errors: GCC's flow-based warnings
+# (-Wmaybe-uninitialized, -Wstringop-*, -Warray-bounds) only fire when optimizing, so -O0 debug builds miss them.
+# Uses its own build-warnings directory and leaves compile_commands.json alone.
+warnings:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    args=(-Dcpp_std={{cpp-std}} --buildtype=release -Dtests=enabled -Dwerror=true)
+    if [[ -f build-warnings/build.ninja ]]; then meson setup build-warnings "${args[@]}" --reconfigure; else meson setup build-warnings "${args[@]}"; fi
+    ninja -C build-warnings
 
 clean m=mode:
     #!/usr/bin/env bash

@@ -1,7 +1,6 @@
-#include "server/color_description.h"
-
 #include "check.h"
 #include "color-management-v1-server-protocol.h"
+#include "output/protocol_color_description.h"
 
 #include <algorithm>
 #include <array>
@@ -12,6 +11,10 @@
 #include <string>
 #include <utility>
 #include <vector>
+
+extern "C" {
+#include <wlr/types/wlr_output.h>
+}
 
 #if UMBRIEL_HAS_LCMS2
 #include <lcms2.h>

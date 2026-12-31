@@ -4,8 +4,8 @@
 
 namespace umbriel {
 
-  // The X11 keymap systemd-localed reports (`localectl set-x11-keymap`). Empty when localed is unreachable, reports
-  // no keymap, or reports one libxkbcommon cannot compile, and in builds without sd-bus.
+  // The X11 keymap systemd-localed reports (`localectl set-x11-keymap`). Empty when sd-bus is unavailable,
+  // localed is unreachable, reports no keymap, or reports one libxkbcommon cannot compile.
   XkbNames querySystemKeymap();
 
 } // namespace umbriel

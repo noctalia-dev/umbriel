@@ -1,8 +1,13 @@
 #pragma once
 
 #include "config/config.h"
-#include "core/animation.h"
+#include "config/rules.h"
+#include "core/animatable.h"
+#include "core/animated_value.h"
+#include "core/session_context.h"
+#include "scene/glass_shape.h"
 #include "scene/node.h"
+#include "scene/scene_context.h"
 #include "scene/surface_blur.h"
 
 #include <wayland-server-core.h>
@@ -15,15 +20,21 @@ struct wlr_xdg_popup;
 
 namespace umbriel {
 
-  class Output;
-  class Server;
+  class BackgroundEffectManager;
+  class DesktopOutput;
+  class LayerSurfaces;
+  class ShellMaterial;
 
   class LayerSurface : public SceneNode, public Animatable {
   public:
     // Resolve a layer owner through subsurfaces and nested XDG popups.
     static LayerSurface* fromSurface(wlr_surface* surface);
 
-    LayerSurface(Server& server, wlr_layer_surface_v1* layerSurface);
+    // Leaves layerSurface() null when the surface has nowhere to appear, and tells the client.
+    LayerSurface(
+        LayerSurfaces& owner, wlr_layer_surface_v1* layerSurface, SceneContext context, SessionContext session,
+        ShellMaterial& material, BackgroundEffectManager& backgroundEffects
+    );
     ~LayerSurface() override;
 
     LayerSurface(const LayerSurface&) = delete;
@@ -32,10 +43,11 @@ namespace umbriel {
     wlr_layer_surface_v1* layerSurface() const { return m_layerSurface; }
     wlr_scene_layer_surface_v1* scene() const { return m_scene; }
     bool mapped() const { return m_mapped; }
-    bool arrangingOut() const { return m_arrangingOut; }
+    bool captureBlocked() const { return m_rule.blockCapture.value_or(false); }
     bool exclusiveKeyboard() const;
     bool acceptsKeyboard() const;
     bool hasKeyboardFocus() const;
+    bool coversBackground(const wlr_box& box) const;
     SurfaceBlurOptions blurOptions() const;
     SurfaceBlurOptions popupBlurOptions() const;
 
@@ -48,16 +60,17 @@ namespace umbriel {
     // (fractional-scale + preferred buffer scale, popups included).
     void notifyOutputScale();
     void updateDimBehind();
-    Output* output() const;
+    void syncBackdrop(bool refreshShape);
+    DesktopOutput* output() const;
 
     AnimationPhase animationPhase() const override { return AnimationPhase::Overlays; }
     bool tickAnimations(double nowMsec) override;
     bool hasActiveAnimations() const override { return m_fade.animating(); }
-    bool animatesOn(const Output* output) const override;
+    bool animatesOn(const DesktopOutput* output) const override;
+    void applyConfig();
+    void refreshStartupRuleEffects();
 
   private:
-    friend class Server;
-
     static void onMap(wl_listener* listener, void* data);
     static void onUnmap(wl_listener* listener, void* data);
     static void onCommit(wl_listener* listener, void* data);
@@ -73,24 +86,28 @@ namespace umbriel {
     void handleNewPopup(void* data);
     void reparentToLayer(uint32_t layer);
     void syncPopupTree();
-    // Tell an open overview to re-resolve this output's mirrored background stack.
     void notifyDesktopStack();
+    void resolveRule(uint32_t layer);
     void updateBlur();
+    void stopBackdropClock();
     void updateCaptureProtection();
-    void applyConfig();
-    void refreshStartupRuleEffects();
     void applyFadeAlpha();
     void beginCloseAnimation(wlr_scene_tree* tree);
 
-    Server* m_server = nullptr;
+    LayerSurfaces& m_owner;
+    SceneContext m_context;
+    SessionContext m_session;
+    ShellMaterial& m_material;
+    BackgroundEffectManager& m_backgroundEffects;
     wlr_layer_surface_v1* m_layerSurface = nullptr;
     wlr_scene_layer_surface_v1* m_scene = nullptr;
     wlr_scene_tree* m_popupTree = nullptr;
     SurfaceBlur m_blur;
+    std::vector<GlassBody> m_bodies;
+    bool m_backdropTimed = false;
     ResolvedLayerRule m_rule;
     AnimatedValue m_fade{1.0};
     bool m_mapped = false;
-    bool m_arrangingOut = false;
 
     wl_listener m_map{};
     wl_listener m_unmap{};

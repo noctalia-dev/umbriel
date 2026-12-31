@@ -1,6 +1,6 @@
 #include "xwayland/outputs.h"
 
-#include "output/identity.h"
+#include "core/output_identity.h"
 #include "wlr.h"
 #include "xdg-output-unstable-v1-protocol.h"
 

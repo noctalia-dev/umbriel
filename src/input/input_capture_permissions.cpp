@@ -1,5 +1,6 @@
 #include "input/input_capture_permissions.h"
 
+#include "core/ipc_commands.h"
 #include "core/private_state_file.h"
 
 #include <algorithm>
@@ -195,6 +196,8 @@ namespace umbriel {
     if (!nextToken) {
       return std::nullopt;
     }
+    // Restoring consumes the credential: rotate it, or drop it for mode zero. Records change only after any durable
+    // save succeeds, so a failed restore leaves the old credential valid.
     auto records = m_records;
     const size_t index = static_cast<size_t>(found - m_records.begin());
     const bool durable = found->permission.persistMode == 2;

@@ -23,14 +23,13 @@ float corner_alpha(
 );
 
 void main() {
-  float quad_corner_alpha = corner_alpha(
-      size - 1.0, position + 0.5, false, radius_top_left, radius_top_right, radius_bottom_left, radius_bottom_right
-  );
+  float quad_corner_alpha =
+      corner_alpha(size, position, false, radius_top_left, radius_top_right, radius_bottom_left, radius_bottom_right);
 
   // Clipping
   float clip_corner_alpha = corner_alpha(
-      clip_size - 1.0, clip_position + 0.5, !clip_inside, clip_radius_top_left, clip_radius_top_right,
-      clip_radius_bottom_left, clip_radius_bottom_right
+      clip_size, clip_position, !clip_inside, clip_radius_top_left, clip_radius_top_right, clip_radius_bottom_left,
+      clip_radius_bottom_right
   );
 
   gl_FragColor = v_color * quad_corner_alpha * clip_corner_alpha;

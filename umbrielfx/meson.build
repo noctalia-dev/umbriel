@@ -27,10 +27,29 @@ endif
 umbrielfx_sources = files(
   'render/color.c',
   'render/egl.c',
+  'render/egl_gbm.c',
   'render/pixel_format.c',
   'render/fx_renderer/fx_framebuffer.c',
   'render/fx_renderer/fx_offscreen_buffers.c',
+  'render/fx_renderer/animation_history.c',
   'render/fx_renderer/fx_pass.c',
+  'render/fx_renderer/lut_texture.c',
+  'render/fx_renderer/pass/blur.c',
+  'render/fx_renderer/pass/blur_chain.c',
+  'render/fx_renderer/pass/capture.c',
+  'render/fx_renderer/pass/cast_shadow.c',
+  'render/fx_renderer/pass/color.c',
+  'render/fx_renderer/pass/draw.c',
+  'render/fx_renderer/pass/effect_composite.c',
+  'render/fx_renderer/pass/effect_draw.c',
+  'render/fx_renderer/pass/effect_light.c',
+  'render/fx_renderer/pass/live_blur.c',
+  'render/fx_renderer/pass/optimized_blur.c',
+  'render/fx_renderer/pass/output_transform.c',
+  'render/fx_renderer/pass/shapes.c',
+  'render/fx_renderer/pass/shell.c',
+  'render/fx_renderer/pass/targets.c',
+  'render/fx_renderer/pass/texture.c',
   'render/fx_renderer/fx_renderer.c',
   'render/fx_renderer/fx_texture.c',
   'render/fx_renderer/effect_shader.c',
@@ -42,28 +61,43 @@ umbrielfx_sources = files(
   'types/fx/clipped_region.c',
   'types/linux_drm_syncobj.c',
   'types/output/output.c',
+  'types/scene/background.c',
   'types/scene/blur_damage.c',
+  'types/scene/border_effect.c',
+  'types/scene/buffer_color.c',
   'types/scene/capture.c',
+  'types/scene/capture_box.c',
   'types/scene/capture_policy.c',
+  'types/scene/cast_shadow.c',
   'types/scene/clip.c',
   'types/scene/dim.c',
+  'types/scene/direct_scanout.c',
   'types/scene/drag_icon.c',
+  'types/scene/effect_damage.c',
   'types/scene/effects.c',
   'types/scene/fx_nodes.c',
+  'types/scene/in_place_effects.c',
+  'types/scene/input.c',
   'types/scene/layer_shell_v1.c',
   'types/scene/linked_node.c',
+  'types/scene/live_blur_cache.c',
   'types/scene/output_color.c',
   'types/scene/output_effects.c',
   'types/scene/output_layout.c',
+  'types/scene/output_pass.c',
+  'types/scene/output_repeat.c',
   'types/scene/presentation.c',
   'types/scene/render_animation.c',
   'types/scene/render_capture.c',
+  'types/scene/render_content.c',
   'types/scene/render_fx_nodes.c',
   'types/scene/scene_guard.c',
   'types/scene/subsurface_tree.c',
   'types/scene/surface.c',
   'types/scene/update.c',
+  'types/scene/visibility.c',
   'types/scene/wlr_scene.c',
+  'types/scene/workspace_render.c',
   'types/scene/xdg_shell.c',
   'util/array.c',
   'util/env.c',
@@ -157,15 +191,14 @@ foreach shader : [
   'blur2.frag',
   'border.frag',
   'box_shadow.frag',
+  'box_shadow.glsl',
   'common.vert',
   'corner_alpha.frag',
+  'corner_shape.glsl',
   'effect_light.frag',
-  'gradient.frag',
   'icc_lut.frag',
   'output.frag',
   'quad.frag',
-  'quad_grad.frag',
-  'quad_grad_round.frag',
   'quad_round.frag',
   'tex.frag',
 ]
@@ -228,6 +261,8 @@ if build_tests
     build_by_default: false,
   )
   foreach case_name : [
+    'blur-region-alignment',
+    'blur-region-coverage',
     'shadow-fractional-alignment',
     'implicit-srgb-target',
     'scene-unset-primaries',
@@ -246,6 +281,7 @@ if build_tests
     'optimized-blur-encoded-cache',
     'optimized-blur-size-change',
     'optimized-blur-copy-failure',
+    'blur-source-failure',
     'gamma22-to-srgb',
     'pq-roundtrip',
     'bt2020-to-srgb',
@@ -265,6 +301,7 @@ if build_tests
     'shared-sdr-capture-storage-change',
     'capture-read-format',
     'framebuffer-texture-binding',
+    'external-texture-sampler-units',
     'sdr-composition-selection',
     'sdr-composition-10bit-selection',
     'sdr-composition-alpha-copy',
@@ -273,9 +310,35 @@ if build_tests
       'color-' + case_name,
       umbrielfx_color_test,
       args: case_name,
+      # radeonsi's color compression intermittently drops small pixel blocks from this case's reference frame on RDNA3.
+      env: case_name == 'blur-region-coverage' ? ['AMD_DEBUG=nodcc'] : [],
       suite: 'umbrielfx',
     )
   endforeach
+
+  umbrielfx_readback_test = executable(
+    'umbrielfx-readback-test',
+    'tests/readback.c',
+    c_args: umbrielfx_c_args,
+    dependencies: umbrielfx_deps,
+    include_directories: [umbrielfx_inc, umbrielfx_internal_inc],
+    link_with: umbrielfx_lib,
+    build_by_default: false,
+  )
+  foreach case_name : ['linear-target', 'linear-xrgb-target', 'linear-shm-capture', 'full-format-avoids-readback']
+    test('readback-' + case_name, umbrielfx_readback_test, args: case_name, suite: 'umbrielfx')
+  endforeach
+
+  umbrielfx_render_timer_test = executable(
+    'umbrielfx-render-timer-test',
+    'tests/render_timer.c',
+    c_args: umbrielfx_c_args,
+    dependencies: umbrielfx_deps,
+    include_directories: [umbrielfx_inc, umbrielfx_internal_inc],
+    link_with: umbrielfx_lib,
+    build_by_default: false,
+  )
+  test('render-timer-duration-after-finish', umbrielfx_render_timer_test, suite: 'umbrielfx')
 
   umbrielfx_capture_pacing_test = executable(
     'umbrielfx-capture-pacing-test',
@@ -293,6 +356,16 @@ if build_tests
     suite: 'umbrielfx',
   )
 
+  shell_composite_test = executable(
+    'umbrielfx-shell-composite-test', 'tests/shell_composite.c',
+    c_args: umbrielfx_c_args,
+    dependencies: umbrielfx_deps,
+    include_directories: [umbrielfx_inc, umbrielfx_internal_inc],
+    link_with: umbrielfx_lib,
+    build_by_default: false,
+  )
+  test('shell-composite', shell_composite_test, suite: 'umbrielfx')
+
   umbrielfx_effects_test = executable(
     'umbrielfx-effects-test',
     'tests/effects.c',
@@ -304,6 +377,8 @@ if build_tests
   )
   foreach case_name : [
     'capture-scheduling',
+    'repeat-frame',
+    'repeat-frame-scratch',
     'kinds',
     'reads',
     'uniforms',
@@ -311,21 +386,32 @@ if build_tests
     'expand',
     'renderer-destroy',
     'persistent-scene',
+    'direct-scanout-occluded',
     'occlusion',
     'background-clear',
     'fractional-geometry',
     'fractional-snapshot',
     'fractional-occlusion',
+    'fractional-viewport',
     'continuous-sampling',
+    'composite-window-slide',
+    'continuous-border',
     'damage-confinement',
     'whole-box-invalidation',
+    'kept-border-effect',
+    'cast-shadow-edge',
     'transient-policy',
     'margin-damage',
     'move-margin-damage',
     'offscreen-margin',
     'effect-bounds',
+    'border-color-damage',
+    'blur-covered-bottom',
     'border-geometry',
     'blur-bounds',
+    'blur-mask-damage',
+    'blur-mask-opaque-cover',
+    'live-blur-cache',
     'border-geometry-tree',
     'border-light',
     'border-light-capture',
@@ -335,6 +421,7 @@ if build_tests
     'visible-in-box',
     'in-place',
     'damage-expansion',
+    'cast-shadow-damage',
     'capture-policy',
     'capture-policy-encoding',
     'capture-feedback',
@@ -344,10 +431,19 @@ if build_tests
     'capture-composition',
     'capture-exclusion',
     'in-place-shape',
+    'corner-shape',
+    'rounded-texture',
     'output-effects',
     'audio-spectrum',
   ]
-    test('effects-' + case_name, umbrielfx_effects_test, args: case_name, suite: 'umbrielfx')
+    test(
+      'effects-' + case_name,
+      umbrielfx_effects_test,
+      args: case_name,
+      # radeonsi's color compression drops small pixel blocks from this case's partial repaints on RDNA3.
+      env: case_name == 'live-blur-cache' ? ['AMD_DEBUG=nodcc'] : [],
+      suite: 'umbrielfx',
+    )
   endforeach
 
   umbrielfx_perf_budget_test = executable(
@@ -361,6 +457,9 @@ if build_tests
   )
   foreach case_name : [
     'scratch-pool-eviction',
+    'scratch-large-working-set',
+    'scratch-alternating-users',
+    'live-blur-level-budget',
     'persistent-cache-eviction',
     'update-batch',
   ]

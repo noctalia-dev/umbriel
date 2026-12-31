@@ -23,7 +23,7 @@ Applications may enforce a minimum size larger than their assigned tile. Umbriel
 
 ## Floating windows
 
-For floating windows, extent fractions use the output's usable area and respect the application's minimum and maximum size hints. Resizing a maximized floating window leaves maximization and keeps the new size. Extent actions do nothing while the window is fullscreen.
+For floating windows, extent fractions use the output's usable area and respect the application's minimum and maximum size hints. At full size the window fills the same space as `window-toggle-maximize`, inside the layout struts, gaps, and borders. Resizing a maximized floating window leaves maximization and keeps the new size. Extent actions do nothing while the window is fullscreen.
 
 `window-move-left`, `window-move-right`, `window-move-up`, and `window-move-down` move a floating window to that edge of the output's usable area and keep its position on the other axis. The edge sits inside the layout struts, `gap`, and borders, so the window lines up with tiles at that edge. At the edge already, the `-or-output` and `-or-workspace` variants send the window to the neighboring output or workspace.
 
@@ -40,6 +40,12 @@ A modal dialog is attached to its parent: one that says so through xdg-dialog-v1
 While it is attached, the dialog holds its parent's input: focusing or clicking the parent focuses the dialog, and the parent is shaded by `[animation.dialogs]` `dim` (see [Animation](animation.md#event-tables)). Actions aimed at the dialog that place a window, such as moving it to a workspace, floating, pinning, or the scratchpad, act on the parent; closing and killing still reach the dialog. A Mod-drag on the dialog drags the parent. Window rules that place a window (`default_workspace`, `default_output`, `default_scratchpad`, `default_pinned`, `default_position`, `default_floating`, and the size and maximize defaults) do not apply to an attached dialog.
 
 The dialog leaves when it stops being modal or closes, and becomes an ordinary floating window if its parent closes first. Set `[general] attach_modal_dialogs = false` to keep every dialog an ordinary window, or use `attach_to_parent = false` in a [window rule](window-rules-placement.md#dialogs) for single applications. Either takes effect on reload.
+
+## Xwayland tools
+
+A focusable, non-modal X11 utility or toolbar follows its parent when the client specifies a fixed size and position. Umbriel keeps the requested offset where it fits and moves the tool inward at the output edge. Scrolling the parent out of view hides its tools. Opening a tool leaves focus alone, and you can click either window to use it.
+
+Use [`attach_to_parent = false`](window-rules-placement.md#dialogs) to manage the tool independently. The `attach_modal_dialogs` setting only affects dialogs.
 
 ## Minimize
 
@@ -58,7 +64,7 @@ When the desktop shell offers no way to restore it, `window-restore-minimized` r
 
 `workspace-toggle-show-desktop` minimizes every floating window of the active workspace. Once none is left to hide, the next toggle restores every minimized window of that workspace, including ones minimized another way, and returns focus to the window that had it.
 
-Minimizing and restoring animate under [`animation.windows_minimize`](animation.md#event-tables): the window shrinks toward the bottom center of its output while it fades out, and grows back from there.
+[Minimizing and restoring](animation.md#event-tables) use `animation.windows_minimize`. A floating window tapers toward the minimize target supplied by the shell, such as a taskbar button. Otherwise it shrinks toward the bottom center of the usable area. Restoring plays the motion in reverse.
 
 ## Maximize and fullscreen
 

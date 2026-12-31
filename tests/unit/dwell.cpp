@@ -8,7 +8,6 @@
 
 #include <chrono>
 
-using umbriel::Config;
 using umbriel::DwellClickAction;
 using umbriel::DwellClicker;
 using umbriel::DwellClickMode;
@@ -18,11 +17,12 @@ using umbriel::DwellPhase;
 using umbriel::DwellPoint;
 using umbriel::DwellSingleClick;
 using umbriel::DwellVisualState;
+using umbriel::InputConfig;
 
 namespace {
 
-  Config::Input::DwellClick enabledConfig() {
-    Config::Input::DwellClick cfg;
+  InputConfig::DwellClick enabledConfig() {
+    InputConfig::DwellClick cfg;
     cfg.enabled = true;
     return cfg;
   }
@@ -172,13 +172,13 @@ UMBRIEL_TEST(physicalClickCancelsPendingAndSyncsDrag) {
 }
 
 UMBRIEL_TEST(configReloadOverridesRuntimeToggleOnlyWhenEnabledChanges) {
-  DwellClicker dc(Config::Input::DwellClick{});
+  DwellClicker dc;
   CHECK(!dc.isEnabled());
 
   dc.toggleEnabled();
   CHECK(dc.isEnabled());
 
-  Config::Input::DwellClick cfg;
+  InputConfig::DwellClick cfg;
   cfg.dwellMs = 400;
   dc.updateConfig(cfg);
   CHECK(dc.isEnabled());

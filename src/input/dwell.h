@@ -1,6 +1,7 @@
 #pragma once
 
-#include "config/config.h"
+#include "config/input.h"
+#include "scene/dwell_indicator.h"
 
 #include <chrono>
 #include <cstdint>
@@ -50,12 +51,6 @@ namespace umbriel {
     bool operator==(const DwellClickState&) const = default;
   };
 
-  struct DwellVisualState {
-    float dwellProgress = 0.0F;
-    float clickedProgress = 0.0F;
-    bool operator==(const DwellVisualState&) const = default;
-  };
-
   // Accessibility dwell clicker state machine (ported from niri#4851).
   // Pure C++23 with no compositor dependencies so unit tests run standalone.
   class DwellClicker {
@@ -63,19 +58,19 @@ namespace umbriel {
     using Clock = std::chrono::steady_clock;
     using TimePoint = Clock::time_point;
 
-    explicit DwellClicker(Config::Input::DwellClick config = {});
+    explicit DwellClicker(const InputConfig::DwellClick& config = {});
 
-    [[nodiscard]] bool isEnabled() const;
-    [[nodiscard]] bool isDragging() const { return m_dragging; }
-    [[nodiscard]] DwellPhase phase() const { return m_phase; }
-    [[nodiscard]] uint64_t timerSeq() const { return m_timerSeq; }
-    [[nodiscard]] DwellClickState state() const;
-    [[nodiscard]] bool areAnimationsOngoing() const;
-    [[nodiscard]] std::optional<int> timerDurationMs() const;
-    [[nodiscard]] std::optional<DwellVisualState> visualState(TimePoint now) const;
-    [[nodiscard]] const Config::Input::DwellClick& config() const { return m_config; }
+    bool isEnabled() const;
+    bool isDragging() const { return m_dragging; }
+    DwellPhase phase() const { return m_phase; }
+    uint64_t timerSeq() const { return m_timerSeq; }
+    DwellClickState state() const;
+    bool areAnimationsOngoing() const;
+    std::optional<int> timerDurationMs() const;
+    std::optional<DwellVisualState> visualState(TimePoint now) const;
 
-    bool updateConfig(const Config::Input::DwellClick& config);
+    // These return whether they ended a drag, whose button the caller must then release.
+    bool updateConfig(const InputConfig::DwellClick& config);
     bool toggleEnabled();
     bool setMode(DwellClickMode mode);
     void toggleLock();
@@ -94,7 +89,7 @@ namespace umbriel {
     void enterTimedPhase(DwellPhase phase, TimePoint now);
     [[nodiscard]] DwellClickAction triggerClick(TimePoint now);
 
-    Config::Input::DwellClick m_config;
+    InputConfig::DwellClick m_config;
     std::optional<bool> m_enabledOverride;
     DwellClickMode m_mode = DwellClickMode::Left;
     bool m_modeLocked = false;

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "config/layout.h"
+
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -7,32 +9,6 @@
 #include <vector>
 
 namespace umbriel {
-
-  // How a column presents its views: stacked rows that share the column, or tabs that each get the whole column while
-  // only one of them shows.
-  enum class ColumnDisplay : uint8_t {
-    Normal,
-    Tabbed,
-  };
-
-  // Where a window joining a tabbed column lands among its tabs.
-  enum class NewTabPosition : uint8_t {
-    End,
-    AfterActive,
-  };
-
-  // Which edge of a tabbed column carries its tab bar.
-  enum class TabBarPosition : uint8_t {
-    Top,
-    Bottom,
-    Left,
-    Right,
-  };
-
-  // Whether a bar on that edge runs across the column, its slots side by side, rather than down it, stacked.
-  constexpr bool tabBarAcross(TabBarPosition position) {
-    return position == TabBarPosition::Top || position == TabBarPosition::Bottom;
-  }
 
   // A column's display and the row it shows as its active tab. The selection follows its view through every row
   // change, tabbed or not, so tabbing a column later shows the row that was selected last. Every operation takes the

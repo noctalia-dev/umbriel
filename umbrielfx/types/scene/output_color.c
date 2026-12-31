@@ -4,9 +4,12 @@
 #include "types/scene/blur_damage.h"
 #include "types/wlr_scene.h"
 #include "umbrielfx/render/fx_renderer/fx_offscreen_buffers.h"
+#include "umbrielfx/types/scene/output.h"
 
 #include <assert.h>
 #include <math.h>
+#include <string.h>
+#include <wlr/types/wlr_output.h>
 
 bool scene_output_hdr_white_point_active(
     const struct wlr_scene_output* scene_output, const struct wlr_output_image_description* description
@@ -19,6 +22,7 @@ bool scene_output_hdr_white_point_active(
 void scene_output_update_hdr_white_point_cursor(
     struct wlr_scene_output* scene_output, const struct wlr_output_image_description* description, bool enabled
 ) {
+  // A white-point adjustment on PQ needs software cursors so the cursor gets the same display transform.
   const bool lock = enabled && scene_output_hdr_white_point_active(scene_output, description);
   if (lock == scene_output->hdr_white_point_cursor_locked) {
     return;

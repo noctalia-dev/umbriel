@@ -17,7 +17,7 @@ namespace umbriel {
 
   } // namespace
 
-  DwellClicker::DwellClicker(Config::Input::DwellClick config)
+  DwellClicker::DwellClicker(const InputConfig::DwellClick& config)
       : m_config(config), m_mode(m_config.defaultMode), m_modeLocked(m_config.modeLocked) {}
 
   bool DwellClicker::isEnabled() const { return m_enabledOverride.value_or(m_config.enabled); }
@@ -53,8 +53,8 @@ namespace umbriel {
     return std::nullopt;
   }
 
-  bool DwellClicker::updateConfig(const Config::Input::DwellClick& config) {
-    const Config::Input::DwellClick oldConfig = m_config;
+  bool DwellClicker::updateConfig(const InputConfig::DwellClick& config) {
+    const InputConfig::DwellClick oldConfig = m_config;
     const bool wasEnabled = isEnabled();
 
     m_config = config;

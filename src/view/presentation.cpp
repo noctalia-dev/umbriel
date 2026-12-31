@@ -1,7 +1,7 @@
 #include "view/presentation.h"
 
 #include "config/config.h"
-#include "scene/color.h"
+#include "core/color.h"
 #include "view/presented_crop.h"
 
 // clang-format off
@@ -93,14 +93,15 @@ namespace umbriel {
     m_alignmentHeld = false;
   }
 
-  bool ViewPresentation::tick(
-      double nowMsec, double pixelsPerUnit, double originX, double originY, std::optional<double> targetWidthPixels,
-      std::optional<double> targetHeightPixels, std::optional<PositionOrigins> positionX,
-      std::optional<PositionOrigins> positionY
-  ) {
+  bool ViewPresentation::tick(double nowMsec, const PixelGrid& grid) {
     const bool wasAlignmentHeld = m_alignmentHeld;
-    const PositionOrigins originsX = positionX.value_or(PositionOrigins{originX, originX, originX, originX});
-    const PositionOrigins originsY = positionY.value_or(PositionOrigins{originY, originY, originY, originY});
+    const double pixelsPerUnit = grid.pixelsPerUnit;
+    const PositionOrigins& originsX = grid.x;
+    const PositionOrigins& originsY = grid.y;
+    double originX = originsX.from;
+    double originY = originsY.from;
+    std::optional<double> targetWidthPixels = grid.targetWidthPixels;
+    std::optional<double> targetHeightPixels = grid.targetHeightPixels;
     const auto align = [pixelsPerUnit](
                            const AnimatedValue& animation, std::optional<PixelAlignment>& alignment,
                            const PositionOrigins& position, std::optional<double> targetPixels
@@ -223,9 +224,9 @@ namespace umbriel {
   }
 
   void ViewPresentation::updateFullscreen(
-      bool fullscreen, int tileWidth, int tileHeight, wlr_scene_node* surfaceNode, const wlr_box& geometry,
-      int drawnWidth, int drawnHeight, uint32_t endEdges
+      bool fullscreen, const Placement& placement, wlr_scene_node* surfaceNode, const wlr_box& geometry
   ) {
+    const auto& [tileWidth, tileHeight, drawnWidth, drawnHeight, endEdges] = placement;
     const bool validSize = tileWidth > 0 && tileHeight > 0;
     m_fullscreenSized = fullscreen && validSize;
     setBackdropEnabled(m_fullscreenSized && m_fullscreenOpaque);
@@ -304,8 +305,26 @@ namespace umbriel {
             if (src.width <= 0 || src.height <= 0) {
               return;
             }
+            // A subsurface can supply part of the window, such as a title bar above the main surface. Scale both
+            // edges of the main surface about the window origin and draw only its share of the presented clip.
+            const auto project = [](int edge, int origin, double scale) {
+              return origin + static_cast<int>(std::lround((edge - origin) * scale));
+            };
+            const int x = project(0, ctx.geometry->x, ctx.scaleX);
+            const int y = project(0, ctx.geometry->y, ctx.scaleY);
+            const wlr_box projected{
+                x,
+                y,
+                project(width, ctx.geometry->x, ctx.scaleX) - x,
+                project(height, ctx.geometry->y, ctx.scaleY) - y,
+            };
+            wlr_box dst{};
+            if (!wlr_box_intersection(&dst, &projected, ctx.clip)) {
+              return;
+            }
+            wlr_scene_node_set_position(&buffer->node, dst.x, dst.y);
             wlr_scene_buffer_set_source_box(buffer, &src);
-            wlr_scene_buffer_set_dest_size(buffer, ctx.clip->width, ctx.clip->height);
+            wlr_scene_buffer_set_dest_size(buffer, dst.width, dst.height);
             return;
           }
           // Subsurfaces (e.g. browser compositor quads/overlays) must scale and reposition proportionally with the

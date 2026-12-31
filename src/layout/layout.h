@@ -1,5 +1,6 @@
 #pragma once
 
+#include "config/layout.h"
 #include "layout/tab_state.h"
 
 #include <algorithm>
@@ -18,46 +19,6 @@ namespace umbriel {
   class View;
   class Layout;
   struct ResolvedLayoutConfig;
-
-  enum class LayoutMode {
-    Scrolling,
-    Dwindle,
-    Master,
-    Stacking,
-  };
-
-  enum class ScrollingDirection {
-    Horizontal,
-    Vertical,
-  };
-
-  enum class MasterPosition {
-    Left,
-    Right,
-    Center,
-  };
-
-  enum class CenterFocusedColumn {
-    Never,
-    Always,
-    OnOverflow,
-  };
-
-  struct LayoutStruts {
-    int left = 0;
-    int right = 0;
-    int top = 0;
-    int bottom = 0;
-    bool operator==(const LayoutStruts&) const = default;
-  };
-
-  struct LayoutStrutOverrides {
-    std::optional<int> left;
-    std::optional<int> right;
-    std::optional<int> top;
-    std::optional<int> bottom;
-    bool operator==(const LayoutStrutOverrides&) const = default;
-  };
 
   // Apply the configured tiled-layout inset after layer-shell exclusive zones.
   // Negative values deliberately expand the area beyond those bounds.
@@ -100,6 +61,8 @@ namespace umbriel {
     int maxHeight = 0; // 0 = unlimited
     bool fullscreen = false;
     bool maximizedToEdges = false;
+    // The layer-shell exclusive zones a fullscreen view covers beyond the usable area.
+    LayoutStruts fullscreenInsets{};
 
     int clampWidth(int width) const {
       width = width < minWidth ? minWidth : width;
@@ -133,19 +96,25 @@ namespace umbriel {
     double bottomGapWeight = 0.0;
     double widthFrac = 0.5;
     double savedWidthFrac = 0.0;
-    // Where the strip rested, measured from the column's lane, before the column last came to fill the viewport.
+    // A centered position follows the viewport's center as it resizes. Other positions follow the column's lane.
     struct StripRest {
       double offset = 0.0;
+      CenterFocusedColumn centerFocused = CenterFocusedColumn::Never;
       bool centered = false;
-      // Still filling, so a repeated snap on the way in keeps the rest from before it.
-      bool filling = true;
+      // Only positions governed by on_overflow need the previous fit of the pair.
+      std::optional<bool> pairOverflowed;
     };
+    // Nested fills share one position until the column returns to its normal width.
     std::optional<StripRest> restBeforeFill;
     std::vector<double> rememberedScrollingExtents;
     // Runs of rows shown as tabs, each one unit of the stack.
     ColumnTabs tabs;
   };
 
+  // The column holding `view`, or -1.
+  int columnHolding(std::span<const Column> columns, const View* view);
+  // The row holding `view`; a null view is in none.
+  std::optional<size_t> rowHolding(const Column& column, const View* view);
   // The tab group holding `view`, else null.
   const TabGroup* tabGroupOf(const Column& column, const View* view);
   // The window the unit holding row `row` shows: the row itself, or the active tab of its group.
@@ -183,6 +152,16 @@ namespace umbriel {
     int height = 0;
   };
 
+  // The box `view` was given, empty without one.
+  wlr_box boxOf(std::span<const LayoutTarget> targets, const View* view);
+  // Two views traded places: each takes the other's box.
+  void swapTargetViews(std::span<LayoutTarget> targets, View* a, View* b);
+
+  // Nearest center in the requested 90-degree sector, keeping candidate order on ties.
+  View* spatialFocusNeighbor(
+      const LayoutTarget& source, std::span<const LayoutTarget> candidates, bool horizontal, int direction
+  );
+
   // Directional focus prefers the smallest nonnegative gap, then the greatest
   // overlap, then the closest perpendicular center.
   View* directionalNeighbor(std::span<const LayoutTarget> targets, const View* view, bool horizontal, int direction);
@@ -190,11 +169,6 @@ namespace umbriel {
   // Fractions this close count as the same size: looser than the ULP wobble a
   // basis accumulates, tighter than any preset difference a user can perceive.
   constexpr double kFractionEpsilon = 0.0001;
-
-  // Widest a scrolling column may span, in viewports. A constant rather than unbounded so one column cannot ask a
-  // client for an unreasonably huge buffer. Config and keybinds accept up to this; each layout clamps to what it
-  // realizes through Layout::maxExtentFraction, so shared presets stay usable in every layout.
-  constexpr double kMaxWideFraction = 4.0;
 
   // Presets a layout capped at `max` can realize. Dropping the rest keeps a cycling step from stalling on a preset
   // the layout would clamp away; the 100 % preset stays reachable.
@@ -205,6 +179,16 @@ namespace umbriel {
       if (preset <= max + kFractionEpsilon) {
         out.push_back(preset);
       }
+    }
+    return out;
+  }
+
+  // Presets a float can realize. `full` is the fraction that fills its area, so the presets past it become that size
+  // and the cycle visits it once.
+  inline std::vector<double> floatingPresets(const std::vector<double>& presets, double full) {
+    std::vector<double> out = boundedPresets(presets, 1.0);
+    for (double& preset : out) {
+      preset = std::min(preset, full);
     }
     return out;
   }
@@ -403,6 +387,9 @@ namespace umbriel {
     // Space a tab group of `tabs` tabs gives its bar on the bar's edge: the bar and one gap, or nothing while its bar
     // is hidden.
     int tabBarReserve(size_t tabs, std::optional<bool> bar) const;
+    // Gap-aware width of a column occupying `fraction` of the viewport. Solving sum(w) + (N-1)g = V with w = p*(V+g) -
+    // g makes N columns whose fractions sum to 1 tile the viewport exactly.
+    int fractionalWidth(int viewportPrimary, double fraction) const;
 
     // Dwindle and Master maximize one tile: it fills the content area of the last arrange while every other tile keeps
     // its slot underneath. Scrolling widens a column instead and never sets this.
@@ -420,10 +407,6 @@ namespace umbriel {
     bool opensTabbed() const;
     // The display an area created now starts with.
     TabState initialTabState() const;
-
-    // Gap-aware width of a column occupying `fraction` of the viewport. Solving sum(w) + (N-1)g = V with w = p*(V+g) -
-    // g makes N columns whose fractions sum to 1 tile the viewport exactly.
-    int fractionalWidth(int viewportPrimary, double fraction) const;
 
     // The full-width interface of a layout that maximizes one tile: a column is full width while it holds the
     // maximized tile, and turning one on maximizes its first view.

@@ -1,17 +1,20 @@
 #pragma once
 
 #include "config/config.h"
-#include "output/identity.h"
+#include "config/resolve_workspaces.h"
+#include "core/output_identity.h"
 
 #include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
 
 namespace umbriel {
 
-  // Own the monitor identity while its Output is absent. Temporary refuge workspaces retain explicit names, while
-  // anonymous ones use their current numeric position. Layout rules and returning windows retain the original home.
+  // Own the monitor identity while its DesktopOutput is absent. Temporary refuge workspaces retain explicit names,
+  // while anonymous ones use their current numeric position. Layout rules and returning windows retain the original
+  // home.
   struct DisplacedWorkspace {
     std::string outputName;
     std::string outputMake;
@@ -32,6 +35,15 @@ namespace umbriel {
           .model = outputModel,
           .serial = outputSerial,
       };
+    }
+
+    // Whether the home this was saved from is private under the current rules.
+    bool captureBlocked(const Config& config) const {
+      const OutputIdentity output = identity();
+      return resolveWorkspaceCaptureBlocked(
+          config, workspaceNamed ? std::optional<std::string_view>{workspaceName} : std::nullopt, workspaceIndex,
+          &output
+      );
     }
   };
 

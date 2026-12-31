@@ -9,8 +9,10 @@ namespace umbriel {
   // Everything about how a tab bar looks, resolved from [appearance.tab_bar] and [colors.tab_bar]. The bar draws from
   // this alone, so its drawing never reads the global configuration.
   struct TabBarStyle {
-    TabBarLook look = TabBarLook::Titles;
+    // Whether the slots carry titles.
+    bool titles = true;
     TabBarPosition position = TabBarPosition::Top;
+    TabBarAttach attach = TabBarAttach::None;
     int height = 24;
     std::string font = "sans 10";
     int padding = 8;
@@ -18,7 +20,7 @@ namespace umbriel {
     // Already resolved: never -1.
     int cornerRadius = 0;
     TitleAlign titleAlign = TitleAlign::Center;
-    Config::Colors::TabBar colors;
+    ColorsConfig::TabBar colors;
     bool operator==(const TabBarStyle&) const = default;
   };
 

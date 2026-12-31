@@ -22,11 +22,10 @@ namespace umbriel {
     size_t columns = 0;
   };
 
-  SpreadBox spreadWallpaperBox(SpreadBox output, SpreadBox usable, std::span<const SpreadBox> windows, double progress);
+  SpreadBox spreadWallpaperBox(SpreadBox output, SpreadBox usable, std::span<const SpreadBox> windows);
 
   SpreadBox spreadOrigin(SpreadBox window, SpreadBox output, double workspaceDelta, bool horizontal);
   SpreadBox spreadFit(SpreadBox window, SpreadBox cell);
-  SpreadBox spreadInterpolate(SpreadBox origin, SpreadBox target, double progress);
   SpreadLayout spreadLayout(SpreadBox usable, std::span<const SpreadBox> origins);
 
   // Distribute windows to their owner output, or gather them onto the invoking output.
@@ -35,5 +34,20 @@ namespace umbriel {
       size_t invoking, bool gather
   );
   size_t spreadNeighbor(std::span<const SpreadBox> cells, size_t current, int dx, int dy);
+
+  struct SpreadStripTile {
+    SpreadBox thumb; // the workspace miniature, at the output's aspect
+    SpreadBox label; // the name line under it, as wide as the thumb
+  };
+  // The spread's workspace strip on one output: one tile per workspace in group order, and the usable box left for
+  // the grid. `aspect` is the output's width over height. `horizontal` is the output's workspace axis: a row along the
+  // top edge when true, otherwise a column along the left edge. No tiles and the whole box when the strip cannot fit.
+  struct SpreadStrip {
+    std::vector<SpreadStripTile> tiles;
+    SpreadBox remaining;
+  };
+  // `stripScale` multiplies the built-in miniature size. Miniatures shrink to fit every workspace and grow only while
+  // the strip stays within half of `usable`.
+  SpreadStrip spreadStrip(SpreadBox usable, double aspect, size_t count, bool horizontal, double stripScale = 1.0);
 
 } // namespace umbriel

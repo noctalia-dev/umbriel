@@ -1,15 +1,14 @@
 #include "workspace/drop_target.h"
 
-#include "config/config.h"
+#include "config/layout.h"
 #include "layout/dwindle.h"
 #include "layout/layout.h"
 #include "layout/master.h"
 #include "layout/scrolling.h"
-#include "output/output.h"
-#include "server/server.h"
+#include "scene/desktop_output.h"
 #include "view/view.h"
-#include "workspace/scratchpad.h"
 #include "workspace/workspace.h"
+#include "workspace/workspace_group.h"
 
 // clang-format off
 #include <algorithm>
@@ -211,18 +210,23 @@ namespace umbriel {
           && primaryWorld <= static_cast<double>(edge + kScrollingEdgeDropWidth);
     }
 
+    struct WorldPoint {
+      double x = 0;
+      double y = 0;
+    };
+
     ScrollingTarget computeScrollingTarget(
         const Workspace& workspace, const ScrollingLayout& layout, const wlr_box& usable, const wlr_box& visible,
-        double scroll, double worldX, double worldY, const DropTargetOptions& options
+        const WorldPoint& pointer, const DropTargetOptions& options
     ) {
       const bool v = workspace.scrollingVertical();
       const int edgePad = workspace.layoutConfig().edgePad;
       const int totalGap = workspace.layoutConfig().totalGap;
       const int viewportPrimary = workspace.scrollViewportExtent();
       const int columnCount = static_cast<int>(layout.columns().size());
-      const double primaryWorld = v ? worldY : worldX;
+      const double primaryWorld = v ? pointer.y : pointer.x;
       const int primaryOrigin = v ? usable.y : usable.x;
-      const double crossWorld = v ? worldX : worldY;
+      const double crossWorld = v ? pointer.x : pointer.y;
       const int crossOrigin = v ? usable.x : usable.y;
       const int crossExtent = v ? usable.width : usable.height;
 
@@ -240,7 +244,7 @@ namespace umbriel {
         }
       }
 
-      const double layoutPrimary = primaryWorld - primaryOrigin - edgePad + scroll;
+      const double layoutPrimary = primaryWorld - primaryOrigin - edgePad + layout.scroll();
 
       for (int columnIndex = 0; columnIndex < columnCount; ++columnIndex) {
         const int columnPrimary = layout.columnX(columnIndex, viewportPrimary);
@@ -462,7 +466,7 @@ namespace umbriel {
       if (width->fullWidth) {
         layout.toggleFullWidth(inserted);
       }
-      view.setMaximizedState(width->fullWidth);
+      view.maximize().setState(width->fullWidth);
     } else if (workspace.dwindleLayout() != nullptr) {
       // Gap-index insert restores the exact flat position the drag removed.
       layout.insertView(&view, column);
@@ -556,7 +560,7 @@ namespace umbriel {
       const ScrollingLayout& layout = *scrolling;
       const double scroll = layout.scroll();
       const ScrollingTarget target =
-          computeScrollingTarget(workspace, layout, usable, visible, scroll, worldX, worldY, options);
+          computeScrollingTarget(workspace, layout, usable, visible, {.x = worldX, .y = worldY}, options);
       result.column = target.column;
       result.row = target.row;
       if (target.row >= 0) {
@@ -626,26 +630,21 @@ namespace umbriel {
     return result;
   }
 
-  void applyDrop(
-      Server& server, View& view, Workspace& target, const DropTarget& drop, const DropColumnWidth* columnWidth,
-      bool animate
-  ) {
+  bool
+  applyDrop(View& view, Workspace& target, const DropTarget& drop, const DropColumnWidth* columnWidth, bool animate) {
     // A scratchpad window drops only into its own scratchpad's layout.
-    if (server.scratchpadManager() != nullptr
-        && server.scratchpadManager()->contains(&view)
-        && &target != view.workspace()) {
-      return;
+    if (const Workspace* source = view.workspace(); source != nullptr && source->scratchpad() && source != &target) {
+      return false;
     }
     if (target.layoutMode() == LayoutMode::Stacking) {
-      view.floatForStackingLayout();
+      view.placement().floatForStacking();
       view.moveToWorkspace(&target);
       target.markArrange(animate);
-      server.focusView(&view, FocusReason::DragDrop);
-      return;
+      return true;
     }
     const auto restoreSceneParent = [&view, &target] {
-      const bool fullscreen = view.currentFullscreen() || view.scheduledFullscreen();
-      view.setSceneParent(fullscreen ? target.fullscreenTree() : target.viewLayer(true));
+      const bool fullscreen = view.role().currentFullscreen() || view.role().scheduledFullscreen();
+      view.stacking().setParent(fullscreen ? target.fullscreenTree() : target.viewLayer(true));
     };
     // Policy fork again: a dwindle drop splits a leaf, while other layouts use
     // the generic column and row insertion interface.
@@ -667,8 +666,7 @@ namespace umbriel {
       }
       restoreSceneParent();
       target.markArrange(animate);
-      server.focusView(&view, FocusReason::DragDrop);
-      return;
+      return true;
     }
 
     if (view.workspace() != &target) {
@@ -696,12 +694,12 @@ namespace umbriel {
         if (columnWidth->fullWidth) {
           target.layout().toggleFullWidth(column);
         }
-        view.setMaximizedState(columnWidth->fullWidth);
+        view.maximize().setState(columnWidth->fullWidth);
       }
     }
     restoreSceneParent();
     target.markArrange(animate);
-    server.focusView(&view, FocusReason::DragDrop);
+    return true;
   }
 
   void rebuildTabGroup(View& view, Workspace& workspace, std::span<View* const> tabs, std::optional<bool> bar) {
@@ -760,7 +758,7 @@ namespace umbriel {
         if (home.width->fullWidth) {
           layout.toggleFullWidth(inserted);
         }
-        shown.setMaximizedState(home.width->fullWidth);
+        shown.maximize().setState(home.width->fullWidth);
       }
     }
     rebuildTabGroup(shown, workspace, tabs, bar);
@@ -803,7 +801,7 @@ namespace umbriel {
     const bool placed = landed != nullptr && landed->layout().columnOf(&view) >= 0;
     if (placed && landed->scrollingLayout() != nullptr) {
       rebuildTabGroup(view, *landed, lifted.tabs, lifted.bar);
-    } else if (!placed && !closing && view.tiled()) {
+    } else if (!placed && !closing && view.placement().tiled()) {
       returnTabGroup(view, lifted.tabs, lifted.bar, lifted.home);
     } else {
       std::vector<View*> rest = lifted.tabs;

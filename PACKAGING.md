@@ -49,8 +49,6 @@ meson test -C build
 
 `jemalloc` is optional and recommended on glibc. The `jemalloc` Meson feature defaults to `auto`. It is skipped on non-glibc systems.
 
-The `localed` Meson feature defaults to `auto` and links libsystemd when it is found. `-Dlocaled=disabled` builds without it; keyboards with no XKB configuration then use libxkbcommon's defaults instead of the systemd-localed keymap.
-
 ## umbrielfx
 
 Umbriel's scene graph and GLES2 renderer live in `umbrielfx/`, a hard fork of [SceneFX](https://github.com/wlrfx/scenefx). It builds in-tree as a static archive and is not installed, so there is no `scenefx` package to satisfy.
@@ -70,15 +68,14 @@ The archive is linked as a whole so its internal utility symbols survive distrib
 - libinput 1.29 or newer
 - libeis 1.3 or newer (provided by libei)
 - libudev, required for native `[drm]` GPU exclusion support
-- libsystemd 243 or newer, required to read the systemd-localed keymap for keyboards with no XKB configuration
 - pixman 0.43 or newer
 - libdrm 2.4.129 or newer
 - libdisplay-info 0.3 or newer
-- Cairo and PangoCairo
+- Cairo, PangoCairo and libpng
 - tomlplusplus
 - nlohmann-json
 - xcb, xcb-icccm, xcb-ewmh, and xcb-shape
-- xcb-render, xcb-xfixes, xcb-xtest, and libei 1.3 or newer when the `tests` feature is enabled
+- xcb-present, xcb-render, xcb-xfixes, xcb-xinput, xcb-xtest, and libei 1.3 or newer when the `tests` feature is enabled
 - EGL, GLES2, and GBM
 - lcms2, optional (the single `lcms2` meson feature option gates both ICC paths); without it `umbrielfx` rejects client ICC profiles and keeps only its parametric color transforms, the compositor's ICC characterization for `color_profile` falls back to a warning plus the EDID chain, and `icc_v2_v4` is not advertised
 - jemalloc on glibc, optional
@@ -89,16 +86,19 @@ The canonical dependency declarations are in [`meson.build`](meson.build). Distr
 
 ### Runtime dependencies
 
-| Dependency                                 | Role                                                       |
-| ------------------------------------------ | ---------------------------------------------------------- |
-| `Xwayland`                                 | X11 application support when `general.xwayland` is enabled |
-| `xdg-desktop-portal-umbriel`               | ScreenCast, Screenshot, and InputCapture portal backend    |
-| A usable font stack                        | Internal overlays and configuration diagnostics            |
-| A Wayland-capable graphics and input stack | DRM or nested compositor operation through wlroots         |
+| Dependency                                 | Role                                                                                  |
+| ------------------------------------------ | ------------------------------------------------------------------------------------- |
+| `Xwayland`                                 | X11 application support when `general.xwayland` is enabled                            |
+| `xdg-desktop-portal-umbriel`               | ScreenCast, Screenshot, and InputCapture portal backend                               |
+| A usable font stack                        | Internal overlays and configuration diagnostics                                       |
+| A Wayland-capable graphics and input stack | DRM or nested compositor operation through wlroots                                    |
+| `libsystemd`/`libelogind` 243+, optional   | Loaded at runtime for the systemd-localed keymap and the logind `LockedHint` property |
 
 `Xwayland` must be discoverable on `PATH`. It may be omitted when a package or installation deliberately disables Xwayland in the configuration.
 
 For a native launch with a working systemd user manager, `start-umbriel` runs the compositor as `umbriel.service`. Umbriel uses `systemd-run` from that existing systemd installation to place application commands in transient scopes under `app.slice`. Systemd-managed sessions require systemd 254 or newer so command arguments can be passed without systemd-side environment expansion. A running dinit user manager can supervise session services instead, while the compositor stays in the login session. dinit is an optional runtime integration; direct and nested launches need neither manager.
+
+Meson's `-Dinit=all` default installs both sets of session services. Use `-Dinit=systemd` or `-Dinit=dinit` to install only the selected manager's files, or `-Dinit=none` to omit both. The launcher only selects a manager enabled at build time, falling back to direct execution if none is available. With `none`, it always launches directly without starting packaged session services.
 
 The packaged config contains a `spawn kitty` keybind as an editable example. Kitty is not an Umbriel runtime dependency and does not need to be forced into the compositor package.
 
@@ -107,6 +107,7 @@ The packaged config contains a `spawn kitty` keybind as an editable example. Kit
 ```text
 <prefix>/bin/umbriel
 <prefix>/bin/start-umbriel
+<prefix>/bin/start-umbriel-desktop
 <prefix>/share/umbriel/config.toml
 <prefix>/share/wayland-sessions/umbriel.desktop
 <prefix>/lib/systemd/user/umbriel.service
@@ -116,6 +117,8 @@ The packaged config contains a `spawn kitty` keybind as an editable example. Kit
 <prefix>/lib/dinit.d/user/umbriel-session
 <prefix>/share/umbriel/effects/<kind>/<name>/{shader.glsl,effect.toml}
 ```
+
+`lib/systemd/user/` and `lib/dinit.d/user/` service files are installed according to the `init` build option.
 
 `share/umbriel/config.toml` is required. It is installed directly from [`examples/config.toml`](examples/config.toml) and serves as the default when no user or system configuration exists.
 
@@ -141,8 +144,9 @@ Without `-c`, Umbriel selects the first existing configuration in this order:
 
 1. `$XDG_CONFIG_HOME/umbriel/config.toml`, normally `~/.config/umbriel/config.toml`
 2. `umbriel/config.toml` under each directory in `$XDG_CONFIG_DIRS`, normally `/etc/xdg/umbriel/config.toml`
-3. `<datadir>/umbriel/config.toml`, compiled from the Meson installation paths
-4. Internal defaults when none of those files exist
+3. The optional configuration supplied by a named desktop session
+4. `<datadir>/umbriel/config.toml`, compiled from the Meson installation paths
+5. Internal defaults when none of those files exist
 
 Umbriel captures these candidate paths at startup and watches them for the session. Creating a higher-priority file or removing the current file re-evaluates the lookup without a restart. A selected file with syntax or validation errors does not fall through to the next candidate; the last valid configuration remains active until the file is corrected or removed.
 
@@ -171,11 +175,17 @@ Home Manager and hjem leave the user config absent when `programs.umbriel.settin
 
 ## Session integration
 
-Install `umbriel.desktop` under `share/wayland-sessions` so display managers can discover the session. It invokes `start-umbriel`. A reachable explicit `DINIT_SOCKET_PATH` selects dinit; otherwise the launcher prefers a reachable systemd user manager, then dinit, then direct execution.
+Install `umbriel.desktop` under `share/wayland-sessions` so display managers can discover the session. It invokes `start-umbriel`. Among enabled integrations, a reachable explicit `DINIT_SOCKET_PATH` selects dinit; otherwise the launcher prefers a reachable systemd user manager, then dinit, then direct execution.
 
-For native launches with a supported account shell listed in `/etc/shells`, `start-umbriel` first enters that shell as a noninteractive login shell. This loads exported values from shell-specific login files such as zsh's `~/.zprofile`, while interactive files such as `~/.zshrc` remain outside the session startup path. The direct fallback inherits that environment after discarding graphical variables owned by the new session.
+For native launches with a supported account shell listed in `/etc/shells`, or in `/usr/share/defaults/shells` when `/etc/shells` is not readable, `start-umbriel` first enters that shell as a noninteractive login shell. This loads exported values from shell-specific login files such as zsh's `~/.zprofile`, while interactive files such as `~/.zshrc` remain outside the session startup path. The direct fallback inherits that environment after discarding graphical variables owned by the new session.
 
 An external service manager can invoke `start-umbriel` as its service process. That fast path does not enter the login shell and instead preserves the manager-provided environment.
+
+A desktop package can register its own session without changing `umbriel.service`. Preserve the relative `start-umbriel-desktop` symlink to `start-umbriel`. The desktop entry starts a runner without arguments. In this mode the runner must replace itself with `exec start-umbriel-desktop ID /absolute/path/to/runner`. Starting the launcher as a child changes its PID, so it cannot recognize that systemd already started the service. Use an ASCII lowercase letter followed by up to 62 lowercase letters, digits or underscores for `ID`. The name `umbriel` is reserved.
+
+The launcher calls the runner back with two arguments: `systemd`, `dinit` or `direct`, then the absolute compositor path. The runner must `exec` that compositor, preserving its environment and file descriptors. The launcher supplies `UMBRIEL_DESKTOP_ID` and the packaged configuration path `UMBRIEL_DEFAULT_CONFIG`. The runner can set `UMBRIEL_DESKTOP_CONFIG` to an absolute fallback configuration, for example one that includes `$UMBRIEL_DEFAULT_CONFIG` and changes only the desktop shortcuts. The session publishes `XDG_SESSION_DESKTOP=ID` and `XDG_CURRENT_DESKTOP=ID:umbriel`.
+
+On systemd, ship `umbriel@ID.service` with the readiness and target dependencies of `umbriel.service`. Its `ExecStart` must run the same runner without arguments. Order desktop services after the compositor and bind their lifetime to that instance. On dinit, supply `ID-desktop` with `depends-on: umbriel`. The launcher starts it after readiness and stops it at logout. For direct launches the runner can use `-s` to start the desktop after readiness.
 
 The systemd-managed path imports the resulting login environment, including `PATH`, then starts `umbriel.service`. Login-profile values take precedence over variables with the same names generated from `environment.d`, while values present only in the user manager remain available. The service uses `Type=notify` and queues `umbriel-session.target` and `graphical-session.target` in the initial startup transaction, ordered after the compositor. Umbriel waits for publication of its graphical session variables and validated `[environment]` assignments to the systemd user manager before sending `READY=1` and launching configured startup commands. The graphical and IPC sockets are available before readiness is reported. Services ordered after `graphical-session.target` therefore wait for the published environment without requiring portal service overrides. A failed environment import prevents the managed compositor from reporting ready. The imported login-environment values are also copied to traditional D-Bus activation. Arbitrary configured values are not copied there. Imported login-environment and configured values remain in the user manager for its lifetime. User quits in the packaged `umbriel.service` activate `umbriel-shutdown.target` before the compositor exits. The service is ordered before `graphical-session.target`, so session services stop first. If shutdown control is unavailable or the request fails, the compositor terminates directly. The launcher also activates the shutdown target and removes the graphical variables after Umbriel exits.
 

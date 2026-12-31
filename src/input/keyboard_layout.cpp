@@ -17,6 +17,18 @@ namespace umbriel {
     return std::nullopt;
   }
 
+  std::optional<xkb_layout_index_t> layoutGroupAt(xkb_keymap* keymap, int index) {
+    if (keymap == nullptr) {
+      return std::nullopt;
+    }
+    const auto count = static_cast<int>(xkb_keymap_num_layouts(keymap));
+    const int group = index > 0 ? index - 1 : count + index;
+    if (group < 0 || group >= count) {
+      return std::nullopt;
+    }
+    return static_cast<xkb_layout_index_t>(group);
+  }
+
   std::optional<xkb_layout_index_t>
   matchingLayoutGroup(xkb_keymap* target, xkb_keymap* source, xkb_layout_index_t sourceGroup) {
     if (target == nullptr || source == nullptr || sourceGroup >= xkb_keymap_num_layouts(source)) {
@@ -29,9 +41,8 @@ namespace umbriel {
     return layoutGroupNamed(target, sourceName);
   }
 
-  XkbNames resolveXkbNames(
-      const Config::Input::Keyboard& keyboard, const Config::Input::Device* device, const XkbNames& system
-  ) {
+  XkbNames
+  resolveXkbNames(const InputConfig::Keyboard& keyboard, const InputConfig::Device* device, const XkbNames& system) {
     XkbNames names{
         .layout = device != nullptr && device->layout ? *device->layout : keyboard.layout,
         .variant = device != nullptr && device->variant ? *device->variant : keyboard.variant,
@@ -41,11 +52,11 @@ namespace umbriel {
     return names.empty() ? system : names;
   }
 
-  bool usesSystemXkbNames(const Config::Input& input) {
+  bool usesSystemXkbNames(const InputConfig& input) {
     if (resolveXkbNames(input.keyboard, nullptr, {}).empty()) {
       return true;
     }
-    return std::ranges::any_of(input.devices, [&input](const Config::Input::Device& device) {
+    return std::ranges::any_of(input.devices, [&input](const InputConfig::Device& device) {
       return resolveXkbNames(input.keyboard, &device, {}).empty();
     });
   }

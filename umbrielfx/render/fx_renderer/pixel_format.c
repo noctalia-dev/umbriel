@@ -44,6 +44,8 @@ static const struct fx_pixel_format formats[] = {
         .gl_type = GL_UNSIGNED_BYTE,
     },
     {
+        /* Keep: this table also drives wl_shm advertisement and texture upload.
+         * Capture readback avoids packed 24-bit in fx_texture_preferred_read_format. */
         .drm_format = DRM_FORMAT_BGR888,
         .gl_format = GL_RGB,
         .gl_type = GL_UNSIGNED_BYTE,

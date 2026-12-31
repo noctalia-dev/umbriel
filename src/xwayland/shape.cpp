@@ -298,14 +298,16 @@ namespace umbriel {
         auto* rectangles = static_cast<xcb_shape_get_rectangles_reply_t*>(reply);
         const bool shaped = rectangles != nullptr && error == nullptr;
         if (shaped) {
-          pixman_region32_clear(&surface.region);
           const xcb_rectangle_t* rects = xcb_shape_get_rectangles_rectangles(rectangles);
           const int count = xcb_shape_get_rectangles_rectangles_length(rectangles);
+          std::vector<pixman_box32_t> boxes;
+          boxes.reserve(count);
           for (int i = 0; i < count; ++i) {
-            pixman_region32_union_rect(
-                &surface.region, &surface.region, rects[i].x, rects[i].y, rects[i].width, rects[i].height
-            );
+            boxes.push_back({rects[i].x, rects[i].y, rects[i].x + rects[i].width, rects[i].y + rects[i].height});
           }
+          // One validation pass: a union per rectangle is quadratic in the shape's rows.
+          pixman_region32_fini(&surface.region);
+          pixman_region32_init_rects(&surface.region, boxes.data(), static_cast<int>(boxes.size()));
         }
         if (shaped || !surface.known) {
           resolve(surface, shaped);

@@ -49,59 +49,25 @@ namespace umbriel {
     return pixman_region32_contains_rectangle(&surface->opaque_region, &box) != PIXMAN_REGION_IN;
   }
 
-  void mapBlurRegionToNode(
-      const pixman_region32_t& region, const wlr_box& surfaceBox, int nodeWidth, int nodeHeight, pixman_region32_t* out
-  ) {
-    if (surfaceBox.width <= 0 || surfaceBox.height <= 0 || nodeWidth <= 0 || nodeHeight <= 0) {
-      return;
-    }
-    const double scaleX = static_cast<double>(nodeWidth) / surfaceBox.width;
-    const double scaleY = static_cast<double>(nodeHeight) / surfaceBox.height;
-    // A surface-local point is relative to the surface box, whose origin the scene helper puts at the node origin;
-    // subtract it before scaling. Clamping before the conversion keeps a wild client coordinate out of int range.
-    const auto mappedX = [&](int x) {
-      return std::clamp((static_cast<double>(x) - surfaceBox.x) * scaleX, 0.0, static_cast<double>(nodeWidth));
-    };
-    const auto mappedY = [&](int y) {
-      return std::clamp((static_cast<double>(y) - surfaceBox.y) * scaleY, 0.0, static_cast<double>(nodeHeight));
-    };
-    int rectCount = 0;
-    const pixman_box32_t* rects = pixman_region32_rectangles(const_cast<pixman_region32_t*>(&region), &rectCount);
-    for (int i = 0; i < rectCount; ++i) {
-      const pixman_box32_t& box = rects[i];
-      // Outward rounding keeps a fractional animation scale from shaving a
-      // blurred edge; the node clip is a scissor, so the extra pixel is safe.
-      const int x1 = static_cast<int>(std::floor(mappedX(box.x1)));
-      const int y1 = static_cast<int>(std::floor(mappedY(box.y1)));
-      const int x2 = static_cast<int>(std::ceil(mappedX(box.x2)));
-      const int y2 = static_cast<int>(std::ceil(mappedY(box.y2)));
-      pixman_region32_union_rect(out, out, x1, y1, std::max(0, x2 - x1), std::max(0, y2 - y1));
-    }
-  }
-
   void SurfaceBlur::update(
-      wlr_scene_tree* parent, wlr_surface* surface, const wlr_box& nodeBox, const wlr_box& surfaceBox,
-      fx_corner_radii corners, const wlr_box* clipBox, const SurfaceBlurOptions& options, float surfaceOpacity,
-      wlr_scene_buffer* maskSource, const ClientBlurRegion& clientBlur
+      wlr_scene_tree* parent, wlr_surface* surface, const Target& target, const SurfaceBlurOptions& options
   ) {
-    const Config::Appearance::Blur& cfg = config().appearance.blur;
+    fx_corner_radii corners = target.corners;
+    const AppearanceConfig::Blur& cfg = config().appearance.blur;
     const pixman_region32_t* clientRegion =
-        options.clientRequests.value_or(cfg.clientRequests) ? clientBlur.region : nullptr;
-    wlr_box drawBox = nodeBox;
-    if (clipBox != nullptr
-        && (!wlr_box_intersection(&drawBox, &nodeBox, clipBox) || drawBox.width <= 0 || drawBox.height <= 0)) {
-      hide();
-      return;
-    }
+        options.clientRequests.value_or(cfg.clientRequests) ? target.client.region : nullptr;
+    wlr_box drawBox = target.node;
     // A compositor opacity below 1 makes even a client-declared opaque surface
     // reveal the backdrop, so it also requires a blur node. Its opacity does
     // not attenuate the blur itself: client-provided alpha does not either.
-    fx_effect_shader* backdrop = options.backdropEffect.empty()
-        ? nullptr
-        : effectRegistry().preset(options.backdropEffect, EffectKind::Backdrop);
+    fx_effect_shader* backdrop =
+        options.backdropEffect.empty() ? nullptr : m_effects->preset(options.backdropEffect, EffectKind::Backdrop);
+    const int frameTop = std::max(0, options.frameTop);
+    drawBox.y -= frameTop;
+    drawBox.height += frameTop;
     if (m_backdrop != nullptr && backdrop == nullptr) {
       wlr_scene_node_set_animation(&m_node->node, FX_SLOT_WINDOW, nullptr, nullptr);
-      effectRegistry().removeInstance(m_node);
+      m_effects->removeInstance(m_node);
       m_backdrop = nullptr;
     }
     // A client request stands in for the rule: the client knows what its own
@@ -115,37 +81,25 @@ namespace umbriel {
     const bool want = (backdrop != nullptr || blur)
         && drawBox.width > 0
         && drawBox.height > 0
-        && (clientArea || surfaceOpacity < 1.0F || surfaceTransparent(surface, surfaceBox));
+        && (frameTop > 0 || clientArea || target.surfaceOpacity < 1.0F || surfaceTransparent(surface, target.surface));
     if (!want) {
       hide();
       return;
     }
 
-    // A request already names what to blur, so only a threshold the user set explicitly applies to it.
-    const float ignoreAlpha =
-        clientArea ? options.requestIgnoreAlpha.value_or(options.ignoreAlpha) : options.ignoreAlpha;
-    if (m_node != nullptr && m_masked != (ignoreAlpha > 0.0F)) {
-      if (m_backdrop != nullptr) {
-        effectRegistry().removeInstance(m_node);
-        m_backdrop = nullptr;
-      }
-      wlr_scene_node_destroy(&m_node->node);
-      m_node = nullptr;
-    }
-
+    const float ignoreAlpha = clientArea ? 0.0F : options.ignoreAlpha;
     if (m_node == nullptr) {
       m_node = wlr_scene_blur_create(parent, drawBox.width, drawBox.height);
       if (m_node == nullptr) {
         return;
       }
       wlr_scene_node_lower_to_bottom(&m_node->node);
-      m_masked = ignoreAlpha > 0.0F;
     }
 
     wlr_scene_buffer* currentMask = wlr_scene_blur_get_transparency_mask_source(m_node);
-    if (maskSource != nullptr) {
-      if (currentMask != maskSource) {
-        wlr_scene_blur_set_transparency_mask_source(m_node, maskSource);
+    if (target.mask != nullptr) {
+      if (currentMask != target.mask) {
+        wlr_scene_blur_set_transparency_mask_source(m_node, target.mask);
       }
     } else if (currentMask == nullptr) {
       if (wlr_scene_buffer* mask = findSurfaceBuffer(parent->node, surface)) {
@@ -156,6 +110,8 @@ namespace umbriel {
     if (m_node->ignore_alpha != ignoreAlpha) {
       wlr_scene_blur_set_ignore_alpha(m_node, ignoreAlpha);
     }
+    const wlr_box titleBand{0, 0, drawBox.width, frameTop};
+    wlr_scene_blur_set_unmasked_box(m_node, frameTop > 0 ? &titleBand : nullptr);
 
     if (backdrop != nullptr && backdrop != m_backdrop) {
       const fx_animation_parameters parameters{};
@@ -174,9 +130,15 @@ namespace umbriel {
     if (m_node->alpha != m_alpha) {
       wlr_scene_blur_set_alpha(m_node, m_alpha);
     }
+    if (!wlr_scene_blur_set_region(
+            m_node, clientArea ? clientRegion : nullptr, clientArea ? &target.client.source : nullptr
+        )) {
+      hide();
+      return;
+    }
     wlr_scene_buffer* shapeSource = wlr_scene_blur_get_transparency_mask_source(m_node);
     clipped_region frame{};
-    if (shapeSource != nullptr && !wlr_box_empty(&shapeSource->corner_box)) {
+    if (frameTop == 0 && shapeSource != nullptr && !wlr_box_empty(&shapeSource->corner_box)) {
       frame = {.area = shapeSource->corner_box, .corners = shapeSource->corners, .inside = true};
       int sourceX = 0;
       int sourceY = 0;
@@ -206,17 +168,29 @@ namespace umbriel {
         wlr_scene_node_coords(&shapeSource->node, &sourceX, &sourceY);
         wlr_scene_node_coords(&m_node->node, &blurX, &blurY);
         pixman_region32_translate(&clip, sourceX - blurX, sourceY - blurY);
-      } else {
-        pixman_region32_init_rect(&clip, 0, 0, drawBox.width, drawBox.height);
       }
       if (clientArea) {
-        // The request is in surface-local coordinates, which is exactly what surfaceBox measures; only the node
-        // ratio (animation scale, resized box) differs.
-        pixman_region32_t mapped;
-        pixman_region32_init(&mapped);
-        mapBlurRegionToNode(*clientRegion, clientBlur.source, drawBox.width, drawBox.height, &mapped);
-        pixman_region32_intersect(&clip, &clip, &mapped);
-        pixman_region32_fini(&mapped);
+        // Limit damage and live blur to the requested area plus filter support.
+        // The sampled mask owns the edge, including fractional coverage.
+        const auto& source = target.client.source;
+        const float scaleX = static_cast<float>(drawBox.width) / source.width;
+        const float scaleY = static_cast<float>(drawBox.height - frameTop) / source.height;
+        pixman_region32_t work;
+        pixman_region32_init(&work);
+        pixman_region32_copy(&work, wlr_scene_blur_get_region(m_node));
+        pixman_region32_translate(&work, -source.x, -source.y);
+        wlr_region_scale_xy(&work, &work, scaleX, scaleY);
+        wlr_region_expand(&work, &work, static_cast<int>(std::ceil(std::max(scaleX, scaleY))));
+        pixman_region32_translate(&work, 0, frameTop);
+        pixman_region32_intersect_rect(&work, &work, 0, frameTop, drawBox.width, drawBox.height - frameTop);
+        if (shape != nullptr) {
+          pixman_region32_intersect(&work, &work, &clip);
+        }
+        pixman_region32_copy(&clip, &work);
+        pixman_region32_fini(&work);
+      }
+      if (frameTop > 0) {
+        pixman_region32_union_rect(&clip, &clip, 0, 0, drawBox.width, frameTop);
       }
       wlr_scene_node_set_clip_region(&m_node->node, &clip);
       pixman_region32_fini(&clip);
@@ -240,7 +214,7 @@ namespace umbriel {
   void SurfaceBlur::hide() {
     if (m_backdrop != nullptr) {
       wlr_scene_node_set_animation(&m_node->node, FX_SLOT_WINDOW, nullptr, nullptr);
-      effectRegistry().removeInstance(m_node);
+      m_effects->removeInstance(m_node);
       m_backdrop = nullptr;
     }
     if (m_node != nullptr) {
