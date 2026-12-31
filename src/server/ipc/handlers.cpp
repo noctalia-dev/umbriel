@@ -210,6 +210,7 @@ namespace umbriel {
          [](Server& server, const IpcRequest& request) {
            return configOverrides(configStore(), request.fields, applyTo(server));
          }},
+        {IpcCommand::ConfigSchema, [](Server&, const IpcRequest&) { return configSchema(); }},
 #ifdef UMBRIEL_HARNESS
         {IpcCommand::Settle, [](Server&, const IpcRequest&) { return ipcOk(); }},
         {IpcCommand::ClockFreeze,

@@ -19,6 +19,7 @@ namespace umbriel {
   nlohmann::json configGet(const ConfigStore& store, IpcArgs args);
   nlohmann::json configUnset(ConfigStore& store, IpcArgs args, const ConfigLoadedFn& loaded);
   nlohmann::json configDump(const ConfigStore& store);
+  nlohmann::json configSchema();
   // Applies a batch of set and unset mutations to the `--overrides` file.
   nlohmann::json configOverrides(ConfigStore& store, const nlohmann::json& request, const ConfigLoadedFn& loaded);
 

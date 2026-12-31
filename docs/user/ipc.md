@@ -373,6 +373,8 @@ Declare matching uniforms in the screen shader. The compositor supplies only uni
 
 `{"cmd":"config-overrides","set":{...},"unset":[...],"unset_all":false}` applies a batch of dotted-key JSON assignments and removals to the `--overrides` file in one transaction: Umbriel validates the candidate without runtime overrides before atomically writing (or removing when empty) the overrides file, then reloads the live configuration. Setting `include` or aliasing the base config or an include is rejected.
 
+`{"cmd":"config-schema"}` returns the `options` list of `umbriel config schema --json` for the running compositor, which can differ from the installed one after an update. A key without a `default` stays unset until you configure it. The list stays the same while the compositor runs.
+
 ### Output previews
 
 With `--overrides <file>`, a client can try a [display configuration](outputs.md#preview-display-changes) before saving. Send one request per line on the control socket. Use the ID from the preview reply in either follow-up request.

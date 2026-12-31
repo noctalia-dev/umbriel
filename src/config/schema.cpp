@@ -38,9 +38,7 @@ namespace umbriel {
     return out;
   }
 
-  std::string configSchemaJson(
-      const registry::Descriptions& keys, std::string_view version, std::optional<std::string_view> revision
-  ) {
+  nlohmann::ordered_json configSchemaOptions(const registry::Descriptions& keys) {
     std::vector<const registry::KeyDescription*> sorted;
     sorted.reserve(keys.size());
     for (const registry::KeyDescription& key : keys) {
@@ -70,10 +68,16 @@ namespace umbriel {
       }
       options.push_back(std::move(option));
     }
+    return options;
+  }
+
+  std::string configSchemaJson(
+      const registry::Descriptions& keys, std::string_view version, std::optional<std::string_view> revision
+  ) {
     nlohmann::ordered_json root;
     root["version"] = version;
     root["revision"] = revision ? nlohmann::ordered_json(*revision) : nlohmann::ordered_json(nullptr);
-    root["options"] = std::move(options);
+    root["options"] = configSchemaOptions(keys);
     return root.dump(2) + "\n";
   }
 

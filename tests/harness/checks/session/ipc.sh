@@ -206,6 +206,11 @@ for body, expected in (
     if expected not in err:
         raise SystemExit(f"{body!r} was not rejected with {expected!r}: {err!r}")
 request(b'{"cmd":"action","action":"workspace-set-layout","layout":"scrolling"}\n')
+
+# A client gets the same key descriptions from the running compositor as from the binary.
+printed = json.loads(subprocess.check_output([sys.argv[2], "config", "schema", "--json"]))["options"]
+if request(b'{"cmd":"config-schema"}\n').get("ok") != printed:
+    raise SystemExit("config-schema differs from `umbriel config schema --json`")
 PY
 
 spawn_client
