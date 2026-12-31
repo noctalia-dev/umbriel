@@ -29,7 +29,7 @@ hover_raise_delay_ms = 0
 | `follows_mouse`            | `"off"` | One of the values above.                                                                                                                                              |
 | `follows_mouse_max_scroll` | unset   | How far, in viewport widths, the layout may scroll to reveal a hovered window. `0.0` allows only fully visible windows. Unset means no limit.                         |
 | `hover_raises`             | `true`  | Raise the hovered window above its neighbors. `false` keeps hover to focus only; clicks and keybinds still raise.                                                     |
-| `hover_raise_delay_ms`     | `0`     | Milliseconds to stay over a window before raising it, 0 to 10000. Focus still changes immediately. Ignored when hover raising is disabled.                            |
+| `hover_raise_delay_ms`     | `0`     | Milliseconds to stay over a window before raising it, 0 to 2000. Focus still changes immediately. Ignored when hover raising is disabled.                             |
 | `refocus_raises`           | `true`  | Raise the refocused window above its neighbors. Applies on workspace/output switch, layer unfocus, or closing a floating window. `false` keeps refocus to focus only. |
 
 - For overlapping floating windows, try `hover_raise_delay_ms = 500` to avoid raising windows as the pointer sweeps across them. Leaving a window cancels its pending raise; clicks and keybinds still raise immediately.
