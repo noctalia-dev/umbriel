@@ -76,7 +76,7 @@ namespace umbriel {
   )
       : m_output(output), m_registry(registry), m_clock(clock), m_session(session), m_cadence(output.wlr()) {}
 
-  unsigned OutputEffects::eligible() const { return m_registry.ledger().eligible(&m_output); }
+  unsigned OutputEffects::eligible() const { return m_registry.ledger().eligible(&m_output, m_session.hidden()); }
 
   void OutputEffects::requestFrame() {
     if (m_inFrame) {
@@ -121,7 +121,7 @@ namespace umbriel {
 
   // Persistent effects reading time keep an output drawing on their own timer, never through the animation registry:
   // settle, tearing, and the render lock keep their meanings.
-  bool OutputEffects::needsFrames() const { return !m_session.hidden() && eligible() > 0; }
+  bool OutputEffects::needsFrames() const { return eligible() > 0; }
 
   void OutputEffects::apply() {
     const Effects& settings = config().effects;
@@ -142,7 +142,8 @@ namespace umbriel {
     const EffectPreset* screenPreset = screen != nullptr ? m_registry.presetConfig(screenName) : nullptr;
     fx_effect_shader* cursor = suspended ? nullptr : m_registry.preset(cursorName, EffectKind::Cursor);
     const EffectPreset* cursorPreset = cursor != nullptr ? m_registry.presetConfig(cursorName) : nullptr;
-    fx_effect_shader* ring = dwell && !suspended ? m_registry.dwellIndicatorShader() : nullptr;
+    // Dwell clicks reach a lock screen, so their ring shows there too.
+    fx_effect_shader* ring = dwell ? m_registry.dwellIndicatorShader() : nullptr;
     bool advancing = true;
 #ifdef UMBRIEL_HARNESS
     advancing = !m_clock.frozen();
@@ -159,7 +160,12 @@ namespace umbriel {
           || (motion && wlr_scene_output_cursor_motion_active(scene));
       m_timed = m_timed || (readsTime && visible);
       m_registry.updateInstance(
-          owner, {.output = &m_output, .visible = visible, .readsTime = readsTime, .advancing = advancing}
+          owner,
+          {.output = &m_output,
+           .visible = visible,
+           .readsTime = readsTime,
+           .advancing = advancing,
+           .whileLocked = shader == ring}
       );
     };
     if (screenPreset != nullptr) {
@@ -216,8 +222,7 @@ namespace umbriel {
     // supplies the frames nothing else asks for.
     Frame frame{
         .advances = m_cadence.takeRequest()
-            || (!m_session.hidden()
-                && (eligible() > 0 || audioPending() || liveUniformsPending())
+            || ((eligible() > 0 || (!m_session.hidden() && (audioPending() || liveUniformsPending())))
                 && m_cadence.intervalElapsed(nowMsec))
     };
     if (frame.advances) {

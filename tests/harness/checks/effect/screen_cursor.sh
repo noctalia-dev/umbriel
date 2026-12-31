@@ -3,7 +3,7 @@
 # Screen and cursor presets together: the screen effect inverts HEADLESS-1 only (HEADLESS-2 opts out with "off"), a
 # time-reading screen program requests frames the same way a border or window one does, a static screen program keeps
 # effect_frames flat and eligible at 0, the cursor square follows the pointer and stops requesting frames when hidden
-# or off-output, the lock detaches both (eligible 0, frames flat), and grim sees them only with in_capture = true.
+# or off-output, the lock detaches both (eligible 0, frames flat) but still shows the dwell ring, and grim sees them only with in_capture = true.
 set -euo pipefail
 readonly IMAGE="$UMBRIEL_RUNTIME_DIR/effect-screen-cursor.png"
 readonly OUTPUT_W=2560
@@ -28,6 +28,9 @@ enabled = false
 backdrop = "#000000FF"
 [input.cursor]
 hide_timeout_ms = 0
+[input.dwell_click]
+dwell_ms = 5000
+color = "#ff0000ff"
 [effects]
 screen = "invert"
 cursor = "glow"
@@ -164,6 +167,21 @@ locked_eligible=$(eligible HEADLESS-1)
 before=$(frames HEADLESS-1)
 sleep 0.3 # real time: a locked session must produce no effect-only frames despite the lock client's own redraws
 (( $(frames HEADLESS-1) == before )) || { echo "a session lock still produced effect-only frames"; exit 1; }
+# Dwell clicks reach the lock surface, so the ring that announces them fills there: (311, 289) is on its first quarter.
+"$UMBRIEL" msg dwell-click-toggle > /dev/null
+"$UMBRIEL_POINTER_CLIENT" "$OUTPUT_W" "$OUTPUT_H" move 700 300 > /dev/null
+"$UMBRIEL_POINTER_CLIENT" "$OUTPUT_W" "$OUTPUT_H" move 300 300 > /dev/null
+r=0
+for _ in $(seq 60); do
+  grim -s 1 -o HEADLESS-1 "$IMAGE"
+  read -r r g b < <("$UMBRIEL_PIXEL_PROBE" "$IMAGE" pixel 311 289)
+  (( r > 200 )) && break
+  sleep 0.05
+done
+(( r > 200 && g < 60 )) || { echo "the dwell ring did not fill on the lock screen: $r $g $b"; exit 1; }
+(( $(frames HEADLESS-1) > before )) || { echo "the dwell ring requested no frames on the lock screen"; exit 1; }
+"$UMBRIEL" msg dwell-click-toggle > /dev/null
+(( $(eligible HEADLESS-1) == 0 )) || { echo "effects stayed eligible on the lock screen after the dwell ring"; exit 1; }
 echo unlock >&"$lock_fd"
 for _ in $(seq 100); do grep -q '^unlocked$' "$LOCK_LOG" && break; sleep 0.05; done
 "$UMBRIEL_POINTER_CLIENT" "$OUTPUT_W" "$OUTPUT_H" move 300 300 > /dev/null

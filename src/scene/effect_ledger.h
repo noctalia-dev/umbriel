@@ -14,6 +14,7 @@ namespace umbriel {
     bool visible = false;
     bool readsTime = false;
     bool advancing = false;
+    bool whileLocked = false; // keeps asking for frames while the session is hidden
   };
 
   // Per-output counts hot paths check before any lookup. Owners are opaque
@@ -36,13 +37,16 @@ namespace umbriel {
     }
     void setSuspended(bool suspended) { m_suspended = suspended; }
     bool suspended() const { return m_suspended; }
-    // Instances on `output` that need effect-only frames right now.
-    unsigned eligible(const void* output) const {
-      if (m_suspended) {
-        return 0;
-      }
-      return static_cast<unsigned>(std::ranges::count_if(m_entries, [output](const Entry& entry) {
-        return entry.state.output == output && entry.state.visible && entry.state.readsTime && entry.state.advancing;
+    // Instances on `output` that need effect-only frames right now. Suspended or `hidden`, only whileLocked ones do.
+    unsigned eligible(const void* output, bool hidden = false) const {
+      const bool lockedOnly = m_suspended || hidden;
+      return static_cast<unsigned>(std::ranges::count_if(m_entries, [output, lockedOnly](const Entry& entry) {
+        const EffectInstanceState& state = entry.state;
+        return state.output == output
+            && state.visible
+            && state.readsTime
+            && state.advancing
+            && (state.whileLocked || !lockedOnly);
       }));
     }
     // Owners carrying a persistent effect at all, visible or not.

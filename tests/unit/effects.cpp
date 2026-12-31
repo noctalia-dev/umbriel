@@ -118,7 +118,12 @@ UMBRIEL_TEST(ledgerSuspensionAndOutputRemovalClearEligibility) {
   CHECK(ledger.suspended());
   CHECK_EQ(ledger.eligible(&output), 0U);
   CHECK_EQ(ledger.active(), 2U);
+  ledger.update(
+      &cursor, {.output = &output, .visible = true, .readsTime = true, .advancing = true, .whileLocked = true}
+  );
+  CHECK_EQ(ledger.eligible(&output), 1U);
   ledger.setSuspended(false);
+  CHECK_EQ(ledger.eligible(&output, true), 1U);
   CHECK_EQ(ledger.eligible(&output), 2U);
   ledger.removeOutput(&output);
   CHECK_EQ(ledger.eligible(&output), 0U);
