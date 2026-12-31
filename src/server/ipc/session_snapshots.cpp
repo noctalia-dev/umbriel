@@ -72,7 +72,6 @@ namespace umbriel {
     return {
         {"enabled", state.enabled},
         {"mode", dwellClickModeName(state.mode)},
-        {"default_mode", dwellClickModeName(state.defaultMode)},
         {"mode_locked", state.modeLocked},
         {"dragging", state.dragging},
     };

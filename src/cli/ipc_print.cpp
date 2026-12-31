@@ -392,9 +392,9 @@ namespace umbriel {
 
     void printDwellClickState(const nlohmann::json& ok) {
       std::println(
-          "dwell click: {} (mode: {}, default: {}, locked: {}, dragging: {})",
-          ok.value("enabled", false) ? "enabled" : "disabled", ok.value("mode", ""), ok.value("default_mode", ""),
-          ok.value("mode_locked", false) ? "yes" : "no", ok.value("dragging", false) ? "yes" : "no"
+          "dwell click: {} (mode: {}, locked: {}, dragging: {})", ok.value("enabled", false) ? "enabled" : "disabled",
+          ok.value("mode", ""), ok.value("mode_locked", false) ? "yes" : "no",
+          ok.value("dragging", false) ? "yes" : "no"
       );
     }
 

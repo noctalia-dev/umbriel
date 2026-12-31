@@ -25,7 +25,6 @@ namespace umbriel {
     return DwellClickState{
         .enabled = isEnabled(),
         .mode = m_mode,
-        .defaultMode = DwellClickMode::Left,
         .modeLocked = m_modeLocked,
         .dragging = m_dragging,
     };

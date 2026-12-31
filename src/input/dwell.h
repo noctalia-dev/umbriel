@@ -46,7 +46,6 @@ namespace umbriel {
   struct DwellClickState {
     bool enabled = false;
     DwellClickMode mode = DwellClickMode::Left;
-    DwellClickMode defaultMode = DwellClickMode::Left;
     bool modeLocked = false;
     bool dragging = false;
     bool operator==(const DwellClickState&) const = default;
