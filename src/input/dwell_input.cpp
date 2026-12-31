@@ -100,6 +100,7 @@ namespace umbriel {
   void DwellInput::sync() {
     if (const bool shown = m_clicker.areAnimationsOngoing(); shown != m_indicatorShown) {
       m_indicatorShown = shown;
+      m_effects.forgetPointerOutput();
       m_effects.applyOutputEffects();
     }
     const std::optional<int> durationMs = m_clicker.timerDurationMs();

@@ -101,7 +101,7 @@ namespace umbriel {
     // animations are off, while neither [animation] nor a rule enables windows_resize, or when it failed to compile.
     fx_effect_shader* resizeCrossfadeShader() const;
     fx_effect_shader* minimizeTaperShader() const { return m_minimizeTaper.get(); }
-    // Null while the indicator is off, or when it failed to compile.
+    // Null when it failed to compile.
     fx_effect_shader* dwellIndicatorShader() const { return m_dwellIndicator.get(); }
     // The preset bound to an animation event through `effect =`, or null (also null for the built-in fade).
     const EffectPreset* animationPreset(AnimationEvent event, const std::string* effectOverride = nullptr) const;
@@ -126,8 +126,8 @@ namespace umbriel {
     bool inPlaceReferenced() const {
       return m_inPlaceReferenced || m_retainedInPlace > 0 || dwellIndicator().has_value();
     }
-    // Pointer motion reaches outputs only while the selected cursor effect is active.
-    bool cursorEffectActive() const { return m_cursorActive; }
+    // Pointer motion reaches outputs only while the selected cursor effect or the dwell ring is active.
+    bool cursorEffectActive() const { return m_cursorActive || dwellIndicator().has_value(); }
     std::string_view cursorPreset() const { return m_hooks.cursorPreset(); }
     std::optional<EffectPointer> pointer() const { return m_hooks.pointer(); }
     std::optional<DwellVisualState> dwellIndicator() const { return m_hooks.dwellIndicator(); }
@@ -157,7 +157,7 @@ namespace umbriel {
     void applyOutputEffects();
     // Forwards the pointer to every output's cursor slot; call only while cursorEffectActive().
     void pointerMoved(double lx, double ly, bool visible);
-    // The output layout changed: the next pointerMoved() re-applies every output.
+    // The last forwarded pointer is out of date: the next pointerMoved() re-applies every output.
     void forgetPointerOutput() { m_pointerWlrOutput = nullptr; }
 
   private:
