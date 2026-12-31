@@ -28,6 +28,8 @@ libxkbcommon 1.10.0 or newer is required at build time and runtime. Its pkg-conf
 
 X11 window shapes require the `xcb-shape` library from libxcb. Debian and Ubuntu need `libxcb-shape0-dev` for building and `libxcb-shape0` at runtime. On openSUSE, `libxcb-devel` provides the build files and `libxcb-shape0` provides the runtime library. Arch, Fedora, Alpine, Nix, Guix, and Void bundle the shape library with libxcb.
 
+To build without X11 application support, configure with `meson configure build-release -Dxwayland=disabled`. Umbriel then needs no xcb libraries, and wlroots may be built without Xwayland. The default, `-Dxwayland=enabled`, fails to configure when either is missing.
+
 `jemalloc` is optional and recommended on glibc. Meson's default `-Djemalloc=auto` uses it when the development package is installed. Use `-Djemalloc=enabled` or `-Djemalloc=disabled` to force the choice. The `auto` setting skips it on non-glibc systems.
 
 ## Installing under your home directory

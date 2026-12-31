@@ -9,12 +9,16 @@
 #include <span>
 #include <string>
 #include <string_view>
+#if UMBRIEL_HAS_XWAYLAND
 #include <unordered_set>
+#endif
 
 namespace umbriel {
   class Bindings;
   class DesktopOutput;
+#if UMBRIEL_HAS_XWAYLAND
   class EisInput;
+#endif
   class GlobalShortcuts;
   class InputCapture;
   class View;
@@ -33,7 +37,9 @@ namespace umbriel {
   public:
     // Whose requests need the user's approval.
     struct Requesters {
+#if UMBRIEL_HAS_XWAYLAND
       EisInput& emulation;
+#endif
       InputCapture& capture;
       GlobalShortcuts& shortcuts;
     };
@@ -61,8 +67,10 @@ namespace umbriel {
     [[nodiscard]] bool requestGlobalShortcutEdit(GlobalShortcutEdit edit);
 
     // A client asks for approval, which its requester hears about, or takes the request back.
+#if UMBRIEL_HAS_XWAYLAND
     void requestInputEmulation(uint64_t id, std::string_view name);
     void cancelInputEmulation(uint64_t id);
+#endif
     void requestInputCapture(uint64_t id, std::string_view name, uint32_t persistMode);
     void cancelInputCapture(uint64_t id);
     void requestGlobalShortcuts(uint64_t id, std::string_view application, const GlobalShortcutBind& bind);
@@ -123,14 +131,18 @@ namespace umbriel {
     void refuse(Refusal refusal);
 
     void confirm(bool rememberCapture = false);
+#if UMBRIEL_HAS_XWAYLAND
     void confirmInputEmulation();
+#endif
     void confirmInputCapture(bool remember);
     void confirmGlobalShortcuts();
 
     SessionContext m_session;
     QuitConfirm& m_dialog;
     const Bindings& m_bindings;
+#if UMBRIEL_HAS_XWAYLAND
     EisInput& m_emulation;
+#endif
     InputCapture& m_capture;
     GlobalShortcuts& m_shortcuts;
     std::function<void()> m_endSession;
@@ -139,8 +151,10 @@ namespace umbriel {
     ScreenCastCommand m_screenCastCommand;
     bool m_screenCastActive = false;
     bool m_screenCastDynamicConfirmed = false;
+#if UMBRIEL_HAS_XWAYLAND
     std::unordered_set<std::string> m_allowedApplications;
     std::unordered_set<std::string> m_deniedApplications;
+#endif
   };
 
 } // namespace umbriel

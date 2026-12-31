@@ -22,7 +22,7 @@ files = []
 
 # ==============================================================================
 # General
-# Optional session examples. XWayland support is enabled by default.
+# Optional session examples. XWayland support is enabled by default, unless Umbriel was built without it.
 # https://docs.noctalia.dev/umbriel/configuration/#general
 # Native sessions report the lock state to logind automatically when available.
 # https://docs.noctalia.dev/umbriel/getting-started/#session-lock-status

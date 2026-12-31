@@ -36,6 +36,7 @@ namespace {
         walk = popup->parent != nullptr ? wlr_surface_get_root_surface(popup->parent) : nullptr;
         continue;
       }
+#if UMBRIEL_HAS_XWAYLAND
       if (wlr_xwayland_surface* xsurface = wlr_xwayland_surface_try_from_wlr_surface(walk)) {
         // A managed X11 window is its own window boundary even when it is a
         // transient child; only unmanaged X11 popups share their owner's window.
@@ -47,6 +48,7 @@ namespace {
         walk = wlr_surface_get_root_surface(xsurface->parent->surface);
         continue;
       }
+#endif
       return walk;
     }
     return walk;

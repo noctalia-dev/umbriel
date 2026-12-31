@@ -2,7 +2,9 @@
 
 #include "config/config.h"
 #include "core/log.h"
+#if UMBRIEL_HAS_XWAYLAND
 #include "input/eis.h"
+#endif
 #include "input/key_router.h"
 #include "input/keyboard_layout.h"
 #include "input/keyboard_state.h"
@@ -31,7 +33,12 @@ namespace umbriel {
 
   Keyboard::Keyboard(Keyboards& owner, KeyRouter& router, wlr_input_device* device)
       : m_owner(owner), m_router(router), m_keyboard(wlr_keyboard_from_input_device(device)),
-        m_virtual(wlr_input_device_get_virtual_keyboard(device) != nullptr || EisInput::ownsDevice(device)),
+        m_virtual(
+            wlr_input_device_get_virtual_keyboard(device) != nullptr
+#if UMBRIEL_HAS_XWAYLAND
+            || EisInput::ownsDevice(device)
+#endif
+        ),
         m_deviceName(device->name != nullptr ? device->name : "") {
     applyConfig();
     m_pressedKeycodes.insert(m_keyboard->keycodes, m_keyboard->keycodes + m_keyboard->num_keycodes);

@@ -97,9 +97,11 @@ namespace umbriel {
       }
       applyEffects(result.effects, OutputState::Configured);
       applyRenderer(change);
+#if UMBRIEL_HAS_XWAYLAND
       if (change.general) {
         m_hooks.generalChanged();
       }
+#endif
       if (systemKeymapChanged && !result.effects.input) {
         m_input.keyboards.applyConfig();
       }

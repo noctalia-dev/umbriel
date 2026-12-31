@@ -21,7 +21,9 @@
 #include "server/ipc/session_snapshots.h"
 #include "server/permissions.h"
 #include "server/server.h"
+#if UMBRIEL_HAS_XWAYLAND
 #include "xwayland/xwayland.h"
+#endif
 
 #ifdef UMBRIEL_HARNESS
 #include "server/ipc/harness_commands.h"
@@ -63,7 +65,7 @@ namespace umbriel {
       return ipcOk(true);
     }
 
-    nlohmann::json xwaylandSettings(Server& server, const IpcRequest& request) {
+    nlohmann::json xwaylandSettings([[maybe_unused]] Server& server, const IpcRequest& request) {
       const IpcArgs args = request.args;
       if (args.size() != 2) {
         return ipcError("usage: xwayland-settings <font> <icon-theme>");
@@ -73,11 +75,13 @@ namespace umbriel {
           })) {
         return ipcError("expected single-line names of at most 4096 bytes");
       }
+#if UMBRIEL_HAS_XWAYLAND
       Xwayland* xwayland = server.xwayland();
-      if (xwayland == nullptr || !xwayland->setXsettingsAppearance({args[0], args[1]})) {
-        return ipcError("Xwayland or its XSETTINGS manager is disabled");
+      if (xwayland != nullptr && xwayland->setXsettingsAppearance({args[0], args[1]})) {
+        return ipcOk();
       }
-      return ipcOk();
+#endif
+      return ipcError("Xwayland or its XSETTINGS manager is disabled");
     }
 
     nlohmann::json workspaceActivate(Server& server, const IpcRequest& request) {

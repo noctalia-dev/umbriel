@@ -307,7 +307,7 @@ assert_autostart_environment() {
 
 NATIVE=$WORK_ROOT/native
 write_fixture "$NATIVE" true
-start_private "$NATIVE" false false true
+start_private "$NATIVE" false false "$UMBRIEL_HAS_XWAYLAND"
 expected_order=dbus-graphical
 if [[ $systemd_packaged == true ]]; then
   wait_for_file "$NATIVE" "$NATIVE/trace/target-inherited"
