@@ -4,8 +4,11 @@
 #include "scene/effect_cadence.h"
 
 using umbriel::frameRetryDelayMs;
+using umbriel::kRecoveryStabilizesAfterMs;
 using umbriel::OutputFrameFollowup;
 using umbriel::outputFrameFollowup;
+using umbriel::OutputRecoveryAction;
+using umbriel::OutputRecoveryPolicy;
 using umbriel::TearingCommitRecovery;
 
 UMBRIEL_TEST(nestedBackendCanScheduleFrames) {
@@ -40,6 +43,39 @@ UMBRIEL_TEST(failedAnimatedFrameDoesNotScheduleImmediately) {
   wlr_session session{};
   session.active = true;
   CHECK_EQ(outputFrameFollowup(false, &session, true, true), OutputFrameFollowup::RetryDelayed);
+}
+
+UMBRIEL_TEST(outputRecoveryCyclesTheOutputBeforeRecreatingTheRenderer) {
+  OutputRecoveryPolicy policy;
+
+  CHECK_EQ(policy.actionOnStall(1'000), OutputRecoveryAction::ResetOutput);
+  CHECK_EQ(policy.phase(), OutputRecoveryAction::ResetOutput);
+  CHECK_EQ(policy.actionOnStall(2'000), OutputRecoveryAction::RecreateRenderer);
+  CHECK_EQ(policy.phase(), OutputRecoveryAction::RecreateRenderer);
+  CHECK_EQ(policy.actionOnStall(3'000), OutputRecoveryAction::None);
+  CHECK_EQ(policy.actionOnStall(2'000 + kRecoveryStabilizesAfterMs), OutputRecoveryAction::ResetOutput);
+}
+
+UMBRIEL_TEST(failedOutputResetEscalatesImmediately) {
+  OutputRecoveryPolicy policy;
+
+  CHECK_EQ(policy.actionOnStall(1'000), OutputRecoveryAction::ResetOutput);
+  CHECK_EQ(policy.escalateFailedReset(2'000), OutputRecoveryAction::RecreateRenderer);
+  CHECK_EQ(policy.phase(), OutputRecoveryAction::RecreateRenderer);
+  CHECK_EQ(policy.actionOnStall(3'000), OutputRecoveryAction::None);
+  CHECK_EQ(policy.actionOnStall(2'000 + kRecoveryStabilizesAfterMs), OutputRecoveryAction::ResetOutput);
+}
+
+UMBRIEL_TEST(outputRecoveryStartsOverAfterAStableIdlePeriod) {
+  OutputRecoveryPolicy stalled;
+  CHECK_EQ(stalled.actionOnStall(1'000), OutputRecoveryAction::ResetOutput);
+  stalled.recordRecoveryCommit(1'000);
+  CHECK_EQ(stalled.actionOnStall(1'000 + kRecoveryStabilizesAfterMs - 1), OutputRecoveryAction::RecreateRenderer);
+
+  OutputRecoveryPolicy policy;
+  CHECK_EQ(policy.actionOnStall(1'000), OutputRecoveryAction::ResetOutput);
+  policy.recordRecoveryCommit(1'000);
+  CHECK_EQ(policy.actionOnStall(1'000 + kRecoveryStabilizesAfterMs), OutputRecoveryAction::ResetOutput);
 }
 
 UMBRIEL_TEST(failedFrameRetriesSoonThenBacksOff) {

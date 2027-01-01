@@ -6,6 +6,7 @@
 #include "layer/layer_surface.h"
 #include "layer/layer_surfaces.h"
 #include "output/allocator.h"
+#include "output/output.h"
 #include "output/render_device.h"
 #include "overview/overview.h"
 #include "scene/desktop_output.h"
@@ -21,6 +22,7 @@
 #include "workspace/workspace_inventory.h"
 
 #include <utility>
+#include <vector>
 
 namespace umbriel {
 
@@ -53,7 +55,13 @@ namespace umbriel {
   void RendererRecovery::onLost(wl_listener* listener, void* /*data*/) {
     RendererRecovery* self;
     self = wl_container_of(listener, self, m_lost);
+    self->m_contextLost = true;
     self->schedule();
+  }
+
+  void RendererRecovery::rebuild() {
+    m_cycleOutputs = true;
+    schedule();
   }
 
   void RendererRecovery::schedule() {
@@ -76,32 +84,65 @@ namespace umbriel {
   }
 
   void RendererRecovery::recover() {
+    if (std::exchange(m_cycleOutputs, false)) {
+      recoverOutputs();
+      return;
+    }
     kLog.warn("GPU context lost, recreating renderer");
+    if (!replaceRenderer()) {
+      m_hooks.failed();
+    }
+  }
 
+  void RendererRecovery::recoverOutputs() {
+    std::vector<Output*> lit;
+    for (DesktopOutput* desktopOutput : m_scene.outputs.all()) {
+      Output* output = Output::from(desktopOutput);
+      if (output->desktopEnabled() && !output->dpmsOff()) {
+        lit.push_back(output);
+        (void)output->cutPower();
+      }
+    }
+    const bool replaced = replaceRenderer();
+    if (!replaced) {
+      if (m_contextLost) {
+        m_hooks.failed();
+        return;
+      }
+      kLog.warn("restoring outputs with the existing renderer");
+    }
+    bool restored = true;
+    for (Output* output : lit) {
+      restored = output->restorePower() && restored;
+    }
+    if (replaced && restored) {
+      kLog.info("recreated renderer and restored {} output(s)", lit.size());
+    }
+  }
+
+  bool RendererRecovery::replaceRenderer() {
     wlr_renderer* renderer = m_backend.createRenderer();
     if (renderer == nullptr) {
-      kLog.error("could not recreate fx_renderer after GPU reset, terminating");
-      m_hooks.failed();
-      return;
+      kLog.error("could not recreate fx_renderer");
+      return false;
     }
     wlr_allocator* allocator = createAllocator(m_backend.backend(), renderer);
     if (allocator == nullptr) {
-      kLog.error("could not recreate allocator after GPU reset, terminating");
+      kLog.error("could not recreate allocator");
       wlr_renderer_destroy(renderer);
-      m_hooks.failed();
-      return;
+      return false;
     }
     if (!m_backend.verifyOpenDevices("after renderer recovery")) {
       wlr_allocator_destroy(allocator);
       wlr_renderer_destroy(renderer);
-      kLog.error("renderer recovery opened an excluded GPU, terminating");
-      m_hooks.failed();
-      return;
+      kLog.error("renderer recovery opened an excluded GPU");
+      return false;
     }
 
     // Before the swap, so that a second reset during recreation is delivered.
     wl_list_remove(&m_lost.link);
     wl_signal_add(&renderer->events.lost, &m_lost);
+    m_contextLost = false;
 
     for (const DesktopOutput* output : m_scene.outputs.all()) {
       if (WorkspaceGroup* group = m_desktop.workspaces.groupOn(output)) {
@@ -114,9 +155,9 @@ namespace umbriel {
       const RenderDevice::Retired retired = m_device.replace(renderer, allocator);
       rebindEffects();
       // Force a fresh frame so damage tracking rebuilds from scratch.
-      for (const DesktopOutput* output : m_scene.outputs.all()) {
+      for (DesktopOutput* output : m_scene.outputs.all()) {
         m_device.initOutput(*output->wlr());
-        wlr_output_schedule_frame(output->wlr());
+        output->scheduleFullFrame();
       }
       // Window capture sources own private outputs bound to the old renderer.
       for (const auto& view : m_desktop.views.all()) {
@@ -125,6 +166,7 @@ namespace umbriel {
     }
 
     kLog.info("renderer recreated");
+    return true;
   }
 
   // What sits still binds here. What animates binds as it ticks, which a frozen clock would skip as a repeat.

@@ -110,6 +110,7 @@ namespace umbriel {
                   }
                 },
             .destroyed = [this](Output& gone) { m_outputs->remove(gone); },
+            .rebuildRenderer = [this] { m_rendererRecovery->rebuild(); },
             .cursorRecorded = [this](const wlr_output* recorded) { return m_captureSessions->readsCursor(recorded); },
             .visibleOverlay = [this] { return m_overlays->visibleName(); },
             .lockBlank = [this] { return m_lock->blank(); },

@@ -425,7 +425,7 @@ namespace umbriel {
   }
 
   bool OutputTopology::setPowered(Output& output, bool powered) {
-    if (output.desktopEnabled() && output.dpmsOff() == !powered) {
+    if (output.desktopEnabled() && output.powerSettled(powered)) {
       return true;
     }
     if (!output.setPowered(powered)) {
@@ -440,13 +440,13 @@ namespace umbriel {
 
   void OutputTopology::wake() {
     const bool anyPowered = std::ranges::any_of(m_outputs, [](const std::unique_ptr<Output>& output) {
-      return output->desktopEnabled() && !output->dpmsOff();
+      return output->desktopEnabled() && output->powerSettled(true);
     });
     if (anyPowered) {
       return;
     }
     for (const auto& output : m_outputs) {
-      if (output->dpmsOff()) {
+      if (output->desktopEnabled()) {
         (void)setPowered(*output, true);
       }
     }

@@ -29,6 +29,7 @@ namespace umbriel {
   nlohmann::json rendererRecover(wlr_renderer* renderer);
   nlohmann::json planeCursor(const OutputTopology& topology, IpcArgs args);
   nlohmann::json outputCommitFail(const OutputTopology& topology, IpcArgs args);
+  nlohmann::json outputFrameFail(const OutputTopology& topology, IpcArgs args);
   nlohmann::json outputPreviewTimeout(OutputPreview& preview, IpcArgs args);
   nlohmann::json confirmationFail(QuitConfirm& dialog, IpcArgs args);
   nlohmann::json effectFrames(const OutputTopology& topology);

@@ -1101,6 +1101,7 @@ core_sources = files(
   'src/output/layer_arrangement.cpp',
   'src/output/output_color.cpp',
   'src/output/output_content.cpp',
+  'src/output/output_recovery.cpp',
   'src/output/output_settings.cpp',
   'src/output/presentation_plot.cpp',
   'src/output/presentation_policy.cpp',

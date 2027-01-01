@@ -42,12 +42,20 @@ namespace umbriel {
         ),
         m_scanout(*this, session.events),
         m_cursorPlane(*this, [this](const wlr_output* recorded) { return m_hooks.cursorRecorded(recorded); }),
-        m_retry(*this), m_configured(
-                            *this, m_settings, m_color, m_presentation, backend.device,
-                            [this](const wlr_output_state& state, bool stageGeometry) {
-                              return commitConfiguredFrame(state, stageGeometry);
+        m_retry(*this), m_recovery(
+                            *this,
+                            {
+                                .cutPower = [this] { return cutPower(); },
+                                .restorePower = [this] { return restorePower(); },
+                                .rebuildRenderer = [this] { m_hooks.rebuildRenderer(); },
                             }
                         ),
+        m_configured(
+            *this, m_settings, m_color, m_presentation, backend.device,
+            [this](const wlr_output_state& state, bool stageGeometry) {
+              return commitConfiguredFrame(state, stageGeometry);
+            }
+        ),
         m_boundary(*this, scene.roots, session.state, backend.handoff), m_scratch(*this, scene.closeSnapshots),
         m_zoom(*this), m_captures(*this, scene.effects, m_zoom) {
     setHooks({
@@ -193,23 +201,71 @@ namespace umbriel {
     if (!desktopEnabled()) {
       return false;
     }
-    if (dpmsOff() == !powered) {
+    if (powerSettled(powered)) {
       return true;
     }
-    setDpmsOff(!powered);
+    if (powered) {
+      setDpmsOff(false);
+      if (!restorePower()) {
+        return false;
+      }
+      m_recovery.reset();
+      return true;
+    }
+    setDpmsOff(true);
     if (applyConfigured(true) == ConfiguredState::Result::Failed) {
-      setDpmsOff(powered);
+      setDpmsOff(false);
       return false;
     }
+    m_recovery.reset();
     effects().apply();
-    if (powered) {
-      m_color.reloadGamma();
-      markDirty(Dirty::LayerArrange | Dirty::Banner | Dirty::Backdrop);
-      wlr_output_schedule_frame(wlr());
-    }
     m_hooks.stateChanged(*this);
     return true;
   }
+
+  bool Output::cutPower() {
+#ifdef UMBRIEL_HARNESS
+    m_frameFailures = 0;
+#endif
+    if (!wlr()->enabled) {
+      return true;
+    }
+    wlr_output_state state{};
+    wlr_output_state_init(&state);
+    wlr_output_state_set_enabled(&state, false);
+    const bool cut = wlr_output_commit_state(wlr(), &state);
+    wlr_output_state_finish(&state);
+    if (cut) {
+      m_scratch.outputDisabled();
+    } else {
+      kLog.error("output '{}': failed to disable output for recovery", wlr()->name);
+    }
+    return cut;
+  }
+
+  bool Output::restorePower() {
+    m_presentation.resetTearing();
+    if (applyConfigured(true) == ConfiguredState::Result::Failed) {
+      kLog.error("output '{}': failed to restore output", wlr()->name);
+      m_recovery.restoreFailed();
+      return false;
+    }
+    m_retry.succeeded();
+    m_recovery.restored();
+    effects().apply();
+    m_color.reloadGamma();
+    markDirty(Dirty::LayerArrange | Dirty::Banner | Dirty::Backdrop);
+    refreshFrame();
+    m_hooks.stateChanged(*this);
+    return true;
+  }
+
+#ifdef UMBRIEL_HARNESS
+  void Output::failFramesForTest(unsigned count) {
+    m_frameFailures = count;
+    refreshFrame();
+  }
+#endif
 
   void Output::adoptEnabled(bool enabled) {
     const bool wasEnabled = desktopEnabled();
@@ -428,6 +484,12 @@ namespace umbriel {
   }
 
   Output::FrameResult Output::drawFrame(const FramePlan& plan) {
+#ifdef UMBRIEL_HARNESS
+    if (m_frameFailures > 0) {
+      --m_frameFailures;
+      return FrameResult::Failed;
+    }
+#endif
     // Capture may turn a hardware plane transition into real scene damage.
     const bool cursorMoved = m_cursorPlane.sample();
     const bool redraw = wlr_scene_output_needs_redraw(sceneOutput());
@@ -579,6 +641,9 @@ namespace umbriel {
           m_hooks.stateChanged(*this);
         }
         break;
+      }
+      if (m_retry.stalled()) {
+        m_recovery.stalled();
       }
       break;
     case OutputFrameFollowup::None:

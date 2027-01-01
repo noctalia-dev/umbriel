@@ -15,7 +15,7 @@ namespace umbriel {
   class SessionState;
 
   // Rebuilds the renderer after its GPU context was invalidated (GPU reset, VRAM lost after suspend, driver-detected
-  // hang), which GL calls into a dead context cannot recover from.
+  // hang), which GL calls into a dead context cannot recover from, or when an output refuses every frame it draws.
   class RendererRecovery {
   public:
     struct Hooks {
@@ -36,12 +36,16 @@ namespace umbriel {
 
     // Watches the device's renderer, and recovers from idles of `loop`.
     void watch(wl_event_loop* loop);
+    // Replaces a renderer that still works, with every display off meanwhile. If that fails the old one stays in use.
+    void rebuild();
 
   private:
     static void onLost(wl_listener* listener, void* data);
     static void onIdle(void* data);
     void schedule();
     void recover();
+    void recoverOutputs();
+    bool replaceRenderer();
     void rebindEffects();
 
     BackendManager& m_backend;
@@ -53,6 +57,8 @@ namespace umbriel {
     wl_event_loop* m_loop = nullptr;
     // Coalesces losses until their signal dispatch and the active render calls have unwound.
     wl_event_source* m_idle = nullptr;
+    bool m_contextLost = false;
+    bool m_cycleOutputs = false;
     wl_listener m_lost{};
   };
 

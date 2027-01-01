@@ -19,6 +19,7 @@
 #include <optional>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <utility>
 
 namespace umbriel {
@@ -37,6 +38,25 @@ namespace umbriel {
     }
 
     bool onOrOff(IpcArgs args) { return args.size() == 1 && (args.front() == "on" || args.front() == "off"); }
+
+    // Runs `inject` with the count of a command that takes '<output> <count>'.
+    nlohmann::json injectFailures(
+        const OutputTopology& topology, IpcArgs args, std::string_view command, void (Output::*inject)(unsigned)
+    ) {
+      std::istringstream stream{joinArgs(args)};
+      std::string name;
+      unsigned count = 0;
+      if (!(stream >> name >> count)) {
+        return ipcError(std::string(command) + " needs '<output> <count>'");
+      }
+      for (const auto& output : topology.all()) {
+        if (name == output->wlr()->name) {
+          (output.get()->*inject)(count);
+          return ipcOk();
+        }
+      }
+      return ipcError("no such output: " + name);
+    }
   } // namespace
 
   nlohmann::json clockAdvance(AnimationClock& clock, IpcArgs args) {
@@ -230,19 +250,11 @@ namespace umbriel {
   }
 
   nlohmann::json outputCommitFail(const OutputTopology& topology, IpcArgs args) {
-    std::istringstream stream{joinArgs(args)};
-    std::string name;
-    unsigned count = 0;
-    if (!(stream >> name >> count)) {
-      return ipcError("output-commit-fail needs '<output> <count>'");
-    }
-    for (const auto& output : topology.all()) {
-      if (name == output->wlr()->name) {
-        output->refuseCommitsForTest(count);
-        return ipcOk();
-      }
-    }
-    return ipcError("no such output: " + name);
+    return injectFailures(topology, args, "output-commit-fail", &Output::refuseCommitsForTest);
+  }
+
+  nlohmann::json outputFrameFail(const OutputTopology& topology, IpcArgs args) {
+    return injectFailures(topology, args, "output-frame-fail", &Output::failFramesForTest);
   }
 
   nlohmann::json outputPreviewTimeout(OutputPreview& preview, IpcArgs args) {

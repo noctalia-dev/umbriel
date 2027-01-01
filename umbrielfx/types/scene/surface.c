@@ -1,5 +1,6 @@
 #include "umbrielfx/types/scene/surface.h"
 
+#include "types/scene/render.h"
 #include "types/scene/update.h"
 #include "types/wlr_scene.h"
 #include "umbrielfx/types/scene/buffer.h"
@@ -10,6 +11,7 @@
 #include <math.h>
 #include <stdlib.h>
 #include <wlr/types/wlr_alpha_modifier_v1.h>
+#include <wlr/types/wlr_buffer.h>
 #include <wlr/types/wlr_color_management_v1.h>
 #include <wlr/types/wlr_color_representation_v1.h>
 #include <wlr/types/wlr_compositor.h>
@@ -591,6 +593,161 @@ static const struct wlr_addon_interface surface_addon_impl = {
     .destroy = surface_addon_destroy,
 };
 
+struct surface_buffer_source_state {
+  struct wlr_buffer* buffer;
+  bool buffer_committed;
+};
+
+struct surface_buffer_source {
+  struct wlr_addon addon;
+  struct wlr_surface_synced synced;
+  struct surface_buffer_source_state pending;
+  struct surface_buffer_source_state current;
+  struct wl_listener client_commit;
+};
+
+struct latest_client_buffer_source {
+  struct wlr_addon addon;
+  struct wlr_buffer* buffer;
+};
+
+static void latest_client_buffer_source_destroy(struct wlr_addon* addon) {
+  struct latest_client_buffer_source* source = wl_container_of(addon, source, addon);
+  wlr_buffer_unlock(source->buffer);
+  wlr_addon_finish(&source->addon);
+  free(source);
+}
+
+static const struct wlr_addon_interface latest_client_buffer_source_impl = {
+    .name = "umbrielfx.latest_client_buffer_source",
+    .destroy = latest_client_buffer_source_destroy,
+};
+
+static void client_buffer_set_latest_source(struct wlr_buffer* buffer, struct wlr_buffer* source_buffer) {
+  if (buffer == NULL || source_buffer == NULL) {
+    return;
+  }
+
+  struct wlr_addon* addon = wlr_addon_find(&buffer->addons, NULL, &latest_client_buffer_source_impl);
+  struct latest_client_buffer_source* source = addon != NULL ? wl_container_of(addon, source, addon) : NULL;
+  if (source == NULL) {
+    source = calloc(1, sizeof(*source));
+    if (source == NULL) {
+      return;
+    }
+    source->buffer = wlr_buffer_lock(source_buffer);
+    wlr_addon_init(&source->addon, &buffer->addons, NULL, &latest_client_buffer_source_impl);
+    return;
+  }
+
+  if (source->buffer == source_buffer) {
+    return;
+  }
+  wlr_buffer_unlock(source->buffer);
+  source->buffer = wlr_buffer_lock(source_buffer);
+}
+
+struct wlr_buffer* scene_client_buffer_source(struct wlr_buffer* buffer) {
+  if (buffer == NULL) {
+    return NULL;
+  }
+  struct wlr_addon* addon = wlr_addon_find(&buffer->addons, NULL, &latest_client_buffer_source_impl);
+  struct latest_client_buffer_source* source = addon != NULL ? wl_container_of(addon, source, addon) : NULL;
+  return source != NULL ? source->buffer : NULL;
+}
+
+static void surface_buffer_source_state_finish(void* data) {
+  struct surface_buffer_source_state* state = data;
+  wlr_buffer_unlock(state->buffer);
+  state->buffer = NULL;
+  state->buffer_committed = false;
+}
+
+static void surface_buffer_source_state_move(void* destination, void* source) {
+  struct surface_buffer_source_state* dst = destination;
+  struct surface_buffer_source_state* src = source;
+  if (!src->buffer_committed) {
+    return;
+  }
+
+  wlr_buffer_unlock(dst->buffer);
+  dst->buffer = src->buffer;
+  dst->buffer_committed = true;
+  src->buffer = NULL;
+  src->buffer_committed = false;
+}
+
+static void surface_buffer_source_synced_commit(struct wlr_surface_synced* synced) {
+  struct surface_buffer_source* source = wl_container_of(synced, source, synced);
+  struct wlr_surface* surface = synced->surface;
+  if (surface->buffer == NULL) {
+    return;
+  }
+
+  const struct surface_buffer_source_state* current = wlr_surface_synced_get_state(synced, &surface->current);
+  client_buffer_set_latest_source(&surface->buffer->base, current->buffer);
+}
+
+static const struct wlr_surface_synced_impl surface_buffer_source_synced_impl = {
+    .state_size = sizeof(struct surface_buffer_source_state),
+    .finish_state = surface_buffer_source_state_finish,
+    .move_state = surface_buffer_source_state_move,
+    .commit = surface_buffer_source_synced_commit,
+};
+
+static void surface_buffer_source_destroy(struct wlr_addon* addon) {
+  struct surface_buffer_source* source = wl_container_of(addon, source, addon);
+  wl_list_remove(&source->client_commit.link);
+  wlr_surface_synced_finish(&source->synced);
+  wlr_addon_finish(&source->addon);
+  free(source);
+}
+
+static const struct wlr_addon_interface surface_buffer_source_impl = {
+    .name = "umbrielfx.surface_buffer_source",
+    .destroy = surface_buffer_source_destroy,
+};
+
+static void surface_buffer_source_handle_client_commit(struct wl_listener* listener, void* data) {
+  struct surface_buffer_source* source = wl_container_of(listener, source, client_commit);
+  struct wlr_surface* surface = source->synced.surface;
+  struct surface_buffer_source_state* pending = wlr_surface_synced_get_state(&source->synced, &surface->pending);
+
+  wlr_buffer_unlock(pending->buffer);
+  pending->buffer = NULL;
+  pending->buffer_committed = (surface->pending.committed & WLR_SURFACE_STATE_BUFFER) != 0;
+  if (pending->buffer_committed && surface->pending.buffer != NULL) {
+    pending->buffer = wlr_buffer_lock(surface->pending.buffer);
+  }
+}
+
+static void ensure_surface_buffer_source(struct wlr_surface* surface) {
+  if (wlr_addon_find(&surface->addons, NULL, &surface_buffer_source_impl) != NULL) {
+    return;
+  }
+
+  struct surface_buffer_source* source = calloc(1, sizeof(*source));
+  if (source == NULL) {
+    return;
+  }
+  if (!wlr_surface_synced_init(
+          &source->synced, surface, &surface_buffer_source_synced_impl, &source->pending, &source->current
+      )) {
+    free(source);
+    return;
+  }
+
+  source->client_commit.notify = surface_buffer_source_handle_client_commit;
+  wl_signal_add(&surface->events.client_commit, &source->client_commit);
+  wlr_addon_init(&source->addon, &surface->addons, NULL, &surface_buffer_source_impl);
+
+  if (surface->buffer != NULL && surface->buffer->source != NULL) {
+    source->current.buffer = wlr_buffer_lock(surface->buffer->source);
+    source->current.buffer_committed = true;
+    client_buffer_set_latest_source(&surface->buffer->base, source->current.buffer);
+  }
+}
+
 struct wlr_scene_surface* wlr_scene_surface_try_from_buffer(struct wlr_scene_buffer* scene_buffer) {
   struct wlr_addon* addon = wlr_addon_find(&scene_buffer->node.addons, scene_buffer, &surface_addon_impl);
   if (!addon) {
@@ -617,6 +774,7 @@ struct wlr_scene_surface* wlr_scene_surface_create(struct wlr_scene_tree* parent
   surface->surface = wlr_surface;
   surface->scale = 1.0;
   scene_buffer->point_accepts_input = scene_buffer_point_accepts_input;
+  ensure_surface_buffer_source(wlr_surface);
 
   surface->outputs_update.notify = handle_scene_buffer_outputs_update;
   wl_signal_add(&scene_buffer->events.outputs_update, &surface->outputs_update);

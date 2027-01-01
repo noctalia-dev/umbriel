@@ -7,6 +7,7 @@
 #include "output/frame_retry.h"
 #include "output/output_backend.h"
 #include "output/output_color.h"
+#include "output/output_recovery.h"
 #include "output/output_settings.h"
 #include "output/output_zoom.h"
 #include "output/presentation_plot.h"
@@ -49,6 +50,8 @@ namespace umbriel {
     std::function<void(const Output&)> frameHandled;
     // The backend is destroying the output.
     std::function<void(Output&)> destroyed;
+    // Cycling an output that keeps refusing frames did not help. The renderer all outputs share is replaced next.
+    std::function<void()> rebuildRenderer;
 
     // Whether a capture on the output reads cursor metadata.
     std::function<bool(const wlr_output*)> cursorRecorded;
@@ -102,8 +105,16 @@ namespace umbriel {
     void stageRollback() { m_settings.stageRollback(); }
     void finishPreview() { m_settings.finishPreview(); }
     void applyDirectScanoutConfig();
-    // Cuts or restores power. The output keeps its place on the desktop.
+    // Cuts or restores power. The output keeps its place on the desktop. A refused restore is tried again until it
+    // succeeds or power is cut.
     [[nodiscard]] bool setPowered(bool powered);
+    // Whether the display has the power it was asked to have.
+    bool powerSettled(bool powered) const { return dpmsOff() == !powered && (!powered || wlr()->enabled); }
+    // Turns the display off and on again around a repair, without changing whether it should be on.
+    [[nodiscard]] bool cutPower();
+    [[nodiscard]] bool restorePower();
+    // The session can commit again.
+    void sessionActivated() { m_recovery.sessionActivated(); }
     // Commits this custom mode and arranges around it. `refreshMHz` paces frames; 0 keeps the backend's default.
     void applyMode(int width, int height, int refreshMHz = 0);
     // Adopt a successfully committed wlr-output-management state in two phases. Logical state changes first so
@@ -126,6 +137,8 @@ namespace umbriel {
     // Makes the backend refuse the next `count` commits that configure this output. A headless one never does.
     void refuseCommitsForTest(unsigned count) { m_refusals = count; }
     bool takeRefusalForTest() { return m_refusals > 0 && m_refusals-- > 0; }
+    // Fails the next `count` frames, or until power is cut.
+    void failFramesForTest(unsigned count);
 #endif
 
   private:
@@ -177,6 +190,7 @@ namespace umbriel {
     ScanoutObserver m_scanout;
     CursorPlane m_cursorPlane;
     FrameRetry m_retry;
+    OutputRecovery m_recovery;
     ConfiguredState m_configured;
     BoundaryFrames m_boundary;
     ScratchRetirement m_scratch;
@@ -188,6 +202,7 @@ namespace umbriel {
     std::optional<Mode> m_deferredMode; // requested while a frame was being committed
 #ifdef UMBRIEL_HARNESS
     unsigned m_refusals = 0;
+    unsigned m_frameFailures = 0;
 #endif
 
     wl_listener m_frame{};

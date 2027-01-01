@@ -107,6 +107,10 @@ namespace umbriel {
     if (!self->m_session->active) {
       self->m_screenshots->cancel();
       self->m_permissions->suspendInputSharing();
+      return;
+    }
+    for (const auto& output : self->m_outputs->all()) {
+      output->sessionActivated();
     }
   }
 

@@ -41,7 +41,7 @@ namespace umbriel {
       return Outcome::NeedsModeset;
     }
     if (m_failures == kStalledAfterFailedFrames) {
-      kLog.error("output '{}': still cannot show frames after allowing a modeset", m_output.wlr()->name);
+      kLog.warn("output '{}': still cannot show frames after allowing a modeset", m_output.wlr()->name);
       return Outcome::Stalled;
     }
     return Outcome::Retrying;

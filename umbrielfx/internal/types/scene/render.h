@@ -70,6 +70,8 @@ void scene_entry_render(struct render_list_entry* entry, const struct render_dat
 
 struct wlr_texture* scene_buffer_get_texture(struct wlr_scene_buffer* scene_buffer, struct wlr_renderer* renderer);
 
+struct wlr_buffer* scene_client_buffer_source(struct wlr_buffer* buffer);
+
 bool scene_node_invisible(struct wlr_scene_node* node);
 
 #endif
