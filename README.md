@@ -1,3 +1,6 @@
+> [!IMPORTANT]
+> **Umbriel has moved to [Pollen](https://github.com/noctalia-dev/pollen/tree/main/umbriel).** This repository no longer receives changes and will be archived. Existing releases stay available and keep working. Report bugs and share ideas in [Pollen Discussions](https://github.com/noctalia-dev/pollen/discussions). [Read the announcement](https://github.com/noctalia-dev/pollen/discussions/16).
+
 <p align="center">
   <img src="https://assets.noctalia.dev/?file=umbriel.svg" alt="Umbriel Logo" style="width: 192px" />
 </p>
